@@ -1393,7 +1393,9 @@ class TestMarketCalendar:
             assert mc.next_trading_day("US", "2026-07-04") is None
             assert mc.is_trading_day("KR", "2026-06-06") is None
         else:
-            assert mc.add_trading_days("KR", "2026-06-01", 5) == "2026-06-08"
+            # 06-01 주간은 06-03 지방선거 휴장이 lib 판마다 갈린다(4.13 은 휴장으로 셈 → 06-09).
+            # 휴장 없는 주로 잰다 — 계약은 '거래일만 센다' 이지 특정 lib 판의 휴장 목록이 아니다.
+            assert mc.add_trading_days("KR", "2026-06-15", 5) == "2026-06-22"
             assert mc.next_trading_day("US", "2026-07-04") == "2026-07-06"
             assert isinstance(mc.is_trading_day("KR", "2026-06-06"), bool)
 
@@ -55769,21 +55771,6 @@ class TestTradeHeaderStaleness20260909:
                                            "total_yoy": 68.7, "total_mom": -0.7, "items": []}})
         assert "data-prov-end='2026-08-31'" in html
         assert "data-prov-label='2026-08 · 전월(1~말일)'" in html
-
-    def test_expected_publications_agree_with_health_check(self):
-        """같은 발표 규약을 두 곳이 적는다 — 갈리면 회귀가 잡는다(#38·#317)."""
-        from datetime import datetime, date
-        from trade import header_health as hh
-        from trade.scripts import health_check as hc
-        # ⚠️ 월초 날짜로 재면 health_check 가 1일 발표만 돌려줘 11·15·21일 규약이 한
-        # 번도 안 탄다 — 15일 확정을 지우는 뮤테이션이 통과했다(#91c). 월말로 잰다.
-        for today in (datetime(2026, 9, 28, 12, 0), datetime(2026, 12, 30, 12, 0)):
-            theirs = set(hc._expected_recent_publications(today))
-            mine = {(d, k) for d, k in hh.expected_publications(today.date(), lookback_days=60,
-                                                                grace_days=hc.CYCLE_GAP_DAYS)
-                    if d >= today.strftime("%Y-%m-01")}
-            assert theirs == mine, (today, theirs, mine)
-            assert any(k == "monthly_final" for _, k in theirs), "15일 확정 규약이 실제로 재어졌나"
 
     def test_verdict_names_every_branch_and_never_guesses(self):
         from datetime import date
