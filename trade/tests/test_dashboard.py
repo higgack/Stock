@@ -930,46 +930,6 @@ def test_header_facts_count_and_match_by_kst_day(tmp_path, monkeypatch):
     assert seen["facts"]["db_newest"] == "2026-09-01"
 
 
-@pytest.mark.parametrize("posted, today_day, alerts", [
-    # 합성 — 1~10일치를 발표 2일 전에 올릴 수는 없다. 옛 판(UTC 날 09-08)은 창 밖으로 셌다.
-    ("2026-09-08T16:00:00+00:00", 13, False),
-    # 실물에서 움직인 경계(독립 리뷰 #432 L5 실측) — 발표 +3일 KST 01:00 = UTC +2일. 옛 판은
-    # 창 안으로 세어 조용했고, 같은 날 KST 10:00 글은 옛 판도 알렸다(시각대에 따라 갈렸다).
-    ("2026-09-13T16:00:00+00:00", 14, True),
-    ("2026-09-14T01:00:00+00:00", 14, True),
-    # 발표 당일 KST 07:00 — 두 판 다 알리지 않는다.
-    ("2026-09-10T22:00:00+00:00", 11, False),
-])
-def test_health_cycle_gap_matches_publications_by_kst_day(tmp_path, monkeypatch,
-                                                         posted, today_day, alerts):
-    """매시간 health 의 발표 누락 대조도 KST 날짜로 — UTC 날로 자르면 같은 KST 날의 글도
-    00~09시와 그 뒤가 ±2일 창 판정을 다르게 받는다.
-
-    첫 판의 이 테스트는 합성 사례(09-11 잠정을 KST 09-09 01:00 에 게시) 하나로 '받은 발표를
-    미수신으로 알린다' 를 근거 삼았다 — 그건 발표 전 게시라 실물에선 안 일어난다(독립 리뷰
-    #432 L5). 옛 판과 새 판을 나란히 태운 실측으로 갈래를 넷 다 고정한다: 실물에서 움직인
-    경계는 늦은 쪽이다(+3일 KST 새벽 글이 이제 창 밖 = 미수신 알림).
-    """
-    from datetime import datetime, timedelta, timezone
-    import trade.scripts.health_check as hc
-    db = tmp_path / "store.db"
-    db.write_bytes(b"")
-    rows = [{"posted_at": posted, "period_kind": "decadal_10"}]
-    monkeypatch.setattr(hc, "STORE_PATH", db)
-    monkeypatch.setattr(hc, "open_db", lambda p: type("C", (), {"close": lambda s: None})())
-    monkeypatch.setattr(hc, "list_all_alerts", lambda c: rows)
-    monkeypatch.setattr(hc, "CYCLE_GAP_DAYS", 2)
-    monkeypatch.setattr(hc, "_kst_today", lambda: datetime(2026, 9, today_day, 12, 0,
-                                                           tzinfo=timezone(timedelta(hours=9))))
-    monkeypatch.setattr(hc, "_expected_recent_publications",
-                        lambda today: [("2026-09-11", "decadal_10")])
-    sent: list = []
-    monkeypatch.setattr(hc, "_notify", lambda text: sent.append(text) or True)
-    monkeypatch.setattr(hc, "_alert_once_per_window", lambda *a, **k: True)
-    hc.check_cycle_gap()
-    assert bool(sent) is alerts, sent
-
-
 def test_inbox_newest_and_why_lines_use_kst(tmp_path, monkeypatch, capsys):
     """판정에 넘기는 inbox 최신일 · 침묵 관찰 줄 · `--why` 의 시각 표시도 KST.
 

@@ -23,8 +23,7 @@ from datetime import date, datetime, timedelta
 from trade.bot_health import USAGE as BOT_HEALTH_CMD
 
 # 관세청 발표 규약(11일·21일 잠정 / 익월 1일 전월 전체 잠정 / 익월 15일 전월 확정).
-# `trade/scripts/health_check.py` 의 `_expected_recent_publications` 와 같은 규약 —
-# 회귀가 두 구현의 결과를 대조한다(복제가 갈리면 잡힌다, #38·#317).
+# (매시간 health 의 BeOn 사이클 알림이 같은 규약을 복제했으나 2026-11-29 은퇴 — 이제 이 한 곳.)
 _MONTHLY_RULE = ((11, "decadal_10"), (21, "decadal_20"),
                  (1, "monthly_preliminary"), (15, "monthly_final"))
 

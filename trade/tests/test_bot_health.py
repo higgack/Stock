@@ -625,32 +625,25 @@ def test_health_check_is_quiet_unless_a_gap(hc, monkeypatch, caplog, kind):
         assert any("판정 불가" in r.getMessage() for r in caplog.records)
 
 
-def test_health_check_main_runs_both_signals_and_fails_loudly(hc, monkeypatch, caplog):
-    """한 신호가 던져도 다른 신호는 돈다 — 그리고 조용하지 않다(트레이스백 + rc 1 =
-    유닛 실패로 보인다, #12). 양쪽 방향을 다 잰다."""
-    ran = []
-    monkeypatch.setattr(hc, "check_cycle_gap", lambda: ran.append("cycle"))
-
+def test_health_check_main_fails_loudly(hc, monkeypatch, caplog):
+    """신호가 던지면 조용하지 않다(트레이스백 + rc 1 = 유닛 실패로 보인다, #12). BeOn 사이클
+    검사는 2026-11-29 은퇴 — 남은 신호는 수신 누락 하나다."""
     def boom(since, **kw):
         raise RuntimeError("journal exploded")
     monkeypatch.setattr(bh, "delivery_check", boom)
     with caplog.at_level(logging.WARNING, logger="health-check"):
         assert hc.main() == 1
-    assert ran == ["cycle"]
     rec = [r for r in caplog.records if "check_delivery_gap failed" in r.getMessage()]
     assert rec and rec[0].exc_info is not None
-
-    def cycle_boom():
-        raise RuntimeError("store exploded")
-    monkeypatch.setattr(hc, "check_cycle_gap", cycle_boom)
     monkeypatch.setattr(bh, "delivery_check",
-                        lambda since, **kw: ran.append("delivery") or {"kind": "none", "sent": 0,
-                                                                       "got": 0, "err": ""})
-    assert hc.main() == 1
-    assert ran == ["cycle", "delivery"]
-    monkeypatch.setattr(hc, "check_cycle_gap", lambda: None)
-    assert hc.main() == 0                                  # 둘 다 조용하면 0
+                        lambda since, **kw: {"kind": "none", "sent": 0, "got": 0, "err": ""})
+    assert hc.main() == 0                                  # 조용하면 0
 
+
+def test_health_check_no_longer_has_the_beon_cycle_alert(hc):
+    """사용자 2026-11-29 "비온은 이제 더 이상 업데이트를 안하는것 같아. 이 알람은 더 이상
+    안보내도돼" — 검사가 되살아나면 매일 고칠 수 없는 알림이 다시 간다(#260)."""
+    assert not hasattr(hc, "check_cycle_gap")
 
 def test_delivery_check_reads_journals_only():
     """매시간 도는 경로는 텔레그램도 파일도 안 건드린다 — 저널 두 번만."""
