@@ -521,7 +521,10 @@ class AkshareClient:
         if not code:
             return []
 
-        cache_key = f"disclosures_{code}_{market}_{date.today().isoformat()}.json"
+        # ⚠️ 창(days_back)이 키에 있어야 한다 — A주는 질의 자체가 그 창
+        # (start_date)이라, 없으면 같은 날 60일 결과를 365일 요청이 받는다(#61·#343).
+        cache_key = (f"disclosures_{code}_{market}_{days_back}d_"
+                     f"{date.today().isoformat()}.json")
         cached = _cache_get(cache_key)
         if cached is not None:
             return cached[:limit]

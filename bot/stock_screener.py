@@ -39,6 +39,9 @@ _ARCHIVE_DIR = Path(os.path.expanduser("~/.tradingagents/screen_archive"))
 # N개만 스캔(비용 bound, 일봉당 daily 캐시) + 데드라인으로 행 방지(사용자 2026-06-23
 # 10분+ 행). 미완분은 daily 캐시에 적재돼 같은 날 재실행 시 누적 완성.
 _TECH_SCAN_CAP = 150
+# Phase 2(yfinance .info 종목당 1콜) 상한 — 시총 상위로 고르고 결과 머리가 말한다.
+_YF_SCAN_CAP = 200
+_SCREEN_SCHEMA = 2
 _TECH_BUDGET_SEC = 75
 
 # ── Metric definitions ─────────────────────────────────────────────
@@ -625,7 +628,9 @@ def run_screen(conditions: list[Condition],
     t0 = time.time()
 
     cond_text = " ".join(c.display() for c in conditions)
-    ck = _cache_key(f"{market}:{cond_text}")
+    # 결과 스키마 버전을 키에 싣는다 — 수집 규칙을 바꾸면 6h 캐시가 옛 결과를
+    # 계속 준다(#21b). v2 = Phase 2 시총상위 캡 + 고지(2026-12-01).
+    ck = _cache_key(f"v{_SCREEN_SCHEMA}:{market}:{cond_text}")
 
     if not force_fresh:
         cached = _load_cache(ck)
@@ -711,11 +716,11 @@ def _screen_kr(conditions: list[Condition]) -> ScreenResult:
     log.info("stock_screener: Phase 1 pykrx bulk — %d/%d survive (%d conditions)",
              len(survivors), total, len(pykrx_conds))
 
+    yf_note = ""
     if (yf_conds or qoq_conds or div_cagr_conds) and survivors:
         needed_fields = list({c.metric.yf_field for c in yf_conds})
         qoq_map = {c.metric.yf_field: _QOQ_STMT_MAP[c.metric.yf_field]
                     for c in qoq_conds if c.metric.yf_field in _QOQ_STMT_MAP}
-        tickers_to_fetch = [f"{code}.KS" for code in survivors]
         kosdaq_codes = _get_kosdaq_codes()
         ticker_map = {}
         for code in survivors:
@@ -723,8 +728,16 @@ def _screen_kr(conditions: list[Condition]) -> ScreenResult:
             tk = f"{code}{suffix}"
             ticker_map[code] = tk
 
-        batch_size = min(len(ticker_map), 200)
-        all_tickers = list(ticker_map.values())[:batch_size]
+        # ⚠️ 상한은 **시총 상위**로 고르고 화면에 말한다 — 옛 판은 dict 순서(코드
+        # 순) 앞 200개만 확인하고 나머지를 말없이 버려, 대형주가 빠진 결과가
+        # `N종목 / 전체` 로만 떴다(2026-12-01 리뷰, #66·#45). Phase 3 의 시총 상위
+        # 캡과 같은 규약이다(#38).
+        ranked = sorted(ticker_map, reverse=True,
+                        key=lambda c: survivors[c].get("시가총액", 0) or 0)
+        all_tickers = [ticker_map[c] for c in ranked[:_YF_SCAN_CAP]]
+        if len(ticker_map) > _YF_SCAN_CAP:
+            yf_note = (f"사전필터 통과 {len(ticker_map)} 중 시총상위 "
+                       f"{_YF_SCAN_CAP}개만 재무조건 확인")
 
         log.info("stock_screener: Phase 2 — fetching yfinance for %d tickers (%s%s%s)",
                  len(all_tickers), ", ".join(needed_fields),
@@ -842,7 +855,8 @@ def _screen_kr(conditions: list[Condition]) -> ScreenResult:
 
     return ScreenResult(
         conditions=conditions, hits=hits,
-        total_universe=total, elapsed_sec=0, note=tech_note,
+        total_universe=total, elapsed_sec=0,
+        note=" · ".join(x for x in (yf_note, tech_note) if x),
     )
 
 

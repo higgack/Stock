@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import sys
 
-_PROBE_VER = 5
+_PROBE_VER = 6
 
 # 표기 단위 → 배수(화면 JS `UM` 과 같은 규약).
 _MULT = {"M USD": 1e6, "B USD": 1e9, "M EUR": 1e6, "100M JPY": 1e8}
@@ -95,6 +95,46 @@ def _series_meta(sid: str, src: str = ""):
         return None
 
 
+def _hist_cache_mtime(sid: str):
+    """보드·감사가 방금 읽은 FRED 히스토리 캐시의 저장 시각(UTC aware). 없으면 None."""
+    from datetime import datetime, timezone
+    try:
+        from bot.fred_client import _CACHE_DIR
+        fs = sorted(_CACHE_DIR.glob(f"hist_{sid}_*.json"),
+                    key=lambda p: p.stat().st_mtime)
+        return (datetime.fromtimestamp(fs[-1].stat().st_mtime, timezone.utc)
+                if fs else None)
+    except Exception:                                          # noqa: BLE001
+        return None
+
+
+def _parse_last_updated(raw):
+    """FRED `last_updated`(예: '2026-11-30 15:16:02-06') → aware datetime. 못 읽으면 None."""
+    import re
+    from datetime import datetime
+    s = str(raw or "").strip()
+    if re.search(r"[+-]\d{2}$", s):
+        s += ":00"
+    try:
+        d = datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    return d if d.tzinfo else None
+
+
+def updated_after_cache(meta, cache_at) -> bool:
+    """원천이 **우리 캐시를 받은 뒤에** 갱신됐나 — 그렇다면 '원천엔 더 새 게 있다'는
+    보드 갱신 주기(TTL) 안의 정상 시차다(2026-12-01 BAA10Y: 원천이 감사 몇 시간 전에
+    갱신돼 거짓 ❌). 캐시 뒤에 받고도 없으면 그건 우리 문제다(❌ 유지).
+
+    ⚠️ 다시 받지 않는다 — 진단이 보드가 읽는 캐시를 덮어쓰면 자기가 재는 상태를
+    바꾸고(#264·#283), 보드가 실제로 보여 주는 값 대신 새 값을 판정하게 된다.
+    재료(갱신 시각·캐시 시각) 중 하나라도 없으면 False(=옛 판정 그대로, #54).
+    """
+    lu = _parse_last_updated((meta or {}).get("last_updated"))
+    return bool(lu and cache_at and lu > cache_at)
+
+
 def stale_evidence_line(meta: dict) -> str:
     """원천 메타의 **근거 한 줄** — 판정은 이미 끝났고 여기선 재료만 보인다.
 
@@ -139,15 +179,15 @@ def main() -> int:
     _p(f"liquidity_audit v{_PROBE_VER} · 항목 {len(LIQ_SERIES)}개")
 
     # 화면이 쓰는 **그 로더**로 받는다(별도 경로를 만들면 화면과 어긋난다).
+    # ⚠️ 보드와 **같은 함수**(`_liq_history` — 같은 TTL)로 읽는다. 따로 부르던
+    # 옛 판은 기본 TTL 5h 로 읽어, 보드라면 이미 버렸을 캐시를 새로 물은 원천
+    # 메타와 비교했다(2026-12-01 BAA10Y 거짓 ❌, #35·#38).
     try:
-        from bot import fred_client
-        from bot.fred_boards import _LIQ_START, _alt_history
+        from bot.fred_boards import _liq_history
         hist = {}
         for s in LIQ_SERIES:
             try:
-                hist[s["id"]] = (_alt_history(s["src"]) if s.get("src")
-                                 else fred_client.fetch_history(s["id"],
-                                                                _LIQ_START))
+                hist[s["id"]] = _liq_history(s)
             except Exception as exc:                           # noqa: BLE001
                 _p(f"   {s['id']}: 수집 실패 {type(exc).__name__}: {exc}")
                 hist[s["id"]] = []
@@ -169,15 +209,6 @@ def main() -> int:
         val = latest[1] if latest else None
         asof = latest[0] if latest else ""
 
-        # ② 단위 상식 범위
-        umsg = ""
-        if val is not None and sid in _SANE:
-            lo, hi, why = _SANE[sid]
-            scaled = abs(val * _MULT.get(unit, 1.0))
-            if not (lo <= scaled <= hi):
-                umsg = f"  ❌ 단위 의심({why}) — 표기 {_fmt(val, unit)}"
-                bad_unit.append(f"{sid} {_fmt(val, unit)} ({why})")
-
         # ③ 신선도
         if sid not in CADENCE:
             verdict = "⚪ 규약 없음"
@@ -196,13 +227,33 @@ def main() -> int:
                 # 값의 나이를 옛 값에 붙인다, #160·#61).
                 _stale_meta = _series_meta(sid, s.get("src") or "")
                 _oe = (_stale_meta or {}).get("observation_end")
+                # ⚠️ 원천은 지금 물었는데 히스토리는 최대 TTL 만큼 묵은 캐시라,
+                # 원천이 갱신된 직후엔 같은 시각의 두 값이 아니다(#160). 원천의
+                # `last_updated` 가 캐시 저장 시각보다 뒤면 주기 안의 시차(⚠️).
                 bucket, verdict = stale_bucket(j, source_end=_oe, asof=asof)
+                _cache_at = (_hist_cache_mtime(sid)
+                             if bucket == "late" and not s.get("src") else None)
+                if bucket == "late" and updated_after_cache(_stale_meta, _cache_at):
+                    bucket = "src_lag"
+                    verdict = (f"⚠️ 원천이 우리 캐시 뒤에 갱신 — {j['expected']} 까지 "
+                               f"나왔어야 함 · 원천엔 {_oe} 까지 있으나 캐시는 "
+                               f"{_cache_at:%Y-%m-%d %H:%M} UTC 에 받음(보드 갱신 주기 "
+                               f"안의 시차 — 다음 주기에도 남으면 결함으로 판정)")
                 if bucket == "late":
                     late.append(f"{sid} {asof}")
                 else:
                     src_lag.append(f"{sid} {asof}")
             else:
                 verdict = "✅ 최신"
+
+        # ② 단위 상식 범위
+        umsg = ""
+        if val is not None and sid in _SANE:
+            lo, hi, why = _SANE[sid]
+            scaled = abs(val * _MULT.get(unit, 1.0))
+            if not (lo <= scaled <= hi):
+                umsg = f"  ❌ 단위 의심({why}) — 표기 {_fmt(val, unit)}"
+                bad_unit.append(f"{sid} {_fmt(val, unit)} ({why})")
 
         _p(f"  {sid:20} {cat:12} {unit:9} "
            f"{(_fmt(val, unit) if val is not None else '—'):>12} "

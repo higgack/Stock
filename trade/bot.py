@@ -455,6 +455,20 @@ def _photo_path(post: Message) -> Path | None:
     return out_dir / f"{largest.file_unique_id}.jpg"
 
 
+# 백그라운드 태스크의 **강한 참조** — 이벤트 루프는 태스크를 약한 참조로만 들고
+# 있어, `create_task` 반환값을 버리면 실행 도중 GC 로 사라질 수 있다(파이썬 문서
+# asyncio.create_task 의 'Important'). 사진 다운로드·워치 DM 이 조용히 빠지는 길이었다
+# (2026-12-01 리뷰, ruff RUF006). 끝나면 스스로 빠진다.
+_BG_TASKS: set = set()
+
+
+def _spawn_bg(coro) -> "asyncio.Task":
+    task = asyncio.create_task(coro)
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
+    return task
+
+
 async def _download_photo_bg(post: Message, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     """Save the post's largest photo to disk. Runs as a fire-and-forget
     asyncio task so the on_channel_post handler returns immediately.
@@ -572,14 +586,14 @@ async def on_channel_post(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
     )
 
     if post.photo:
-        asyncio.create_task(_download_photo_bg(post, ctx))
+        _spawn_bg(_download_photo_bg(post, ctx))
 
     # Best-effort watchlist DM notify on the captioned (primary) member
     # of an album. Photo-only siblings carry no text so parse_caption
     # returns None and we skip them.
     caption_text = post.text or post.caption or ""
     if caption_text.strip():
-        asyncio.create_task(_notify_watchers(ctx, caption_text))
+        _spawn_bg(_notify_watchers(ctx, caption_text))
 
 
 # ---------------------------------------------------------------------

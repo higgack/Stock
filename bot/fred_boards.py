@@ -758,17 +758,22 @@ def _load_cpi() -> tuple[list[dict], list[str]]:
     return rows, dropped
 
 
+def _liq_history(s: dict, *, ttl_hours: float = _HIST_TTL_H) -> list:
+    """유동성 보드 한 항목의 히스토리 — 보드와 감사(`liquidity_audit`)가 **이 함수
+    하나로** 읽는다. 감사가 `fetch_history` 를 따로 불러 기본 TTL(5h)로 읽던 시절엔
+    보드라면 이미 버렸을(2.5h) 낡은 캐시를 새로 물은 원천 `observation_end` 와
+    비교해 `❌ 우리 수집이 뒤처졌다` 를 냈다(2026-12-01 BAA10Y, #35·#38)."""
+    if s.get("src"):
+        return _alt_history(s["src"])
+    from bot import fred_client
+    return fred_client.fetch_history(s["id"], _LIQ_START, ttl_hours=ttl_hours)
+
+
 def _load_liq() -> tuple[list[dict], dict, float | None]:
     """→ (rows, derived{net_liq, components}, score). rows 는 카탈로그 순.
     'src' 가 있는 항목은 FRED 대신 대체 소스(ECOS/AKShare — 2026-07-04 중단
     시리즈 대체). 표 지표는 월간 다운샘플 기준(1M/3M/YoY 정합), 차트는 원본."""
-    from bot import fred_client
-    H: dict[str, list] = {}
-    for s in LIQ_SERIES:
-        if s.get("src"):
-            H[s["id"]] = _alt_history(s["src"])
-        else:
-            H[s["id"]] = fred_client.fetch_history(s["id"], _LIQ_START, ttl_hours=_HIST_TTL_H)
+    H: dict[str, list] = {s["id"]: _liq_history(s) for s in LIQ_SERIES}
     rows = []
     dropped: list[str] = []
     for s in LIQ_SERIES:

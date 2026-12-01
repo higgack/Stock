@@ -109,15 +109,20 @@ def fetch_cot_net_positions(market_key: str, weeks: int = 200,
     rid = dataset_id or find_cot_dataset_id()
     if not rid:
         return []
-    key = f"hist_{market_key}_{rid}"
-    cached = _load_cache(key, ttl_hours=12)
+    key = f"hist_{market_key}_{rid}_{weeks}w"
+    # ⚠️ 인자 이름은 `max_age_h` — 옛 판의 `ttl_hours=12` 는 매번 TypeError 라
+    # 도입(2026-07-26) 이후 이 게이트가 한 번도 값을 못 냈다(market_timing 의
+    # except 가 debug 로 삼킴, 2026-12-01 리뷰 #12·#151).
+    cached = _load_cache(key, 12)
     if cached is not None:
         return [tuple(x) for x in cached]
     url = f"https://{_CFTC_DOMAIN}/resource/{rid}.json"
     try:
         resp = requests.get(url, params={
             "market_and_exchange_names": market_name,
-            "$order": "report_date_as_yyyy_mm_dd ASC",
+            # ⚠️ **최근** weeks 주 — ASC + limit 은 데이터셋 맨 앞(1990년대)
+            # 200주를 준다. 내림차순으로 받고 아래에서 날짜순으로 되돌린다.
+            "$order": "report_date_as_yyyy_mm_dd DESC",
             "$limit": weeks,
         }, timeout=_TIMEOUT)
         resp.raise_for_status()
@@ -136,6 +141,7 @@ def fetch_cot_net_positions(market_key: str, weeks: int = 200,
         if not d:
             continue
         out.append((d, long_ - short_))
+    out.sort(key=lambda r: r[0])          # cot_index 는 마지막 원소를 '현재'로 본다
     if out:
         _save_cache(key, out)
     return out

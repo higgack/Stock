@@ -53247,7 +53247,11 @@ class TestLiquidityAuditEndToEnd20260909:
                 "WALCL": [(str(fresh), 6_900_000.0)]}
         out, calls = [], []
         with mock.patch.object(fbc, "LIQ_SERIES", cat), \
-             mock.patch.object(fc, "fetch_history", lambda sid, start: hist[sid]), \
+             mock.patch.object(fc, "fetch_history",
+                               # ⚠️ `**kw` — 감사가 보드와 같은 로더(`_liq_history`,
+                               # ttl_hours 를 넘긴다)로 읽게 되며 닫힌 스텁이 깨졌다
+                               # (2026-12-01, #368 스텁은 열어 둘 것).
+                               lambda sid, start, **kw: hist[sid]), \
              mock.patch.object(la, "_series_meta",
                                lambda sid, *a, **k: calls.append(sid)
                                or metas.get(sid)), \
