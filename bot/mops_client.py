@@ -105,7 +105,9 @@ class MopsClient:
         if not co_id:
             return []
 
-        cache_key = f"disclosures_{co_id}_{date.today().isoformat()}.json"
+        # ⚠️ 창(days_back)이 키에 있어야 한다 — 결과는 그 창으로 걸러 저장되므로,
+        # 없으면 같은 날 60일로 구운 목록을 365일 요청이 그대로 받는다(#61·#343).
+        cache_key = f"disclosures_{co_id}_{days_back}d_{date.today().isoformat()}.json"
         cache_file = _CACHE_DIR / cache_key
         if cache_file.exists():
             try:

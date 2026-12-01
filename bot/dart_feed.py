@@ -3970,13 +3970,30 @@ def _extract_detail_specific(report_nm: str, rcept_no: str, corp_code: str,
         ])]
 
     # specs 빈 유형(시설투자·IR·소송 등)도 아래 원문 폴백으로 진행.
+    # ⚠️ 조회 기간 = **접수일**(접수번호 앞 8자리, DART 규약). 옛 판은 서버(UTC)
+    # `date.today()` 기준 7일이라 KST 07~09시 접수분은 그날이 창 밖이었고, 재추출
+    # 백필(#267)이 다시 도는 7일 넘은 카드는 구조화 조회가 늘 비었다(2026-12-01
+    # 리뷰 · 규칙 10a). 접수일을 못 읽으면 KST 기준 7일로 폴백한다.
+    # 접수일 앞뒤로 넉넉히 — 아래에서 rcept_no 로 정확히 대조하므로 넓혀도 안전하고,
+    # 원천이 정정본 등을 다른 날짜로 색인해도 놓치지 않는다(독립 리뷰).
+    try:
+        _rd = (datetime.strptime(rcept_no[:8], "%Y%m%d").date()
+               if re.fullmatch(r"\d{14}", rcept_no or "") else None)
+    except ValueError:
+        _rd = None
+    if _rd is not None:
+        _bgn = (_rd - timedelta(days=7)).strftime("%Y%m%d")
+        _end = (_rd + timedelta(days=1)).strftime("%Y%m%d")
+    else:
+        _kst_d = datetime.now(_KST).date()
+        _bgn = (_kst_d - timedelta(days=7)).strftime("%Y%m%d")
+        _end = _kst_d.strftime("%Y%m%d")
     for ep, fields in specs:
         try:
             r = requests.get(
                 f"{_DART_BASE}/{ep}.json",
                 params={"crtfc_key": api_key, "corp_code": corp_code,
-                        "bgn_de": (date.today() - timedelta(days=7)).strftime("%Y%m%d"),
-                        "end_de": date.today().strftime("%Y%m%d")},
+                        "bgn_de": _bgn, "end_de": _end},
                 timeout=_TIMEOUT)
             js = r.json()
         except Exception:

@@ -531,7 +531,11 @@ class DiscontinuedSweepTests(unittest.TestCase):
         r = {"latest_date": "2023-10"}
         fb._mark_stale(r)
         self.assertTrue(r.get("stale"))
-        r2 = {"latest_date": "2026-06"}
+        # ⚠️ 최근 달은 **시계에서 파생** — 리터럴 "2026-06" 은 2026-12 에 6개월이
+        # 되어 낡음으로 뒤집혔다(시한폭탄, #249·#425).
+        import datetime as _dt
+        _prev = _dt.date.today().replace(day=1) - _dt.timedelta(days=1)
+        r2 = {"latest_date": _prev.strftime("%Y-%m")}
         fb._mark_stale(r2)
         self.assertNotIn("stale", r2)
         r3 = {"latest_date": "실시간"}

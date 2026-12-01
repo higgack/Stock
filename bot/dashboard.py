@@ -1866,18 +1866,6 @@ def _render_errors_page(
 """
 
 
-def _count_total_issues(records: list[dict], hard_failures: list[dict]) -> int:
-    """Count only soft (partial-completion) issues for the index nav badge.
-    Hard failures are excluded — they're shown to the user via Telegram in
-    real time and don't belong on this catalog page anymore."""
-    _ = hard_failures  # accepted for compatibility; no longer counted
-    n = 0
-    for r in records:
-        if _detect_issues(r):
-            n += 1
-    return n
-
-
 def _build_resolved_lookup() -> dict[tuple[str, str], dict]:
     """Map (trade_date, ticker) → resolved memory-log entry. Used by the
     index card renderer to surface 5-trading-day realized return + alpha
@@ -2272,9 +2260,6 @@ def _render_index(records: list[dict]) -> tuple[str, dict[str, str]]:
         f'생성: {generated_at} · {len(records)}건 누적 · 무제한 보관'
         f'</div>'
     )
-    # Headline link to the errors page; count includes hard failures
-    # (usage.jsonl) plus archive entries with placeholder/tool issues.
-    issue_count = _count_total_issues(records, _read_hard_failures())
     # Nav group 2 links (NOAH index.html is current page → omit self).
     # 도메인 목록은 제거(사용자 2026-06-10) — Screener 페이지 nav 에서 접근.
     errors_link = (
@@ -4771,6 +4756,56 @@ def _reask_keyless_sections(ticker: str, kr: dict) -> None:
         clear_keyless(kr, sec)
 
 
+# 공시 탭 폴백 — 스냅샷 수집(`stock_snapshot._enrich_*`)은 최근 60일만 받으므로,
+# 그 창에 공시가 없던 종목·옛 아카이브는 여기서 더 긴 창으로 한 번 더 묻는다.
+_DISC_FALLBACK_SUFFIXES = (".T", ".TW", ".TWO", ".SS", ".SZ", ".BJ", ".HK")
+# 빈손·실패 기억 — 이 폴백은 상세 화면 **응답 경로**라, 원천이 막혔거나 정말 공시가
+# 없는 종목을 화면을 열 때마다 다시 물으면 매번 타임아웃을 기다린다(#303·#116).
+# 프로세스 메모리 · 6시간(다음 스냅샷 수집 주기 안에 다시 묻는다).
+_DISC_FALLBACK_EMPTY: dict = {}
+_DISC_FALLBACK_RETRY_S = 6 * 3600
+
+
+def _fill_disclosures_fallback(ticker: str, si: dict) -> None:
+    """JP/TW/CN 공시 탭이 비었을 때 클라이언트 **메서드**로 채운다.
+
+    ⚠️ 옛 판은 `from bot.mops_client import get_recent_disclosures` 처럼 **없는 모듈
+    함수**를 import 해(공시 조회는 클래스 메서드다) ImportError 가 debug 로그에 묻힌
+    채 이 폴백이 한 번도 안 돌았다(2026-12-01 리뷰, #151).
+    ⚠️ 일본은 묻지 않는다 — EDINET 은 회사별 검색이 없어 날짜마다 전체 목록을
+    훑으므로(휴일은 캐시도 안 된다) 응답 경로에서 180일을 훑으면 화면이 멈춘다
+    (#152). 일본 공시는 스냅샷 수집(`_enrich_jp`)이 채운다.
+    """
+    tkr = (ticker or "").upper()
+    if tkr.endswith(".T"):
+        return
+    if tkr.endswith((".TW", ".TWO")):
+        key, label = "tw", "MOPS"
+        from bot.mops_client import get_mops as _get
+    else:
+        key, label = "cn", "AKShare"
+        from bot.akshare_client import get_akshare as _get
+    box = si.setdefault(key, {})
+    if box.get("disclosures"):
+        return
+    import time as _t
+    memo = (key, tkr)
+    t0 = _DISC_FALLBACK_EMPTY.get(memo)
+    if t0 is not None and _t.monotonic() - t0 < _DISC_FALLBACK_RETRY_S:
+        return
+    disc = None
+    try:
+        disc = _get().get_recent_disclosures(ticker, days_back=365, limit=50)
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("_ensure_detail_enrichment: %s disclosures %s: %s",
+                    label, ticker, exc)
+    if disc:
+        box["disclosures"] = disc
+        _DISC_FALLBACK_EMPTY.pop(memo, None)
+    else:
+        _DISC_FALLBACK_EMPTY[memo] = _t.monotonic()
+
+
 def _ensure_detail_enrichment(ticker: str, si: dict) -> None:
     """Fill the news / research / consensus tabs in-place when they're
     missing from ``si``. These come from our own market clients (Naver /
@@ -5148,36 +5183,8 @@ def _ensure_detail_enrichment(ticker: str, si: dict) -> None:
             _reask_keyless_sections(ticker, kr)
         except Exception as exc:                               # noqa: BLE001
             log.debug("_ensure_detail_enrichment: DART 법인·임원 %s: %s", ticker, exc)
-    elif tkr.endswith(".T"):
-        jp = si.setdefault("jp", {})
-        if not jp.get("disclosures"):
-            try:
-                from bot.edinet_client import get_recent_disclosures as edinet_disc
-                disc = edinet_disc(ticker, days_back=180, limit=30)
-                if disc:
-                    jp["disclosures"] = disc
-            except Exception as exc:
-                log.debug("_ensure_detail_enrichment: EDINET disclosures %s: %s", ticker, exc)
-    elif tkr.endswith((".TW", ".TWO")):
-        tw = si.setdefault("tw", {})
-        if not tw.get("disclosures"):
-            try:
-                from bot.mops_client import get_recent_disclosures as mops_disc
-                disc = mops_disc(ticker, days_back=365, limit=50)
-                if disc:
-                    tw["disclosures"] = disc
-            except Exception as exc:
-                log.debug("_ensure_detail_enrichment: MOPS disclosures %s: %s", ticker, exc)
-    elif tkr.endswith((".SS", ".SZ", ".BJ", ".HK")):
-        cn = si.setdefault("cn", {})
-        if not cn.get("disclosures"):
-            try:
-                from bot.akshare_client import get_recent_disclosures as ak_disc
-                disc = ak_disc(ticker, days_back=365, limit=50)
-                if disc:
-                    cn["disclosures"] = disc
-            except Exception as exc:
-                log.debug("_ensure_detail_enrichment: AKShare disclosures %s: %s", ticker, exc)
+    elif tkr.endswith(_DISC_FALLBACK_SUFFIXES):
+        _fill_disclosures_fallback(ticker, si)
     else:
         us = si.setdefault("us", {})
         if not us.get("disclosures"):
@@ -6895,6 +6902,43 @@ def trend_chart_geometry(chart_items: list, keys: list,
     return label_y, label_y + 15
 
 
+_HOLDER_TOTAL_NAMES = ("계", "합계", "소계")
+_HOLDER_ROW_CAP = 20
+
+
+def _major_holders_table(shareholders: list) -> str:
+    """DART 최대주주 현황 표(주주 탭 하단).
+
+    ⚠️ 머리의 'N명' 은 **사람만** 센다 — 옛 판은 `len(shareholders)` 라 원문의
+    당기·전기 '계' 합계행까지 사람으로 셌고, 본문이 `[:20]` 에서 잘려도 말하지
+    않았다(2026-12-01 리뷰, #45 총계와 소계가 다른 모집단 · #43).
+    """
+    esc = _html.escape
+    rows = ""
+    shown = 0
+    for sh in shareholders[:_HOLDER_ROW_CAP]:
+        nm = (sh.get("name") or "").strip()
+        shares, pct = sh.get("shares", 0), sh.get("pct", 0.0)
+        shares_s = f"{shares:,}" if shares not in (None, 0) else "—"
+        pct_s = f"{pct:.2f}%" if pct not in (None, 0, 0.0) else "—"
+        # ⚠️ DART 원문엔 당기/전기 '계' 행이 둘 다 들어 있어 두 번째가 값 없이
+        # `— —` 로 찍혔다(사용자 2026-08-18 스크린샷). 수치가 하나도 없는
+        # 합계행은 정보가 0이다.
+        if shares_s == "—" and pct_s == "—" and nm in _HOLDER_TOTAL_NAMES:
+            continue
+        if nm not in _HOLDER_TOTAL_NAMES:
+            shown += 1
+        rows += (f"<tr><td>{esc(nm)}</td><td>{esc(sh.get('relation') or '')}</td>"
+                 f"<td class='num'>{shares_s}</td><td class='num'>{pct_s}</td></tr>\n")
+    people = sum(1 for sh in shareholders
+                 if (sh.get("name") or "").strip() not in _HOLDER_TOTAL_NAMES)
+    cut = f" · 상위 {shown}명 표시" if shown < people else ""
+    return f"""<div class="si-section">
+    <div class="si-section-title">최대주주 현황 (DART 사업보고서 · {people}명{cut})</div>
+    <table class="si-table"><thead><tr><th>성명(회사명)</th><th>관계</th><th>소유주식수</th><th>지분율</th></tr></thead>
+    <tbody>{rows}</tbody></table></div>"""
+
+
 def _render_stock_info_html(rec: dict) -> str:
     """Render header cards + tabbed company info sections from stock_info."""
     si = rec.get("stock_info")
@@ -8179,26 +8223,7 @@ def _render_stock_info_html(rec: dict) -> str:
                 stock_code = ticker.split(".")[0]
                 shareholders = dart.get_major_shareholders(stock_code)
                 if shareholders:
-                    sh_rows = ""
-                    for sh in shareholders[:20]:
-                        sh_nm = esc(sh.get("name", ""))
-                        sh_rel = esc(sh.get("relation", ""))
-                        sh_shares = sh.get("shares", 0)
-                        sh_pct = sh.get("pct", 0.0)
-                        sh_shares_str = f"{sh_shares:,}" if sh_shares not in (None, 0) else "—"
-                        sh_pct_str = f"{sh_pct:.2f}%" if sh_pct not in (None, 0, 0.0) else "—"
-                        sh_note = esc(sh.get("note", ""))
-                        # ⚠️ DART 원문엔 당기/전기 '계' 행이 둘 다 들어 있어
-                        # 두 번째가 값 없이 `— —` 로 찍혔다(사용자 2026-08-18
-                        # 스크린샷). 수치가 하나도 없는 합계행은 정보가 0이다.
-                        if (sh_shares_str == "—" and sh_pct_str == "—"
-                                and sh_nm.strip() in ("계", "합계", "소계")):
-                            continue
-                        sh_rows += f"<tr><td>{sh_nm}</td><td>{sh_rel}</td><td class='num'>{sh_shares_str}</td><td class='num'>{sh_pct_str}</td></tr>\n"
-                    kr_affiliates_html = f"""<div class="si-section">
-    <div class="si-section-title">최대주주 현황 (DART 사업보고서 · {len(shareholders)}명)</div>
-    <table class="si-table"><thead><tr><th>성명(회사명)</th><th>관계</th><th>소유주식수</th><th>지분율</th></tr></thead>
-    <tbody>{sh_rows}</tbody></table></div>"""
+                    kr_affiliates_html = _major_holders_table(shareholders)
                 else:
                     log.info("dart: get_major_shareholders(%s) returned empty", stock_code)
             else:
