@@ -27,7 +27,8 @@ log = logging.getLogger("bot.treasury_yield")
 _URL = ("https://home.treasury.gov/resource-center/data-chart-center/"
         "interest-rates/pages/xml?data=daily_treasury_yield_curve"
         "&field_tdr_date_value_month={ym}")
-# 폴백 단 — 2026-12-02 일일 감사가 월 XML 두 달 모두 `http404` 를 찍었고,
+# CSV 사다리(1순위 — 옛 XML `_URL` 은 맨 뒤 단). 2026-12-02 일일 감사가
+# 월 XML 두 달 모두 `http404` 를 찍었고,
 # 같은 날 VM 실측으로 재무부가 데이터를 **정적 파일**로 옮긴 것을 확인했다:
 # 옛 `pages/xml?…`·`daily-treasury-rates.csv/{y}/all?…` 둘 다 404, 표 화면
 # (`TextView`)은 200 인데 행을 스크립트(`dfu-textview.min.*.js`)가 채운다.
@@ -172,24 +173,26 @@ def fetch_daily_curve(ym: str | None = None, *, attempts: int = 1
         _fresh = time.time() - _hit[0] < (_TTL_SEC if _hit[1] else _FAIL_TTL_SEC)
         if _fresh and (_hit[1] or attempts <= 1):
             return _hit[1]
-    # ⚠️ UA 를 안 보내면 기본 `python-requests/…` 로 나간다 — 정부 사이트는
-    # 그런 요청을 WAF 가 늘어뜨리거나 막는 일이 있다. 우리가 통제할 수 있는
-    # 축이므로 먼저 맞춘다("도달 실패"는 원천 장애일 수도, 우리 요청 모양
-    # 때문일 수도 있다 — 둘을 못 가르면 처방이 갈린다, #82).
-    xml, kind = _get(requests, _URL.format(ym=ym), "application/xml",
-                     attempts, ym)
+    # 순서(2026-12-02 VM 실측): 재무부가 쿼리 주소(`pages/xml?…`)를 정적
+    # 파일로 옮겨 옛 XML 은 404 다 — 실측으로 동작하는 CSV 사다리가 1순위이고,
+    # 옛 XML 은 원천이 되살릴 경우를 위한 **맨 뒤** 단이다(지우지 않는다 —
+    # 외부 원천 폴백은 삭제 대상이 아니다, §작업 원칙). 그 반대 순서면 달마다
+    # 죽은 주소에 404 를 한 번씩 헛돌린다.
+    out, why, transient = _csv_month(requests, ym, attempts)
+    if out is not None:
+        _FAIL.pop(ym, None)
+        _CACHE[ym] = (time.time(), out)
+        return out
+    xml = None
+    if not transient:
+        # ⚠️ UA 를 안 보내면 기본 `python-requests/…` 로 나간다 — 정부 사이트는
+        # 그런 요청을 WAF 가 늘어뜨리거나 막는 일이 있다(`_get` 이 맞춘다, #82).
+        xml, kind = _get(requests, _URL.format(ym=ym), "application/xml",
+                         attempts, ym)
+        if xml is None:
+            why.append(f"xml:{kind}")
     if xml is None:
-        _FAIL[ym] = kind
-        # 4xx 는 다시 물어도 같다 — 주소가 옮겨 갔을 수 있으니 형제 경로(CSV)
-        # 로 내려간다. 시간·연결 문제는 CSV 도 같은 호스트라 내려가 봐야
-        # 같은 대기만 두 배가 된다(#116).
-        if kind.startswith("http4"):
-            out = _csv_month(requests, ym, attempts)
-            if out is not None:
-                _FAIL.pop(ym, None)
-                _CACHE[ym] = (time.time(), out)
-                return out
-    if xml is None:
+        _FAIL[ym] = "·".join(why) or "other"
         # ⚠️ 실패를 **짧게** 캐시한다. 안 하면 렌더 경로가 시리즈 3종 × 달 2개
         # = 6회를 매번 타임아웃까지 기다린다(2026-09-08 VM 실측 read timeout
         # 6/6). 길게 믿으면 원천 장애 한 번이 하루를 비운다(#152·#161) —
@@ -288,26 +291,31 @@ def parse_csv(text: str, ym: str) -> dict[str, dict[str, float]]:
 
 
 def _csv_month(requests, ym: str, attempts: int
-               ) -> dict[str, dict[str, float]] | None:
-    """CSV 폴백 사다리. 그 달 행을 주는 첫 단의 dict, 아니면 None 이고
-    `_FAIL[ym]` 에 단마다 사유를 남긴다(`http404·cur:0행·arc:http404·…`)."""
-    why = []
+               ) -> tuple[dict[str, dict[str, float]] | None, list[str], bool]:
+    """CSV 사다리 → (그 달 행 dict | None, 단별 사유, 일시 실패로 멈췄나).
+
+    그 달 행을 주는 첫 단에서 멈춘다(#136 요구를 충족했나). 사유는 단마다
+    `cur:0행`·`arc:http404` 처럼 남긴다(#82). 한 단이 **일시 실패**(timeout·
+    network·5xx — 다시 물어 답이 바뀔 갈래)면 거기서 멈춘다: 다음 단도 같은
+    호스트라 내려가 봐야 같은 대기만 늘어난다(#116 — 렌더 경로의 예산)."""
+    why: list[str] = []
     for tag, url in _CSV_URLS:
         text, kind = _get(requests, url.format(y=ym[:4]), "text/csv",
                           attempts, ym)
         if text is None:
             why.append(f"{tag}:{kind}")
+            if retryable(kind):
+                return None, why, True
             continue
         out = parse_csv(text, ym)
         if out:
-            log.info("treasury: %s XML %s → CSV(%s) %d일", ym,
-                     _FAIL.get(ym), tag, len(out))
-            return out
-        # 받았는데 그 달 행이 없다 — 그 파일에 그 달이 없거나 머리 형식이
-        # 바뀌었다. 어느 쪽인지 못 가르므로 '0행' 사실만 적는다(#165).
+            log.info("treasury: %s CSV(%s) %d일", ym, tag, len(out))
+            return out, why, False
+        # 받았는데 그 달 행이 없다 — 그 파일에 그 달이 없거나(이번 달 파일엔
+        # 지난 달이 없다 — 정상) 머리 형식이 바뀌었다. 어느 쪽인지 못 가르므로
+        # '0행' 사실만 적는다(#165).
         why.append(f"{tag}:0행")
-    _FAIL[ym] = "·".join([_FAIL.get(ym, "")] + why)
-    return None
+    return None, why, False
 
 
 def _prev_ym(ym: str) -> str:
@@ -474,8 +482,8 @@ def fresher_than(fred_last_date: str, fred_last_value: float, sid: str,
 # 채워질 수 있다 — 제품이 매 사이클 채우는 그 캐시다(가짜 값 아님).
 _WHY_FIX = {
     "no_curve": "재무부 도달 실패 — timeout=원천이 느리거나 요청이 늘어짐"
-                " · http4xx=차단·경로변경(4xx 면 CSV 사다리 cur·arc·old 까지 내려가 `·cur:…` 로"
-                " 그 단의 사유도 적는다 — 둘 다 4xx 면 재무부 주소 이전을 확인)"
+                " · http4xx=차단·경로변경(사다리 cur·arc·old·xml 순서로 단마다 `cur:…` 로"
+                " 그 단의 사유도 적는다 — 전부 4xx 면 재무부 주소 이전을 확인)"
                 " · network=DNS·연결. 갈래는 위 사유에 있다",
     "month_failed": "그 달을 못 받았다 — 진단·감사는 이미 "
                     f"{_DIAG_ATTEMPTS}회 재시도한 뒤다(렌더는 1회). 여기까지 "
