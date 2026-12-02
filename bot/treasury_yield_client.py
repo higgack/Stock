@@ -27,6 +27,24 @@ log = logging.getLogger("bot.treasury_yield")
 _URL = ("https://home.treasury.gov/resource-center/data-chart-center/"
         "interest-rates/pages/xml?data=daily_treasury_yield_curve"
         "&field_tdr_date_value_month={ym}")
+# 폴백 단 — 같은 재무부의 **CSV 내려받기**(연 단위). 2026-12-02 일일 감사가
+# 월 XML 두 달 모두 `http404` 를 찍었다(#460 404 는 막힘이 아니라 이전이다).
+# ⚠️ 이 주소가 지금 동작하는지는 **재지 못했다**(샌드박스가 home.treasury.gov
+# 를 막는다, #12·#165) — 그래서 XML 이 4xx 일 때만 내려가고, 단마다 사유를
+# `_FAIL` 에 같이 남겨 다음 감사 줄이 '둘 다 죽었나 / CSV 가 살렸나' 를
+# 말하게 한다(#82). 받은 값은 기존 경로 그대로 FRED 겹치는 날 검산을
+# 통과해야 화면에 쓰인다(`fresher_diag` mismatch 갈래) — 틀린 칸을 집으면
+# 그 자리에서 걸린다.
+_CSV_URL = ("https://home.treasury.gov/resource-center/data-chart-center/"
+            "interest-rates/daily-treasury-rates.csv/{y}/all"
+            "?type=daily_treasury_yield_curve&field_tdr_date_value={y}"
+            "&page&_format=csv")
+# CSV 머리 → FRED 시리즈(철자 변형 허용).
+_CSV_COLS = {
+    "DGS2": ("2 Yr", "2 YR", "2 Year"),
+    "DGS10": ("10 Yr", "10 YR", "10 Year"),
+    "DGS30": ("30 Yr", "30 YR", "30 Year"),
+}
 
 # FRED 시리즈 → 재무부 XML 태그 후보(철자 변형 허용).
 _FIELDS = {
@@ -146,28 +164,23 @@ def fetch_daily_curve(ym: str | None = None, *, attempts: int = 1
         _fresh = time.time() - _hit[0] < (_TTL_SEC if _hit[1] else _FAIL_TTL_SEC)
         if _fresh and (_hit[1] or attempts <= 1):
             return _hit[1]
-    xml = None
-    for _i in range(max(1, int(attempts))):
-        if _i:
-            time.sleep(_RETRY_GAP_SEC * _i)
-        try:
-            # ⚠️ UA 를 안 보내면 기본 `python-requests/…` 로 나간다 — 정부 사이트는
-            # 그런 요청을 WAF 가 늘어뜨리거나 막는 일이 있다. 우리가 통제할 수 있는
-            # 축이므로 먼저 맞춘다("도달 실패"는 원천 장애일 수도, 우리 요청 모양
-            # 때문일 수도 있다 — 둘을 못 가르면 처방이 갈린다, #82).
-            r = requests.get(_URL.format(ym=ym), timeout=_TIMEOUT_SEC,
-                             headers={"User-Agent": _UA,
-                                      "Accept": "application/xml"})
-            r.raise_for_status()
-            xml = r.text
-            break
-        except Exception as exc:
-            _FAIL[ym] = _fail_kind(exc)
-            log.info("treasury: fetch %s failed(%s, %d/%d): %s",
-                     ym, _FAIL[ym], _i + 1, max(1, int(attempts)), exc)
-            # 더 물어서 답이 바뀌지 않는 갈래면 즉시 그만둔다(#279).
-            if not retryable(_FAIL[ym]):
-                break
+    # ⚠️ UA 를 안 보내면 기본 `python-requests/…` 로 나간다 — 정부 사이트는
+    # 그런 요청을 WAF 가 늘어뜨리거나 막는 일이 있다. 우리가 통제할 수 있는
+    # 축이므로 먼저 맞춘다("도달 실패"는 원천 장애일 수도, 우리 요청 모양
+    # 때문일 수도 있다 — 둘을 못 가르면 처방이 갈린다, #82).
+    xml, kind = _get(requests, _URL.format(ym=ym), "application/xml",
+                     attempts, ym)
+    if xml is None:
+        _FAIL[ym] = kind
+        # 4xx 는 다시 물어도 같다 — 주소가 옮겨 갔을 수 있으니 형제 경로(CSV)
+        # 로 내려간다. 시간·연결 문제는 CSV 도 같은 호스트라 내려가 봐야
+        # 같은 대기만 두 배가 된다(#116).
+        if kind.startswith("http4"):
+            out = _csv_month(requests, ym, attempts)
+            if out is not None:
+                _FAIL.pop(ym, None)
+                _CACHE[ym] = (time.time(), out)
+                return out
     if xml is None:
         # ⚠️ 실패를 **짧게** 캐시한다. 안 하면 렌더 경로가 시리즈 3종 × 달 2개
         # = 6회를 매번 타임아웃까지 기다린다(2026-09-08 VM 실측 read timeout
@@ -204,6 +217,87 @@ def fetch_daily_curve(ym: str | None = None, *, attempts: int = 1
     return out
 
 
+def _get(requests, url: str, accept: str, attempts: int, ym: str
+         ) -> tuple[str | None, str]:
+    """(본문, 실패 갈래) — 재시도는 다시 물어 답이 바뀔 갈래에만(#279)."""
+    kind = ""
+    for _i in range(max(1, int(attempts))):
+        if _i:
+            time.sleep(_RETRY_GAP_SEC * _i)
+        try:
+            r = requests.get(url, timeout=_TIMEOUT_SEC,
+                             headers={"User-Agent": _UA, "Accept": accept})
+            r.raise_for_status()
+            return r.text, ""
+        except Exception as exc:
+            kind = _fail_kind(exc)
+            log.info("treasury: fetch %s failed(%s, %d/%d): %s",
+                     ym, kind, _i + 1, max(1, int(attempts)), exc)
+            if not retryable(kind):
+                break
+    return None, kind or "other"
+
+
+def parse_csv(text: str, ym: str) -> dict[str, dict[str, float]]:
+    """재무부 CSV(연 단위) → 그 달의 {'YYYY-MM-DD': {'DGS2': …}}."""
+    import csv
+    import io
+    rows = list(csv.reader(io.StringIO(text.lstrip("\ufeff"))))
+    if not rows:
+        return {}
+    head = [h.strip() for h in rows[0]]
+    try:
+        di = next(i for i, h in enumerate(head) if h.lower() == "date")
+    except StopIteration:
+        return {}
+    cols = {}
+    for sid, names in _CSV_COLS.items():
+        for n in names:
+            if n in head:
+                cols[sid] = head.index(n)
+                break
+    want = f"{ym[:4]}-{ym[4:]}"
+    out: dict[str, dict[str, float]] = {}
+    for r in rows[1:]:
+        if len(r) <= di:
+            continue
+        raw = r[di].strip()
+        m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})$", raw)
+        d = (f"{m.group(3)}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
+             if m else raw[:10])
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", d) or not d.startswith(want):
+            continue
+        row: dict[str, float] = {}
+        for sid, i in cols.items():
+            if i < len(r):
+                v = _num(r[i])
+                if v is not None:
+                    row[sid] = v
+        row.update(derive_spreads(row))
+        if row:
+            out[d] = row
+    return out
+
+
+def _csv_month(requests, ym: str, attempts: int
+               ) -> dict[str, dict[str, float]] | None:
+    """CSV 폴백 단. 그 달 값이 하나라도 있으면 dict, 아니면 None 이고
+    `_FAIL[ym]` 에 두 단의 사유를 같이 남긴다(`http404·csv:…`)."""
+    text, kind = _get(requests, _CSV_URL.format(y=ym[:4]), "text/csv",
+                      attempts, ym)
+    if text is None:
+        _FAIL[ym] = f"{_FAIL.get(ym, '')}·csv:{kind}"
+        return None
+    out = parse_csv(text, ym)
+    if not out:
+        # 받았는데 그 달 행이 없다 — 머리 형식이 바뀌었거나 아직 그 달
+        # 값이 없다. 어느 쪽인지 못 가르므로 '0행' 사실만 적는다(#165).
+        _FAIL[ym] = f"{_FAIL.get(ym, '')}·csv:0행"
+        return None
+    log.info("treasury: %s XML %s → CSV 폴백 %d일", ym, _FAIL.get(ym), len(out))
+    return out
+
+
 def _prev_ym(ym: str) -> str:
     y, m = int(ym[:4]), int(ym[4:])
     return f"{y - 1}12" if m == 1 else f"{y}{m - 1:02d}"
@@ -232,7 +326,7 @@ def curve_for(fred_last_date: str, ym: str | None = None, *,
 # 보강 판정을 갈래로 — '없음'만 말하는 진단은 추측을 부른다(#82). 옛 판은
 # 네 갈래 중 **셋이 조용**해서(곡선 미수신·겹치는 날 없음·더 새 날짜 없음)
 # 화면이 왜 안 당겨졌는지 로그로도 알 수 없었다(#12 silent-fail).
-#   no_curve   → 재무부 XML 미수신(네트워크·원천 장애)
+#   no_curve   → 재무부 XML·CSV 둘 다 미수신(네트워크·원천 장애·주소 이전)
 #   month_failed → FRED 최신일이 든 **달을 우리가 못 받았다**(일시적·재시도)
 #   no_overlap → FRED 최신일이 재무부 표에 없다(달 경계·원천 결측)
 #   mismatch   → 겹치는 날 값이 다르다(태그 오집 의심 — 만기가 다른 값)
@@ -316,7 +410,7 @@ def fresher_reason(code: str, d: dict) -> str:
     days = d.get("curve_days") or []
     span = f"{days[0]}~{days[-1]} ({len(days)}일)" if days else "0일"
     if code == "no_curve":
-        return (f"재무부 XML 을 못 받았다(조회 달 {months}) — "
+        return (f"재무부 곡선(XML·CSV)을 못 받았다(조회 달 {months}) — "
                 f"갈래 {d.get('fail') or '미상'}")
     if code == "month_failed":
         return (f"FRED 최신일 {fd} 가 든 달({d.get('failed_month')})을 "
@@ -368,7 +462,9 @@ def fresher_than(fred_last_date: str, fred_last_value: float, sid: str,
 # 채워질 수 있다 — 제품이 매 사이클 채우는 그 캐시다(가짜 값 아님).
 _WHY_FIX = {
     "no_curve": "재무부 도달 실패 — timeout=원천이 느리거나 요청이 늘어짐"
-                " · http4xx=차단·경로변경 · network=DNS·연결. 갈래는 위 사유에 있다",
+                " · http4xx=차단·경로변경(4xx 면 CSV 단까지 내려가 `·csv:…` 로"
+                " 그 단의 사유도 적는다 — 둘 다 4xx 면 재무부 주소 이전을 확인)"
+                " · network=DNS·연결. 갈래는 위 사유에 있다",
     "month_failed": "그 달을 못 받았다 — 진단·감사는 이미 "
                     f"{_DIAG_ATTEMPTS}회 재시도한 뒤다(렌더는 1회). 여기까지 "
                     "왔으면 일시적이 아니다 — no_curve 와 같은 갈래를 본다"
