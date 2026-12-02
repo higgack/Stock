@@ -1,6 +1,7 @@
-"""재무부 월 XML 이 4xx 면 CSV 단으로 내려간다 (2026-12-02 일일 감사 ❌ 4건 —
-`202612:http404 · 202611:http404`). 주소가 실제로 옮겨 갔는지는 재지 못했다
-(샌드박스가 home.treasury.gov 를 막는다) — 이 테스트는 사다리와 사유 배선만 잰다."""
+"""재무부 월 XML 이 4xx 면 CSV 사다리로 내려간다 (2026-12-02 일일 감사 ❌ 4건 —
+`202612:http404 · 202611:http404`). 같은 날 VM 실측: 옛 XML·연 CSV 둘 다 404,
+재무부 표 화면 스크립트가 정적 파일(current-month · 연도 아카이브)을 부른다.
+사다리 순서·'그 달 행이 있나' 판정·단별 사유를 잰다."""
 import requests
 
 import bot.treasury_yield_client as ty
@@ -20,7 +21,8 @@ class _R:
             raise requests.HTTPError(f"{self.status_code}", response=self)
 
 
-def _stub(monkeypatch, xml_code, csv=None, csv_code=200, exc=None):
+def _stub(monkeypatch, xml_code, csv=None, csv_code=200, exc=None,
+          by_tag=None):
     calls = []
 
     def get(url, **kw):
@@ -29,6 +31,11 @@ def _stub(monkeypatch, xml_code, csv=None, csv_code=200, exc=None):
             if exc:
                 raise exc
             return _R(xml_code, "")
+        if by_tag:
+            for key, (code, body) in by_tag.items():
+                if key in url:
+                    return _R(code, body)
+            return _R(404, "")
         return _R(csv_code, csv or "")
     monkeypatch.setattr(requests, "get", get)
     monkeypatch.setattr(ty, "_CACHE", {})
@@ -46,26 +53,43 @@ def test_xml_404_falls_back_to_csv_month_rows(monkeypatch):
     assert "DGS10" not in out["2026-11-26"]               # 빈 칸은 값이 아니다
     assert "T10Y2Y" not in out["2026-11-26"]
     assert ty.last_fail("202611") is None
-    assert any("_format=csv" in u and "/2026/" in u for u in calls)
+    # 첫 단(current-month)이 그 달 행을 줬으면 뒤 단은 안 묻는다
+    assert sum("pages/xml" not in u for u in calls) == 1
+    assert "current-month/par-yield-curve/csv" in calls[-1]
+
+
+def test_ladder_moves_on_when_current_month_lacks_the_month(monkeypatch):
+    cur = 'Date,"2 Yr","10 Yr","30 Yr"\n12/01/2026,3.51,4.02,4.61\n'
+    arc = 'Date,"2 Yr","10 Yr","30 Yr"\n11/28/2026,3.50,4.01,4.60\n'
+    calls = _stub(monkeypatch, 404, by_tag={
+        "current-month": (200, cur),
+        "par-yield-curve-rates-2026.csv": (200, arc)})
+    assert ty.fetch_daily_curve("202612")["2026-12-01"]["DGS10"] == 4.02
+    calls.clear()
+    out = ty.fetch_daily_curve("202611")
+    assert out == {"2026-11-28": {"DGS2": 3.5, "DGS10": 4.01, "DGS30": 4.6,
+                                  "T10Y2Y": 0.51}}
+    assert [u for u in calls if "pages/xml" not in u][-1].endswith(
+        "daily-treasury-rate-archives/par-yield-curve-rates-2026.csv")
 
 
 def test_both_fail_record_both_reasons(monkeypatch):
     _stub(monkeypatch, 404, csv_code=404)
     assert ty.fetch_daily_curve("202612") == {}
-    assert ty.last_fail("202612") == "http404·csv:http404"
+    assert ty.last_fail("202612") == "http404·cur:http404·arc:http404·old:http404"
 
 
 def test_csv_without_month_rows_says_zero_rows(monkeypatch):
     _stub(monkeypatch, 404, _CSV)
     assert ty.fetch_daily_curve("202610") == {}
-    assert ty.last_fail("202610") == "http404·csv:0행"
+    assert ty.last_fail("202610") == "http404·cur:0행·arc:0행·old:0행"
 
 
 def test_timeout_does_not_double_wait_on_csv(monkeypatch):
     calls = _stub(monkeypatch, 200, _CSV, exc=requests.Timeout("slow"))
     assert ty.fetch_daily_curve("202611") == {}
     assert ty.last_fail("202611") == "timeout"
-    assert not any("_format=csv" in u for u in calls)
+    assert all("pages/xml" in u for u in calls)
 
 
 def test_xml_success_never_touches_csv(monkeypatch):
@@ -88,3 +112,32 @@ def test_xml_success_never_touches_csv(monkeypatch):
 def test_csv_header_without_date_column_is_empty():
     assert ty.parse_csv("foo,bar\n1,2\n", "202611") == {}
     assert ty.parse_csv("", "202611") == {}
+
+
+# 2026-12-02 VM 실측 원문(머리행·행 그대로, #155 픽스처는 원천이 실제로 보내는
+# 모양대로). 11/30 값은 같은 날 FRED 화면값(2Y 4.74 · 10Y 4.93 · 30Y 5.31)과 같았다.
+_REAL = ('Date,"1 Mo","1.5 Month","2 Mo","3 Mo","4 Mo","6 Mo","1 Yr","2 Yr",'
+         '"3 Yr","5 Yr","7 Yr","10 Yr","20 Yr","30 Yr"\n'
+         "12/01/2026,4.30,4.32,4.30,4.32,4.41,4.52,4.69,4.84,4.85,4.89,4.96,"
+         "5.06,5.46,5.41\n"
+         "11/30/2026,4.28,4.29,4.31,4.32,4.40,4.50,4.64,4.74,4.74,4.76,4.83,"
+         "4.93,5.35,5.31\n")
+
+
+def test_real_archive_csv_parses_to_fred_matching_values():
+    nov = ty.parse_csv(_REAL, "202611")
+    assert nov == {"2026-11-30": {"DGS2": 4.74, "DGS10": 4.93, "DGS30": 5.31,
+                                  "T10Y2Y": 0.19}}
+    dec = ty.parse_csv(_REAL, "202612")
+    assert dec["2026-12-01"]["DGS10"] == 5.06
+    assert dec["2026-12-01"]["DGS2"] == 4.84
+
+
+def test_real_shape_pulls_one_day_ahead_of_fred(monkeypatch):
+    """화면 경로 판정: FRED 11-30 → 재무부 12-01 로 당긴다(ok)."""
+    _stub(monkeypatch, 404, by_tag={
+        "current-month": (200, _REAL.split("11/30")[0]),
+        "par-yield-curve-rates-2026.csv": (200, _REAL)})
+    code, d = ty.fresher_diag("2026-11-30", 4.93, "DGS10")
+    assert code == "ok", (code, d)
+    assert d["newer"][0] == "2026-12-01"
