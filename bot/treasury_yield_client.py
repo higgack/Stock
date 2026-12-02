@@ -27,18 +27,26 @@ log = logging.getLogger("bot.treasury_yield")
 _URL = ("https://home.treasury.gov/resource-center/data-chart-center/"
         "interest-rates/pages/xml?data=daily_treasury_yield_curve"
         "&field_tdr_date_value_month={ym}")
-# 폴백 단 — 같은 재무부의 **CSV 내려받기**(연 단위). 2026-12-02 일일 감사가
-# 월 XML 두 달 모두 `http404` 를 찍었다(#460 404 는 막힘이 아니라 이전이다).
-# ⚠️ 이 주소가 지금 동작하는지는 **재지 못했다**(샌드박스가 home.treasury.gov
-# 를 막는다, #12·#165) — 그래서 XML 이 4xx 일 때만 내려가고, 단마다 사유를
-# `_FAIL` 에 같이 남겨 다음 감사 줄이 '둘 다 죽었나 / CSV 가 살렸나' 를
-# 말하게 한다(#82). 받은 값은 기존 경로 그대로 FRED 겹치는 날 검산을
-# 통과해야 화면에 쓰인다(`fresher_diag` mismatch 갈래) — 틀린 칸을 집으면
-# 그 자리에서 걸린다.
-_CSV_URL = ("https://home.treasury.gov/resource-center/data-chart-center/"
-            "interest-rates/daily-treasury-rates.csv/{y}/all"
+# 폴백 단 — 2026-12-02 일일 감사가 월 XML 두 달 모두 `http404` 를 찍었고,
+# 같은 날 VM 실측으로 재무부가 데이터를 **정적 파일**로 옮긴 것을 확인했다:
+# 옛 `pages/xml?…`·`daily-treasury-rates.csv/{y}/all?…` 둘 다 404, 표 화면
+# (`TextView`)은 200 인데 행을 스크립트(`dfu-textview.min.*.js`)가 채운다.
+# 그 스크립트의 조립 규칙(이번 달 = `current-month/par-yield-curve/csv/
+# current-month.csv`, 지난 달 = `daily-treasury-rate-archives/par-yield-curve-
+# rates-{연도}.csv`)을 그대로 옮겼다(#460 404 는 막힘이 아니라 이전이다 ·
+# #151 주소를 지어내지 않는다 — 원천의 스크립트가 말한 경로다).
+# 단은 앞에서부터 '그 달 행이 있나' 로 이어 간다(#136 요구를 충족했나) —
+# 이번 달 파일엔 지난 달이 없고, 연도 파일엔 이번 달이 없을 수 있다.
+# 단마다 사유를 `_FAIL` 에 남겨 감사 줄이 어느 단이 죽었는지 말한다(#82).
+# 받은 값은 기존 경로 그대로 FRED 겹치는 날 검산을 통과해야 화면에 쓰인다.
+_BASE = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates"
+_CSV_URLS = (
+    ("cur", _BASE + "/current-month/par-yield-curve/csv/current-month.csv"),
+    ("arc", _BASE + "/daily-treasury-rate-archives/par-yield-curve-rates-{y}.csv"),
+    ("old", _BASE + "/daily-treasury-rates.csv/{y}/all"
             "?type=daily_treasury_yield_curve&field_tdr_date_value={y}"
-            "&page&_format=csv")
+            "&page&_format=csv"),
+)
 # CSV 머리 → FRED 시리즈(철자 변형 허용).
 _CSV_COLS = {
     "DGS2": ("2 Yr", "2 YR", "2 Year"),
@@ -281,21 +289,25 @@ def parse_csv(text: str, ym: str) -> dict[str, dict[str, float]]:
 
 def _csv_month(requests, ym: str, attempts: int
                ) -> dict[str, dict[str, float]] | None:
-    """CSV 폴백 단. 그 달 값이 하나라도 있으면 dict, 아니면 None 이고
-    `_FAIL[ym]` 에 두 단의 사유를 같이 남긴다(`http404·csv:…`)."""
-    text, kind = _get(requests, _CSV_URL.format(y=ym[:4]), "text/csv",
-                      attempts, ym)
-    if text is None:
-        _FAIL[ym] = f"{_FAIL.get(ym, '')}·csv:{kind}"
-        return None
-    out = parse_csv(text, ym)
-    if not out:
-        # 받았는데 그 달 행이 없다 — 머리 형식이 바뀌었거나 아직 그 달
-        # 값이 없다. 어느 쪽인지 못 가르므로 '0행' 사실만 적는다(#165).
-        _FAIL[ym] = f"{_FAIL.get(ym, '')}·csv:0행"
-        return None
-    log.info("treasury: %s XML %s → CSV 폴백 %d일", ym, _FAIL.get(ym), len(out))
-    return out
+    """CSV 폴백 사다리. 그 달 행을 주는 첫 단의 dict, 아니면 None 이고
+    `_FAIL[ym]` 에 단마다 사유를 남긴다(`http404·cur:0행·arc:http404·…`)."""
+    why = []
+    for tag, url in _CSV_URLS:
+        text, kind = _get(requests, url.format(y=ym[:4]), "text/csv",
+                          attempts, ym)
+        if text is None:
+            why.append(f"{tag}:{kind}")
+            continue
+        out = parse_csv(text, ym)
+        if out:
+            log.info("treasury: %s XML %s → CSV(%s) %d일", ym,
+                     _FAIL.get(ym), tag, len(out))
+            return out
+        # 받았는데 그 달 행이 없다 — 그 파일에 그 달이 없거나 머리 형식이
+        # 바뀌었다. 어느 쪽인지 못 가르므로 '0행' 사실만 적는다(#165).
+        why.append(f"{tag}:0행")
+    _FAIL[ym] = "·".join([_FAIL.get(ym, "")] + why)
+    return None
 
 
 def _prev_ym(ym: str) -> str:
@@ -462,7 +474,7 @@ def fresher_than(fred_last_date: str, fred_last_value: float, sid: str,
 # 채워질 수 있다 — 제품이 매 사이클 채우는 그 캐시다(가짜 값 아님).
 _WHY_FIX = {
     "no_curve": "재무부 도달 실패 — timeout=원천이 느리거나 요청이 늘어짐"
-                " · http4xx=차단·경로변경(4xx 면 CSV 단까지 내려가 `·csv:…` 로"
+                " · http4xx=차단·경로변경(4xx 면 CSV 사다리 cur·arc·old 까지 내려가 `·cur:…` 로"
                 " 그 단의 사유도 적는다 — 둘 다 4xx 면 재무부 주소 이전을 확인)"
                 " · network=DNS·연결. 갈래는 위 사유에 있다",
     "month_failed": "그 달을 못 받았다 — 진단·감사는 이미 "
