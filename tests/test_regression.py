@@ -50868,7 +50868,9 @@ def test_treasury_failure_is_cached_briefly_not_retried_every_call(monkeypatch):
     assert t.fetch_daily_curve("202609") == {}
     assert t.fetch_daily_curve("202609") == {}     # 두 번째는 캐시
     assert len(calls) == 1, f"실패를 매번 다시 친다 — {len(calls)}회"
-    assert t.last_fail("202609") == "timeout"
+    # 2026-12-02 새 계약(#222): 사다리 단 이름이 사유 앞에 붙는다(첫 단 cur 이
+    # 일시 실패면 거기서 멈춘다 — 다음 단도 같은 호스트다).
+    assert t.last_fail("202609") == "cur:timeout"
     # UA 를 보낸다(기본 python-requests UA 는 정부 사이트가 늘어뜨린다)
     assert "User-Agent" in (calls[0].get("headers") or {}), calls[0]
     # 실패 TTL 은 성공 TTL 보다 **짧아야** 한다

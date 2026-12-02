@@ -1,7 +1,8 @@
-"""재무부 월 XML 이 4xx 면 CSV 사다리로 내려간다 (2026-12-02 일일 감사 ❌ 4건 —
-`202612:http404 · 202611:http404`). 같은 날 VM 실측: 옛 XML·연 CSV 둘 다 404,
-재무부 표 화면 스크립트가 정적 파일(current-month · 연도 아카이브)을 부른다.
-사다리 순서·'그 달 행이 있나' 판정·단별 사유를 잰다."""
+"""재무부 미국채 곡선 사다리 (2026-12-02 일일 감사 ❌ 4건 — `202612:http404 ·
+202611:http404`). 같은 날 VM 실측: 옛 XML·연 CSV 둘 다 404, 재무부 표 화면
+스크립트가 정적 파일(current-month · 연도 아카이브)을 부른다 → 실측으로 동작하는
+CSV 사다리가 1순위, 옛 XML 은 맨 뒤 단(죽은 주소에 달마다 404 를 헛돌리지 않게).
+사다리 순서·'그 달 행이 있나' 판정·단별 사유·일시 실패에서 멈춤을 잰다."""
 import requests
 
 import bot.treasury_yield_client as ty
@@ -27,9 +28,9 @@ def _stub(monkeypatch, xml_code, csv=None, csv_code=200, exc=None,
 
     def get(url, **kw):
         calls.append(url)
+        if exc:
+            raise exc
         if "pages/xml" in url:
-            if exc:
-                raise exc
             return _R(xml_code, "")
         if by_tag:
             for key, (code, body) in by_tag.items():
@@ -44,7 +45,7 @@ def _stub(monkeypatch, xml_code, csv=None, csv_code=200, exc=None,
     return calls
 
 
-def test_xml_404_falls_back_to_csv_month_rows(monkeypatch):
+def test_csv_first_rung_answers_and_dead_xml_is_never_asked(monkeypatch):
     calls = _stub(monkeypatch, 404, _CSV)
     out = ty.fetch_daily_curve("202611")
     assert set(out) == {"2026-11-28", "2026-11-26"}      # 12월 행은 다른 달
@@ -53,9 +54,9 @@ def test_xml_404_falls_back_to_csv_month_rows(monkeypatch):
     assert "DGS10" not in out["2026-11-26"]               # 빈 칸은 값이 아니다
     assert "T10Y2Y" not in out["2026-11-26"]
     assert ty.last_fail("202611") is None
-    # 첫 단(current-month)이 그 달 행을 줬으면 뒤 단은 안 묻는다
-    assert sum("pages/xml" not in u for u in calls) == 1
-    assert "current-month/par-yield-curve/csv" in calls[-1]
+    # 첫 단(current-month)이 그 달 행을 줬으면 뒤 단도, 죽은 XML 도 안 묻는다
+    assert len(calls) == 1
+    assert "current-month/par-yield-curve/csv" in calls[0]
 
 
 def test_ladder_moves_on_when_current_month_lacks_the_month(monkeypatch):
@@ -69,30 +70,35 @@ def test_ladder_moves_on_when_current_month_lacks_the_month(monkeypatch):
     out = ty.fetch_daily_curve("202611")
     assert out == {"2026-11-28": {"DGS2": 3.5, "DGS10": 4.01, "DGS30": 4.6,
                                   "T10Y2Y": 0.51}}
-    assert [u for u in calls if "pages/xml" not in u][-1].endswith(
+    assert calls[-1].endswith(
         "daily-treasury-rate-archives/par-yield-curve-rates-2026.csv")
+    assert not any("pages/xml" in u for u in calls)
 
 
 def test_both_fail_record_both_reasons(monkeypatch):
     _stub(monkeypatch, 404, csv_code=404)
     assert ty.fetch_daily_curve("202612") == {}
-    assert ty.last_fail("202612") == "http404·cur:http404·arc:http404·old:http404"
+    assert ty.last_fail("202612") == (
+        "cur:http404·arc:http404·old:http404·xml:http404")
 
 
 def test_csv_without_month_rows_says_zero_rows(monkeypatch):
     _stub(monkeypatch, 404, _CSV)
     assert ty.fetch_daily_curve("202610") == {}
-    assert ty.last_fail("202610") == "http404·cur:0행·arc:0행·old:0행"
+    assert ty.last_fail("202610") == "cur:0행·arc:0행·old:0행·xml:http404"
 
 
-def test_timeout_does_not_double_wait_on_csv(monkeypatch):
+def test_timeout_stops_the_ladder_instead_of_waiting_on_every_rung(monkeypatch):
+    """일시 실패는 같은 호스트의 다음 단에서도 같다 — 렌더 경로 대기가 단 수만큼
+    늘지 않게 첫 단에서 멈춘다(#116)."""
     calls = _stub(monkeypatch, 200, _CSV, exc=requests.Timeout("slow"))
     assert ty.fetch_daily_curve("202611") == {}
-    assert ty.last_fail("202611") == "timeout"
-    assert all("pages/xml" in u for u in calls)
+    assert ty.last_fail("202611") == "cur:timeout"
+    assert len(calls) == 1
 
 
-def test_xml_success_never_touches_csv(monkeypatch):
+def test_legacy_xml_is_the_last_rung_and_still_parses(monkeypatch):
+    """원천이 옛 XML 을 되살리면 맨 뒤 단이 받는다 — CSV 단이 전부 4xx 일 때만."""
     xml = ("<feed><entry><content><m:properties>"
            "<d:NEW_DATE>2026-11-28T00:00:00</d:NEW_DATE>"
            "<d:BC_2YEAR>3.50</d:BC_2YEAR><d:BC_10YEAR>4.01</d:BC_10YEAR>"
@@ -101,12 +107,14 @@ def test_xml_success_never_touches_csv(monkeypatch):
 
     def get(url, **kw):
         calls.append(url)
-        return _R(200, xml)
+        return _R(200, xml) if "pages/xml" in url else _R(404, "")
     monkeypatch.setattr(requests, "get", get)
     monkeypatch.setattr(ty, "_CACHE", {})
     monkeypatch.setattr(ty, "_FAIL", {})
     assert ty.fetch_daily_curve("202611")["2026-11-28"]["DGS10"] == 4.01
-    assert len(calls) == 1
+    assert len(calls) == len(ty._CSV_URLS) + 1
+    assert "pages/xml" in calls[-1]
+    assert ty.last_fail("202611") is None
 
 
 def test_csv_header_without_date_column_is_empty():
