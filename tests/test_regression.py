@@ -67084,8 +67084,11 @@ class TestTreasurySpreadAndRetry20260914:
         class _E(Exception):
             pass
 
-        def _404(*_a, **_k):
-            calls.append(1)
+        # 2026-12-02 새 계약(#222): 4xx 면 형제 경로(CSV)로 **한 번** 내려간다
+        # (일일 감사 `202612:http404 · 202611:http404`). 재시도 금지는 그대로
+        # 주소마다 잰다 — XML 1회 + CSV 1회, 어느 쪽도 다시 묻지 않는다.
+        def _404(url, *_a, **_k):
+            calls.append(url)
             r = _rq.Response()
             r.status_code = 404
             r.raise_for_status()
@@ -67093,8 +67096,13 @@ class TestTreasurySpreadAndRetry20260914:
         calls.clear()
         monkeypatch.setattr(_rq, "get", _404)
         monkeypatch.setattr(ty, "_CACHE", {})
+        monkeypatch.setattr(ty, "_FAIL", {})
         assert ty.fetch_daily_curve("202609", attempts=3) == {}
-        assert len(calls) == 1, "4xx 에 재시도하면 순손실이다(#82)"
+        assert sum("pages/xml" in u for u in calls) == 1, \
+            "4xx 에 재시도하면 순손실이다(#82)"
+        assert sum("_format=csv" in u for u in calls) == 1, \
+            "CSV 단도 4xx 면 한 번만 묻는다"
+        assert len(calls) == 2
 
     def test_diagnostics_do_not_trust_a_stale_failure_cache(self, monkeypatch):
         """진단은 **지금** 사실을 재야 한다 — 10분 전 한 번의 타임아웃을
