@@ -66,9 +66,22 @@ def fetch_month(year: int, month: int) -> list[dict]:
             + kr_month(year, month))
 
 
-def kr_month(year: int, month: int) -> list[dict]:
-    """한국 IR 일정 한 달 — KIND IR일정 1차, 비면 DART 폴백(market='kr')."""
+def kr_month(year: int, month: int, *, stale_ok: bool = False,
+             timing: list | None = None) -> list[dict]:
+    """한국 IR 일정 한 달 — KIND IR일정 1차, 비면 DART 폴백(market='kr').
+
+    `stale_ok` 는 KIND 캐시가 낡았을 때 낡은 값을 바로 쓰고 뒤에서 갱신한다(화면
+    경로). `timing` 에 (단계, 초)를 남긴다 — `events:kr` 하나로는 KIND 왕복인지
+    DART 폴백인지 못 가른다(#69·#356).
+    """
     events: list[dict] = []
+    _t = time.monotonic()
+
+    def _lap(name: str) -> None:
+        nonlocal _t
+        if timing is not None:
+            timing.append((name, time.monotonic() - _t))
+        _t = time.monotonic()
     # 한국 IR 일정 — 사용자 정책 2026-06-10: KIND IR일정(실제 미래 개최일)을
     # 1차로, DART(공시 접수일·과거)는 폴백. KIND 가 미래 일정까지 줘서 DART 가
     # '완료된 일정만' 나오던 문제 해소. 둘은 날짜 의미가 달라(개최일 vs 접수일)
@@ -97,10 +110,11 @@ def kr_month(year: int, month: int) -> list[dict]:
         # 1) KIND IR일정 (실제 개최일·미래 포함)
         try:
             from bot.kind_ir_client import fetch_kind_ir_month
-            for it in fetch_kind_ir_month(year, month):
+            for it in fetch_kind_ir_month(year, month, stale_ok=stale_ok):
                 _add(it, "kind")
         except Exception as exc:
             log.warning("earnings_cal: KIND IR fetch failed: %s", exc)
+        _lap("kind")
 
         # 2) KIND 가 비면 DART 폴백 (공시 접수일)
         if not kr:
@@ -114,6 +128,7 @@ def kr_month(year: int, month: int) -> list[dict]:
             if len(kr) < 3:
                 for it in fetch_kr_ir_month(year, month):
                     _add(it, "dart")
+            _lap("dart")
         events.extend(kr.values())
     except Exception as exc:
         log.warning("earnings_cal: KR IR merge failed: %s", exc)
@@ -455,7 +470,10 @@ def render_page(year: int, month: int, market: str = "kr") -> str:
         _rows, _us_reason = us_month(year, month)
         events = [dict(e, market="us") for e in _rows]
     else:
-        events = kr_month(year, month)
+        _kt: list = []
+        events = kr_month(year, month, stale_ok=True, timing=_kt)
+        # 하위 단계를 먼저 싣는다 — 아래 `_stamp` 는 그 나머지만 잰다(합 = total).
+        _stages.extend((f"events:kr:{n}", v) for n, v in _kt)
     _stamp(f"events:{market}")
     by_date: dict[str, list[dict]] = defaultdict(list)
     for e in events:

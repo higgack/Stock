@@ -99,7 +99,7 @@ def test_kr_earnings_page_does_not_fetch_us(monkeypatch):
     import bot.earnings_calendar as ec
     called = []
     monkeypatch.setattr(ec, "us_month", lambda *a: called.append(a) or ([], ""))
-    monkeypatch.setattr(ec, "kr_month", lambda y, m: [
+    monkeypatch.setattr(ec, "kr_month", lambda y, m, **kw: [
         {"symbol": "005930.KS", "name": "삼성", "date": f"{y:04d}-{m:02d}-10",
          "hour": "", "market": "kr", "url": "#", "ir_type": "IR"}])
     html = ec.render_page(2026, 11, "kr")
