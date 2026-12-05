@@ -219,14 +219,15 @@ def generate() -> tuple[str, float, int] | None:
         return None
     new.sort(key=lambda a: a.get("notice_date", ""), reverse=True)
 
-    from bot.screener import _call_pro
+    from bot.screener import _call_pro, REALESTATE_PRO_THINKING
     summary = build_summary(new)
     comp_block = build_competition_block(comps)
     if comp_block:
         summary = f"{summary}\n\n{comp_block}"
     prompt = _PROMPT.format(summary=summary)
     try:
-        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=False)
+        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=False,
+                                 thinking_budget=REALESTATE_PRO_THINKING)
     except Exception as exc:
         log.exception("cheongyak: Pro call failed: %s", exc)
         return None

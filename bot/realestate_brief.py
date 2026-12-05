@@ -262,10 +262,11 @@ def generate() -> tuple[str, float, str | None] | None:
     if supply_block:
         summary = f"{summary}\n\n{supply_block}"
 
-    from bot.screener import _call_pro
+    from bot.screener import _call_pro, REALESTATE_PRO_THINKING
     prompt = _PROMPT.format(ymd=data["ymd"], summary=summary)
     try:
-        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True)
+        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True,
+                                 thinking_budget=REALESTATE_PRO_THINKING)
     except Exception as exc:
         log.exception("realestate: Pro call failed: %s", exc)
         return None

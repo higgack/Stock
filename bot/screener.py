@@ -1700,9 +1700,31 @@ def _log_screener_memory(domain: str, top3: list[dict]) -> None:
 
 # ── Phase β: 2-pass orchestration (Pro 1·2 + 병렬 context fetch + Pro 4·5) ─
 
+# thinking 상한 (2026-12-05, 사용자 "A+B+F 해주고 Daily Byte KR/US·주간는 놔두고
+# 부동산이랑 청약만 바꿔줘"). 호출자가 상수를 import 해 쓴다 — 값이 한 곳에 있어야
+# 회귀가 그 값과 배선을 함께 잰다(#38).
+#  · 번역·이름 해석(Flash) = 0: 짧은 대응 작업이라 추론이 결과를 바꾸지 않는데
+#    thinking 은 출력 요금으로 청구된다.
+#  · 부동산·청약 브리프(Pro) = 4096: Pro 는 끌 수 없다. 종목분석 판단 노드
+#    (TradingAgents google_client) 가 이미 쓰는 상한과 같다. Daily Byte·주간·
+#    스크리너는 사용자 결정으로 **상한 없음**(None) 그대로다.
+TRANSLATE_THINKING = 0
+REALESTATE_PRO_THINKING = 4096
+
+
 def _call_pro(api_key: str, prompt: str, model: str = "gemini-2.5-pro",
-              enable_grounding: bool = True) -> tuple[str, int, int]:
+              enable_grounding: bool = True, *,
+              thinking_budget: int | None = None) -> tuple[str, int, int]:
     """Helper: call Gemini Pro, return (text, prompt_tokens, output_tokens).
+
+    `output_tokens` 는 **청구되는 출력**이다 — thinking 토큰을 포함한다
+    (`usage_tracker.genai_tokens`, 2026-12-05 청구서 대조).
+
+    THINKING (2026-12-05, 사용자 "부동산이랑 청약만 바꿔줘"): `thinking_budget`
+    을 주면 그 상한을 건다. None 이면 모델 기본(동적)이라 기존 호출자는 그대로다.
+    Flash 는 0 으로 끌 수 있고, Pro 는 끌 수 없어(최소 128 — 0 은 400 거절)
+    128 미만을 주면 128 로 올린다. 상한은 grounding 이 실패해 grounding 없이
+    다시 부를 때도 그대로 건다(재시도가 상한을 풀면 비용이 그 경로에서 샌다).
 
     WEB GROUNDING (2026-05-29 enabled): When `enable_grounding` is True
     (default), the Pro call wires google_search tool so it can fetch
@@ -1716,7 +1738,21 @@ def _call_pro(api_key: str, prompt: str, model: str = "gemini-2.5-pro",
     (try/except on types import).
     """
     from bot.genai_factory import make_client
+    from bot.usage_tracker import genai_tokens
     client = make_client(api_key)
+
+    thinking_kw: dict = {}
+    if thinking_budget is not None:
+        budget = int(thinking_budget)
+        if "pro" in model and budget < 128:
+            budget = 128
+        try:
+            from google.genai import types as _genai_types
+            thinking_kw = {"thinking_config": _genai_types.ThinkingConfig(
+                thinking_budget=budget)}
+        except (ImportError, AttributeError) as exc:
+            log.warning("screener: thinking_budget unsupported by SDK (%s) — "
+                        "calling without a thinking cap", exc)
 
     grounding_config = None
     if enable_grounding:
@@ -1725,12 +1761,23 @@ def _call_pro(api_key: str, prompt: str, model: str = "gemini-2.5-pro",
             grounding_config = _genai_types.GenerateContentConfig(
                 tools=[_genai_types.Tool(
                     google_search=_genai_types.GoogleSearch()
-                )]
+                )],
+                **thinking_kw,
             )
         except (ImportError, AttributeError) as exc:
             log.warning("screener: google_search grounding unavailable: %s — "
                         "falling back to non-grounded Pro call (stale data risk)", exc)
             grounding_config = None
+    plain_config = None
+    if thinking_kw:
+        from google.genai import types as _genai_types
+        plain_config = _genai_types.GenerateContentConfig(**thinking_kw)
+
+    def _plain():
+        if plain_config is not None:
+            return client.models.generate_content(
+                model=model, contents=prompt, config=plain_config)
+        return client.models.generate_content(model=model, contents=prompt)
 
     try:
         if grounding_config is not None:
@@ -1738,25 +1785,18 @@ def _call_pro(api_key: str, prompt: str, model: str = "gemini-2.5-pro",
                 model=model, contents=prompt, config=grounding_config,
             )
         else:
-            resp = client.models.generate_content(model=model, contents=prompt)
+            resp = _plain()
     except Exception as exc:
         # If grounded call fails (e.g., quota / tool config rejected),
         # retry once without grounding to preserve user-visible output.
         if grounding_config is not None:
             log.warning("screener: grounded Pro call failed (%s) — retry without grounding", exc)
-            resp = client.models.generate_content(model=model, contents=prompt)
+            resp = _plain()
         else:
             raise
 
     text = (resp.text or "").strip()
-    pt = ot = 0
-    try:
-        um = getattr(resp, "usage_metadata", None)
-        if um is not None:
-            pt = int(getattr(um, "prompt_token_count", 0) or 0)
-            ot = int(getattr(um, "candidates_token_count", 0) or 0)
-    except Exception:
-        pass
+    pt, ot = genai_tokens(resp)
     return text, pt, ot
 
 

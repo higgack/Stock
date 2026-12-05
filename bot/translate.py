@@ -592,9 +592,10 @@ def translate_description_kr(desc: str) -> str:
         "- 간결하고 자연스러운 문어체\n"
         "- 번역문만 출력, 설명·서문 금지\n\n" + desc[:3000])
     try:
-        from bot.screener import _call_pro
+        from bot.screener import _call_pro, TRANSLATE_THINKING
         text, pt, ot = _call_pro(api_key, prompt, model="gemini-2.5-flash",
-                                  enable_grounding=False)
+                                  enable_grounding=False,
+                                  thinking_budget=TRANSLATE_THINKING)
         _log_usage(pt, ot)
         if text and text.strip():
             kr = text.strip()
@@ -637,9 +638,10 @@ def translate_news_titles_kr(titles: list[str]) -> dict[str, str]:
         "- 번역문만, '번호. 번역' 형식으로 같은 번호 유지\n"
         "- 군더더기 설명 금지\n\n" + lines)
     try:
-        from bot.screener import _call_pro
+        from bot.screener import _call_pro, TRANSLATE_THINKING
         text, pt, ot = _call_pro(api_key, prompt, model="gemini-2.5-flash",
-                                  enable_grounding=False)
+                                  enable_grounding=False,
+                                  thinking_budget=TRANSLATE_THINKING)
         _log_usage(pt, ot)
         for line in (text or "").splitlines():
             m = re.match(r"\s*(\d+)[.)]\s*(.+)", line)
