@@ -16671,8 +16671,9 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
   <p class="sub">
     ⚠️ 채택은 결정 기록이지 모듈 생성이 아닙니다 — 스크리너 도메인 모듈은 종목
     큐레이션이 필요한 코드라, Claude Code 세션에 "GICS 채택 대기 모듈 추가해줘" 라고
-    요청하면 '🛠 채택 결정' 목록을 읽어 구현합니다. 모듈이 들어오면 '✅ 채택됨' 으로
-    바뀝니다.
+    요청하면 '🛠 채택 결정' 목록을 읽어 구현합니다. 모듈이 들어오면 그 후보는 이
+    목록에서 빠지고(분기마다 '반영된 후보' 한 줄로 남습니다) 스크리너 도메인 목록에
+    나타납니다.
   </p>
   <style>
     .gics-btns{{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}}
@@ -16748,19 +16749,33 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
                       if not it.get("already_covered")]
         trend_items = [it for it in (rep.get("emerging_trends") or [])
                        if not it.get("already_covered")]
+        # 모듈로 반영된(레지스트리에 slug 가 있는) 후보는 목록에서 뺀다 — 결정할
+        # 것이 없다(사용자 2026-12-05 '채택되면 반영되고 여기서는 사라지게').
+        # 조용히 사라지면 '데이터가 줄었다' 로 읽히므로 몇 건·무엇인지 한 줄로 남긴다.
+        reflected = [it for it in gics_items + trend_items
+                     if _state(it.get("suggested_slug") or "") == "adopted"]
+        gics_items = [it for it in gics_items if it not in reflected]
+        trend_items = [it for it in trend_items if it not in reflected]
 
         parts.append(f"""
 <details class="day">
   <summary class="day-head">
     <span>{ts}</span>
     <span class="count">{win_start} ~ {win_end} 윈도우, ₩{cost:,}
-      · GICS 변경 {len(gics_items)} · 신규 trend {len(trend_items)}</span>
+      · GICS 변경 {len(gics_items)} · 신규 trend {len(trend_items)}{f" · 반영 {len(reflected)}" if reflected else ""}</span>
   </summary>
   <div class="day-body">
 """)
         if summary:
             parts.append(f'<div class="sub" style="margin:8px 0 14px 0">'
                          f'{summary}</div>')
+        if reflected:
+            _names = " · ".join(
+                f'{_html.escape(str(it.get("name") or "?"))} '
+                f'(<code>{_html.escape(_norm_slug(it.get("suggested_slug")))}</code>)'
+                for it in reflected)
+            parts.append(f'<p class="sub">✅ 스크리너 모듈로 반영돼 목록에서 뺀 후보 '
+                         f'{len(reflected)}건: {_names}</p>')
         if gics_items:
             parts.append('<h3 style="margin:14px 0 6px 0">━━━ 공식 GICS '
                          '변경 ━━━</h3>')
