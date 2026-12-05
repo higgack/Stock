@@ -146,3 +146,25 @@ class TestDirectCallersRecordThinking:
     def test_no_direct_candidates_only_count(self, rel):
         """출력을 candidates_token_count 만으로 적는 옛 계산이 남아 있지 않다."""
         assert "candidates_token_count" not in (ROOT / rel).read_text(encoding="utf-8")
+
+
+class TestCallbackRawGenaiUsage:
+    """콜백 폴백이 원시 genai 키(usage_metadata dict)만 받을 때도 thinking 을 출력에
+    넣는다 — `genai_tokens` 와 같은 규칙(독립 리뷰 2026-12-05). langchain 이
+    output_tokens 를 주면 그 값을 그대로 쓴다(이미 thinking 포함, 4.2.x 실측)."""
+
+    @staticmethod
+    def _llm_result(usage):
+        gen = types.SimpleNamespace(generation_info={"usage_metadata": usage}, message=None)
+        return types.SimpleNamespace(llm_output={"model_name": "gemini-2.5-pro"},
+                                     generations=[[gen]])
+
+    def test_raw_keys_include_thoughts(self):
+        r = self._llm_result({"prompt_token_count": 100, "candidates_token_count": 20,
+                              "thoughts_token_count": 700})
+        assert ut._extract_token_usage(r)[1:3] == (100, 720)
+
+    def test_langchain_output_tokens_win(self):
+        r = self._llm_result({"input_tokens": 100, "output_tokens": 720,
+                              "candidates_token_count": 20, "thoughts_token_count": 700})
+        assert ut._extract_token_usage(r)[1:3] == (100, 720)

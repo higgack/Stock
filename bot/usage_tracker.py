@@ -312,7 +312,9 @@ def _extract_token_usage(response) -> tuple[str, int, int]:
     completion_tokens = (
         usage.get("completion_tokens")
         or usage.get("output_tokens")
-        or usage.get("candidates_token_count")
+        # 원시 genai 키만 왔으면 thinking 도 청구 출력이다(genai_tokens 와 같은 규칙, #38).
+        or ((usage.get("candidates_token_count") or 0)
+            + (usage.get("thoughts_token_count") or 0))
         or 0
     )
     # BUG3 (2026-05-29 audit): cached input tokens (Gemini explicit cache
