@@ -287,7 +287,7 @@ def _format_telegram_alert(report: dict, n_new_gics: int, n_new_trends: int) -> 
 
     lines += [
         "━━━",
-        "<i>사용자 직접 확인 후 모듈 add 결정. 환각 의심 시 raw 응답</i>",
+        "<i>대시보드 🧬 GICS 후보 페이지에서 항목별 채택·거부·보류. 환각 의심 시 raw 응답</i>",
         f"<i>참조: <code>{_AUDIT_LOG}</code>.</i>",
     ]
     return "\n".join(p for p in lines if p is not None)

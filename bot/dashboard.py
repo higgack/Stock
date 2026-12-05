@@ -12391,7 +12391,7 @@ details.layer-details summary {{ position:relative; }}
   · 동일 목록 텔레그램 = <code>/screener_list</code>.</p>
   <p class="sub"><b>3-layer 도메인 모델</b> — L1 Trend (cross-cutting cycle 베팅) · L2 Sector (미국 GICS-like 정식 분류) · L3 Industry (각 L2 sector 의 sub-industry).
   새 도메인 추가는 <code>bot/screener_themes/&lt;slug&gt;.py</code> 모듈 1 개 drop 만으로 본 페이지에 자동 반영.
-  분기마다(3·6·9·12월 5일) Pro+web search 가 신규 산업 후보를 식별 → <a href="gics_candidates.html">🧬 GICS 후보 페이지</a> 에 누적, 사용자 검증 후 모듈 add 결정.</p>
+  분기마다(3·6·9·12월 5일) Pro+web search 가 신규 산업 후보를 식별 → <a href="gics_candidates.html">🧬 GICS 후보 페이지</a> 에 누적, 그 페이지에서 항목별 ✅ 채택 · ❌ 거부 · ⏸ 보류.</p>
   {filter_html}
   {body}
   {history_html}
@@ -16576,11 +16576,54 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
     def _norm_slug(s: str) -> str:
         return (s or "").lower().strip()
 
+    # 사용자 결정(채택·거부·보류 — 2026-12-05 대시보드 버튼). 결정은 slug 단위.
+    try:
+        from bot.gics_decisions import load as _load_dec, valid_slug as _valid_slug
+        decisions = _load_dec()
+    except Exception as exc:
+        log.warning("dashboard: gics decisions load failed: %s", exc)
+        decisions = {}
+        _valid_slug = lambda s: False  # noqa: E731 — 버튼을 그리지 않는다
+
+    def _state(slug: str) -> str:
+        """adopted(모듈 있음) / adopt / reject / hold / pending."""
+        s = _norm_slug(slug)
+        if s and s in adopted_slugs:
+            return "adopted"
+        return (decisions.get(s) or {}).get("decision") or "pending"
+
+    _BADGES = {
+        "adopted": ('<span style="color:#2ca44b;font-weight:600">'
+                    '✅ 채택됨(모듈 있음)</span>'),
+        "adopt": ('<span style="color:var(--accent);font-weight:600">'
+                  '🛠 채택 결정 — 모듈 추가 대기</span>'),
+        "reject": '<span style="color:var(--muted)">❌ 거부</span>',
+        "hold": '<span style="color:var(--pending)">⏸ 보류</span>',
+        "pending": '<span style="color:var(--fg-soft)">⏳ 미정</span>',
+    }
+
     def _status_badge(slug: str) -> str:
-        if _norm_slug(slug) in adopted_slugs:
-            return ('<span style="color:#2ca44b;font-weight:600">'
-                    '✅ 채택됨</span>')
-        return ('<span style="color:var(--fg-soft)">⏳ 미정</span>')
+        return _BADGES[_state(slug)]
+
+    def _decision_buttons(it: dict) -> str:
+        slug = _norm_slug(it.get("suggested_slug"))
+        st = _state(slug)
+        if st == "adopted":
+            return ""
+        if not _valid_slug(slug):
+            return ('<div class="sub" style="margin-top:6px">제안 slug 가 없거나 '
+                    '형식이 달라 결정을 저장할 수 없습니다.</div>')
+        btns = []
+        for dec, lbl in (("adopt", "✅ 채택"), ("reject", "❌ 거부"),
+                         ("hold", "⏸ 보류"), ("clear", "↺ 미정으로")):
+            if dec == st or (dec == "clear" and st == "pending"):
+                continue
+            btns.append(
+                f'<button type="button" class="gics-btn js-gics-dec" '
+                f'data-slug="{_html.escape(slug)}" data-dec="{dec}" '
+                f'data-name="{_html.escape(str(it.get("name") or ""))}">'
+                f'{lbl}</button>')
+        return f'<div class="gics-btns">{"".join(btns)}</div>'
 
     # 상단 stats — 비용은 오늘/이번 달/누적 3창 (KST, 사용자 2026-07-05).
     # 분기 실행이라 오늘·이번 달은 대개 ₩0 이지만 전 대시보드 표기 통일.
@@ -16593,20 +16636,22 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
     month_cost_krw = sum(r.get("cost_krw", 0) or 0 for r in runs
                          if (r.get("ts") or "")[:7] == _today_gc[:7])
     last_ts = runs[0].get("ts", "")[:10] if runs else "—"
-    # 미채택 candidate 누적 카운트 (사용자가 행동해야 할 항목 수)
-    pending_count = 0
+    # 미결정·채택대기 후보 수 — 결정이 slug 단위라 같은 후보가 여러 분기에
+    # 나와도 한 번 센다(slug 없는 항목은 항목 단위).
+    _keys_by_state: dict[str, set] = {"pending": set(), "adopt": set()}
     for r in runs:
         rep = r.get("report") or {}
-        for it in (rep.get("official_gics_changes") or []):
-            if not it.get("already_covered") and _norm_slug(
-                it.get("suggested_slug")
-            ) not in adopted_slugs:
-                pending_count += 1
-        for it in (rep.get("emerging_trends") or []):
-            if not it.get("already_covered") and _norm_slug(
-                it.get("suggested_slug")
-            ) not in adopted_slugs:
-                pending_count += 1
+        for i, it in enumerate((rep.get("official_gics_changes") or [])
+                               + (rep.get("emerging_trends") or [])):
+            if it.get("already_covered"):
+                continue
+            st = _state(it.get("suggested_slug") or "")
+            if st in _keys_by_state:
+                _k = (_norm_slug(it.get("suggested_slug"))
+                      or f"{r.get('ts')}#{i}")
+                _keys_by_state[st].add(_k)
+    pending_count = len(_keys_by_state["pending"])
+    adopt_wait_count = len(_keys_by_state["adopt"])
 
     parts: list[str] = [_SCREENER_CSS]
     parts.append(f"""
@@ -16620,9 +16665,22 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
   <h1>🧬 분기 GICS / 신규 산업 점검</h1>
   <p class="sub">
     bot/screener_gics_check.py 가 분기마다 (3·6·9·12월 5일 09:00 KST)
-    Pro+web search 로 식별한 후보. 사용자 검증 후 모듈 add 결정 — 본 페이지
-    가 결정 트래킹 surface (Telegram 알림은 휘발성).
+    Pro+web search 로 식별한 후보. 항목마다 <b>✅ 채택 · ❌ 거부 · ⏸ 보류</b>
+    를 누르면 결정이 저장됩니다(같은 제안 slug 가 다음 분기에 다시 나와도 같은 결정).
   </p>
+  <p class="sub">
+    ⚠️ 채택은 결정 기록이지 모듈 생성이 아닙니다 — 스크리너 도메인 모듈은 종목
+    큐레이션이 필요한 코드라, Claude Code 세션에 "GICS 채택 대기 모듈 추가해줘" 라고
+    요청하면 '🛠 채택 결정' 목록을 읽어 구현합니다. 모듈이 들어오면 '✅ 채택됨' 으로
+    바뀝니다.
+  </p>
+  <style>
+    .gics-btns{{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}}
+    .gics-btn{{padding:4px 12px;border-radius:14px;border:1px solid var(--border,#333);
+      background:transparent;color:var(--text,#1f2937);cursor:pointer;font-size:13px}}
+    .gics-btn:hover{{border-color:var(--accent,#5e6ad2);color:var(--accent,#5e6ad2)}}
+    .gics-btn:disabled{{opacity:.5;cursor:wait}}
+  </style>
   <div class="stats">
     <div class="stat"><div class="stat-v">{total_runs}</div>
       <div class="stat-l">총 점검 횟수</div></div>
@@ -16632,6 +16690,8 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
       <div class="stat-l">마지막 점검일</div></div>
     <div class="stat"><div class="stat-v">{pending_count}</div>
       <div class="stat-l">⏳ 미결정 후보</div></div>
+    <div class="stat"><div class="stat-v">{adopt_wait_count}</div>
+      <div class="stat-l">🛠 채택 결정 · 모듈 대기</div></div>
   </div>
 """)
 
@@ -16670,6 +16730,7 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
             f'<div class="sub" style="margin-top:4px">제안: '
             f'<code>{slug}</code> ({layer})</div>'
             f'<div style="margin-top:6px">{rationale}</div>'
+            f'{_decision_buttons(it)}'
             f'</div>'
         )
 
@@ -16717,10 +16778,33 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
         parts.append('</div></details>')
 
     parts.append("</div>")
+    parts.append(_GICS_DECISION_JS)
     return "".join(parts)
 
 
-def regenerate_gics_candidates_index() -> None:
+# 결정 버튼 — POST api/gics_decision 후 서버가 페이지를 다시 굽고 새로고침한다
+# (미결정 수·같은 slug 의 다른 분기 카드까지 한 번에 맞는다). 실패는 숨기지 않는다.
+_GICS_DECISION_JS = """<script>
+document.addEventListener('click', function(ev){
+  var b = ev.target.closest && ev.target.closest('.js-gics-dec');
+  if(!b) return;
+  var box = b.parentNode, btns = box.querySelectorAll('button');
+  btns.forEach(function(x){ x.disabled = true; });
+  fetch('api/gics_decision', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({slug:b.dataset.slug, decision:b.dataset.dec, name:b.dataset.name})})
+  .then(function(r){ return r.json(); })
+  .then(function(j){
+    if(j && j.ok){ location.reload(); return; }
+    btns.forEach(function(x){ x.disabled = false; });
+    alert('저장 실패: ' + ((j && j.error) || '알 수 없음'));
+  })
+  .catch(function(){ btns.forEach(function(x){ x.disabled = false; });
+    alert('저장 실패(네트워크)'); });
+});
+</script>"""
+
+
+def regenerate_gics_candidates_index() -> bool:
     """Scan ~/.tradingagents/gics_check_audit.jsonl → write
     gics_candidates.html under ARCHIVE_ROOT. Called from
     _periodic_dashboard_refresh + _on_startup. Errors swallowed."""
@@ -16733,8 +16817,10 @@ def regenerate_gics_candidates_index() -> None:
         )
         log.info("dashboard: gics_candidates.html regenerated (%d runs)",
                  len(runs))
+        return True
     except Exception as exc:
         log.warning("dashboard: gics_candidates regen failed: %s", exc)
+        return False
 
 
 # ═════════════════════════════════════════════════════════════════════

@@ -1246,6 +1246,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_reminder_post()
         if self.path == "/api/vc_suppress":
             return self._handle_vc_suppress_post()
+        if self.path == "/api/gics_decision":
+            return self._handle_gics_decision_post()
         if self.path == "/api/favorite_add":
             return self._handle_favorite_add()
         if self.path == "/api/favorite_remove":
@@ -2448,6 +2450,33 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         except Exception as exc:
             log.warning("fx_api(%s): %s", pair, exc)
         self._json_ok({})
+
+    def _handle_gics_decision_post(self) -> None:
+        """POST /api/gics_decision {slug, decision, name} — 분기 GICS 후보 결정
+        (adopt/reject/hold/clear, 사용자 2026-12-05). 저장 뒤 gics_candidates.html
+        을 다시 굽는다 — 굽기 실패면 ok=False 로 말한다(저장은 됐어도 새로고침한
+        화면이 옛 상태라 '안 먹었다' 로 보인다, #11)."""
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if length <= 0 or length > 2048:
+                raise ValueError("bad body")
+            payload = json.loads(self.rfile.read(length))
+            from bot.gics_decisions import set_decision
+            res = set_decision(payload.get("slug"), payload.get("decision"),
+                               str(payload.get("name") or ""))
+            try:
+                from bot.dashboard import regenerate_gics_candidates_index
+                regen_ok = regenerate_gics_candidates_index()
+            except Exception as exc:
+                log.warning("gics_decision: regen failed — %s", exc)
+                regen_ok = False
+            if not regen_ok:
+                res = {**res, "ok": False,
+                       "error": "결정은 저장됐지만 페이지 갱신 실패 — 다음 주기에 반영"}
+            self._json_ok(res)
+        except Exception as exc:
+            log.warning("gics_decision_post: %s", exc)
+            self._json_ok({"ok": False, "error": str(exc)})
 
     def _handle_vc_suppress_post(self) -> None:
         """POST /api/vc_suppress {id:"회사|관계|대상"} — 밸류체인 잘못된 관계 숨김(🗑️).
