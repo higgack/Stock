@@ -102,15 +102,28 @@ class TestPage:
         assert 'data-slug="zz_new_a" data-dec="adopt"' not in html
         assert 'data-slug="zz_new_a" data-dec="clear"' in html
 
-    def test_registered_module_shows_adopted_without_buttons(self, store):
+    def test_registered_module_is_hidden_from_list_but_named(self, store):
+        """사용자 2026-12-05 '채택되면 반영되고 여기서는 사라지게' — 모듈이
+        레지스트리에 있으면 카드를 그리지 않되, 뺀 사실은 한 줄로 남긴다."""
         from bot.screener_themes import list_domains
         slug = list_domains()[0]["slug"]
         gd.set_decision(slug, "reject")  # 모듈이 있으면 결정보다 사실이 이긴다
         html = d._render_gics_candidates_page(
-            [_run("2026-12-05T09:00", [_trend(slug)])])
-        assert "✅ 채택됨(모듈 있음)" in html
+            [_run("2026-12-05T09:00", [_trend(slug, "Reflected"),
+                                       _trend("zz_new_a", "Open")])])
         assert f'data-slug="{slug}"' not in html
-        assert _stat(html, "⏳ 미결정 후보") == "0"
+        assert "<b>Reflected</b>" not in html          # 카드 없음
+        assert "<b>Open</b>" in html                   # 남은 후보는 그대로
+        assert "반영돼 목록에서 뺀 후보 1건" in html and f"<code>{slug}</code>" in html
+        assert "신규 trend 1 · 반영 1" in html
+        assert _stat(html, "⏳ 미결정 후보") == "1"
+
+    def test_crispr_candidate_is_reflected(self, store):
+        """2026-12-05 채택분 — 제안 slug 그대로 모듈이 있어 목록에서 빠진다."""
+        html = d._render_gics_candidates_page([_run("2026-12-05T09:00", [
+            _trend("pharma_biotech_crispr_diagnostics", "CRISPR-based Diagnostics")])])
+        assert "<b>CRISPR-based Diagnostics</b>" not in html
+        assert "반영돼 목록에서 뺀 후보 1건" in html
 
     def test_missing_slug_says_why_no_buttons(self, store):
         html = d._render_gics_candidates_page(

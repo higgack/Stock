@@ -244,6 +244,7 @@ KO: dict[str, str] = {
     "pharma_biotech_ai_drug_discovery": "AI 신약 발굴",
     "pharma_biotech_biotechnology": "바이오테크",
     "pharma_biotech_cell_gene_therapy": "세포·유전자 치료",
+    "pharma_biotech_crispr_diagnostics": "CRISPR 기반 진단",
     "pharma_biotech_major_pharmaceuticals": "대형 제약",
     "pharma_biotech_specialty_generic_pharma": "특수·제네릭 의약품",
     "real_estate_services_commercial_real_estate_bro": "상업용 부동산 중개",
