@@ -249,14 +249,8 @@ def summarize_growth_risk(ticker: str, rcept_no: str, business_text: str,
         log.warning("dart_growth_risk: LLM call %s: %s", ticker, exc)
         return {"ok": False, "error": "LLM 호출 실패"}
     text = (getattr(resp, "text", None) or "").strip()
-    pt = ot = 0
-    try:
-        um = getattr(resp, "usage_metadata", None)
-        if um:
-            pt = int(getattr(um, "prompt_token_count", 0) or 0)
-            ot = int(getattr(um, "candidates_token_count", 0) or 0)
-    except Exception:
-        pass
+    from bot.usage_tracker import genai_tokens  # 출력 = 보이는 출력 + thinking(청구 기준)
+    pt, ot = genai_tokens(resp)
     _log_usage(pt, ot)
     data = _parse_json(text)
     if not data:

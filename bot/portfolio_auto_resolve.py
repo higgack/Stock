@@ -211,9 +211,10 @@ def batch_resolve(names: list[str], now: float | None = None) -> dict[str, tuple
     raw: dict | None = None
     fail = ""
     try:
-        from bot.screener import _call_pro
+        from bot.screener import _call_pro, TRANSLATE_THINKING
         text, pt, ot = _call_pro(api_key, prompt, model="gemini-2.5-flash",
-                                 enable_grounding=False)
+                                 enable_grounding=False,
+                                 thinking_budget=TRANSLATE_THINKING)
         _log_usage(pt, ot)
         clean = (text or "").strip()
         if clean.startswith("```"):

@@ -176,9 +176,8 @@ def _call_pro(api_key: str, prompt: str) -> tuple[str, int, int]:
             model="gemini-2.5-pro", contents=prompt,
         )
     text = (resp.text or "").strip()
-    usage = getattr(resp, "usage_metadata", None)
-    pt = getattr(usage, "prompt_token_count", 0) or 0
-    ot = getattr(usage, "candidates_token_count", 0) or 0
+    from bot.usage_tracker import genai_tokens  # 출력 = 보이는 출력 + thinking(청구 기준)
+    pt, ot = genai_tokens(resp)
     return text, pt, ot
 
 

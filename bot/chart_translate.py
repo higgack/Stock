@@ -376,9 +376,10 @@ def translate_industries_en(names: list[str]) -> dict:
         "Diversified Telecommunication Services\n- 번역문만, 입력과 동일한 "
         "'번호. 번역' 형식, 같은 번호 유지. 설명 금지.\n\n" + lines)
     try:
-        from bot.screener import _call_pro
+        from bot.screener import _call_pro, TRANSLATE_THINKING
         text, pt, ot = _call_pro(api_key, prompt, model="gemini-2.5-flash",
-                                 enable_grounding=False)
+                                 enable_grounding=False,
+                                 thinking_budget=TRANSLATE_THINKING)
         _log_usage(pt, ot)
         for line in (text or "").splitlines():
             m = re.match(r"\s*(\d+)[.)]\s*(.+)", line)
@@ -434,9 +435,10 @@ def translate_names_en(names: list[str]) -> dict:
         "없으면 음역. 번역문만, 입력과 동일한 '번호. 번역' 형식, 같은 번호 유지. "
         "설명 금지.\n\n" + lines)
     try:
-        from bot.screener import _call_pro
+        from bot.screener import _call_pro, TRANSLATE_THINKING
         text, pt, ot = _call_pro(api_key, prompt, model="gemini-2.5-flash",
-                                 enable_grounding=False)
+                                 enable_grounding=False,
+                                 thinking_budget=TRANSLATE_THINKING)
         _log_usage(pt, ot)
         for line in (text or "").splitlines():
             m = re.match(r"\s*(\d+)[.)]\s*(.+)", line)
@@ -505,9 +507,10 @@ def translate_names_kr(pairs: list, cache_only: bool = False) -> dict:
     prompt = _NAME_PROMPT + lines
     explained: set = set()      # 구체적 사유를 이미 적은 키(아래 폴백이 안 덮게)
     try:
-        from bot.screener import _call_pro
+        from bot.screener import _call_pro, TRANSLATE_THINKING
         text, pt, ot = _call_pro(api_key, prompt, model="gemini-2.5-flash",
-                                 enable_grounding=False)
+                                 enable_grounding=False,
+                                 thinking_budget=TRANSLATE_THINKING)
         _log_usage(pt, ot)
         for line in (text or "").splitlines():
             m = re.match(r"\s*(\d+)[.)]\s*(.+)", line)
@@ -574,9 +577,10 @@ def translate_titles_kr(titles: list[str], cache_only: bool = False) -> dict:
     prompt = _TITLE_PROMPT + lines
     explained: set = set()      # 구체적 사유를 이미 적은 키(아래 폴백이 안 덮게)
     try:
-        from bot.screener import _call_pro
+        from bot.screener import _call_pro, TRANSLATE_THINKING
         text, pt, ot = _call_pro(api_key, prompt, model="gemini-2.5-flash",
-                                 enable_grounding=False)
+                                 enable_grounding=False,
+                                 thinking_budget=TRANSLATE_THINKING)
         _log_usage(pt, ot)
         for line in (text or "").splitlines():
             m = re.match(r"\s*(\d+)[.)]\s*(.+)", line)

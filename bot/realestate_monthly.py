@@ -88,11 +88,12 @@ def generate() -> tuple[str, float] | None:
     briefs_txt = "\n\n".join(f"=== {b['date']} ===\n{b['body']}" for b in briefs)
     prompt = _PROMPT.format(briefs=briefs_txt)
 
-    from bot.screener import _call_pro
+    from bot.screener import _call_pro, REALESTATE_PRO_THINKING
     from bot.realestate_brief import (_post_process, _log_usage, _save_archive,
                                       _now_kst, _PRO_IN, _PRO_OUT, _USD_TO_KRW)
     try:
-        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True)
+        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True,
+                                 thinking_budget=REALESTATE_PRO_THINKING)
     except Exception as exc:
         log.exception("re-monthly: Pro call failed: %s", exc)
         return None

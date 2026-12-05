@@ -201,6 +201,30 @@ def unpriced_notes(sp: dict, window: str, *, now: float | None = None) -> list[s
     return out
 
 
+def genai_tokens(resp) -> tuple[int, int]:
+    """google-genai 응답 → (입력 토큰, 청구되는 출력 토큰).
+
+    Gemini 2.5 는 내부 추론(thinking) 토큰을 **출력 요금**으로 청구하지만
+    `candidates_token_count` 에는 넣지 않고 `thoughts_token_count` 로 따로 준다.
+    출력에 그걸 빼고 적으면 원장이 청구보다 작게 나온다 — Daily Byte·청약·
+    부동산(Pro, thinking 상한 없음)과 번역(Flash 기본 thinking)이 그랬다
+    (2026-12-05 GCP 11월 청구서 대조, 사용자 "우리쪽에서 줄일수 있는 방안").
+    직접 호출하는 경로가 같은 계산을 하도록 한 곳에 둔다(#38). 메타가 없거나
+    이상하면 0 — 비용 기록이 호출을 깨면 안 된다."""
+    um = getattr(resp, "usage_metadata", None)
+    if not um:
+        return 0, 0
+
+    def _n(name: str) -> int:
+        try:
+            return int(getattr(um, name, 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    return (_n("prompt_token_count"),
+            _n("candidates_token_count") + _n("thoughts_token_count"))
+
+
 def estimate_cost_usd(
     model: str,
     prompt_tokens: int,

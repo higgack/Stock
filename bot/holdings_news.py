@@ -1261,14 +1261,8 @@ def call_llm(prompt: str) -> tuple[str | None, int, int, str, str]:
         kind = _llm_fail_kind(exc)
         label = "AI 일시 오류" if kind == "transient" else "AI 호출 실패"
         return None, 0, 0, f"{label}({type(exc).__name__}: {_exc_msg(exc, 80)})", kind
-    pt = ot = 0
-    try:
-        um = getattr(resp, "usage_metadata", None)
-        if um:
-            pt = int(getattr(um, "prompt_token_count", 0) or 0)
-            ot = int(getattr(um, "candidates_token_count", 0) or 0)
-    except Exception:                                          # noqa: BLE001
-        pass
+    from bot.usage_tracker import genai_tokens  # 출력 = 보이는 출력 + thinking(청구 기준)
+    pt, ot = genai_tokens(resp)
     return (getattr(resp, "text", None) or ""), pt, ot, "", ""
 
 
