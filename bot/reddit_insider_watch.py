@@ -448,6 +448,18 @@ def select_backfill(msgs: list[tuple[int, datetime, str]], cutoff: datetime, hav
     return sorted(pick, key=lambda m: m[0])
 
 
+def skipped_heads(msgs: list[tuple[int, datetime, str]], cutoff: datetime, have: set[int]) -> list[str]:
+    """검색에 걸렸지만 넣지 않은 글의 갈래별 한 줄 — 「이미 보관」 은 빼고, 제목 불일치만 첫 줄과 함께(순수).
+    사용자 2026-12-07 "그 30건 찾아서" — 105건 중 30건이 왜 빠졌는지 출력이 말하지 않았다(#82)."""
+    out = []
+    for mid, t, x in sorted(msgs, key=lambda m: m[0]):
+        if t < cutoff or mid in have or _matches_filter(x):
+            continue
+        head = (x or "").strip().split("\n", 1)[0][:70] or "(사진·첨부만)"
+        out.append(f"  {t:%m-%d %H:%M} #{mid} 「{head}」")
+    return out
+
+
 async def _backfill_async(days: int) -> int:
     import shutil
     import tempfile
@@ -484,11 +496,18 @@ async def _backfill_async(days: int) -> int:
             await client.disconnect()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-    pick = select_backfill(msgs, cutoff, archived_ids())
+    have = archived_ids()
+    pick = select_backfill(msgs, cutoff, have)
+    skipped = skipped_heads(msgs, cutoff, have | {m[0] for m in pick})
     for mid, at, text in pick:
         _save_archive(mid, at.isoformat(), text, when=at)
     print(f"검색 결과 {len(msgs)}건('{_SEARCH_WORD}', {cutoff:%Y-%m-%d} 이후) 중 연재 제목 일치·미보관 {len(pick)}건을 아카이브에 넣었습니다"
           + (f" ({pick[0][1]:%m-%d} ~ {pick[-1][1]:%m-%d})" if pick else ""))
+    already = sum(1 for mid, t, _ in msgs if t >= cutoff and mid in have)
+    print(f"  · 이미 보관 {already}건 · 제목 불일치 {len(skipped)}건"
+          + (" — 아래 첫 줄이 연재 글이면 그 제목을 `_TITLE_MATCHES` 에 더해야 합니다:" if skipped else ""))
+    for ln in skipped:
+        print(ln)
     if pick:
         try:
             from bot.dashboard import regenerate_reddit_insider_index

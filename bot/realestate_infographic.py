@@ -125,7 +125,7 @@ def render_infographic(data: dict, out_path: str) -> str | None:
     # ── 평당가 비교 (있으면) ───────────────────────────────────────
     # 위 '평균 거래가' 섹션과 같은 가로 막대 행 레이아웃(2026-08-08 가독성
     # 개선 — 옛 방식은 n등분한 좁은 세로막대 + 지역명 4글자 절단 + 6.5pt 라
-    # 지역 수가 늘어날수록(현재 14개) 더 안 보이던 문제, 사용자 스크린샷).
+    # 지역 수가 늘어날수록(현재 23개) 더 안 보이던 문제, 사용자 스크린샷).
     y2 = rows_top + n * row_h + 5
     if any(ppps):
         _section(4, y2, "평당가 비교 (만원/평, 내림차순)", _PUR)
@@ -169,7 +169,7 @@ if __name__ == "__main__":
         "서울 마포구": {"avg_manwon": 150000, "n_deals": 210, "avg_per_pyeong": 5200, "max_manwon": 280000},
         "성남 분당구": {"avg_manwon": 140000, "n_deals": 190, "avg_per_pyeong": 4800, "max_manwon": 300000},
         "부산 해운대구": {"avg_manwon": 90000, "n_deals": 160, "avg_per_pyeong": 3100, "max_manwon": 200000},
-        "대구 중구": {"avg_manwon": 55000, "n_deals": 90, "avg_per_pyeong": 1900, "max_manwon": 120000},
+        "대구 수성구": {"avg_manwon": 55000, "n_deals": 90, "avg_per_pyeong": 1900, "max_manwon": 120000},
     }}
     p = render_infographic(mock, "/tmp/re_infographic_test.png")
     print("rendered:", p)
