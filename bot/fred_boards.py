@@ -535,6 +535,109 @@ _MARGIN_PAIRS = [
 ]
 
 
+# ── CPI↔PPI 전가 스프레드(사용자 2026-12-06 "CPI 랑 PPI 랑 같이 비교하기도") ───────────────
+# 같은 품목의 **소비자가(CPI) YoY − 생산자가(PPI) YoY**(pp). 양수 = 소비자가가 생산자가보다 빨리 오른다 →
+# 유통·브랜드가 원가 이상을 전가(마진 확대) · 음수 = 생산자 가격이 소비자가보다 빨리 올라 유통·소비자 쪽이
+# 흡수(마진 압박). `margin_spreads` 와 같은 계산(공통 최신월 정렬 · 3M 추세)을 쓴다(#38). 두 지수는 범위가
+# 정확히 같지 않은 **근사 쌍**이라 방향 신호용이다 — 쌍마다 무엇을 근사했는지 라벨에 적는다(#34).
+# ID 는 전부 2026-12-06 fredgraph CSV 로 실측(존재 · 최신 2026-10).
+_CPI_PPI_PAIRS = [
+    {"key": "tv", "label": "TV·오디오 기기 (소비자가−제조 판가)",
+     "out": "CUSR0000SERAC", "inp": "PCU334310334310",
+     "stocks": "삼성전자(VD)·LG전자(HE) / JP: 소니 / US: Best Buy"},
+    {"key": "pc", "label": "PC·주변기기 (소비자가−컴퓨터 제조 판가)",
+     "out": "CUSR0000SEEE01", "inp": "PCU334111334111",
+     "stocks": "Apple·Dell·HP / CN: Lenovo / KR: 삼성전자"},
+    {"key": "appliance", "label": "가구·가전·가사 (소비자가−대형가전 제조 판가, 근사)",
+     "out": "CUSR0000SAH3", "inp": "PCU335220335220",
+     "stocks": "LG전자·삼성전자(DA) / US: Whirlpool / 소매: 롯데하이마트·Best Buy"},
+    {"key": "phone", "label": "전화 요금 (소비자 요금−무선통신 판가)",
+     "out": "CUUR0000SEED", "inp": "WPU3721",
+     "stocks": "SK텔레콤·KT·LG유플러스 / US: Verizon·T-Mobile"},
+    {"key": "streaming", "label": "케이블·스트리밍 (구독료−미디어 판가)",
+     "out": "CUSR0000SERA02", "inp": "PCU515210515210",
+     "stocks": "CJ ENM·스튜디오드래곤 / US: Netflix·Disney"},
+    {"key": "newcar", "label": "신차 (소비자가−완성차 출고가)",
+     "out": "CUSR0000SETA01", "inp": "PCU336110336110",
+     "stocks": "현대차·기아 / 딜러: AutoNation·Lithia / JP: 토요타"},
+    {"key": "gasoline", "label": "휘발유 (소비자가−정유 판가)",
+     "out": "CUSR0000SETB01", "inp": "PCU324110324110",
+     "stocks": "주유소: Murphy USA·Casey's / 정유: S-Oil·SK이노베이션·Valero"},
+    {"key": "power", "label": "전기요금 (소비자 요금−천연가스 연료, 근사)",
+     "out": "CUSR0000SEHF01", "inp": "WPU0531",
+     "stocks": "한국전력 / US: NextEra·Duke·Vistra"},
+    {"key": "pipedgas", "label": "도시가스 요금 (소비자 요금−천연가스)",
+     "out": "CUSR0000SEHF02", "inp": "WPU0531",
+     "stocks": "한국가스공사·삼천리 / US: Atmos Energy / JP: 도쿄가스"},
+    {"key": "airfare", "label": "항공권 (소비자 운임−항공유)",
+     "out": "CUSR0000SETG01", "inp": "WPU057203",
+     "stocks": "대한항공 / US: Delta·United / JP: ANA·JAL"},
+    {"key": "grocery", "label": "가정 식료품 (소비자가−가공식품 판가)",
+     "out": "CUSR0000SAF11", "inp": "WPU02",
+     "stocks": "이마트·롯데쇼핑 / US: Kroger·Walmart / JP: 이온"},
+    {"key": "dining", "label": "외식 (메뉴가−가공식품 판가)",
+     "out": "CUSR0000SEFV", "inp": "WPU02",
+     "stocks": "US: McDonald's·Darden·Chipotle / JP: 젠쇼·스카이락 / KR: 원가 압박 참고"},
+    {"key": "meat", "label": "육류·계란 (소비자가−육가공 판가)",
+     "out": "CUSR0000SAF112", "inp": "WPU022",
+     "stocks": "하림·CJ제일제당 / US: Tyson / JP: 니혼햄"},
+    {"key": "dairy", "label": "유제품 (소비자가−우유 가공 판가)",
+     "out": "CUSR0000SEFJ", "inp": "PCU311511311511",
+     "stocks": "매일유업·남양유업·빙그레 / FR: Danone"},
+    {"key": "bakery", "label": "곡물·빵 (소비자가−제빵 판가)",
+     "out": "CUSR0000SAF111", "inp": "PCU311812311812",
+     "stocks": "SPC삼립 / US: Flowers Foods / MX: Grupo Bimbo"},
+    {"key": "coffee", "label": "커피 (소비자가−커피 가공 판가)",
+     "out": "CUSR0000SEFP01", "inp": "PCU311920311920",
+     "stocks": "동서 / US: J.M. Smucker / CH: Nestlé"},
+    {"key": "sweets", "label": "설탕·과자 (소비자가−초콜릿 과자 판가)",
+     "out": "CUSR0000SEFR", "inp": "PCU311352311352",
+     "stocks": "롯데웰푸드·오리온 / US: Hershey·Mondelez"},
+    {"key": "oils", "label": "식용유 (소비자가−정제 판가)",
+     "out": "CUSR0000SEFS", "inp": "PCU311225311225",
+     "stocks": "CJ제일제당·사조대림 / US: Bunge·ADM"},
+    {"key": "produce", "label": "청과 (소비자가−농가 출하가)",
+     "out": "CUSR0000SAF113", "inp": "WPU011",
+     "stocks": "이마트 / US: Fresh Del Monte·Calavo"},
+    {"key": "beverage", "label": "음료 (소비자가−청량음료 제조 판가)",
+     "out": "CUSR0000SAF114", "inp": "PCU312111312111",
+     "stocks": "롯데칠성 / US: Coca-Cola·PepsiCo"},
+    {"key": "beer", "label": "가정용 주류 (소비자가−맥주 제조 판가)",
+     "out": "CUSR0000SEFW", "inp": "PCU312120312120",
+     "stocks": "하이트진로·롯데칠성 / BE: AB InBev / US: Molson Coors"},
+    {"key": "tobacco", "label": "담배 (소비자가−담배 제조 판가)",
+     "out": "CUSR0000SEGA", "inp": "PCU312230312230",
+     "stocks": "KT&G / US: Philip Morris·Altria / JP: JT"},
+    {"key": "drugs", "label": "의약품 (소비자가−제약 판가)",
+     "out": "CUSR0000SAM1", "inp": "PCU325412325412",
+     "stocks": "유한양행·종근당 / US: Pfizer·Merck / 약국: CVS"},
+    {"key": "hospital", "label": "병원 (소비자 부담가−병원 서비스 판가)",
+     "out": "CUSR0000SEMD", "inp": "PCU622110622110",
+     "stocks": "US: HCA·Tenet / 보험: UnitedHealth"},
+    {"key": "physician", "label": "진료비 (소비자가−의원 서비스 판가)",
+     "out": "CUSR0000SEMC", "inp": "PCU621111621111",
+     "stocks": "US: UnitedHealth(Optum)·Elevance"},
+    {"key": "apparel", "label": "의류 (소비자가−의류 제조 판가)",
+     "out": "CPIAPPSL", "inp": "PCU315315",
+     "stocks": "OEM: 한세실업·영원무역 / 브랜드: F&F·Nike / JP: 유니클로"},
+    {"key": "footwear", "label": "신발 (소비자가−신발 제조 판가)",
+     "out": "CUSR0000SEAE", "inp": "PCU316210316210",
+     "stocks": "화승엔터프라이즈 / US: Nike·Skechers·Deckers"},
+    {"key": "petfood", "label": "펫푸드 (소비자가−제조 판가)",
+     "out": "CUSR0000SS61031", "inp": "PCU311111311111",
+     "stocks": "US: Freshpet·Chewy·General Mills / CH: Nestlé Purina"},
+    {"key": "beauty", "label": "화장품·생활용품 (소비자가−화장품 제조 판가)",
+     "out": "CUUR0000SEGB", "inp": "PCU325620325620",
+     "stocks": "아모레퍼시픽·LG생활건강·코스맥스 / US: P&G·Estée Lauder"},
+    {"key": "lodging", "label": "숙박 (소비자가−호텔 객실 판가)",
+     "out": "CUSR0000SEHB", "inp": "PCU721110721110",
+     "stocks": "호텔신라·롯데관광개발 / US: Marriott·Hilton"},
+    {"key": "gym", "label": "헬스·스포츠 (소비자 요금−센터 판가)",
+     "out": "CUSR0000SERF01", "inp": "PCU713940713940",
+     "stocks": "US: Planet Fitness·Life Time"},
+]
+
+
 def _yoy_at(hist: list[tuple[str, float]], months_back: int):
     """months_back 개월 전 시점의 YoY% — 스프레드 3M 추세 계산용(순수)."""
     cur = _value_at(hist, months_back)
@@ -542,14 +645,14 @@ def _yoy_at(hist: list[tuple[str, float]], months_back: int):
     return _pct(cur, ago) if cur is not None else None
 
 
-def margin_spreads(H: dict[str, list]) -> list[dict]:
+def margin_spreads(H: dict[str, list], pairs: list[dict] | None = None) -> list[dict]:
     """[{label, out_yoy, in_yoy, spread, trend3m, stocks}] — 쌍의 어느 한쪽
     데이터 부족 시 그 쌍만 생략(graceful). spread=out−in(pp), trend3m=
     spread 지금 − 3개월 전(양수=개선 가속). **두 시계열을 공통 최신월로 잘라
     정렬** — 발표 lag 로 한쪽만 최신월 있으면 다른 달 YoY 끼리 빼는 왜곡
     (예: 5월 판가 − 6월 원가) 차단(리뷰 finding). 순수(테스트)."""
     out = []
-    for p in _MARGIN_PAIRS:
+    for p in (_MARGIN_PAIRS if pairs is None else pairs):
         ho, hi = H.get(p["out"]) or [], H.get(p["inp"]) or []
         if len(ho) < 16 or len(hi) < 16:
             continue
@@ -564,7 +667,7 @@ def margin_spreads(H: dict[str, list]) -> list[dict]:
             continue
         spread = oy - iy
         trend = (spread - (oy3 - iy3)) if (oy3 is not None and iy3 is not None) else None
-        out.append({"label": p["label"], "out_yoy": oy, "in_yoy": iy,
+        out.append({"key": p.get("key", ""), "label": p["label"], "out_yoy": oy, "in_yoy": iy,
                     "spread": spread, "trend3m": trend, "stocks": p["stocks"],
                     "asof": common})
     return out
@@ -717,6 +820,21 @@ def _load_ppi() -> tuple[list[dict], list[dict], list[str]]:
         log.warning("fred_boards: ppi 소스 중단 제외 %d종: %s",
                     len(dropped), ", ".join(dropped))
     return rows, margin_spreads(H), dropped
+
+
+def _load_passthrough() -> list[dict]:
+    """CPI↔PPI 전가 스프레드 — 쌍의 두 시리즈를 받아 `margin_spreads` 로(같은 공통월 정렬·3M 추세). PPI·CPI 보드가
+    같은 결과를 싣는다(한 번 계산, #38). 받는 경로는 보드와 같은 `fetch_history`·같은 TTL 이라 **두 보드 카탈로그에
+    있는 시리즈는** 디스크 캐시를 같이 쓴다 — 쌍에만 쓰는 시리즈(WPU02·WPU011·PCU335220335220 등 약 10종)는 캐시가
+    식은 사이클마다 따로 받는다. 쌍의 한쪽이 비면 그 쌍만 빠진다(`margin_spreads`)."""
+    from bot import fred_client
+    ids = sorted({p["out"] for p in _CPI_PPI_PAIRS} | {p["inp"] for p in _CPI_PPI_PAIRS})
+    H = {sid: fred_client.fetch_history(sid, _PPI_START, ttl_hours=_HIST_TTL_H) for sid in ids}
+    out = margin_spreads(H, _CPI_PPI_PAIRS)
+    missing = [p["key"] for p in _CPI_PPI_PAIRS if p["key"] not in {m["key"] for m in out}]
+    if missing:
+        log.warning("fred_boards: CPI↔PPI 스프레드 %d쌍 데이터 부족으로 생략: %s", len(missing), ", ".join(missing))
+    return out
 
 
 def _load_cpi() -> tuple[list[dict], list[str]]:
@@ -964,10 +1082,15 @@ def _fmt_pct_cell(v, digits=1):
     return f"<span class='{cls}'>{v:+.{digits}f}%</span>"
 
 
-def _margin_panel(margins: list[dict]) -> str:
-    """마진 스프레드 패널(서버 렌더 정적 표 — JS 불요). 빈 목록 → ''."""
+def _margin_panel(margins: list[dict], *, kind: str = "margin") -> str:
+    """스프레드 패널(서버 렌더 정적 표 — JS 불요). 빈 목록 → ''. `kind` = 'margin'(판가−원가, PPI 보드) ·
+    'passthrough'(소비자가−생산자가, PPI·CPI 두 보드) — 계산·표 구조는 같고 머리·각주·추세 낱말만 다르다(#38)."""
     if not margins:
         return ""
+    pt = kind == "passthrough"
+    # 전가 스프레드의 추세는 부호 있는 변화라 '확대/축소' 로 적으면 음수 스프레드가 0 쪽으로 좁혀질 때(−5→−3)
+    # '▲ 확대' 가 된다(독립 리뷰 2026-12-06) — 어느 쪽으로 움직였는지를 적는다(#34)
+    up, down = ("▲ CPI 쪽", "▼ PPI 쪽") if pt else ("▲ 개선", "▼ 악화")
     body = []
     for m in margins:
         tr = m.get("trend3m")
@@ -977,7 +1100,7 @@ def _margin_panel(margins: list[dict]) -> str:
             tr_s = "<span class='flat'>→ 유지 +0.0pp</span>"
         else:
             tr_s = (f"<span class='{'pos' if tr > 0 else 'neg'}'>"
-                    f"{'▲ 개선' if tr > 0 else '▼ 악화'} {tr:+.1f}pp</span>")
+                    f"{up if tr > 0 else down} {tr:+.1f}pp</span>")
         sp = m["spread"]
         asof = m.get("asof") or "—"
         body.append(
@@ -988,6 +1111,14 @@ def _margin_panel(margins: list[dict]) -> str:
             f"<td><b><span class='{'pos' if sp >= 0 else 'neg'}'>{sp:+.1f}pp</span></b></td>"
             f"<td>{tr_s}</td>"
             f"<td class='stocks'>{_h.escape(m['stocks'])}</td></tr>")
+    if pt:
+        return f"""
+<div class="panel" id="passthrough"><div class="panel-title">🔁 CPI↔PPI 전가 스프레드 <span style="color:var(--muted);font-size:11px">소비자가(CPI) YoY − 생산자가(PPI) YoY(pp) · 양수=소비자가가 더 빨리 오름 · 3M 추세=스프레드의 3개월 변화(▲ CPI 쪽 = 소비자가가 상대적으로 더 오름 · ▼ PPI 쪽 = 생산자가가 상대적으로 더 오름)</span></div>
+<div class="tbl-wrap"><table><thead><tr><th>품목 (소비자가−생산자가)</th><th>CPI YoY</th><th>PPI YoY</th><th>스프레드</th><th>3M 추세</th><th>관련주</th></tr></thead>
+<tbody>{''.join(body)}</tbody></table></div>
+<div class="note">같은 품목의 소비자 판매가와 생산자 판매가를 나란히 — <b>양수·확대</b> = 유통·브랜드가 원가 이상으로 값을 올리는 중(소매·브랜드 마진 개선, 생산자는 가격 결정력 약함) ·
+<b>음수·축소</b> = 생산자 가격이 소비자가보다 빨리 올라 유통·소비자 쪽이 흡수 중(소매 마진 압박, 생산자 전가력 강함). 두 지수의 범위가 정확히 같지 않은 <b>근사 쌍</b>이라 방향 신호용입니다(라벨에 '근사' 표기).</div>
+</div>"""
     return f"""
 <div class="panel"><div class="panel-title">💹 마진 스프레드 <span style="color:var(--muted);font-size:11px">판가 YoY − 원가 YoY(pp) · 양수=마진 개선 · 3M 추세=가속/둔화</span></div>
 <table><thead><tr><th>산업 (판가−원가)</th><th>판가 YoY</th><th>원가 YoY</th><th>스프레드</th><th>3M 추세</th><th>관련주</th></tr></thead>
@@ -1005,7 +1136,8 @@ def _dropped_note(dropped: list[str] | None) -> str:
 
 def render_ppi_page(rows: list[dict], margins: list[dict] | None = None,
                     now: datetime | None = None,
-                    dropped: list[str] | None = None) -> str:
+                    dropped: list[str] | None = None,
+                    passthrough: list[dict] | None = None) -> str:
     """ppi.html — 마진 스프레드 + 시리즈 테이블 + 클릭 상세(Chart.js 로컬 벤더,
     부재 시 표만). rows 비면 데이터 없음 배너(silent drop 금지)."""
     now = now or datetime.now(_KST)
@@ -1044,10 +1176,13 @@ def render_ppi_page(rows: list[dict], margins: list[dict] | None = None,
 자동 신호이므로 참고용 — 확정 판단 금지.<br>
 <b>5) 💹 마진 스프레드</b> — 판가(산업 PPI) YoY − 원가(원재료 PPI) YoY. 양수·확대 = 그 산업 마진 개선 압력(원가는 단일 proxy — 방향 신호용).<br>
 <b>6) 🇰🇷 한국 PPI</b> — 카테고리 '한국 PPI(ECOS)' = 한국은행 생산자물가(월간)를 같은 신호 룰로 — 미국(FRED)과 나란히 비교.<br>
-<b>7) 갱신</b> — 3시간 주기 자동 재생성(FRED·ECOS 무료 API). 원본 대비: 박제 아님·자동 갱신.
+<b>7) 🔁 CPI↔PPI 전가 스프레드</b> — 같은 품목의 소비자가(CPI) YoY − 생산자가(PPI) YoY. 양수·확대 = 유통·브랜드가 원가 이상을 전가(소매 마진↑) · 음수 = 생산자 가격이 앞서 유통이 흡수(생산자 전가력↑). CPI 보드에도 같은 표가 있습니다.<br>
+<b>8) 🛍️ Retail Trade Margins</b> — BLS 소매업 PPI 는 판매가가 아니라 <b>소매 마진</b>(판매가 − 매입가)을 잽니다 — 유통주(마트·백화점·가전·약국·주유소·신차딜러) 직접 신호.<br>
+<b>9) 갱신</b> — 3시간 주기 자동 재생성(FRED·ECOS 무료 API). 원본 대비: 박제 아님·자동 갱신.
 </details>
 {empty}
 {_margin_panel(margins)}
+{_margin_panel(passthrough or [], kind="passthrough")}
 <div class="pills" id="pills" data-counts='{_json.dumps(sig_counts)}'></div>
 <div class="pills" id="cats" data-cats='{_json.dumps(cats, ensure_ascii=False).replace("<", "&lt;")}'></div>
 <div class="panel"><div class="panel-title">시리즈 개요 <span style="color:#8b8fa3;font-size:11px">(행 클릭 = 상세 차트)</span></div>
@@ -1114,10 +1249,12 @@ pills();table();if(R.length)detail(R[0].id);
 
 
 def render_cpi_page(rows: list[dict], now: datetime | None = None,
-                    dropped: list[str] | None = None) -> str:
+                    dropped: list[str] | None = None,
+                    passthrough: list[dict] | None = None) -> str:
     """cpi.html — 소비자물가(CPI) 세부항목별 가격 추세 + 클릭 상세. PPI 보드와
     같은 인프라(신호·staleness·차트) 재사용, 마진 스프레드 패널은 없음(CPI 는
-    소비자 구매물가라 '판가−원가' 개념이 대응되지 않음). rows 비면 데이터
+    소비자 구매물가라 '판가−원가' 개념이 대응되지 않음) — 대신 CPI↔PPI 전가 스프레드
+    (`passthrough`, 2026-12-06)를 PPI 보드와 같은 표로 싣는다. rows 비면 데이터
     없음 배너(silent drop 금지, 2026-07-24 'PPI 처럼 CPI 도')."""
     now = now or datetime.now(_KST)
     ts = now.strftime("%Y-%m-%d %H:%M KST")
@@ -1152,9 +1289,13 @@ def render_cpi_page(rows: list[dict], now: datetime | None = None,
 주거비 CPI 상승↔임대인·리츠 수혜, 유가 CPI 상승↔항공·물류 원가부담). 각 행 관련주 설명에 방향 참고 표기.
 자동 신호이므로 참고용 — 확정 판단 금지.<br>
 <b>5) 🇰🇷 한국 CPI</b> — 카테고리 '한국 CPI(ECOS)' = 한국은행 소비자물가(월간)를 같은 신호 룰로 — 미국(FRED)과 나란히 비교.<br>
-<b>6) 갱신</b> — 3시간 주기 자동 재생성(FRED·ECOS 무료 API). 원본 대비: 박제 아님·자동 갱신.
+<b>6) 🔁 CPI↔PPI 전가 스프레드</b> — 같은 품목의 소비자가(CPI) YoY − 생산자가(PPI) YoY. 양수·확대 = 유통·브랜드가 원가 이상을 전가(소매 마진↑) · 음수 = 생산자 가격이 앞서 유통이 흡수(생산자 전가력↑). PPI 보드에도 같은 표가 있습니다.<br>
+<b>7) 📱 Electronics & Communication</b> — 소비자가 직접 사는 전자제품·통신 요금(TV·오디오 기기, PC·주변기기, 전화·인터넷). 반도체·전자부품 같은 <b>중간재는 CPI 에 없고</b> PPI 보드(Semiconductor & Electronics)에 있습니다.
+TV·스마트폰·대형가전 단품은 BLS 엔 있지만 FRED 가 제공하지 않아 싣지 못했습니다. 이름에 (NSA) 가 붙은 행은 계절조정판이 없어 계절조정 전 지수라 MoM 에 계절성이 섞입니다(YoY 는 영향 없음).<br>
+<b>8) 갱신</b> — 3시간 주기 자동 재생성(FRED·ECOS 무료 API). 원본 대비: 박제 아님·자동 갱신.
 </details>
 {empty}
+{_margin_panel(passthrough or [], kind="passthrough")}
 <div class="pills" id="pills" data-counts='{_json.dumps(sig_counts)}'></div>
 <div class="pills" id="cats" data-cats='{_json.dumps(cats, ensure_ascii=False).replace("<", "&lt;")}'></div>
 <div class="panel"><div class="panel-title">시리즈 개요 <span style="color:#8b8fa3;font-size:11px">(행 클릭 = 상세 차트)</span></div>
@@ -1469,10 +1610,15 @@ def regenerate_fred_boards() -> None:
     호출(이벤트루프 차단 금지)."""
     from bot.dashboard import ARCHIVE_ROOT, _inject_update_banner
     _ensure_chartjs()
+    try:                       # 두 보드가 같이 싣는 CPI↔PPI 전가 스프레드 — 실패해도 보드 본체는 그린다(#315)
+        passthrough = _load_passthrough()
+    except Exception:
+        log.exception("fred_boards: CPI↔PPI 전가 스프레드 실패")
+        passthrough = []
     try:
         rows, margins, dropped = _load_ppi()
         html = _inject_update_banner(render_ppi_page(rows, margins,
-                                                     dropped=dropped))
+                                                     dropped=dropped, passthrough=passthrough))
         (ARCHIVE_ROOT / "ppi.html").write_text(html, encoding="utf-8")
         log.info("fred_boards: ppi.html regenerated (%d series, %d margins)",
                  len(rows), len(margins))
@@ -1480,7 +1626,7 @@ def regenerate_fred_boards() -> None:
         log.exception("fred_boards: ppi regen failed")
     try:
         rows, dropped = _load_cpi()
-        html = _inject_update_banner(render_cpi_page(rows, dropped=dropped))
+        html = _inject_update_banner(render_cpi_page(rows, dropped=dropped, passthrough=passthrough))
         (ARCHIVE_ROOT / "cpi.html").write_text(html, encoding="utf-8")
         log.info("fred_boards: cpi.html regenerated (%d series)", len(rows))
     except Exception:

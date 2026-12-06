@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import threading
 import time
 from datetime import date, timedelta
 from pathlib import Path
@@ -182,6 +183,7 @@ def _fetch_series(series_id: str, lookback_days: int) -> Optional[dict]:
     )
 
     try:
+        _pace()
         resp = requests.get(url, timeout=_TIMEOUT)
         resp.raise_for_status()
         payload = resp.json()
@@ -226,6 +228,26 @@ def _fetch_series(series_id: str, lookback_days: int) -> Optional[dict]:
     return result
 
 
+# FRED API 한도는 **분당 120건**. 보드 재생성은 캐시가 식은 사이클에 시리즈를 직렬로 ~280건 받는다(2026-12-06
+# CPI·PPI 확장 뒤 — PPI 134 + CPI 74 + 유동성 53 + 전가 스프레드 쌍에만 쓰는 시리즈 약 10종). 응답이 빠르면 1분 안에
+# 120건을 넘겨 429 를 맞고, 그 시리즈는 그 사이클 내내 '데이터 없음' 으로 빠진다. **이 모듈의 모든 FRED 요청**이
+# 같은 간격을 지나가게 해 한도를 구조로 지킨다 — 한 함수만 늦추면 같은 키로 나가는 다른 호출(매크로 스냅샷 등)이
+# 그 분에 얹혀 넘는다(독립 리뷰 2026-12-06). 간격은 한도에 딱 붙이지 않고 분당 100건(0.6초)으로 여유를 둔다
+# (이 프로세스 밖에서 같은 키를 쓰는 호출 몫). 캐시 적중은 기다리지 않는다.
+_MIN_GAP_S = 60.0 / 100
+_pace_lock = threading.Lock()
+_last_req = [0.0]
+
+
+def _pace() -> None:
+    """다음 네트워크 요청이 직전 요청과 `_MIN_GAP_S` 이상 떨어지게 기다린다(스레드 안전)."""
+    with _pace_lock:
+        wait = _last_req[0] + _MIN_GAP_S - time.monotonic()
+        if wait > 0:
+            time.sleep(wait)
+        _last_req[0] = time.monotonic()
+
+
 def fetch_history(series_id: str, start: str = "2018-01-01",
                   ttl_hours: float = 5.0) -> list[tuple[str, float]]:
     """시리즈 전체 히스토리 [(date, value)] 오름차순. FRED 보드(ppi/liquidity
@@ -247,6 +269,7 @@ def fetch_history(series_id: str, start: str = "2018-01-01",
            f"&api_key={api_key}&file_type=json&observation_start={start}"
            f"&sort_order=asc&limit=100000")
     try:
+        _pace()
         resp = requests.get(url, timeout=30)
         resp.raise_for_status()
         obs = resp.json().get("observations") or []
@@ -310,6 +333,7 @@ def fetch_observation_asof(series_id: str, asof: str,
            f"&realtime_start={asof}&realtime_end={asof}"
            f"&sort_order=desc&limit=10")
     try:
+        _pace()
         resp = requests.get(url, timeout=_TIMEOUT)
         resp.raise_for_status()
         obs = resp.json().get("observations") or []
@@ -348,6 +372,7 @@ def fetch_series_meta(series_id: str) -> Optional[dict]:
     url = (f"{_BASE_URL}/series?series_id={series_id}"
            f"&api_key={api_key}&file_type=json")
     try:
+        _pace()
         resp = requests.get(url, timeout=_TIMEOUT)
         resp.raise_for_status()
         rows = resp.json().get("seriess") or []
@@ -375,6 +400,7 @@ def fetch_releases_catalog(ttl_hours: float = 24.0) -> list[dict]:
             log.warning("fred: releases catalog cache read failed: %s", exc)
     url = (f"{_BASE_URL}/releases?api_key={api_key}&file_type=json&limit=1000")
     try:
+        _pace()
         resp = requests.get(url, timeout=_TIMEOUT)
         resp.raise_for_status()
         releases = resp.json().get("releases") or []
@@ -427,6 +453,7 @@ def fetch_release_dates(release_id: int, start: str, end: str,
            f"&include_release_dates_with_no_data=true"
            f"&realtime_start={start}&realtime_end={end}")
     try:
+        _pace()
         resp = requests.get(url, timeout=_TIMEOUT)
         resp.raise_for_status()
         rows = resp.json().get("release_dates") or []
@@ -515,6 +542,7 @@ def check(series_id: str = "DGS10") -> int:
         print(f"❌ {failure_reason(no_key=True)}")
         return 1
     try:
+        _pace()
         resp = requests.get(f"{_BASE_URL}/series/observations",
                             params={"series_id": series_id, "api_key": key,
                                     "file_type": "json", "sort_order": "desc", "limit": 5},

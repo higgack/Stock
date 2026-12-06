@@ -25,7 +25,8 @@ log = logging.getLogger("bot.world_sector_pages")
 _WD = "월화수목금토일"
 _GEN = "\x00GEN\x00"     # 생성 시각 자리 — 내용 비교에서 빼려고 마지막에 채운다
 CURRENCY = {"KR": "원", "US": "달러", "JP": "엔", "TW": "대만달러", "CN_A": "위안"}
-RENDER_DAYS = 10          # 섹터혼합 — 최근 10기준일만 싣는다(그 앞은 기록 보관만)
+MIX_WEEKS = 2             # 섹터혼합 화면 — 이번 주 · 지난주(섹터종목·심리지도와 같은 창)
+RENDER_DAYS = 12          # 섹터혼합 — 읽어 올 기준일 상한(2주 창 = 최대 10평일 + 여유). 화면은 `MIX_WEEKS` 로 자른다
 STOCK_MARKETS = ws.HOLD_MARKETS   # 섹터종목 — Breadth 전략 섹터 ETF 가 있는 나라(단일 출처 #38)
 
 SENT_HELP = {
@@ -139,9 +140,7 @@ _WS_CSS = """
 .ws-tab.active{border-color:var(--pillbd);color:var(--fg)}
 .ws-pane{display:none}.ws-pane.active{display:block}
 .ws-day{background:var(--card);border:1px solid var(--border);border-radius:12px;margin:10px 0;padding:4px 14px}
-.ws-day>summary,.ws-month>summary{cursor:pointer;font-weight:600;padding:8px 4px}
-.ws-month{margin:12px 0}
-.ws-month>summary{font-size:15px;border-bottom:1px solid var(--border)}
+.ws-day>summary{cursor:pointer;font-weight:600;padding:8px 4px}
 .ws-meta{font-weight:400;font-size:12px;color:var(--muted);margin-left:8px}
 .ws-tbl{width:100%;border-collapse:collapse;font-size:12.5px;background:var(--card)}
 .ws-tbl th{color:var(--muted);text-align:right;padding:7px 8px;border-bottom:1px solid var(--border);font-size:12px;white-space:nowrap}
@@ -498,23 +497,20 @@ def _mix_day(rec: dict, *, open_: bool, idx: int) -> str:
             f"</summary>{tabs}{panes}</details>")
 
 
-def render_mix(records: list[dict], state: dict, now: datetime, *, gen: str | None = None) -> str:
-    """sector_mix.html — 기준일마다 업종 × 5개국(월 → 일 접힘, 최신일만 펼침)."""
+def mix_window(records: list[dict]) -> list[dict]:
+    """화면에 싣는 기준일 — 최신 기준일이 속한 주와 그 전 주(사용자 2026-12-06 "국가별 섹터종목처럼 2주치면
+    돼") · 최신 → 과거. 섹터종목·심리지도와 같은 '이번 주 · 지난주' 창이다(월요일 기준)."""
     recs = sorted(records, key=lambda r: r["date"], reverse=True)[:RENDER_DAYS]
-    by_month: dict[str, list] = {}
-    for r in recs:
-        by_month.setdefault(r["date"][:7], []).append(r)
-    blocks, i = [], 0
-    for mi, (ym, rs) in enumerate(by_month.items()):
-        y, mo = ym.split("-")
-        days = []
-        for r in rs:
-            days.append(_mix_day(r, open_=(i == 0), idx=i))
-            i += 1
-        blocks.append(f"<details class='ws-month'{' open' if mi == 0 else ''}><summary>📆 "
-                      f"{int(y)}년 {int(mo)}월 <span class='ws-meta'>{len(rs)}일</span></summary>"
-                      f"{''.join(days)}</details>")
-    body = "".join(blocks) or (
+    if not recs:
+        return []
+    top = _date.fromisoformat(recs[0]["date"])
+    lo = (top - timedelta(days=top.weekday()) - timedelta(days=7 * (MIX_WEEKS - 1))).isoformat()
+    return [r for r in recs if r["date"] >= lo]
+
+
+def render_mix(records: list[dict], state: dict, now: datetime, *, gen: str | None = None) -> str:
+    """sector_mix.html — 기준일마다 업종 × 5개국(최근 2주 · 최신일만 펼침)."""
+    body = "".join(_mix_day(r, open_=(i == 0), idx=i) for i, r in enumerate(mix_window(records))) or (
         "<div class='ws-status'>아직 기록이 없습니다 — 나라마다 장 마감 3시간 뒤 자동으로 받습니다.</div>")
     gen_s = now.strftime("%Y-%m-%d %H:%M KST") if gen is None else gen
     st = "<br>".join(_h.escape(x) for x in status_lines(state, now))
@@ -544,6 +540,7 @@ def render_mix(records: list[dict], state: dict, now: datetime, *, gen: str | No
 <b>언제 갱신되나</b> — {when_line(now)}. 그 나라가 오늘 평일 휴장이면(거래소 달력) 위 상태 줄에 '오늘 휴장'과 다음 세션을 받는 시각을 같이 적습니다(주말은 적지 않습니다). 그래서 저녁엔 그날 미국이 '대기'입니다. 받는 창은 다음 거래일 장전 거래(미국 프리마켓·동시호가
 등)가 시작되기 전까지이고, 원천은 '지금' 값만 주므로 그 창을 놓친 날은 다시 받을 수 없어 '수집 못 함'으로
 남습니다. 창 내내 원천 값이 직전 거래일과 같았던 날은 '휴장 추정'(달력에 없는 휴장 — 태풍 휴장 등)입니다.<br>
+<b>보관 기간</b> — 국가별 섹터종목·심리지도와 같이 <b>최근 2주</b>(최신 기준일이 속한 주와 그 전 주)만 보여 줍니다. 굳힌 섹터혼합 기록은 3주 뒤 지웁니다(업종 합계는 다시 계산할 재료로 더 오래 둡니다).<br>
 <b>우리가 정한 것</b> — 블로그가 산식을 다 밝히지 않아 가중 방식·하루 기준(±0.5%p)·업종 최소 종목 수·
 정렬(공통 → 2국 이상 → 엇갈림, 같은 묶음에선 신호 낸 나라들의 |%p| 평균 순)은 우리가 정했습니다.
 </details>

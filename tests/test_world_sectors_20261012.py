@@ -2277,3 +2277,24 @@ def test_every_market_has_a_holiday_calendar():
     from bot.market_holiday import MARKET_XCAL
     assert set(ws.MARKETS) <= set(ws._HOLIDAY_XCAL)
     assert {ws._HOLIDAY_XCAL[m] for m in ws.MARKETS} <= set(MARKET_XCAL.values())
+
+
+def test_mix_board_shows_only_two_weeks_without_month_groups(store, monkeypatch):
+    """섹터혼합 — 섹터종목·심리지도처럼 최근 2주(최신 기준일이 속한 주와 그 전 주)만, 월 묶음 없이
+    (사용자 2026-12-06 "국가별 섹터종목처럼 2주치면 돼 … 그럼 굳이 월별구분도 필요없지")."""
+    dates = ["2026-12-04", "2026-12-03", "2026-12-01", "2026-11-30",      # 이번 주(월 11-30)
+             "2026-11-27", "2026-11-23",                                  # 지난주(월 11-23)
+             "2026-11-20", "2026-11-02"]                                  # 그 앞 — 빠져야 한다
+    recs = [{"date": d} for d in reversed(dates)]                        # 순서와 무관해야 한다
+    assert [r["date"] for r in wp.mix_window(recs)] == dates[:6]
+    assert wp.mix_window([]) == []
+    # 최신이 월요일이어도 지난주 월요일까지
+    assert [r["date"] for r in wp.mix_window([{"date": "2026-11-30"}, {"date": "2026-11-23"},
+                                              {"date": "2026-11-20"}])] == ["2026-11-30", "2026-11-23"]
+    monkeypatch.setattr(wp, "_mix_day", lambda r, open_, idx: f"<i data-d='{r['date']}' data-o='{int(open_)}'></i>")
+    html = wp.render_mix(recs, ws.load_state(), _at(2026, 12, 6, 11))
+    assert re.findall(r"data-d='([\d-]+)' data-o='(\d)'", html) == [(d, "1" if i == 0 else "0")
+                                                                    for i, d in enumerate(dates[:6])]
+    assert "ws-month" not in html and "최근 2주" in html
+    # 보관은 화면 창(지난주 월요일)까지 닿아야 한다 — 금요일 기준 지난주 월요일은 11일 전
+    assert ws.KEEP_REC_DAYS >= 7 * wp.MIX_WEEKS + 6
