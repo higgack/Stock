@@ -84,3 +84,21 @@ def test_backfill_names_what_it_skipped():
     out = r.skipped_heads(msgs, cutoff, {43})
     assert len(out) == 2
     assert "#41 「주간 미국 레딧 TOP10」" in out[0] and "(사진·첨부만)" in out[1]
+
+
+def test_best_posts_title_variant_is_series():
+    """2026-12-07 VM --backfill 실측 — 10-04~10-29 22건이 「…베스트 게시물 분석」 이라 버려졌다.
+    비연재(분위기·주간 브리핑·섹터 소식)는 여전히 안 받는다."""
+    assert r._matches_filter("2026년 10월 4일 미국 레딧 베스트 게시물 분석\n본문")
+    for head in ("미국 레딧 분위기", "2026년 10월 26일~30일 미국 증시 주간 브리핑",
+                 "미국 기업 섹터별 소식 정리 (실적 제외)"):
+        assert not r._matches_filter(head + "\n본문")
+
+
+def test_dashboard_filter_label_follows_title_tuple(monkeypatch):
+    """화면의 필터 문구가 `_TITLE_MATCHES` 에서 파생된다(#38) — 새 제목을 더하면 화면도 따라온다."""
+    from bot import dashboard
+    monkeypatch.setattr(r, "_TITLE_MATCHES", ("가짜제목A", "가짜제목B"))
+    html = dashboard._render_reddit_insider_page([])[0]
+    assert html.count("'가짜제목A'·'가짜제목B'") == 2          # 부제 + 빈 화면 안내
+    assert "미국 레딧 관심도" not in html
