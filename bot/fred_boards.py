@@ -823,8 +823,8 @@ def _load_ppi() -> tuple[list[dict], list[dict], list[str]]:
 
 
 def _load_passthrough() -> list[dict]:
-    """CPI↔PPI 전가 스프레드 — 쌍의 두 시리즈를 받아 `margin_spreads` 로(같은 공통월 정렬·3M 추세). PPI·CPI 보드가
-    같은 결과를 싣는다(한 번 계산, #38). 받는 경로는 보드와 같은 `fetch_history`·같은 TTL 이라 **두 보드 카탈로그에
+    """CPI↔PPI 전가 스프레드 — 쌍의 두 시리즈를 받아 `margin_spreads` 로(같은 공통월 정렬·3M 추세). CPI 보드에만
+    싣는다(사용자 2026-12-07 — 두 보드에 같은 표를 둘 필요 없음). 받는 경로는 보드와 같은 `fetch_history`·같은 TTL 이라 **두 보드 카탈로그에
     있는 시리즈는** 디스크 캐시를 같이 쓴다 — 쌍에만 쓰는 시리즈(WPU02·WPU011·PCU335220335220 등 약 10종)는 캐시가
     식은 사이클마다 따로 받는다. 쌍의 한쪽이 비면 그 쌍만 빠진다(`margin_spreads`)."""
     from bot import fred_client
@@ -1084,7 +1084,7 @@ def _fmt_pct_cell(v, digits=1):
 
 def _margin_panel(margins: list[dict], *, kind: str = "margin") -> str:
     """스프레드 패널(서버 렌더 정적 표 — JS 불요). 빈 목록 → ''. `kind` = 'margin'(판가−원가, PPI 보드) ·
-    'passthrough'(소비자가−생산자가, PPI·CPI 두 보드) — 계산·표 구조는 같고 머리·각주·추세 낱말만 다르다(#38)."""
+    'passthrough'(소비자가−생산자가, CPI 보드) — 계산·표 구조는 같고 머리·각주·추세 낱말만 다르다(#38)."""
     if not margins:
         return ""
     pt = kind == "passthrough"
@@ -1136,8 +1136,7 @@ def _dropped_note(dropped: list[str] | None) -> str:
 
 def render_ppi_page(rows: list[dict], margins: list[dict] | None = None,
                     now: datetime | None = None,
-                    dropped: list[str] | None = None,
-                    passthrough: list[dict] | None = None) -> str:
+                    dropped: list[str] | None = None) -> str:
     """ppi.html — 마진 스프레드 + 시리즈 테이블 + 클릭 상세(Chart.js 로컬 벤더,
     부재 시 표만). rows 비면 데이터 없음 배너(silent drop 금지)."""
     now = now or datetime.now(_KST)
@@ -1176,13 +1175,12 @@ def render_ppi_page(rows: list[dict], margins: list[dict] | None = None,
 자동 신호이므로 참고용 — 확정 판단 금지.<br>
 <b>5) 💹 마진 스프레드</b> — 판가(산업 PPI) YoY − 원가(원재료 PPI) YoY. 양수·확대 = 그 산업 마진 개선 압력(원가는 단일 proxy — 방향 신호용).<br>
 <b>6) 🇰🇷 한국 PPI</b> — 카테고리 '한국 PPI(ECOS)' = 한국은행 생산자물가(월간)를 같은 신호 룰로 — 미국(FRED)과 나란히 비교.<br>
-<b>7) 🔁 CPI↔PPI 전가 스프레드</b> — 같은 품목의 소비자가(CPI) YoY − 생산자가(PPI) YoY. 양수·확대 = 유통·브랜드가 원가 이상을 전가(소매 마진↑) · 음수 = 생산자 가격이 앞서 유통이 흡수(생산자 전가력↑). CPI 보드에도 같은 표가 있습니다.<br>
+<b>7) 🔁 CPI↔PPI 전가 스프레드</b> — 같은 품목의 소비자가 YoY − 생산자가 YoY 비교표는 <a href="cpi.html">CPI 보드</a>에 있습니다(한 곳에만 둡니다).<br>
 <b>8) 🛍️ Retail Trade Margins</b> — BLS 소매업 PPI 는 판매가가 아니라 <b>소매 마진</b>(판매가 − 매입가)을 잽니다 — 유통주(마트·백화점·가전·약국·주유소·신차딜러) 직접 신호.<br>
 <b>9) 갱신</b> — 3시간 주기 자동 재생성(FRED·ECOS 무료 API). 원본 대비: 박제 아님·자동 갱신.
 </details>
 {empty}
 {_margin_panel(margins)}
-{_margin_panel(passthrough or [], kind="passthrough")}
 <div class="pills" id="pills" data-counts='{_json.dumps(sig_counts)}'></div>
 <div class="pills" id="cats" data-cats='{_json.dumps(cats, ensure_ascii=False).replace("<", "&lt;")}'></div>
 <div class="panel"><div class="panel-title">시리즈 개요 <span style="color:#8b8fa3;font-size:11px">(행 클릭 = 상세 차트)</span></div>
@@ -1254,7 +1252,7 @@ def render_cpi_page(rows: list[dict], now: datetime | None = None,
     """cpi.html — 소비자물가(CPI) 세부항목별 가격 추세 + 클릭 상세. PPI 보드와
     같은 인프라(신호·staleness·차트) 재사용, 마진 스프레드 패널은 없음(CPI 는
     소비자 구매물가라 '판가−원가' 개념이 대응되지 않음) — 대신 CPI↔PPI 전가 스프레드
-    (`passthrough`, 2026-12-06)를 PPI 보드와 같은 표로 싣는다. rows 비면 데이터
+    (`passthrough`, 2026-12-06)를 이 보드에만 싣는다(PPI 보드는 여기로 안내). rows 비면 데이터
     없음 배너(silent drop 금지, 2026-07-24 'PPI 처럼 CPI 도')."""
     now = now or datetime.now(_KST)
     ts = now.strftime("%Y-%m-%d %H:%M KST")
@@ -1289,7 +1287,7 @@ def render_cpi_page(rows: list[dict], now: datetime | None = None,
 주거비 CPI 상승↔임대인·리츠 수혜, 유가 CPI 상승↔항공·물류 원가부담). 각 행 관련주 설명에 방향 참고 표기.
 자동 신호이므로 참고용 — 확정 판단 금지.<br>
 <b>5) 🇰🇷 한국 CPI</b> — 카테고리 '한국 CPI(ECOS)' = 한국은행 소비자물가(월간)를 같은 신호 룰로 — 미국(FRED)과 나란히 비교.<br>
-<b>6) 🔁 CPI↔PPI 전가 스프레드</b> — 같은 품목의 소비자가(CPI) YoY − 생산자가(PPI) YoY. 양수·확대 = 유통·브랜드가 원가 이상을 전가(소매 마진↑) · 음수 = 생산자 가격이 앞서 유통이 흡수(생산자 전가력↑). PPI 보드에도 같은 표가 있습니다.<br>
+<b>6) 🔁 CPI↔PPI 전가 스프레드</b> — 같은 품목의 소비자가(CPI) YoY − 생산자가(PPI) YoY. 양수·확대 = 유통·브랜드가 원가 이상을 전가(소매 마진↑) · 음수 = 생산자 가격이 앞서 유통이 흡수(생산자 전가력↑).<br>
 <b>7) 📱 Electronics & Communication</b> — 소비자가 직접 사는 전자제품·통신 요금(TV·오디오 기기, PC·주변기기, 전화·인터넷). 반도체·전자부품 같은 <b>중간재는 CPI 에 없고</b> PPI 보드(Semiconductor & Electronics)에 있습니다.
 TV·스마트폰·대형가전 단품은 BLS 엔 있지만 FRED 가 제공하지 않아 싣지 못했습니다. 이름에 (NSA) 가 붙은 행은 계절조정판이 없어 계절조정 전 지수라 MoM 에 계절성이 섞입니다(YoY 는 영향 없음).<br>
 <b>8) 갱신</b> — 3시간 주기 자동 재생성(FRED·ECOS 무료 API). 원본 대비: 박제 아님·자동 갱신.
@@ -1610,7 +1608,7 @@ def regenerate_fred_boards() -> None:
     호출(이벤트루프 차단 금지)."""
     from bot.dashboard import ARCHIVE_ROOT, _inject_update_banner
     _ensure_chartjs()
-    try:                       # 두 보드가 같이 싣는 CPI↔PPI 전가 스프레드 — 실패해도 보드 본체는 그린다(#315)
+    try:                       # CPI 보드에만 싣는 CPI↔PPI 전가 스프레드(사용자 2026-12-07 "굳이 중복할 필요는 없어") — 실패해도 보드 본체는 그린다(#315)
         passthrough = _load_passthrough()
     except Exception:
         log.exception("fred_boards: CPI↔PPI 전가 스프레드 실패")
@@ -1618,7 +1616,7 @@ def regenerate_fred_boards() -> None:
     try:
         rows, margins, dropped = _load_ppi()
         html = _inject_update_banner(render_ppi_page(rows, margins,
-                                                     dropped=dropped, passthrough=passthrough))
+                                                     dropped=dropped))
         (ARCHIVE_ROOT / "ppi.html").write_text(html, encoding="utf-8")
         log.info("fred_boards: ppi.html regenerated (%d series, %d margins)",
                  len(rows), len(margins))

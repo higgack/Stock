@@ -1132,10 +1132,14 @@ class CpiPpiPassthrough20261206Tests(unittest.TestCase):
         self.assertNotIn("확대 +", narrow)
         self.assertNotIn("💹 마진 스프레드", panel)
         self.assertIn("▲ 개선", fb._margin_panel(m))            # 기존 마진 패널 낱말은 그대로
-        for html in (fb.render_ppi_page([], passthrough=m), fb.render_cpi_page([], passthrough=m)):
-            self.assertIn("id=\"passthrough\"", html)
-            self.assertIn("기준 2026-10", html)
+        html = fb.render_cpi_page([], passthrough=m)
+        self.assertIn("id=\"passthrough\"", html)
+        self.assertIn("기준 2026-10", html)
         self.assertNotIn("id=\"passthrough\"", fb.render_cpi_page([]))
+        # CPI 보드에만(사용자 2026-12-07 "굳이 중복할 필요는 없어") — PPI 보드는 표 대신 CPI 보드로 안내
+        ppi = fb.render_ppi_page([])
+        self.assertNotIn("id=\"passthrough\"", ppi)
+        self.assertIn('href="cpi.html">CPI 보드</a>', ppi)
 
     def test_regenerate_passes_passthrough_and_survives_its_failure(self):
         import tempfile
@@ -1149,19 +1153,19 @@ class CpiPpiPassthrough20261206Tests(unittest.TestCase):
                 mock.patch.object(fb, "_load_cpi", lambda: ([], [])), \
                 mock.patch.object(fb, "_load_liq", side_effect=RuntimeError("x")), \
                 mock.patch.object(fb, "render_ppi_page",
-                                  lambda *a, **k: (seen.setdefault("ppi", k.get("passthrough")), "p")[1]), \
+                                  lambda *a, **k: (seen.setdefault("ppi", "passthrough" in k), "p")[1]), \
                 mock.patch.object(fb, "render_cpi_page",
                                   lambda *a, **k: (seen.setdefault("cpi", k.get("passthrough")), "c")[1]):
             sentinel = [{"key": "tv"}]
             with mock.patch.object(fb, "_load_passthrough", lambda: sentinel):
                 fb.regenerate_fred_boards()
-            self.assertIs(seen["ppi"], sentinel)
+            self.assertIs(seen["ppi"], False)                   # PPI 보드엔 싣지 않는다
             self.assertIs(seen["cpi"], sentinel)
             self.assertEqual((Path(d) / "cpi.html").read_text(encoding="utf-8")[:1], "c")
             seen.clear()
             with mock.patch.object(fb, "_load_passthrough", side_effect=RuntimeError("down")):
                 fb.regenerate_fred_boards()                       # 곁들이 실패가 보드를 지우지 않는다(#315)
-            self.assertEqual(seen, {"ppi": [], "cpi": []})
+            self.assertEqual(seen, {"ppi": False, "cpi": []})
             self.assertTrue((Path(d) / "cpi.html").exists())
 
 

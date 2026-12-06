@@ -13659,7 +13659,7 @@ def _render_reddit_insider_page(runs: list[dict]) -> str:
     · <a href="index.html">🦉 종목분석</a>
   </div>
   <h1>📨 미국 레딧 게시물 분석 — Archive</h1>
-  <p class="sub">t.me/insidertracking 자동 포워드(1분 폴링) · 제목 '미국 레딧 게시물 분석' 필터 · ₩0 (LLM 없음, 원본 그대로) · 정보 관찰(투자 권유 아님)</p>
+  <p class="sub">t.me/insidertracking 자동 포워드(1분 폴링) · 제목 '미국 레딧 게시물 분석'·'미국 레딧 관심도' 필터 · ₩0 (LLM 없음, 원본 그대로) · 정보 관찰(투자 권유 아님)</p>
 
   <div class="stats">
     <div class="stat"><div class="stat-v">{total_runs}</div><div class="stat-l">총 포워드</div></div>
@@ -13680,7 +13680,7 @@ def _render_reddit_insider_page(runs: list[dict]) -> str:
     if not runs:
         parts.append("""
   <div class="empty">
-    아직 포워드 기록이 없습니다. t.me/insidertracking 채널의 '미국 레딧 게시물 분석' 게시물이 올라오면 1분 내 자동 수집됩니다.
+    아직 포워드 기록이 없습니다. t.me/insidertracking 채널의 '미국 레딧 게시물 분석'·'미국 레딧 관심도' 게시물이 올라오면 1분 내 자동 수집됩니다.
   </div>
 </div></body></html>""")
         return "".join(parts), fragments
