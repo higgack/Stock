@@ -71,3 +71,16 @@ def test_backfill_selects_unarchived_matches_in_window_oldest_first(tmp_path, mo
     r._save_archive(20, when.isoformat(), "미국 레딧 관심도는 테슬라", when=when)
     assert (tmp_path / when.date().isoformat()).is_dir()
     assert r.archived_ids() == {15, 20}
+
+
+def test_backfill_names_what_it_skipped():
+    """검색 결과 중 넣지 않은 글은 제목 불일치만 첫 줄과 함께 — 이미 보관한 글·기간 밖은 빼고(사용자 "그 30건")."""
+    cutoff = NOW - timedelta(days=70)
+    msgs = [(40, NOW - timedelta(days=1), "미국 레딧 관심도"),
+            (41, NOW - timedelta(days=2), "주간 미국 레딧 TOP10\n본문"),
+            (42, NOW - timedelta(days=3), ""),
+            (43, NOW - timedelta(days=4), "미국 레딧 게시물 분석"),
+            (44, NOW - timedelta(days=90), "오래된 글")]
+    out = r.skipped_heads(msgs, cutoff, {43})
+    assert len(out) == 2
+    assert "#41 「주간 미국 레딧 TOP10」" in out[0] and "(사진·첨부만)" in out[1]
