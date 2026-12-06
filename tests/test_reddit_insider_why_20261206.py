@@ -43,3 +43,31 @@ def test_reddit_mentioned_only_in_body_is_not_title_drift():
     hit = "미국 레딧 게시물 분석 (08:00)"
     msgs = [_m(0, "오늘의 미국 증시\n…\nReddit 에서 화제"), _m(1, hit)]
     assert r.why_verdict(msgs, NOW)[0] == "ok"
+
+
+def test_new_series_title_is_accepted():
+    """2026-12-07 VM `--why` 실측 — 원천이 제목을 「미국 레딧 관심도」로 바꿨다(10-03 이후 전부 버려졌다)."""
+    assert r._matches_filter("미국 레딧 관심도\n…")
+    assert r._matches_filter("미국 레딧 관심도는 엔비디아, 앤트로픽, 비트코인 집중\n본문")
+    assert r._matches_filter("2026년 10월 3일 미국 레딧 게시물 분석 (07:46)")
+    assert not r._matches_filter("본문 중간\n미국 레딧 관심도")                # 첫 줄만 본다
+    assert r.why_verdict([_m(0, "미국 레딧 관심도는 엔비디아")], NOW)[0] == "ok"
+
+
+def test_backfill_selects_unarchived_matches_in_window_oldest_first(tmp_path, monkeypatch):
+    cutoff = NOW - timedelta(days=70)
+    msgs = [(30, NOW - timedelta(days=1), "미국 레딧 관심도"),
+            (20, NOW - timedelta(days=40), "미국 레딧 관심도는 테슬라"),
+            (25, NOW - timedelta(days=2), "미국 레딧 언급 종목 뉴스"),           # 연재 제목 아님
+            (10, NOW - timedelta(days=80), "미국 레딧 관심도"),                  # 기간 밖
+            (15, NOW - timedelta(days=60), "미국 레딧 게시물 분석")]              # 이미 보관
+    monkeypatch.setattr(r, "_ARCHIVE_DIR", tmp_path)
+    r._save_archive(15, "", "미국 레딧 게시물 분석", when=NOW - timedelta(days=60))
+    have = r.archived_ids()
+    assert have == {15}
+    assert [m[0] for m in r.select_backfill(msgs, cutoff, have)] == [20, 30]
+    # 되찾은 글은 **원래 게시 날짜** 폴더에 들어가 화면이 그날에 묶는다
+    when = NOW - timedelta(days=40)
+    r._save_archive(20, when.isoformat(), "미국 레딧 관심도는 테슬라", when=when)
+    assert (tmp_path / when.date().isoformat()).is_dir()
+    assert r.archived_ids() == {15, 20}

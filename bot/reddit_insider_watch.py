@@ -54,7 +54,11 @@ _ARCHIVE_DIR = _HOME_DIR / "reddit_insider_archive"
 _DEFAULT_SESSION = _HOME_DIR / "reddit_user"
 
 # 필터: 제목/본문 첫 줄에 이 phrase 포함 시만 수집.
-_TITLE_MATCH = "미국 레딧 게시물 분석"
+# 연재 제목 — 원천이 바꿔 왔다. 2026-12-07 VM `--why` 실측: 12-04 「미국 레딧 관심도」 · 12-05 「미국 레딧 관심도는
+# 엔비디아, 앤트로픽, 비트코인 집중」 — 옛 제목만 보던 필터가 10-03 이후 새 글을 전부 버렸다(사용자 "레딧게시물
+# 업데이트가 안되는데"). 새 제목이 오면 `--why` 가 'title_drift' 로 예시와 함께 알려 준다.
+_TITLE_MATCHES = ("미국 레딧 게시물 분석", "미국 레딧 관심도")
+_TITLE_MATCH = _TITLE_MATCHES[0]          # 제목을 못 뽑을 때의 기본 카드 제목
 
 # 1회 폴링 시 최근 N개 메시지만 스캔 (대량 backfill 방지).
 _FETCH_LIMIT = 30
@@ -95,11 +99,11 @@ def _save_seen(state: dict) -> None:
 
 # ── 메시지 필터 ───────────────────────────────────────────────────────────
 def _matches_filter(text: str) -> bool:
-    """첫 줄(또는 본문 시작 부분)에 '미국 레딧 게시물 분석' 포함 시 True."""
+    """첫 줄에 연재 제목(`_TITLE_MATCHES` 중 하나)이 있으면 True."""
     if not text:
         return False
     head = text.strip().split("\n", 1)[0]
-    return _TITLE_MATCH in head
+    return any(t in head for t in _TITLE_MATCHES)
 
 
 def _extract_short_title(text: str) -> str:
@@ -121,10 +125,11 @@ def _strip_md_bold(text: str) -> str:
 
 
 # ── archive ───────────────────────────────────────────────────────────────
-def _save_archive(msg_id: int, ts_iso: str, text: str) -> None:
-    """ingest 저장 — 대시보드 + 향후 재참조용. body 는 원본 그대로 보관."""
+def _save_archive(msg_id: int, ts_iso: str, text: str, *, when: datetime | None = None) -> None:
+    """ingest 저장 — 대시보드 + 향후 재참조용. body 는 원본 그대로 보관. `when` = 기록 날짜(기본 지금) — 되찾기
+    (`--backfill`)는 원래 게시 시각을 넘겨 화면이 그 글을 게시한 날에 묶는다."""
     try:
-        now = _now_kst()
+        now = when.astimezone(_KST) if when else _now_kst()
         date_iso = now.date().isoformat()
         day_dir = _ARCHIVE_DIR / date_iso
         day_dir.mkdir(parents=True, exist_ok=True)
@@ -342,14 +347,14 @@ def why_verdict(msgs: list[tuple[datetime, str]], now: datetime) -> tuple[str, l
     near = [(t, x) for t, x in msgs if not _matches_filter(x)
             and any(w in (x or "").strip().split("\n", 1)[0] for w in _NEAR_WORDS)]
     span = f"최근 {len(msgs)}건({msgs[-1][0]:%m-%d} ~ {last_at:%m-%d %H:%M})"
-    lines = [f"채널 마지막 글 {last_at:%Y-%m-%d %H:%M} · {span} 중 필터('{_TITLE_MATCH}') 일치 {len(hits)}건"
+    lines = [f"채널 마지막 글 {last_at:%Y-%m-%d %H:%M} · {span} 중 필터({' · '.join(_TITLE_MATCHES)}) 일치 {len(hits)}건"
              + (f" · 마지막 일치 {hits[0][0]:%Y-%m-%d %H:%M}" if hits else "")]
     if (now - last_at).days > _STALE_DAYS:
         return "channel_quiet", lines + [f"⏸ 원천 채널이 {(now - last_at).days}일째 아무 글도 올리지 않았습니다 — 우리 쪽 문제가 아닙니다."]
     if near and (not hits or near[0][0] > hits[0][0]):
         ex = " / ".join(f"{t:%m-%d} 「{(x or '').strip().splitlines()[0][:50]}」" for t, x in near[:3])
         return "title_drift", lines + [f"⚠️ 레딧 관련으로 보이는 글 {len(near)}건이 필터에 안 맞습니다(제목이 바뀐 것으로 보임): {ex}",
-                                       "→ 필터 문구(`_TITLE_MATCH`)를 새 제목에 맞춰야 합니다."]
+                                       "→ 필터 목록(`_TITLE_MATCHES`)에 새 제목을 더해야 합니다."]
     if not hits:
         heads = " / ".join(f"{t:%m-%d} 「{(x or '').strip().splitlines()[0][:30] if (x or '').strip() else '(사진·첨부)'}」"
                            for t, x in msgs[:3])
@@ -418,6 +423,82 @@ async def _why_async() -> int:
     return 0 if kind in ("ok", "channel_quiet", "series_stopped") else 1
 
 
+# ── 되찾기(사용자 2026-12-07 — 제목이 바뀐 동안 버린 글) ────────────────────────────────────────────
+# 폴링은 필터에 안 맞은 글도 seen 에 넣어 다시 보지 않으므로, 필터를 고쳐도 지난 글은 돌아오지 않는다(#18·#403).
+# 채널을 연재 낱말로 검색해 기간 안에서 **아직 아카이브에 없는** 일치 글만 원래 게시 날짜로 아카이브에 넣는다.
+# 우리 채널로는 **보내지 않는다** — 두 달치를 한꺼번에 밀어 넣으면 알림 폭주다(화면에서만 되찾는다).
+_BACKFILL_DAYS = 70
+_SEARCH_WORD = "미국 레딧"
+
+
+def archived_ids() -> set[int]:
+    """아카이브에 이미 있는 원천 글 번호 — 파일 이름 끝(`HHMMSS_{msg_id}.json`)에서 읽는다."""
+    out: set[int] = set()
+    if _ARCHIVE_DIR.exists():
+        for f in _ARCHIVE_DIR.glob("*/*.json"):
+            tail = f.stem.rsplit("_", 1)[-1]
+            if tail.isdigit():
+                out.add(int(tail))
+    return out
+
+
+def select_backfill(msgs: list[tuple[int, datetime, str]], cutoff: datetime, have: set[int]) -> list:
+    """되찾을 글 — 기간 안 · 필터 일치 · 아직 아카이브에 없음 · 오래된 것부터(순수)."""
+    pick = [(mid, t, x) for mid, t, x in msgs if t >= cutoff and mid not in have and _matches_filter(x)]
+    return sorted(pick, key=lambda m: m[0])
+
+
+async def _backfill_async(days: int) -> int:
+    import shutil
+    import tempfile
+    from telethon import TelegramClient
+    api_id = os.environ.get("TG_USER_API_ID", "").strip()
+    api_hash = os.environ.get("TG_USER_API_HASH", "").strip()
+    channel = os.environ.get("TG_INSIDER_CHANNEL", "insidertracking").strip()
+    session_path = os.environ.get("TG_USER_SESSION", str(_DEFAULT_SESSION)).strip()
+    src = Path(session_path if session_path.endswith(".session") else session_path + ".session")
+    print(f"# reddit_insider --backfill {days}일 · 채널 {channel} · 아카이브만(우리 채널로 보내지 않음)")
+    if not api_id or not api_hash or not src.exists():
+        print("❌ 자격증명 또는 세션 파일이 없습니다 — 되찾기 못 함")
+        return 2
+    cutoff = _now_kst() - timedelta(days=days)
+    tmp = tempfile.mkdtemp(prefix="reddit_backfill_")
+    msgs: list[tuple[int, datetime, str]] = []
+    try:
+        shutil.copy2(src, Path(tmp) / "s.session")      # 수집기와 세션 잠금이 겹치지 않게(사본)
+        client = TelegramClient(str(Path(tmp) / "s"), int(api_id), api_hash)
+        try:
+            await client.connect()
+            if not await client.is_user_authorized():
+                print("❌ 세션이 인증되지 않았습니다 — 되찾기 못 함")
+                return 2
+            async for m in client.iter_messages(channel, search=_SEARCH_WORD):
+                at = m.date.astimezone(_KST) if m.date else _now_kst()
+                if at < cutoff:
+                    break
+                msgs.append((int(m.id), at, _strip_md_bold((m.text or m.message or "").strip())))
+        except Exception as exc:                                   # noqa: BLE001
+            print(f"❌ 채널 검색 실패({type(exc).__name__}: {str(exc)[:160]})")
+            return 2
+        finally:
+            await client.disconnect()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    pick = select_backfill(msgs, cutoff, archived_ids())
+    for mid, at, text in pick:
+        _save_archive(mid, at.isoformat(), text, when=at)
+    print(f"검색 결과 {len(msgs)}건('{_SEARCH_WORD}', {cutoff:%Y-%m-%d} 이후) 중 연재 제목 일치·미보관 {len(pick)}건을 아카이브에 넣었습니다"
+          + (f" ({pick[0][1]:%m-%d} ~ {pick[-1][1]:%m-%d})" if pick else ""))
+    if pick:
+        try:
+            from bot.dashboard import regenerate_reddit_insider_index
+            regenerate_reddit_insider_index()
+            print("✅ 대시보드 페이지를 다시 만들었습니다")
+        except Exception as exc:                                   # noqa: BLE001
+            print(f"⚠️ 대시보드 재생성 실패({exc}) — 다음 수집 때 다시 만듭니다")
+    return 0
+
+
 def run() -> int:
     """동기 진입점 (systemd / CLI 용)."""
     return asyncio.run(_run_async())
@@ -440,6 +521,10 @@ def main() -> int:
         pass
     if "--why" in sys.argv[1:]:
         return asyncio.run(_why_async())
+    if "--backfill" in sys.argv[1:]:
+        i = sys.argv.index("--backfill")
+        nxt = sys.argv[i + 1] if i + 1 < len(sys.argv) else ""
+        return asyncio.run(_backfill_async(int(nxt) if nxt.isdigit() else _BACKFILL_DAYS))
     return run()
 
 
