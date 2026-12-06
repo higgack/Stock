@@ -2149,6 +2149,8 @@ _HN_CSS = """
 .hn-tools input{flex:1;min-width:200px;max-width:420px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--fg);font-size:13px}
 .hn-day{background:var(--card);border:1px solid var(--border);border-radius:12px;margin:10px 0;padding:4px 14px}
 .hn-day>summary{cursor:pointer;font-weight:600;padding:8px 4px;font-size:14px}
+.hn-month{margin:14px 0}
+.hn-month>summary{cursor:pointer;font-weight:700;padding:8px 4px;font-size:15px}
 .hn-meta{font-weight:400;font-size:12px;color:var(--muted);margin-left:8px}
 .hn-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;padding:4px 0 12px}
 @media (max-width:960px){.hn-grid{grid-template-columns:1fr}}
@@ -2366,6 +2368,7 @@ _HN_JS = r"""
   var q=document.getElementById('hn-q'), st=document.getElementById('hn-st');
   var pills=[].slice.call(document.querySelectorAll('[data-hnf]'));
   var days=[].slice.call(document.querySelectorAll('details[data-hnday]'));
+  var months=[].slice.call(document.querySelectorAll('details[data-hnmonth]'));
   if(!q) return;
   var reset=document.getElementById('hn-reset');
   var base=st?st.textContent:'', sel={}, wasOn=false;
@@ -2404,6 +2407,13 @@ _HN_JS = r"""
       var any=[].slice.call(d.querySelectorAll('[data-hncard]')).some(function(c){return c.style.display!=='none';});
       d.style.display=any?'':'none';
       if(any) d.open=true;
+    });
+    // 달 묶음 — 필터 중엔 걸린 날이 든 달을 펼치고 없는 달은 숨긴다 · 지우면 기본 펼침으로
+    months.forEach(function(m){
+      if(!on){m.style.display='';if(wasOn) m.open=m.getAttribute('data-open')==='1';return;}
+      var any=[].slice.call(m.querySelectorAll('details[data-hnday]')).some(function(d){return d.style.display!=='none';});
+      m.style.display=any?'':'none';
+      if(any) m.open=true;
     });
     wasOn=on;
     if(st) st.textContent=on?((names.length?('['+names.join(' · ')+'] '):'')+'조건에 맞는 카드 '+shown+'개'+(wait?(' · 아직 안 연 날 '+wait+'일은 펼치면 같이 걸러집니다'):'')):base;
@@ -4152,6 +4162,23 @@ def _day_lazy(rec: dict) -> str:
             f"{_day_summary(rec)}<div class='hn-lazy'>펼치면 불러옵니다…</div></details>")
 
 
+def _month_groups(recs: list[dict], open_month: str) -> str:
+    """최신일 뒤의 날들을 달마다 접는다(사용자 2026-12-06 "일별말고 월별로도 나눠줘. 너무 길어지는것 같아").
+    최신일과 같은 달만 펼쳐 두고 지난 달은 접는다 — 날 칸 자체는 그대로(본문은 펼칠 때 조각에서, `_day_lazy`)."""
+    groups: dict[str, list[dict]] = {}
+    for r in recs:                                     # 최신 → 과거 순서 유지
+        groups.setdefault(r["date"][:7], []).append(r)
+    out = []
+    for ym, rs in groups.items():
+        y, m = ym.split("-")
+        op = ym == open_month
+        span = rs[-1]["date"][5:] + (f" ~ {rs[0]['date'][5:]}" if len(rs) > 1 else "")
+        out.append(f"<details class='hn-month' data-hnmonth='1' data-open='{1 if op else 0}'{' open' if op else ''}>"
+                   f"<summary>🗓️ {y}년 {int(m)}월 <span class='hn-meta'>기록 {len(rs)}일 · {span}</span></summary>"
+                   + "".join(_day_lazy(r) for r in rs) + "</details>")
+    return "".join(out)
+
+
 def day_fragments(records: list[dict], now: datetime) -> dict[str, str]:
     """{조각 파일 이름: 본문} — 화면에 싣는 날 중 최신일을 뺀 나머지(최신일은 페이지 본문에 있다). `now` 는
     필수 — 어느 날이 '마치지 못함' 인지 오늘에 달렸다(기본값을 두면 테스트가 날짜에 묶인다, #425)."""
@@ -4315,10 +4342,8 @@ def render_page(records: list[dict], state: dict | None = None,
         f"<div class='stat'><div class='k'>AI 비용 (오늘 / 이번 달 / 누적)</div><div class='v'>"
         f"{_h.escape(_cost_line(now))}</div></div>"
         "</div>")
-    days = "".join(_day_html(r, open_=True, final=r["date"] not in live, now=now, latest=True, values=pos_vals, fx=fx, pnl=pnl_ctx)
-                   if i == 0
-                   else _day_lazy(r)
-                   for i, r in enumerate(recs)) or (
+    days = ((_day_html(recs[0], open_=True, final=recs[0]["date"] not in live, now=now, latest=True, values=pos_vals,
+                       fx=fx, pnl=pnl_ctx) + _month_groups(recs[1:], recs[0]["date"][:7])) if recs else "") or (
         f"<div class='hn-status'>아직 기록이 없습니다 — 매일 {RUN_HOUR:02d}:{RUN_MIN:02d} KST 이후 "
         "자동으로 모읍니다.</div>")
     shown = (f"총 {n_total}일 기록" if n_total <= RENDER_DAYS else
@@ -4439,7 +4464,7 @@ AI 정리는 한 주기에 {MAX_LLM_CALLS}번까지 부르고 남으면 15분 �
 실패로 세지 않고 다음 주기에 다시 합니다. AI 가 답했는데 쓸 수 없는 경우가 같은 종목에서
 {MAX_ANALYZE_TRIES}번이면 그날은 뉴스만 보여 줍니다.<br>
 <b>표시 범위</b> — 최근 {RENDER_DAYS}일만 보여 주고 그 앞은 보관만 합니다. 가장 최근 날만 바로 보이고
-지난 날은 펼칠 때 불러옵니다(보유 종목이 많으면 하루 칸이 무거워서). 검색·필터는 불러온 날에 걸리고, 아직
+최신일 아래의 날은 <b>달마다 묶어</b> 접어 둡니다(최신일과 같은 달만 펼침 · 머리에 그 달 기록 일수와 날짜 범위). 지난 날은 펼칠 때 불러옵니다(보유 종목이 많으면 하루 칸이 무거워서). 검색·필터는 불러온 날에 걸리고, 아직
 안 연 날은 펼치면 같이 걸러집니다(상태 줄이 몇 날이 남았는지 적습니다).<br>
 <b>필터 칩</b> — 여러 개를 함께 고를 수 있습니다(다시 누르면 풀립니다). 국내·해외는 '또는'(둘 다 고르면 전부),
 Pros·Cons·텔레그램은 '그리고'(고른 표식을 모두 가진 카드만)로 걸립니다. 상태 줄 앞 대괄호가 지금 걸린 칩입니다.
