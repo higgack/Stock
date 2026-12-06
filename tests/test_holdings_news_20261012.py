@@ -909,6 +909,7 @@ function matches(e, sel) {
   if (sel === '[data-hnf]') return e.getAttribute('data-hnf') !== null;
   if (sel === '[data-hncard]') return e.getAttribute('data-hncard') !== null;
   if (sel === 'details[data-hnday]') return e.tag === 'details' && e.getAttribute('data-hnday') !== null;
+  if (sel === 'details[data-hnmonth]') return e.tag === 'details' && e.getAttribute('data-hnmonth') !== null;
   if (sel === '.hn-lazy') return e.getAttribute('class') === 'hn-lazy';
   throw new Error('하네스가 모르는 선택자: ' + sel);
 }
@@ -919,13 +920,22 @@ const pills = []; { const re = /<span (class='pill[^']*' data-hnf='[^']*')>([^<]
   while ((m = re.exec(page))) { const e = new El('span', attrs(m[1])); e.textContent = m[2]; if (/ active'/.test(m[1])) e.classList.add('active'); pills.push(e); } }
 const resetM = page.match(/<span (class='pill hn-reset' id='hn-reset'[^>]*)>/);
 const resetEl = resetM ? new El('span', attrs(resetM[1])) : null;
+// 달 묶음(사용자 2026-12-06) — 날 칸이 어느 달 묶음 안에 있는지 위치로 가른다
+const monthAt = []; { const re = /<details (class='hn-month'[^>]*)>/g; let m;
+  while ((m = re.exec(page))) { const e = new El('details', attrs(m[1])); e.open = /\sopen(\s|$)/.test(m[1]); monthAt.push([m.index, e]); } }
+const months = monthAt.map(x => x[1]);
+const tops = [];
+let off = page.indexOf("<details class='hn-day'");
 const days = page.split("<details class='hn-day'").slice(1).map(chunk => {
   const head = chunk.slice(0, chunk.indexOf('>'));
   const d = new El('details', attrs(head), cardsOf(chunk));
   d.open = /\sopen(\s|$)/.test(head);
   if (chunk.includes("<div class='hn-lazy'>")) d.append(new El('div', { class: 'hn-lazy' }));
+  const own = monthAt.filter(x => x[0] < off).pop();
+  if (own) own[1].append(d); else tops.push(d);
+  off += "<details class='hn-day'".length + chunk.length;
   return d; });
-const root = new El('root', {}, pills.concat(days));
+const root = new El('root', {}, pills.concat(tops, months));
 const q = new El('input', { id: 'hn-q' }), st = new El('div', { id: 'hn-st' });
 st.textContent = (page.match(/<div id="hn-st" class="sub">([^<]*)<\/div>/) || [])[1] || '';
 global.document = { getElementById: id => (id === 'hn-q' ? q : id === 'hn-st' ? st : id === 'hn-reset' ? resetEl : null),
@@ -940,7 +950,8 @@ const vis = () => cards().filter(c => c.style.display !== 'none').map(c => c.get
 const snap = () => ({ st: st.textContent, vis: vis(), q: q.value,
   active: pills.filter(p => p.classList.contains('active')).map(p => p.getAttribute('data-hnf')), hits: cards().filter(c => c.classList.contains('hn-hit'))
   .map(c => c.getAttribute('data-q')), days: days.map(d => ({ lazy: d.getAttribute('data-lazy'),
-  display: d.style.display, open: d.open, note: (d.querySelector('.hn-lazy') || {}).textContent || '' })), fetched: fetched.slice() });
+  display: d.style.display, open: d.open, note: (d.querySelector('.hn-lazy') || {}).textContent || '' })),
+  months: months.map(m => ({ display: m.style.display, open: m.open })), fetched: fetched.slice() });
 const steps = process.argv[5] ? JSON.parse(fs.readFileSync(process.argv[5], 'utf8')) : null;
 (async () => {
   if (steps) {                     // [동작, 인자] 목록 — 시나리오를 테스트가 정한다
@@ -5218,3 +5229,33 @@ def test_matcher_change_requeues_failures_but_not_ok_stocks(hn, monkeypatch):
     assert f["status"] == "pending" and keep["status"] == "ok"
     f.update(status="failed", fpv=hn.fail_sig())
     assert hn.requeue_stale(rec, body=lambda l: "", pace=0) == 0
+
+
+def _two_months():
+    return [_page_rec(), {**_page_rec(), "date": "2026-10-11"},
+            {**_page_rec(), "date": "2026-09-30"}, {**_page_rec(), "date": "2026-09-29"}]
+
+
+def test_page_groups_past_days_by_month(hn):
+    """최신일 뒤의 날은 달마다 접는다(사용자 2026-12-06 "일별말고 월별로도") — 최신일은 묶음 밖 맨 위,
+    최신일과 같은 달만 펼침 · 지난 달은 접힘 · 날 순서(최신 → 과거)는 그대로."""
+    page = hn.render_page(_two_months(), {}, _t("2026-10-12T09:00"), gen="GEN")
+    first_month = page.index("<details class='hn-month'")
+    assert page.index("<details class='hn-day' data-hnday='1' data-open='1' open>") < first_month
+    oct_, sep = page.split("<details class='hn-month'")[1:]
+    assert "data-open='1' open>" in oct_[:60] and "2026년 10월" in oct_ and "기록 1일" in oct_
+    assert "data-open='0'>" in sep[:60] and "2026년 9월" in sep and "기록 2일 · 09-29 ~ 09-30" in sep
+    assert "hn_d_2026-10-11.html" in oct_ and "hn_d_2026-09-30.html" in sep and "hn_d_2026-09-29.html" in sep
+    assert sep.index("hn_d_2026-09-30.html") < sep.index("hn_d_2026-09-29.html")
+
+
+def test_page_js_month_groups_follow_the_filter(hn, tmp_path):
+    """필터 중엔 걸린 날이 든 달을 펼치고 하나도 없는 달은 숨긴다 · 지우면 기본(같은 달만 펼침)으로 — 접힌 달 안에서
+    걸린 카드가 달 묶음에 가려 안 보이면 필터가 안 먹은 것처럼 읽힌다."""
+    o = _harness(hn, tmp_path, _two_months(), [["open", 1], ["open", 2], ["open", 3], ["snap", "base"],
+                                              ["search", "삼성"], ["snap", "hit"], ["search", "없는종목ZZ"],
+                                              ["snap", "miss"], ["search", ""], ["snap", "cleared"]])
+    assert o["base"]["months"] == [{"display": "", "open": True}, {"display": "", "open": False}]
+    assert o["hit"]["months"] == [{"display": "", "open": True}, {"display": "", "open": True}]
+    assert [m["display"] for m in o["miss"]["months"]] == ["none", "none"]
+    assert o["cleared"]["months"] == [{"display": "", "open": True}, {"display": "", "open": False}]
