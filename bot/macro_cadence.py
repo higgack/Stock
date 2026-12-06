@@ -248,7 +248,7 @@ def _periods_behind(actual: date, expected: date, freq: str) -> int:
 
 
 # 보드 단위 **그룹 기본 규약**. 개별 id 를 열거하면 새 시리즈가 목록 밖으로
-# 새어 나간다(#24) — PPI 105종·CPI 52종은 전부 BLS 월간이라 한 줄이면 된다.
+# 새어 나간다(#24) — PPI 134종·CPI 74종(2026-12-06)은 전부 BLS 월간이라 한 줄이면 된다.
 # 개별 CADENCE 항목이 있으면 그쪽이 이긴다(벤치마크 CPIAUCSL 등).
 BLS_MONTHLY = ("M", 20, "BLS 월간 물가지수, 익월 중순~하순 공표")
 KR_PPI_MONTHLY = ("M", 22, "한국 PPI(한국은행) 익월 하순 공표")

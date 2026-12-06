@@ -671,7 +671,8 @@ class EcosM2NameResolutionTests(unittest.TestCase):
         # PCU336414336414 — FRED 400(미존재), BLS 미발행 확인(2026-07-04) →
         # 삭제(항공우주 상위그룹 PCU3364133641 이 커버). 사용자 '없는건 삭제'.
         self.assertFalse(any(s["id"] == "PCU336414336414" for s in PPI_SERIES))
-        self.assertEqual(len(PPI_SERIES), 105)  # +발굴 3차 14(2026-07-05) +4차 10(2026-07-24)
+        # +발굴 3차 14(2026-07-05) +4차 10(2026-07-24) +5차 29(2026-12-06 전자·식품·서비스·소매 마진)
+        self.assertEqual(len(PPI_SERIES), 134)
 
     def test_stale_drop_and_note(self):
         # 12개월+ 미갱신 = 목록 자동 제외 + 하단 제외 안내(사용자 2026-07-04
@@ -869,7 +870,8 @@ class CpiBoardTests(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
         # 1차 40(2026-07-24) + 2차 감사 12종 − CUSR0000SETE
         # (자동차보험 CPI — FRED 가 400 을 주는 죽은 시리즈, 2026-08-20 제거)
-        self.assertEqual(len(ids), 51)
+        # + 3차 23종(2026-12-06 "CPI 에 전자제품 … 더 추가할 수 있는 건 더" — 전부 fredgraph 실측)
+        self.assertEqual(len(ids), 74)
         for s in CPI_SERIES:
             for k in ("id", "name", "cat", "stocks"):
                 self.assertTrue(s.get(k), f"{s.get('id')} missing {k}")
@@ -1078,3 +1080,145 @@ class LiveOverlayTests20260820(unittest.TestCase):
         self.assertIn("['dgs30','DGS30',1]", html)
         # 안내문도 같은 커밋 규약 — 카드가 아니라 가이드라 페이지 grep 허용
         self.assertIn("5분마다 실시간", html)
+
+
+class CpiPpiPassthrough20261206Tests(unittest.TestCase):
+    """CPI↔PPI 전가 스프레드 + CPI 전자제품(사용자 2026-12-06 "CPI 에 전자제품 … CPI 랑 PPI 랑 같이 비교하기도").
+    ID 는 전부 같은 날 fredgraph CSV 로 실측했다 — 회귀는 쌍의 **구조**(어느 쪽이 CPI·PPI 인가)와 배선을 잰다."""
+
+    def _hist(self, start, step, n=30):
+        return _mk_hist([start + step * i for i in range(n)], 2023)
+
+    def test_pairs_put_cpi_on_out_and_ppi_on_inp(self):
+        cpi = {s["id"] for s in CPI_SERIES}
+        keys = [p["key"] for p in fb._CPI_PPI_PAIRS]
+        self.assertEqual(len(keys), len(set(keys)))
+        for p in fb._CPI_PPI_PAIRS:
+            self.assertIn(p["out"], cpi, p["key"])                       # 소비자가 = CPI 보드에 있는 시리즈
+            self.assertTrue(p["inp"].startswith(("PCU", "WPU")), p["key"])  # 생산자가 = PPI 계열
+            self.assertTrue(p["label"] and p["stocks"])
+
+    def test_electronics_category_on_cpi_board(self):
+        elec = {s["id"] for s in CPI_SERIES if s["cat"] == "Electronics & Communication"}
+        for want in ("CUSR0000SERAC", "CUSR0000SEEE01", "CUSR0000SERA", "CUSR0000SEEE", "CUUR0000SEED"):
+            self.assertIn(want, elec)
+        # FRED 에 없는(같은 날 404) BLS 단품은 추측 등재하지 않는다(#151)
+        ids = {s["id"] for s in CPI_SERIES}
+        for absent in ("CUSR0000SERA01", "CUSR0000SEEE04", "CUSR0000SEHK01"):
+            self.assertNotIn(absent, ids)
+        # NSA 시리즈는 이름이 그 사실을 말한다(MoM 계절성)
+        for s in CPI_SERIES:
+            if s["id"].startswith("CUUR"):
+                self.assertIn("NSA", s["name"], s["id"])
+
+    def test_spreads_use_the_given_pairs(self):
+        H = {"CUSR0000SERAC": self._hist(100, 1.0), "PCU334310334310": self._hist(100, 0.0),
+             "PCU324110324110": self._hist(100, 1.0), "WPU0561": self._hist(100, 0.0)}
+        out = fb.margin_spreads(H, fb._CPI_PPI_PAIRS)
+        self.assertEqual([m["key"] for m in out], ["tv"])        # 정유 마진 쌍은 섞이지 않는다
+        self.assertGreater(out[0]["spread"], 5)
+        self.assertEqual([m["key"] for m in fb.margin_spreads(H)], ["refining"])   # 기본은 기존 마진 쌍
+
+    def test_panel_wording_and_both_pages(self):
+        m = [{"key": "tv", "label": "TV·오디오 기기", "out_yoy": 3.0, "in_yoy": -1.0, "spread": 4.0,
+              "trend3m": 1.0, "stocks": "삼성전자", "asof": "2026-10"}]
+        panel = fb._margin_panel(m, kind="passthrough")
+        self.assertIn("CPI↔PPI 전가 스프레드", panel)
+        self.assertIn("▲ CPI 쪽 +1.0pp", panel)
+        self.assertNotIn("▲ 개선", panel)
+        # 음수 스프레드가 0 쪽으로 좁혀져도(−5→−3, 추세 +2) '확대' 라고 적지 않는다(독립 리뷰)
+        narrow = fb._margin_panel([{**m[0], "spread": -3.0, "trend3m": 2.0}], kind="passthrough")
+        self.assertIn("▲ CPI 쪽 +2.0pp", narrow)
+        self.assertNotIn("확대 +", narrow)
+        self.assertNotIn("💹 마진 스프레드", panel)
+        self.assertIn("▲ 개선", fb._margin_panel(m))            # 기존 마진 패널 낱말은 그대로
+        for html in (fb.render_ppi_page([], passthrough=m), fb.render_cpi_page([], passthrough=m)):
+            self.assertIn("id=\"passthrough\"", html)
+            self.assertIn("기준 2026-10", html)
+        self.assertNotIn("id=\"passthrough\"", fb.render_cpi_page([]))
+
+    def test_regenerate_passes_passthrough_and_survives_its_failure(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        seen = {}
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch("bot.dashboard.ARCHIVE_ROOT", Path(d)), \
+                mock.patch.object(fb, "_ensure_chartjs", lambda: False), \
+                mock.patch.object(fb, "_load_ppi", lambda: ([], [], [])), \
+                mock.patch.object(fb, "_load_cpi", lambda: ([], [])), \
+                mock.patch.object(fb, "_load_liq", side_effect=RuntimeError("x")), \
+                mock.patch.object(fb, "render_ppi_page",
+                                  lambda *a, **k: (seen.setdefault("ppi", k.get("passthrough")), "p")[1]), \
+                mock.patch.object(fb, "render_cpi_page",
+                                  lambda *a, **k: (seen.setdefault("cpi", k.get("passthrough")), "c")[1]):
+            sentinel = [{"key": "tv"}]
+            with mock.patch.object(fb, "_load_passthrough", lambda: sentinel):
+                fb.regenerate_fred_boards()
+            self.assertIs(seen["ppi"], sentinel)
+            self.assertIs(seen["cpi"], sentinel)
+            self.assertEqual((Path(d) / "cpi.html").read_text(encoding="utf-8")[:1], "c")
+            seen.clear()
+            with mock.patch.object(fb, "_load_passthrough", side_effect=RuntimeError("down")):
+                fb.regenerate_fred_boards()                       # 곁들이 실패가 보드를 지우지 않는다(#315)
+            self.assertEqual(seen, {"ppi": [], "cpi": []})
+            self.assertTrue((Path(d) / "cpi.html").exists())
+
+
+class FredPacing20261206Tests(unittest.TestCase):
+    """FRED 한도 분당 120건 — 재생성이 ~270건으로 늘어(2026-12-06) 네트워크 요청 사이 최소 간격을 둔다."""
+
+    def test_pace_waits_out_the_gap_and_cache_hits_do_not_wait(self):
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        from bot import fred_client as fc
+        clock = [1000.0]
+        slept = []
+
+        def sleep(x):
+            slept.append(round(x, 3))
+            clock[0] += x
+
+        class R:
+            def raise_for_status(self):
+                pass
+
+            def json(self):
+                return {"observations": [{"date": "2026-01-01", "value": "1"}]}
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(fc, "_CACHE_DIR", Path(d)), \
+                mock.patch.object(fc, "_env_key", lambda k: "k"), \
+                mock.patch.object(fc.time, "monotonic", lambda: clock[0]), \
+                mock.patch.object(fc.time, "sleep", sleep), \
+                mock.patch.object(fc, "_last_req", [0.0]), \
+                mock.patch.object(fc.requests, "get", lambda *a, **k: R()) as _g:
+            fc.fetch_history("AAA", ttl_hours=1)
+            fc.fetch_history("BBB", ttl_hours=1)          # 바로 이어진 요청 → 간격만큼 기다린다
+            fc.fetch_history("AAA", ttl_hours=1)          # 캐시 적중 → 기다리지 않는다
+        self.assertEqual(slept, [fc._MIN_GAP_S])
+        self.assertLessEqual(60.0 / fc._MIN_GAP_S, 120)            # 분당 120건 이하(여유 포함)
+
+    def test_every_fred_request_goes_through_pace(self):
+        """한 함수만 늦추면 같은 키의 다른 호출이 그 분에 얹혀 한도를 넘는다(독립 리뷰) — 모듈의 모든
+        `requests.get` 바로 앞 문장이 `_pace()` 인지 AST 로 잰다(새 호출부도 자동으로 걸린다, #24)."""
+        import ast
+        tree = ast.parse(open("bot/fred_client.py", encoding="utf-8").read())
+        gets = 0
+        for node in ast.walk(tree):
+            for field in ("body", "orelse", "finalbody"):
+                stmts = getattr(node, field, None)
+                if not isinstance(stmts, list):
+                    continue
+                for i, st in enumerate(stmts):
+                    calls = [c for c in ast.walk(st) if isinstance(c, ast.Call)
+                             and isinstance(c.func, ast.Attribute) and c.func.attr == "get"
+                             and isinstance(c.func.value, ast.Name) and c.func.value.id == "requests"]
+                    if not calls or isinstance(st, (ast.Try, ast.If, ast.For, ast.With, ast.FunctionDef)):
+                        continue
+                    gets += 1
+                    prev = stmts[i - 1] if i else None
+                    self.assertTrue(isinstance(prev, ast.Expr) and isinstance(prev.value, ast.Call)
+                                    and getattr(prev.value.func, "id", "") == "_pace",
+                                    f"line {st.lineno}: requests.get 앞에 _pace() 가 없다")
+        self.assertGreaterEqual(gets, 7)

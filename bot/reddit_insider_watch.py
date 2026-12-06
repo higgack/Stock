@@ -319,6 +319,105 @@ async def _run_async() -> int:
     return 0
 
 
+# ── 진단(사용자 2026-12-06 "레딧게시물 업데이트가 안되는데 텔레그램원천채널에서 업데이트를 중단한거야?") ──────
+# 수집기는 채널을 읽는 데 성공하면 '점검' 시각을 찍지만(`feed_health.mark`) 제목 필터에 안 맞는 글은 **조용히**
+# 버린다 — 그래서 '원천이 연재를 멈췄다' 와 '제목이 바뀌어 필터가 못 잡는다' 가 같은 화면(마지막 포워드만 낡음)이다
+# (#52·#82). 같은 채널을 읽기만 해서 갈래를 가른다(seen·아카이브·점검 도장 무변경, #264).
+_WHY_SCAN = 200
+_STALE_DAYS = 3
+_NEAR_WORDS = ("레딧", "reddit", "Reddit", "REDDIT", "게시물 분석")
+
+
+def why_verdict(msgs: list[tuple[datetime, str]], now: datetime) -> tuple[str, list[str]]:
+    """(갈래, 설명 줄) — msgs = 채널 최근 글 [(시각, 본문)] 최신 → 과거. 갈래:
+    'no_posts'(못 읽음·0건) · 'channel_quiet'(채널 자체가 `_STALE_DAYS` 일 넘게 조용) · 'title_drift'(레딧 비슷한
+    글은 있는데 필터에 안 맞음 — 제목이 바뀜) · 'series_stopped'(채널은 글을 올리는데 레딧 관련 글이 없음) ·
+    'ok'(최근에 필터에 맞는 글이 있음)."""
+    if not msgs:
+        return "no_posts", ["채널에서 글을 하나도 읽지 못했습니다(권한·채널 이름 확인)."]
+    last_at = msgs[0][0]
+    hits = [(t, x) for t, x in msgs if _matches_filter(x)]
+    # 비슷한 제목은 필터와 **같은 범위**(첫 줄)에서만 찾는다 — 본문에 Reddit 이 언급된 뉴스를 '제목 변경' 으로 읽으면
+    # 멀쩡한 필터를 고치라고 하게 된다(독립 리뷰 2026-12-06)
+    near = [(t, x) for t, x in msgs if not _matches_filter(x)
+            and any(w in (x or "").strip().split("\n", 1)[0] for w in _NEAR_WORDS)]
+    span = f"최근 {len(msgs)}건({msgs[-1][0]:%m-%d} ~ {last_at:%m-%d %H:%M})"
+    lines = [f"채널 마지막 글 {last_at:%Y-%m-%d %H:%M} · {span} 중 필터('{_TITLE_MATCH}') 일치 {len(hits)}건"
+             + (f" · 마지막 일치 {hits[0][0]:%Y-%m-%d %H:%M}" if hits else "")]
+    if (now - last_at).days > _STALE_DAYS:
+        return "channel_quiet", lines + [f"⏸ 원천 채널이 {(now - last_at).days}일째 아무 글도 올리지 않았습니다 — 우리 쪽 문제가 아닙니다."]
+    if near and (not hits or near[0][0] > hits[0][0]):
+        ex = " / ".join(f"{t:%m-%d} 「{(x or '').strip().splitlines()[0][:50]}」" for t, x in near[:3])
+        return "title_drift", lines + [f"⚠️ 레딧 관련으로 보이는 글 {len(near)}건이 필터에 안 맞습니다(제목이 바뀐 것으로 보임): {ex}",
+                                       "→ 필터 문구(`_TITLE_MATCH`)를 새 제목에 맞춰야 합니다."]
+    if not hits:
+        heads = " / ".join(f"{t:%m-%d} 「{(x or '').strip().splitlines()[0][:30] if (x or '').strip() else '(사진·첨부)'}」"
+                           for t, x in msgs[:3])
+        return "series_stopped", lines + [f"⏸ 채널은 글을 올리지만 {span} 안에 레딧 분석 글이 없습니다 — 원천이 이 연재를 멈춘 것으로 보입니다"
+                                          f"(최근 글: {heads})."]
+    # 일치 글이 스캔 창 안에 있어도 **오래됐으면** 연재가 멈춘 것이다 — 채널은 계속 글을 올리는데 마지막 일치가
+    # `_STALE_DAYS` 일 넘게 지났으면 'ok' 가 아니다(독립 리뷰 2026-12-06: 14일 전 일치 1건이 '✅' 로 읽혔다)
+    age = (now - hits[0][0]).days
+    if age > _STALE_DAYS:
+        return "series_stopped", lines + [f"⏸ 채널은 계속 글을 올리지만 마지막 레딧 분석 글이 {age}일 전입니다 — "
+                                          "원천이 이 연재를 멈춘 것으로 보입니다(우리 수집기 문제가 아닙니다)."]
+    return "ok", lines + ["✅ 최근 일치 글이 있습니다 — 수집기가 그 글을 받았는지는 아카이브 날짜와 대조하세요."]
+
+
+async def _why_async() -> int:
+    import shutil
+    import tempfile
+    api_id = os.environ.get("TG_USER_API_ID", "").strip()
+    api_hash = os.environ.get("TG_USER_API_HASH", "").strip()
+    channel = os.environ.get("TG_INSIDER_CHANNEL", "insidertracking").strip()
+    session_path = os.environ.get("TG_USER_SESSION", str(_DEFAULT_SESSION)).strip()
+    print(f"# reddit_insider --why · 인터프리터 {sys.executable} · 채널 {channel} · 읽기 전용(seen·아카이브 무변경)")
+    try:
+        from telethon import TelegramClient
+    except ImportError:
+        print("❌ telethon 미설치 — 판정 불가(수집기와 같은 venv 로 실행하세요)")
+        return 2
+    if not api_id or not api_hash:
+        print("❌ TG_USER_API_ID / TG_USER_API_HASH 미설정 — 판정 불가")
+        return 2
+    try:
+        api_id_int = int(api_id)
+    except ValueError:
+        print("❌ TG_USER_API_ID 가 정수가 아닙니다 — 판정 불가")
+        return 2
+    src = Path(session_path if session_path.endswith(".session") else session_path + ".session")
+    if not src.exists():
+        print(f"❌ 세션 파일이 없습니다({src}) — 판정 불가(수집기도 같은 이유로 못 읽습니다)")
+        return 2
+    # 세션 SQLite 를 **사본**으로 연다 — 타이머가 같은 순간 수집기를 띄우면 원본을 둘이 열어 'database is locked'
+    # 로 한쪽 폴링이 날아간다(독립 리뷰 2026-12-06 · trade 백필 진단과 같은 처방)
+    tmp = tempfile.mkdtemp(prefix="reddit_why_")
+    try:
+        shutil.copy2(src, Path(tmp) / "s.session")
+        client = TelegramClient(str(Path(tmp) / "s"), api_id_int, api_hash)
+        try:
+            await client.connect()
+            if not await client.is_user_authorized():
+                print("❌ 세션이 인증되지 않았습니다 — 판정 불가(수집기도 같은 이유로 못 읽습니다)")
+                return 2
+            msgs = [(m.date.astimezone(_KST) if m.date else _now_kst(),
+                     _strip_md_bold((m.text or m.message or "").strip()))
+                    async for m in client.iter_messages(channel, limit=_WHY_SCAN)]
+        except Exception as exc:                                   # noqa: BLE001
+            print(f"❌ 채널을 읽지 못했습니다({type(exc).__name__}: {str(exc)[:160]}) — 판정 불가"
+                  "(채널 이름 TG_INSIDER_CHANNEL · 요청 제한(FloodWait) 확인)")
+            return 2
+        finally:
+            await client.disconnect()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    kind, lines = why_verdict(msgs, _now_kst())
+    for ln in lines:
+        print(ln)
+    print(f"판정: {kind}")
+    return 0 if kind in ("ok", "channel_quiet", "series_stopped") else 1
+
+
 def run() -> int:
     """동기 진입점 (systemd / CLI 용)."""
     return asyncio.run(_run_async())
@@ -339,6 +438,8 @@ def main() -> int:
             load_dotenv(env_path, override=False)
     except ImportError:
         pass
+    if "--why" in sys.argv[1:]:
+        return asyncio.run(_why_async())
     return run()
 
 
