@@ -24786,17 +24786,20 @@ class TestRealestateRegionsDaejeonSejong20260808:
         want = {"11200": "서울 성동구", "11620": "서울 관악구",
                 "11170": "서울 용산구", "11545": "서울 금천구",
                 "52111": "전주 완산구", "28185": "인천 연수구",
-                "27260": "대구 수성구"}
+                "27260": "대구 수성구", "31140": "울산 남구",
+                "43113": "청주 흥덕구", "51110": "춘천시"}
         for code, name in want.items():
             assert _REGIONS.get(code) == name
         assert "28245" not in _REGIONS and "27110" not in _REGIONS
         assert not any(k.startswith("45") for k in _REGIONS)
+        # 강원특별자치도도 신규 시도코드 51(옛 42 무효)
+        assert not any(k.startswith("42") for k in _REGIONS)
         assert len(set(_REGIONS.values())) == len(_REGIONS)
 
 
 class TestRealestateInfographicPppReadability20260808:
     """사용자 2026-08-08 스크린샷 — '평당가 비교' 섹션이 n등분한 좁은 세로
-    막대 + 지역명 4글자 절단 + 6.5pt 로 렌더돼 지역이 늘어날수록(20개) 더
+    막대 + 지역명 4글자 절단 + 6.5pt 로 렌더돼 지역이 늘어날수록(23개) 더
     안 보이던 문제. 위 '평균 거래가' 섹션과 같은 가로 막대 행 레이아웃으로
     교체(10pt 지역명 전체·9pt 값+단위, n 에 비례해 세로로 늘어나 안 찌그러짐)."""
 
@@ -24807,7 +24810,7 @@ class TestRealestateInfographicPppReadability20260808:
         assert "만원/평" in src, "평당가 값에 단위 라벨이 없음"
 
     def test_render_infographic_scales_with_many_regions(self, tmp_path, monkeypatch):
-        # 실제 등록된 지역 수(현재 20개)로 렌더 — 크래시/음수 높이 없이
+        # 실제 등록된 지역 수(현재 23개)로 렌더 — 크래시/음수 높이 없이
         # 끝까지 완주하는지 스모크 테스트(폰트 게이트만 우회, Nanum 미설치
         # 샌드박스 대응 — 실제 글리프 렌더는 VM 몫).
         import bot.realestate_infographic as ri
