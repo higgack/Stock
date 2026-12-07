@@ -1,0 +1,256 @@
+"""야후(yfinance) 호출 계측 — 언제·어디서·몇 번 부르고 몇 번 429 를 받았나.
+
+왜(사용자 2026-12-07 "야후호출시간도 조사해줘"): 결산 감사(FCF·PER 밴드)가 같은 아침에
+`Too Many Requests` 로 막혔는데, 야후를 쓰는 모듈이 38개라 코드만 읽어서는 **언제 누가**
+한도를 태우는지 답할 수 없다(#69 느린 곳을 고치려면 재는 것부터 · #12 추측 금지).
+
+방식: `yfinance.data.YfData._make_request`(모든 야후 HTTP 요청이 지나는 한 곳)를 감싸
+요청마다 (10분 구간 · 프로세스 · 호출한 우리 코드 · 엔드포인트 · 결과)를 센다. 메모리에서
+세고 1분마다 `~/.tradingagents/yf_meter/YYYY-MM-DD.jsonl` 에 덧붙인다(여러 프로세스가 같은
+파일에 한 줄씩 append — 줄이 짧아 섞이지 않는다). 14일 지난 파일은 지운다.
+
+⚠️ 못 보는 축(#274): 쿠키·crumb 요청(같은 함수 밖) · yfinance 가 아닌 경로로 야후를 치는 코드.
+⚠️ 계측은 절대 요청을 바꾸지 않는다 — 감싼 함수의 반환·예외를 그대로 넘기고, 기록 실패는 삼킨다.
+
+보기: `cd ~/stock && .venv/bin/python -m bot.yf_meter --report [--days 2]`
+"""
+from __future__ import annotations
+
+import atexit
+import json
+import os
+import sys
+import threading
+import time
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+_KST = timezone(timedelta(hours=9))
+_DIR_NAME = "yf_meter"
+_FLUSH_SEC = 60
+_KEEP_DAYS = 14
+_REPO = Path(__file__).resolve().parent.parent
+
+_lock = threading.Lock()
+_counts: Counter = Counter()
+_last_flush = time.time()
+_installed = False
+
+
+def _dir() -> Path:
+    return Path.home() / ".tradingagents" / _DIR_NAME
+
+
+def _proc() -> str:
+    a = sys.argv[0] if sys.argv else ""
+    try:
+        p = Path(a).resolve()
+        return str(p.relative_to(_REPO)) if _REPO in p.parents else (p.name or "?")
+    except Exception:                                          # noqa: BLE001
+        return Path(a).name or "?"
+
+
+def kind_of(url: str) -> str:
+    """엔드포인트 종류 — 경로에서 query 앞 두 마디(v8/finance/chart → finance/chart)."""
+    u = str(url or "").split("?", 1)[0]
+    parts = [p for p in u.split("/")[3:] if p]
+    if parts and parts[0][:1] == "v" and parts[0][1:].isdigit():
+        parts = parts[1:]
+    return "/".join(parts[:2]) or "?"
+
+
+def caller_of(frame) -> str:
+    """요청을 부른 **우리** 코드(bot/·trade/ 의 첫 프레임) — 'bot/x.py:func'."""
+    f = frame
+    while f is not None:
+        fn = f.f_code.co_filename
+        try:
+            rel = Path(fn).resolve().relative_to(_REPO)
+        except Exception:                                      # noqa: BLE001
+            rel = None
+        if rel is not None and rel.parts and rel.parts[0] in ("bot", "trade") \
+                and rel.name != "yf_meter.py":
+            return f"{rel.as_posix()}:{f.f_code.co_name}"
+        f = f.f_back
+    return "?"
+
+
+def record(kind: str, result: str, caller: str, *, now: datetime | None = None) -> None:
+    """한 요청을 센다(순수 카운터 + 주기 flush). 절대 던지지 않는다."""
+    global _last_flush
+    try:
+        t = (now or datetime.now(_KST)).astimezone(_KST)
+        bucket = t.strftime("%Y-%m-%d %H:") + f"{t.minute // 10}0"
+        with _lock:
+            _counts[(bucket, _proc(), caller, kind, result)] += 1
+            due = time.time() - _last_flush >= _FLUSH_SEC
+        if due:
+            flush()
+    except Exception:                                          # noqa: BLE001
+        pass
+
+
+def flush() -> int:
+    """메모리 카운트를 날짜별 jsonl 에 덧붙인다 — 쓴 줄 수. 실패해도 던지지 않는다."""
+    global _last_flush
+    with _lock:
+        items = list(_counts.items())
+        _counts.clear()
+        _last_flush = time.time()
+    if not items:
+        return 0
+    n = 0
+    try:
+        d = _dir()
+        d.mkdir(parents=True, exist_ok=True)
+        by_day: dict[str, list[str]] = {}
+        for (bucket, proc, caller, kind, result), c in items:
+            by_day.setdefault(bucket[:10], []).append(json.dumps(
+                {"t": bucket, "proc": proc, "caller": caller, "kind": kind,
+                 "result": result, "n": c}, ensure_ascii=False))
+        for day, lines in by_day.items():
+            with open(d / f"{day}.jsonl", "a", encoding="utf-8") as fh:
+                fh.write("\n".join(lines) + "\n")
+            n += len(lines)
+        cutoff = (datetime.now(_KST) - timedelta(days=_KEEP_DAYS)).strftime("%Y-%m-%d")
+        for p in d.glob("*.jsonl"):
+            if p.stem < cutoff:
+                p.unlink(missing_ok=True)
+    except Exception:                                          # noqa: BLE001
+        pass
+    return n
+
+
+def _wrap(orig):
+    def _make_request(self, url, *a, **kw):
+        caller = "?"
+        try:
+            caller = caller_of(sys._getframe(1))
+        except Exception:                                      # noqa: BLE001
+            pass
+        try:
+            resp = orig(self, url, *a, **kw)
+        except Exception as exc:
+            name = type(exc).__name__
+            record(kind_of(url), "429" if "RateLimit" in name or "Too Many" in str(exc)
+                   else f"예외 {name}", caller)
+            raise
+        record(kind_of(url), str(getattr(resp, "status_code", "?")), caller)
+        return resp
+    _make_request._yf_meter = True
+    return _make_request
+
+
+def _patch(mod) -> None:
+    cls = getattr(mod, "YfData", None)
+    fn = getattr(cls, "_make_request", None) if cls else None
+    if fn is None or getattr(fn, "_yf_meter", False):
+        return
+    cls._make_request = _wrap(fn)
+
+
+class _Finder:
+    """`yfinance.data` 가 처음 import 될 때 감싼다 — 야후를 안 쓰는 프로세스엔 비용 0."""
+
+    def find_spec(self, name, path=None, target=None):
+        if name != "yfinance.data":
+            return None
+        import importlib.machinery as _m
+        spec = _m.PathFinder.find_spec(name, path)
+        if spec is None or spec.loader is None:
+            return None
+        loader = spec.loader
+        orig_exec = loader.exec_module
+
+        def exec_module(module):
+            orig_exec(module)
+            try:
+                _patch(module)
+            except Exception:                                  # noqa: BLE001
+                pass
+        loader.exec_module = exec_module
+        return spec
+
+
+def install() -> None:
+    """한 번만. 이미 import 됐으면 바로 감싸고, 아니면 import 될 때 감싼다."""
+    global _installed
+    if _installed or os.environ.get("NOAH_YF_METER") == "0":
+        return
+    _installed = True
+    try:
+        mod = sys.modules.get("yfinance.data")
+        if mod is not None:
+            _patch(mod)
+        else:
+            sys.meta_path.insert(0, _Finder())
+        atexit.register(flush)
+    except Exception:                                          # noqa: BLE001
+        pass
+
+
+# ── 보고 ──────────────────────────────────────────────────────────────
+
+def load(days: int = 1, *, now: datetime | None = None) -> list[dict]:
+    now = (now or datetime.now(_KST)).astimezone(_KST)
+    out: list[dict] = []
+    for i in range(days):
+        p = _dir() / f"{(now - timedelta(days=i)).strftime('%Y-%m-%d')}.jsonl"
+        try:
+            for ln in p.read_text(encoding="utf-8").splitlines():
+                try:
+                    out.append(json.loads(ln))
+                except ValueError:
+                    continue
+        except OSError:
+            continue
+    return out
+
+
+def report_lines(rows: list[dict], top: int = 3) -> list[str]:
+    """시간(KST)별 요청 수·429 수·상위 호출 코드 + 전체 상위 호출 코드."""
+    if not rows:
+        return ["기록 없음 — 계측이 배포된 뒤 야후 요청이 한 번도 없었거나 아직 1분 flush 전입니다."]
+    by_hour: dict[str, Counter] = {}
+    rl_hour: Counter = Counter()
+    tot: Counter = Counter()
+    rl_caller: Counter = Counter()
+    for r in rows:
+        h = str(r.get("t", ""))[:13]
+        n = int(r.get("n") or 0)
+        key = f"{r.get('caller')} [{r.get('kind')}]"
+        by_hour.setdefault(h, Counter())[key] += n
+        tot[key] += n
+        if r.get("result") == "429":
+            rl_hour[h] += n
+            rl_caller[key] += n
+    out = ["시각(KST)       요청   429  상위 호출 코드"]
+    for h in sorted(by_hour):
+        c = by_hour[h]
+        tops = " · ".join(f"{k} {v}" for k, v in c.most_common(top))
+        out.append(f"{h}시  {sum(c.values()):>5}  {rl_hour.get(h, 0):>4}  {tops}")
+    out.append("")
+    out.append(f"전체 요청 {sum(tot.values())}건 · 429 {sum(rl_hour.values())}건")
+    out.append("요청 많은 순:")
+    out += [f"  {v:>6}  {k}" for k, v in tot.most_common(12)]
+    if rl_caller:
+        out.append("429 받은 순:")
+        out += [f"  {v:>6}  {k}" for k, v in rl_caller.most_common(8)]
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description="야후(yfinance) 호출 계측 보고")
+    ap.add_argument("--report", action="store_true")
+    ap.add_argument("--days", type=int, default=1)
+    a = ap.parse_args(argv)
+    rows = load(max(1, a.days))
+    print(f"# yf_meter · 최근 {a.days}일 · {_dir()}")
+    print("\n".join(report_lines(rows)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
