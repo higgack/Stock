@@ -42782,6 +42782,43 @@ class TestMultiSplitEpsReconcile20260827:
         assert not res.get("trim_note"), res.get("trim_note")
 
 
+    def test_unknown_splits_do_not_establish_basis_klac_20261207(
+            self, monkeypatch):
+        """2026-12-07 결산 ❌ KLAC: 야후 429 로 분할 이력을 못 받은 날, 제출일만으로
+        기저를 '확정' 해 FY2023 24.15(분할 전 제출 · 미조정) → FY2024 2.03(분할 뒤
+        소급조정)을 화면에 그대로 실었다. 분할을 모르면 확정이 아니다 — 안전망이
+        그 급변을 잘라내고 사유를 남긴다(같은 데이터에 분할을 알면 ÷10 으로 이어진다)."""
+        import bot.edgar_eps as ee
+        import bot.per_band as pb
+        a = [("2019-06-30", 7.49), ("2020-06-30", 7.70), ("2021-06-30", 13.37),
+             ("2022-06-30", 21.92), ("2023-06-30", 24.15), ("2024-06-30", 2.03),
+             ("2025-06-30", 3.04), ("2026-06-30", 3.66)]
+        af = {p: ("2026-08-06" if p >= "2024" else f"{int(p[:4]) + 2}-08-05")
+              for p, _v in a}
+        h = {"quarterly": [], "annual": a, "q_filed": {}, "a_filed": af,
+             "tag": "EarningsPerShareDiluted"}
+        monkeypatch.setattr(ee, "eps_history", lambda t, years=10: h)
+        closes = [(f"{y}-{m:02d}-01", 100.0) for y in range(2019, 2027)
+                  for m in range(1, 13) if f"{y}-{m:02d}" <= "2026-11"]
+        monkeypatch.setattr(pb, "live_price", lambda *a, **k: None)
+        monkeypatch.setattr(pb, "split_factors", lambda t: [])
+
+        def _eps(res):
+            return {str(r.get("period"))[:10]: r.get("eps")
+                    for r in (res or {}).get("rows") or []}
+
+        # 분할을 모르는 날 — 24.15 와 2.03 이 나란히 실리면 안 된다
+        monkeypatch.setattr(pb, "_price_history", lambda t, y: (closes, [], False))
+        res, _why = pb.for_ticker("KLAC")
+        vals = [v for v in _eps(res).values() if v]
+        assert not (vals and max(vals) / min(vals) > 5), sorted(_eps(res).items())
+        # 분할을 아는 날 — 옛 연간이 ÷10 으로 이어진다
+        monkeypatch.setattr(pb, "_price_history",
+                            lambda t, y: (closes, [("2026-06-01", 10.0)], True))
+        res, _why = pb.for_ticker("KLAC")
+        e = _eps(res)
+        assert any(abs((v or 0) - 2.415) < 1e-6 for v in e.values()), sorted(e.items())
+
 class TestTelethonResolveFloodGuard20260827:
     """사용자 2026-08-27 알림: "⚠️ 나쁜양파 동기화 — 세션/접근 실패 /
     FloodWaitError: A wait of 8073 seconds is required (caused by

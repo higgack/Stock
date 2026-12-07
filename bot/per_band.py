@@ -1045,7 +1045,12 @@ def for_ticker(ticker: str, snap: dict | None = None,
         # ① 제출일 기준 **확정** 환산(EDGAR — filed 를 아는 경로만) →
         # ② 측정 기반 정합(#162)은 filed 가 **없는** 경로의 안전망으로만.
         rows, _det = adjust_eps_by_filed(rows, filed or {}, _splits)
-        if basis_established_by_filed(rows, filed or {}):
+        # ⚠️ 제출일은 '언제 냈나' 만 말한다 — 기저를 확정하려면 **분할 이력도** 알아야
+        # 한다(2026-12-07 결산 ❌ KLAC: 야후 429 로 월봉이 차트 폴백(분할 칸 없음)으로
+        # 오고 별도 분할 조회도 빈 손이라 2026-06 10:1 분할을 몰랐는데, 제출일만으로
+        # '확정' 이라 보고 FY2023 24.15(미조정) → FY2024 2.03(소급조정)을 그대로 실었다).
+        # 분할을 모르면 확정이 아니다 — 아래 측정 정합·잘라내기 안전망을 태운다.
+        if (_splits_known or _splits) and basis_established_by_filed(rows, filed or {}):
             # 기저가 사실로 확정됐다 — 남은 급변은 실적이다. 측정 정합이
             # 그걸 '미정합'으로 읽어 잘라내면 정당한 이력이 사라진다(#259
             # 3차: 실적 7배 점프 → 연간 잘림 → 결산분기 복원 재료 소실).
