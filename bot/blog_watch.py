@@ -127,6 +127,10 @@ _BLOGS = (
     # 비워 둔다(재지 않은 값을 드리프트 기준선으로 박지 않는다). VM 의 `--check kk_kontemp`
     # 가 채널 제목을 찍는다 — 사용자가 원하는 표시명이 있으면 그때 바꾼다. 필터 없음(전체 글).
     {"id": "kk_kontemp", "title": "kk_kontemp", "categories": None},
+    # 사용자 2026-12-07: "https://m.blog.naver.com/PostList.naver?blogId=jiniand1004, 블로그에 추가,
+    # 제목은 10년재무재표" — blogId 는 사용자가 준 주소 그대로(#362), 표시명은 사용자 지정 원문 그대로.
+    # 채널 제목은 이 환경에서 못 재 비워 둔다(#165 — VM `--check jiniand1004` 가 찍는다). 필터 없음.
+    {"id": "jiniand1004", "title": "10년재무재표", "categories": None},
 )
 # 제거: pillion21("알바트로스의 파생 이야기") — 이웃공개 블로그라 RSS 미노출 +
 # 본문 자동추출 불가(로그인 벽). 자동수집 효과 없어 제외(사용자 2026-06-21).

@@ -1189,7 +1189,10 @@ _SITES_TEXT = """🔗 <b>참고 사이트</b>
  • <a href="https://dashboard.camelresearch.com/">Axis</a>
  • <a href="https://consensus.cryptoquant.com/">Cryptoquant</a>
  • <a href="https://www.finboard.co.kr/?view=agent">Finboard</a>
- • <a href="https://jangreuman-chemical.netlify.app/">장르만케미칼</a>"""
+ • <a href="https://jangreuman-chemical.netlify.app/">장르만케미칼</a>
+ • <a href="https://us-screener-two.vercel.app/?v=2">미국기업 스크리너</a>
+ • <a href="https://kr-screener-nine.vercel.app/">한국기업 스크리너</a>
+ • <a href="https://hft.md/">Learn Quant</a>"""
 
 
 # Section divider used throughout _HELP_TEXT. Must match the literal

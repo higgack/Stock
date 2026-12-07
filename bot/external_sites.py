@@ -80,6 +80,10 @@ SITES: tuple[Site, ...] = (
     # 사용자 2026-11-24: "'장르만케미칼' 로 Sites 와 main board 에 모두 등록" —
     # 두 표면 명시라 nav 등재.
     Site("장르만케미칼", "장르만케미칼", "https://jangreuman-chemical.netlify.app/"),
+    # 사용자 2026-12-07: 세 곳 모두 "Sites 랑 메인대시보드에 추가" + 제목 지정 — 두 표면 명시라 nav 등재.
+    Site("미국기업 스크리너", "미국기업 스크리너", "https://us-screener-two.vercel.app/?v=2"),
+    Site("한국기업 스크리너", "한국기업 스크리너", "https://kr-screener-nine.vercel.app/"),
+    Site("Learn Quant", "Learn Quant", "https://hft.md/"),
 )
 
 
