@@ -3844,6 +3844,8 @@ Pre-commit 검증) 적용 대상 — 리뷰 시 "이건 Copilot이 짰으니 기
     `thoughts_token_count` 가 빠졌다 — 청구 기준 토큰은 `usage_tracker.genai_tokens` 한 곳에서 낸다(#38). 그리고 청구액에서
     한 원장만 빼고 나머지를 NOAH 몫(₩11.7만)이라 적었는데, 실측은 ₩4,778 이었고 trade 원장(`~/.trade/usage.jsonl`)은 세지도
     않았다 — 몫은 **원장을 전부 세어 대조**한 뒤에만 말할 것(#12·#165).
+477. **#278 을 또 했다 — `cd ~/stock` 없이 `-m bot.…` 명령을 건넸다**(2026-12-07 레딧 `--backfill`: 홈에서 실행해
+    `No module named 'bot'` 두 번): 명령을 건넬 땐 실행 위치까지 한 줄에 — `cd ~/stock && .venv/bin/python -m …`.
    (새 실수 = 날짜 + 한 줄 추가 의무. 항목이 구조적으로 막히면[코드가 그 실패모드
    자체를 불가능하게 바꾼 경우 — 규율로 매번 기억하는 게 아니라] "#N SUPERSEDED by
    <커밋/PR>" 태그 추가, 2026-08-09 Cerebras 지식베이스 블로그 검토 — age-decay
