@@ -59,6 +59,7 @@ def test_main_counts_block_line(monkeypatch, capsys):
     monkeypatch.setattr(fa, "audit_one", lambda tk, d, years=3: {
         "lines": [f"── {tk}"], "bad": 0, "unknown": 1, "bad_axes": [],
         "unknown_axes": ["①재계산(yf)"], "snap_empty": True})
+    monkeypatch.setattr(fa, "yf_info_probe", lambda tk: "직접 확인 스텁")
     monkeypatch.setattr(fa.sys, "argv", ["fcf_audit", "AAA", "BBB", "CCC"])
     rc = fa.main()
     out = capsys.readouterr().out
@@ -312,3 +313,65 @@ def test_live_quote_full_prefers_stored_full_over_thin(tmp_path, monkeypatch):
     d, seen = _stored_vs_thin(tmp_path, monkeypatch)
     d.build_live_quote("005930.KS", full=True)
     assert "STORED-FULL" in seen and "THIN" not in seen, seen
+
+
+# ── 2026-12-07 결산 ❌ 3건 ────────────────────────────────────────────────
+
+def test_moves_zero_on_us_weekend_snapshot_is_not_red():
+    """12-07 08:26 KST = 미국 일요일 저녁 — 전날 휴장 + 오늘 장 없음이면 순위 0 이 정상일 수 있다."""
+    from bot.scripts.dart_mcap_audit import moves_zero_expected as f
+    assert f("2026-12-07 08:26:44")[0] is True
+    assert f("2026-12-05 08:26:44")[0] is False      # 금요일 장 뒤 → 움직였어야 한다
+    assert f("2026-12-08 07:00:00")[0] is False      # 월요일 장 끝난 뒤
+    assert f("2026-12-01 23:30:00")[0] is False      # 화요일 장중, 전날(월) 거래
+    assert f("엉뚱함")[0] is None
+
+
+def test_mcap_audit_moves_line_marks(monkeypatch):
+    """배선: 주말 스냅샷은 ⚠️, 평일 스냅샷은 여전히 ❌(파서 회귀 탐지는 유지)."""
+    import bot.scripts.dart_mcap_audit as a
+    src = open(a.__file__, encoding="utf-8").read()
+    assert "moves_zero_expected(dd.get(\"fetched_at\"))" in src
+
+
+def test_fcf_block_line_carries_direct_probe(monkeypatch, capsys):
+    import bot.scripts.fcf_audit as fa
+    monkeypatch.setattr(fa, "audit_one", lambda tk, d, years=3: {
+        "lines": [f"── {tk}"], "bad": 0, "unknown": 1, "bad_axes": [],
+        "unknown_axes": [], "snap_empty": True})
+    monkeypatch.setattr(fa, "yf_info_probe", lambda tk: f"직접 확인({tk}): 가짜")
+    monkeypatch.setattr(fa.sys, "argv", ["fcf_audit", "AAA", "BBB"])
+    fa.main()
+    line = [l for l in capsys.readouterr().out.splitlines() if "스냅샷 빈 응답" in l][0]
+    assert line.endswith("직접 확인(AAA): 가짜")
+
+
+def test_yf_info_probe_branches(monkeypatch):
+    import sys, types
+    import bot.scripts.fcf_audit as fa
+
+    class _T:
+        def __init__(self, tk): pass
+        info = {}
+        def history(self, period): return [1, 2, 3]
+    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(Ticker=_T, __version__="9.9"))
+    s = fa.yf_info_probe("BDX")
+    assert "9.9" in s and ".info 빈 응답" in s and "일봉 3행" in s and ".info 만 비었다" in s
+    _T.history = lambda self, period: []
+    assert "야후 전체가 막혔을 수" in fa.yf_info_probe("BDX")
+
+
+def test_dump_edgar_shows_filed_and_split_factor(monkeypatch):
+    """KLAC 류 — 행별 제출일과 화면 환산 배수를 찍어 원인을 가른다."""
+    import bot.edgar_eps as ee
+    import bot.per_band as pb
+    from bot.scripts.per_band_audit import dump_edgar
+    monkeypatch.setattr(ee, "eps_history", lambda tk, years=10: {
+        "tag": "EPSD", "quarterly": [],
+        "annual": [("2023-06-30", 24.15), ("2024-06-30", 2.03)],
+        "a_filed": {"2023-06-30": "2025-08-01", "2024-06-30": "2026-08-01"}, "q_filed": {}})
+    monkeypatch.setattr(pb, "_price_history", lambda tk, y: ([], [("2026-01-15", 10.0)], True))
+    out = "\n".join(dump_edgar("KLAC"))
+    assert "2026-01-15 ×10" in out
+    assert "2023-06-30  24.15  제출 2025-08-01  ÷10" in out
+    assert "2024-06-30  2.03  제출 2026-08-01  ÷1" in out

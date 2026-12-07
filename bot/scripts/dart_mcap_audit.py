@@ -37,6 +37,32 @@ def _mark(ok: bool, warn: bool = False) -> str:
     return _WARN if warn else (_OK if ok else _NG)
 
 
+def moves_zero_expected(fetched_at: str | None) -> tuple[bool | None, str]:
+    """(순위 0 이 정상일 수 있나, 사유) — 스냅샷(KST 문자열) 직전 하루 사이 미국 거래가 있었나.
+
+    전날(ET)이 휴장이고 그날 장도 아직 안 끝났으면 직전 갱신 이후 시세가 안 움직였다 → True.
+    시각·달력을 못 읽으면 None(판정 불가, #54). 그 밖은 False(순위가 움직였어야 한다).
+    """
+    try:
+        from zoneinfo import ZoneInfo
+        t = datetime.strptime(str(fetched_at)[:19], "%Y-%m-%d %H:%M:%S").replace(tzinfo=_KST)
+        et = t.astimezone(ZoneInfo("America/New_York"))
+    except Exception:                                          # noqa: BLE001
+        return None, f"수집 시각({fetched_at})을 못 읽어 판정 불가"
+    from datetime import timedelta as _td
+    from bot.market_calendar import is_trading_day
+    prev = (et.date() - _td(days=1)).isoformat()
+    p_open, d_open = is_trading_day("US", prev), is_trading_day("US", et.date().isoformat())
+    if p_open is None or d_open is None:
+        return None, "미국 거래 달력을 못 읽어 판정 불가"
+    closed_today = d_open and et.hour >= 16
+    stamp = f"수집 {et:%m-%d %H:%M} ET"
+    if not p_open and not closed_today:
+        return True, (f"{stamp} · 전날 {prev} 미국 휴장이고 오늘 장도 아직 안 끝남 — "
+                      "직전 갱신 이후 순위가 안 움직인 것일 수 있다")
+    return False, f"{stamp} · 직전 하루 사이 미국 거래가 있었다"
+
+
 def _now() -> datetime:
     """감사의 시계(KST) — 테스트가 갈아끼운다. 창·지연 배지·미래 날짜가 모두
     이 한 시각으로 잰다(한 실행 안에서 '오늘' 이 둘이면 갈라진다, #249)."""
@@ -442,8 +468,16 @@ def audit_marketcap() -> None:
            f"로고없음 {sum(1 for r in rows if not r.get('logo'))}행")
         nmv = sum(1 for r in rows if r.get("rank_move"))
         if key == "marketcap":     # 원본이 moves 속성을 주는 축(실측)
-            _p(f"  {_mark(nmv > 0)} 순위변화(moves) 비영 {nmv}행 "
-               + ("" if nmv else "— 전 행 0 = moves 속성 파서 회귀 의심"))
+            _quiet, _qwhy = moves_zero_expected(dd.get("fetched_at"))
+            if nmv:
+                _p(f"  {_OK} 순위변화(moves) 비영 {nmv}행")
+            elif _quiet is not False:
+                # 2026-12-07 결산 ❌: 미국 일요일 저녁(ET) 스냅샷 — 그 하루 사이 거래가 없으면
+                # 순위가 안 움직이는 게 정상일 수 있다. 원본이 무엇과 비교하는지는 안 쟀다(#165)
+                # → ❌ 대신 ⚠️ 로 사실과 사유를 적는다(#260).
+                _p(f"  {_WARN} 순위변화(moves) 비영 0행 — {_qwhy}")
+            else:
+                _p(f"  {_NG} 순위변화(moves) 비영 0행 — {_qwhy} · 전 행 0 = moves 속성 파서 회귀 의심")
         else:
             _p(f"  (참고) 순위변화 비영 {nmv}행 — 이 축은 원본이 moves 를 안 준다")
         pcs = [r.get("chg_pct") for r in rows]
