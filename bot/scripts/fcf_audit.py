@@ -275,6 +275,38 @@ def no_cf_reason(snap: dict | None) -> str | None:
     return f"손익·재무상태표는 왔는데 현금흐름표만 원천에 없음 — {fact}"
 
 
+def yf_info_probe(tk: str) -> str:
+    """빈 스냅샷 한 종목을 야후에 직접 물어 갈래를 한 문장으로(판정 근거 = 원문, #82).
+
+    `.info` 만 막혔는지(일봉은 온다), 야후 전체가 막혔는지(일봉도 0행), 예외인지를 가른다.
+    처방이 다르다 — `.info` 만이면 yfinance 판·야후 쿠키 문제, 전체면 IP 차단·레이트리밋.
+    """
+    try:
+        import yfinance as yf
+    except Exception as exc:                                   # noqa: BLE001
+        return f"직접 확인 불가: yfinance import 실패 {type(exc).__name__}"
+    ver = getattr(yf, "__version__", "?")
+    t = yf.Ticker(tk)
+    try:
+        info = t.info or {}
+        info_s = ("빈 응답" if not info else
+                  f"키 {len(info)}개 · quoteType {info.get('quoteType')!r}")
+    except Exception as exc:                                   # noqa: BLE001
+        info_s = f"예외 {type(exc).__name__}: {str(exc)[:90]}"
+    try:
+        n = len(t.history(period="5d"))
+        hist_s = f"일봉 {n}행"
+    except Exception as exc:                                   # noqa: BLE001
+        n, hist_s = None, f"일봉 예외 {type(exc).__name__}: {str(exc)[:60]}"
+    if n:
+        why = "→ 일봉은 오고 .info 만 비었다(야후 종목정보 경로·yfinance 판 문제)"
+    elif n == 0:
+        why = "→ 일봉도 0행 — 야후 전체가 막혔을 수 있다(IP 차단·레이트리밋)"
+    else:
+        why = "→ 일봉 조회도 예외 — 야후 접속 자체를 확인"
+    return f"직접 확인({tk}): yfinance {ver} · .info {info_s} · {hist_s} {why}"
+
+
 def snapshot_block_line(empty: list, n: int) -> str:
     """종목 다수가 빈 스냅샷이면 원천 차단 ❌ 한 줄(아니면 빈 문자열).
 
@@ -666,6 +698,9 @@ def main(argv: list[str] | None = None) -> int:
             empty.append(tk)
     _blk = snapshot_block_line(empty, len(tickers))
     if _blk:
+        # 결산은 이 한 줄만 올린다 — '왜 비었나' 를 같은 줄에 싣는다(#356 · 2026-11-23·12-07
+        # 두 번 연속 4/4 였는데 줄이 원인을 말하지 않았다).
+        _blk += " · " + yf_info_probe(empty[0])
         print(_blk)
         tot_bad += 1
     print("=" * 60)

@@ -256,11 +256,32 @@ def dump_edgar(ticker: str, limit: int = 40) -> list[str]:
     if not h:
         return ["  · EDGAR 커버리지 없음"]
     out = [f"  · EDGAR 태그 {h.get('tag')}"]
-    for k in ("quarterly", "annual"):
+    # ⚠️ 2026-12-07 결산 ❌ KLAC(FY2023 24.15 → FY2024 2.03): 분할 환산은 **행별 제출일과
+    # 분할일**로 정해지는데(adjust_eps_by_filed) 옛 덤프는 둘 다 안 찍어 원인을 못 갈랐다(#82).
+    # 제품이 쓰는 그 분할 이력(_price_history · 모르면 split_factors)과 행마다 걸린 배수를 같이 찍는다.
+    try:
+        import bot.per_band as pb
+        _px, _sp, _known = pb._price_history(ticker, 10)
+        splits = pb.dedupe_splits(_sp if _known else (_sp or pb.split_factors(ticker)))
+        out.append(f"  · 분할 이력(가격 응답에 분할 칸 {'있음' if _known else '없음 → 별도 조회'}): "
+                   + (", ".join(f"{d} ×{r:g}" for d, r in splits) or "없음"))
+    except Exception as exc:                                   # noqa: BLE001
+        splits = []
+        out.append(f"  · 분할 이력 조회 실패: {type(exc).__name__} {exc}")
+    for k, fk in (("quarterly", "q_filed"), ("annual", "a_filed")):
         rows = h.get(k) or []
-        out.append(f"    {k}: {len(rows)}개")
+        filed = h.get(fk) or {}
+        out.append(f"    {k}: {len(rows)}개  (기간 · 원천 EPS · 제출일 · 화면 환산 배수)")
+        # 배수는 제품 함수가 낸 값에서 되짚는다(같은 규칙을 복제하지 않는다, #38).
+        try:
+            import bot.per_band as pb
+            adj = dict(pb.adjust_eps_by_filed(rows, filed, splits)[0])
+        except Exception:                                      # noqa: BLE001
+            adj = {}
         for p, v in rows[-limit:]:
-            out.append(f"      {p}  {v}")
+            a = adj.get(p)
+            f = (f"÷{v / a:.4g}" if a and v else "—")
+            out.append(f"      {p}  {v}  제출 {filed.get(str(p)[:10]) or '—'}  {f}")
     return out
 
 
