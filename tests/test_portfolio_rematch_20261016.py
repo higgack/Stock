@@ -195,15 +195,19 @@ def test_rematch_is_offline_when_nothing_is_due(pf, ar, monkeypatch):
     assert pf.rematch_unmatched() == 0
 
 
-def test_summary_lists_the_reason(pf, ar):
+def test_summary_lists_names_only(pf, ar):
+    """요약엔 미매칭 이름만 — 사유는 모델에 남되 요약에 싣지 않는다(사용자 2026-12-07 인동첨단소재: 상폐·OTC
+    종목에 'AI: 식별 못 함 · 다음 재시도' 가 붙어 소음이었다. 옛 계약은 사유를 싣는 것이었다, #222)."""
     ar._CACHE_PATH.write_text(json.dumps({"sk에코플랜트": {"why": "AI: 식별 못 함", "final": True, "ts": time.time()}},
                                          ensure_ascii=False), "utf-8")
     holdings = [{"상품명": "SK에코플랜트", "matched": False, "source": None},
                 {"상품명": "에버스핀 테크놀로지", "matched": False, "source": None}]
     why = pf._unmatched_why(holdings)
-    txt = pf.format_summary_text({"unmatched_names": [h["상품명"] for h in holdings], "unmatched_why": why})
-    assert any(x.startswith("  · SK에코플랜트 — AI: 식별 못 함 · 다음 재시도") for x in txt.splitlines())
-    assert "  · 에버스핀 테크놀로지 — 아직 AI 매칭을 묻지 않음" in txt.splitlines()
+    assert "식별 못 함" in why["SK에코플랜트"]                        # 사유는 모델에 그대로 남는다
+    lines = pf.format_summary_text({"unmatched_names": [h["상품명"] for h in holdings], "unmatched_why": why}).splitlines()
+    assert "⚠️ 미매칭 2종목 (수동 확인 필요)" in lines
+    assert "  · SK에코플랜트" in lines and "  · 에버스핀 테크놀로지" in lines
+    assert not any("—" in x and ("SK에코" in x or "에버스핀" in x) for x in lines)
 
 
 def test_build_model_records_reasons(pf, ar, monkeypatch):

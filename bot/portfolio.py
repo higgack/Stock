@@ -305,10 +305,10 @@ def format_summary_text(model: dict) -> str:
     if um:
         unique = sorted(set(um))
         lines.append(f"\n⚠️ 미매칭 {len(unique)}종목 (수동 확인 필요)")
-        whys = model.get("unmatched_why") or {}
+        # 이름만 — 사유·재시도 예정은 요약에 싣지 않는다(사용자 2026-12-07: 상폐·OTC 종목에 AI 사유가 붙어
+        # 소음이었다). 사유는 model["unmatched_why"] 와 `python -m bot.portfolio_auto_resolve` 진단이 계속 든다.
         for n in unique:
-            w = whys.get(n)
-            lines.append(f"  · {n} — {w}" if w else f"  · {n}")
+            lines.append(f"  · {n}")
     return "\n".join(lines)
 
 
