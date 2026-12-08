@@ -1,0 +1,63 @@
+"""2026-12-08 결산 ❌ 3건(Market cap) — 감사 줄이 원인을 가를 재료를 싣는다(#356).
+
+- 순위 연속: 앞 12개만 찍어 끊긴 자리가 안 보였다 → 끊긴 행·빠진 순위·중복.
+- 정렬: '내림차순 위반'만 찍어 오름차순 축(P/E)의 정상 쌍을 역전이라 적었다(#47).
+- 순위변화 0: 속성이 없어 0 인지 원천이 0 을 줬는지 파서가 기록한다(moves_attr).
+"""
+from bot.scripts import dart_mcap_audit as a
+
+
+def test_rank_break_names_where():
+    r = list(range(1, 31)) + [32, 33]
+    out = a.rank_break(r)
+    assert "31번째 행에서 끊김" in out and "빠진 순위 [31]" in out and "최대 33" in out
+    assert a.rank_break(list(range(1, 6))) == ""
+    assert "중복 [3]" in a.rank_break([1, 2, 3, 3, 5])
+
+
+def test_sort_break_uses_majority_direction():
+    names = ["A", "B", "C", "D", "E"]
+    d, bad = a.sort_break(names, [1.03, 2.28, 3.61, 2.0, 5.0])
+    assert d == "오름차순" and bad == [(3, "C", 3.61, "D", 2.0)]   # 정상 쌍은 안 찍는다
+    d, bad = a.sort_break(names, [9, 8, 7, 8, 1])
+    assert d == "내림차순" and bad == [(3, "C", 7, "D", 8)]
+    assert a.sort_break(names, [1, None, 2, 3, 4])[1] == []
+
+
+def _rows(n, attr, mv=0):
+    return [{"rank_move": mv, "moves_attr": attr} for _ in range(n)]
+
+
+def test_moves_line_branches():
+    mk, ln = a.moves_line(_rows(3, True, 2), False, "x")
+    assert mk == a._OK
+    mk, ln = a.moves_line(_rows(100, True), False, "x")
+    assert mk == a._WARN and "100/100" in ln and "파서 문제 아님" in ln
+    mk, ln = a.moves_line(_rows(100, False), False, "x")
+    assert mk == a._NG and "0/100" in ln
+    mk, ln = a.moves_line(_rows(100, False), True, "주말")
+    assert mk == a._WARN
+    mk, ln = a.moves_line([{"rank_move": 0}], False, "x")        # 옛 캐시
+    assert mk == a._NG and "판정 불가" in ln
+    mk, ln = a.moves_line([{"rank_move": 0}], None, "x")
+    assert mk == a._WARN
+
+
+def test_parser_records_moves_attr():
+    from bot import marketcap_client as mc
+    assert mc._PARSER_V >= 7
+    tr = ('<tr><td class="rank-td td-right" moves="0">1</td><td><div class="company-name">Apple</div>'
+          '<div class="company-code">AAPL</div></td><td>$4.1 T</td><td>$270</td><td>1.2%</td><td>USA</td></tr>'
+          '<tr><td class="rank-td td-right">2</td><td><div class="company-name">Nvidia</div>'
+          '<div class="company-code">NVDA</div></td><td>$4.0 T</td><td>$170</td><td>1.0%</td><td>USA</td></tr>')
+    rows = mc._parse_rank_rows(tr)
+    assert [r["moves_attr"] for r in rows] == [True, False]
+    assert [r["rank_move"] for r in rows] == [0, 0]
+
+
+def test_audit_wiring_uses_helpers():
+    import ast, inspect
+    src = inspect.getsource(a.audit_marketcap)
+    calls = {n.func.id for n in ast.walk(ast.parse(src))
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
+    assert {"rank_break", "sort_break", "moves_line", "moves_zero_expected"} <= calls

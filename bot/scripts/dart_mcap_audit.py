@@ -63,6 +63,59 @@ def moves_zero_expected(fetched_at: str | None) -> tuple[bool | None, str]:
     return False, f"{stamp} · 직전 하루 사이 미국 거래가 있었다"
 
 
+def rank_break(ranks: list) -> str:
+    """순위가 1..N 연속이 아닐 때 **어디서** 끊겼는지 — 앞 12개만 찍으면 끊긴 자리가
+    그 뒤면 연속처럼 보인다(2026-12-08 결산: '실제 앞부분 [1..12]', #356)."""
+    for i, r in enumerate(ranks):
+        if r != i + 1:
+            lo = max(0, i - 2)
+            miss = sorted(set(range(1, len(ranks) + 1)) - {x for x in ranks if isinstance(x, int)})
+            dup = sorted(k for k, v in Counter(ranks).items() if v > 1)
+            return (f"{i + 1}번째 행에서 끊김 — 주변 {ranks[lo:i + 3]} · 빠진 순위 "
+                    f"{miss[:8]}{'…' if len(miss) > 8 else ''} · 중복 {dup[:6]} · 최대 {max((x for x in ranks if isinstance(x, int)), default='—')}")
+    return ""
+
+
+def sort_break(names: list, vals: list) -> tuple[str, list]:
+    """(우세 방향, 그 방향을 어긴 자리[(행번호, 이름, 값, 다음 이름, 다음 값)]).
+
+    옛 판은 '내림차순 위반'만 찍어 오름차순 축(P/E)에선 **정상 쌍**을 역전으로 적었다
+    (2026-12-08 결산: 1.03→2.28→3.61 을 '역전' 이라 함, #47)."""
+    pairs = [(i, vals[i], vals[i + 1]) for i in range(len(vals) - 1)
+             if vals[i] is not None and vals[i + 1] is not None]
+    up = sum(1 for _, a, b in pairs if a < b)
+    down = sum(1 for _, a, b in pairs if a > b)
+    asc = up >= down
+    bad = [(i + 1, names[i], a, names[i + 1], b) for i, a, b in pairs
+           if (a > b if asc else a < b)]
+    return ("오름차순" if asc else "내림차순"), bad
+
+
+def moves_line(rows: list, quiet, why: str) -> tuple[str, str]:
+    """(표식, 문장) — 순위변화가 전 행 0 일 때 **속성이 없어서인지 원천이 0 을 줬는지**.
+
+    속성은 있는데 전부 0 이면 원천 화면도 0 이다 — 우리가 고칠 게 없으니 ⚠️(#260).
+    속성이 한 행에도 없으면 원천 구조가 바뀌었거나 파서가 놓친 것 — ❌.
+    옛 캐시(moves_attr 없음)는 갈래를 모르므로 옛 판정을 그대로 둔다(#54)."""
+    nmv = sum(1 for r in rows if r.get("rank_move"))
+    if nmv:
+        return _OK, f"순위변화(moves) 비영 {nmv}행"
+    seen = [r.get("moves_attr") for r in rows]
+    known = all(isinstance(x, bool) for x in seen) and bool(seen)
+    nattr = sum(1 for x in seen if x)
+    if quiet is True:
+        return _WARN, f"순위변화(moves) 비영 0행 — {why}"
+    if known and nattr:
+        return _WARN, (f"순위변화(moves) 비영 0행 — {why} · moves 속성은 {nattr}/{len(rows)}행에 있고 "
+                       "값이 전부 0 = 원천 화면도 순위변화 0(아직 재계산 전일 수 있다 — 파서 문제 아님)")
+    if known:
+        return _NG, (f"순위변화(moves) 비영 0행 — {why} · moves 속성이 0/{len(rows)}행 = "
+                     "원천 구조 변경 또는 파서 회귀(rank-td 의 moves 속성)")
+    if quiet is None:
+        return _WARN, f"순위변화(moves) 비영 0행 — {why}"
+    return _NG, f"순위변화(moves) 비영 0행 — {why} · 옛 캐시라 속성 유무 판정 불가 · 전 행 0 = moves 속성 파서 회귀 의심"
+
+
 def _now() -> datetime:
     """감사의 시계(KST) — 테스트가 갈아끼운다. 창·지연 배지·미래 날짜가 모두
     이 한 시각으로 잰다(한 실행 안에서 '오늘' 이 둘이면 갈라진다, #249)."""
@@ -423,7 +476,7 @@ def audit_marketcap() -> None:
         ranks = [r.get("rank") for r in rows]
         contig = ranks == list(range(1, len(rows) + 1))
         _p(f"  {_mark(contig)} 순위 1..{len(rows)} 연속 "
-           f"{'' if contig else f'— 실제 앞부분 {ranks[:12]}'}")
+           f"{'' if contig else '— ' + rank_break(ranks)}")
         vals = [_money(str(r.get("metric") or "")) for r in rows]
         nmiss = sum(1 for v in vals if v is None)
         _p(f"  {_mark(not nmiss, warn=bool(nmiss))} 메트릭 파싱 실패 {nmiss}행"
@@ -433,17 +486,11 @@ def audit_marketcap() -> None:
         # ⚠️ 축마다 정렬 방향이 다르다 — P/E 는 낮은 순, MC loss 는 손실이 큰
         # 순(부호로는 오름차순)이다. '내림차순'을 일괄로 기대하면 정상 화면을
         # ❌ 로 찍는다(v1 이 그랬다 — 감사가 거짓 경보를 내는 실수 #47 의 짝).
-        seq = [abs(v) if key == "mc_loss" else v for v in vals if v is not None]
-        desc = all(a >= b for a, b in zip(seq, seq[1:]))
-        asc = all(a <= b for a, b in zip(seq, seq[1:]))
-        _dir = "내림차순" if desc else "오름차순" if asc else "정렬 깨짐"
+        seq = [abs(v) if key == "mc_loss" and v is not None else v for v in vals]
+        _dir, _bad = sort_break([r.get("name") for r in rows], seq)
         _base = "절대값 " if key == "mc_loss" else ""
-        _p(f"  {_mark(desc or asc)} 메트릭 {_base}단조 정렬 ({_dir}) "
-           + ("" if (desc or asc) else "— 역전 " + str([
-               (rows[i].get("name"), vals[i], rows[i + 1].get("name"), vals[i + 1])
-               for i in range(len(vals) - 1)
-               if vals[i] is not None and vals[i + 1] is not None
-               and vals[i] < vals[i + 1]][:3])))
+        _p(f"  {_mark(not _bad)} 메트릭 {_base}단조 정렬 ({_dir}"
+           + (")" if not _bad else f" 우세 · 어긋난 자리 {len(_bad)}곳) — 행·이름·값 {_bad[:3]}"))
         # 컬럼 밀림 탐지 — 시총류 축만: metric/price = 발행주식수 sane band
         if key in ("marketcap", "revenue", "earnings"):
             odd = []
@@ -468,16 +515,11 @@ def audit_marketcap() -> None:
            f"로고없음 {sum(1 for r in rows if not r.get('logo'))}행")
         nmv = sum(1 for r in rows if r.get("rank_move"))
         if key == "marketcap":     # 원본이 moves 속성을 주는 축(실측)
+            # 2026-12-07 결산 ❌: 미국 일요일 저녁(ET) 스냅샷 — 그 하루 사이 거래가 없으면
+            # 순위가 안 움직이는 게 정상일 수 있다(#165·#260). 2026-12-08: 속성 유무로 갈래를 가른다.
             _quiet, _qwhy = moves_zero_expected(dd.get("fetched_at"))
-            if nmv:
-                _p(f"  {_OK} 순위변화(moves) 비영 {nmv}행")
-            elif _quiet is not False:
-                # 2026-12-07 결산 ❌: 미국 일요일 저녁(ET) 스냅샷 — 그 하루 사이 거래가 없으면
-                # 순위가 안 움직이는 게 정상일 수 있다. 원본이 무엇과 비교하는지는 안 쟀다(#165)
-                # → ❌ 대신 ⚠️ 로 사실과 사유를 적는다(#260).
-                _p(f"  {_WARN} 순위변화(moves) 비영 0행 — {_qwhy}")
-            else:
-                _p(f"  {_NG} 순위변화(moves) 비영 0행 — {_qwhy} · 전 행 0 = moves 속성 파서 회귀 의심")
+            _mk, _ln = moves_line(rows, _quiet, _qwhy)
+            _p(f"  {_mk} {_ln}")
         else:
             _p(f"  (참고) 순위변화 비영 {nmv}행 — 이 축은 원본이 moves 를 안 준다")
         pcs = [r.get("chg_pct") for r in rows]
