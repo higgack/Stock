@@ -371,6 +371,31 @@ def why_verdict(msgs: list[tuple[datetime, str]], now: datetime) -> tuple[str, l
     return "ok", lines + ["✅ 최근 일치 글이 있습니다 — 수집기가 그 글을 받았는지는 아카이브 날짜와 대조하세요."]
 
 
+
+def message_shape(m, siblings: list | None = None) -> str:
+    """원본 글의 모양 한 줄 — 글자 수·줄 수·첨부 종류·앨범 장수·링크 수. 우리 포워드는 글자만 보내므로
+    '본문이 첨부에 있다' 인지 '원본도 한 줄' 인지 가른다."""
+    text = (getattr(m, "message", None) or getattr(m, "text", None) or "").strip()
+    media = getattr(m, "media", None)
+    kind = "없음"
+    if media is not None:
+        n = type(media).__name__
+        kind = {"MessageMediaPhoto": "사진", "MessageMediaDocument": "파일·영상",
+                "MessageMediaWebPage": "링크 미리보기"}.get(n, n)
+    gid = getattr(m, "grouped_id", None)
+    album = sum(1 for x in (siblings or []) if gid and getattr(x, "grouped_id", None) == gid) if gid else 0
+    ents = getattr(m, "entities", None) or []
+    links = sum(1 for e in ents if type(e).__name__ in ("MessageEntityTextUrl", "MessageEntityUrl"))
+    at = getattr(m, "date", None)
+    when = at.astimezone(_KST).strftime("%m-%d %H:%M") if at else "?"
+    short = len(text) < 120
+    verdict = ("→ 본문이 첨부에 있다 — 우리 채널엔 글자만 갔다" if media is not None and short
+               else "→ 본문이 링크 너머에 있다" if short and links
+               else "→ 원본도 짧은 글이다(빠진 것 없음)" if short
+               else "→ 본문 글자가 있다 — 우리 채널에도 그대로 갔어야 한다")
+    return (f"{when} id={getattr(m, 'id', '?')} · 글자 {len(text)}자 {text.count(chr(10)) + 1 if text else 0}줄 · "
+            f"첨부 {kind}" + (f" · 앨범 {album}장" if album else "") + f" · 링크 {links}개 {verdict}")
+
 async def _why_async() -> int:
     import shutil
     import tempfile
@@ -407,9 +432,9 @@ async def _why_async() -> int:
             if not await client.is_user_authorized():
                 print("❌ 세션이 인증되지 않았습니다 — 판정 불가(수집기도 같은 이유로 못 읽습니다)")
                 return 2
+            raw = [m async for m in client.iter_messages(channel, limit=_WHY_SCAN)]
             msgs = [(m.date.astimezone(_KST) if m.date else _now_kst(),
-                     _strip_md_bold((m.text or m.message or "").strip()))
-                    async for m in client.iter_messages(channel, limit=_WHY_SCAN)]
+                     _strip_md_bold((m.text or m.message or "").strip())) for m in raw]
         except Exception as exc:                                   # noqa: BLE001
             print(f"❌ 채널을 읽지 못했습니다({type(exc).__name__}: {str(exc)[:160]}) — 판정 불가"
                   "(채널 이름 TG_INSIDER_CHANNEL · 요청 제한(FloodWait) 확인)")
@@ -421,6 +446,11 @@ async def _why_async() -> int:
     kind, lines = why_verdict(msgs, _now_kst())
     for ln in lines:
         print(ln)
+    # 2026-12-08 사용자: 재개된 「관심도」 글이 우리 채널에 **제목 한 줄**로만 왔다. 수집기는 글자(text)만 보내므로
+    # 원본의 내용이 사진·앨범·링크 미리보기에 있으면 그 부분은 빠진다 — 원본 모양을 재서 말한다(#12·#82).
+    shapes = [message_shape(m, raw) for m in raw if _matches_filter(_strip_md_bold((m.text or m.message or "").strip()))][:3]
+    for sh in shapes:
+        print("  원본 모양 " + sh)
     print(f"판정: {kind}")
     return 0 if kind in ("ok", "channel_quiet", "series_stopped") else 1
 

@@ -69,9 +69,12 @@ KIS_DOMAIN = (os.environ.get("TRADE_KIS_DOMAIN")
 
 # 금융위원회_주식시세정보(data.go.kr 15094808) — 종목명/코드로 EOD 종가·등락률.
 # 운영자의 기존 TRADE_DATA_GO_KR_KEY로 호출(잠정치·관세청과 동일 키).
+# ⚠️ 2026-12-08 원천이 `_V2` 주소로 옮겨 갔다 — 옛 `/service/GetStockSecuritiesInfoService/getStockPriceInfo`
+# 는 승인된 키에도 '미등록 서비스키'(403)를 준다. VM `endpoint_audit`·`fsc_client --keycheck` 실측으로 새 주소
+# 정상 · 응답 필드(basDt·clpr·vs·fltRt·itmsNm·srtnCd)도 옛 판과 같다. 매일 감사가 이 상수를 잰다.
 DATAPORTAL_ENDPOINT = (
-    "https://apis.data.go.kr/1160100/service/"
-    "GetStockSecuritiesInfoService/getStockPriceInfo")
+    "https://apis.data.go.kr/1160100/"
+    "GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2")
 
 # transport(method, url, *, headers, body) -> dict. 주입식(테스트).
 Transport = Callable[..., dict]
