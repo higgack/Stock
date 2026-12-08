@@ -130,23 +130,10 @@ def _fetch(base: str, op: str, params: dict) -> list[dict]:
 
 
 def _route_candidates(base: str, op: str) -> list[tuple[str, str]]:
-    """옛 주소 → 버전 주소 후보(`_V2` → `_V3`, `/service/` 유무 둘 다).
-
-    2026-12-08 VM `--keycheck`: 같은 키로 권리일정(_V2)·소액주주·협회는 200 인데 주식시세·
-    종목정보·주식발행 3종만 '미등록 서비스키' — 사용자는 셋 다 오래전 승인됐다고 확인했다.
-    여러 외부 프로젝트가 같은 증상을 'V2 주소로 옮겨 가서 옛 주소는 미등록으로 거부' 로
-    보고한다(공식 공지는 못 찾음). 주소를 지어내 못박지 않고(#151) 후보를 **실호출**해
-    정상 응답(resultCode 00)이 오는 것만 쓴다."""
-    svc = base.rsplit("/", 1)[-1]
-    if re.search(r"_V\d+$", svc):
-        return []
-    root = _HOST
-    out = []
-    for v in ("_V2", "_V3"):
-        for pre in ("", "/service"):
-            out.append((f"{root}{pre}/{svc}{v}", f"{op}{v}"))
-    return out
-
+    """옛 주소 → 버전 주소 후보 (base, op). 규칙은 `bot.datagokr_routes` 한 곳(#38) —
+    `endpoint_audit` 가 같은 후보를 잰다. 배경은 그 모듈 독스트링."""
+    from bot.datagokr_routes import candidates
+    return [tuple(u.rsplit("/", 1)) for u in candidates(f"{base}/{op}")]
 
 # op → 실호출로 확인한 (base, op). 프로세스 메모리 + 디스크(다음 실행이 다시 탐색하지 않게).
 _ROUTE: dict[str, tuple[str, str]] = {}
