@@ -160,9 +160,12 @@ def _fetch2(base: str, op: str, params: dict) -> tuple[list[dict], bool]:
             _breaker_mark(op, r.status_code < 500)
             if "SERVICE_KEY_IS_NOT_REGISTERED" in r.text:
                 _UNREG[op] = time.time()
-                log.warning("fsc: %s — DATA_GO_KR 키가 이 서비스에 활용신청되지 않음(HTTP %d · "
-                            "SERVICE_KEY_IS_NOT_REGISTERED_ERROR). data.go.kr 에서 '%s' 서비스 "
-                            "활용신청 필요 — 6시간 동안 이 op 은 묻지 않는다",
+                # 문구가 '미등록' 이어도 원인은 셋이다 — 미신청 · 승인 반영 대기 · 키 인코딩
+                # 어긋남(2026-12-08 사용자: 활용신청은 돼 있다). 단정하지 않고 가르는 명령을 댄다(#165).
+                log.warning("fsc: %s — '미등록 서비스키' 응답(HTTP %d · %s · "
+                            "SERVICE_KEY_IS_NOT_REGISTERED_ERROR): 미신청·승인 반영 대기·키 인코딩 "
+                            "어긋남 중 하나 — `cd ~/stock && .venv/bin/python -m bot.fsc_client "
+                            "--keycheck` 가 가른다 · 6시간 동안 이 op 은 묻지 않는다",
                             op, r.status_code, base.rsplit("/", 1)[-1])
                 return [], False
             log.warning("fsc: %s HTTP %d — %s", op, r.status_code, r.text[:160])
@@ -863,6 +866,59 @@ def market_liquidity_line() -> str | None:
     return " · ".join(parts) if parts else None
 
 
+def key_check() -> list[str]:
+    """같은 DATA_GO_KR 키로 금융위 서비스마다 한 번씩 묻고, 키를 **두 인코딩**(그대로 /
+    한 번 디코딩·인코딩한 쪽)으로 보내 본다 — 읽기 전용, 차단기·미등록 기록을 안 쓴다.
+
+    2026-12-08: getStockPriceInfo 가 403 SERVICE_KEY_IS_NOT_REGISTERED 인데 사용자는 활용신청이
+    돼 있다고 확인했다. 그 문구는 미신청뿐 아니라 **키 인코딩이 어긋날 때**(이중 인코딩 등)도
+    나온다 — 서비스별 · 인코딩별로 나란히 재야 '이 서비스만' 인지 '키 전체' 인지 갈린다(#143·#82).
+    값은 찍지 않는다(길이·'%' 유무만, §Secrets)."""
+    import httpx
+    from urllib.parse import quote, unquote, urlencode
+    key = _env_key("DATA_GO_KR_API_KEY")
+    if not key:
+        return ["❌ DATA_GO_KR_API_KEY 미설정"]
+    try:
+        from bot.env_keys import env_source
+        src = env_source("DATA_GO_KR_API_KEY")
+    except Exception:                                          # noqa: BLE001
+        src = "?"
+    enc = "%" in key
+    out = [f"키 길이 {len(key)} · {'인코딩된 키(%포함)' if enc else '디코딩 키(%없음)'} · 출처 {src}"]
+    alt = unquote(key) if enc else quote(key, safe="")
+    today = datetime.now(_KST)
+    base_dt = (today - timedelta(days=7)).strftime("%Y%m%d")
+    svcs = [("주식시세", _PRICE, {"beginBasDt": base_dt, "likeSrtnCd": "005930"}),
+            ("종목정보", _ITEM, {"likeSrtnCd": "005930"}),
+            ("권리일정", _RIGHT, {}),
+            ("지배구조(소액주주)", _CGDISC, {}),
+            ("주식발행", _STKISSU, {}),
+            ("협회 증시자금", (_KOFIA_BASE, _OP_DEPOSIT), {})]
+    for label, (base, op), extra in svcs:
+        cells = []
+        for kname, kval, kenc in (("그대로", key, enc), ("반대 인코딩", alt, not enc)):
+            q = {"resultType": "json", "numOfRows": 1, "pageNo": 1, **extra}
+            try:
+                if kenc:   # 이미 인코딩된 키는 다시 인코딩하지 않는다
+                    r = httpx.get(f"{base}/{op}?serviceKey={kval}&{urlencode(q)}", timeout=_TIMEOUT)
+                else:
+                    r = httpx.get(f"{base}/{op}", params={"serviceKey": kval, **q}, timeout=_TIMEOUT)
+                t = r.text
+                why = ("미등록 키" if "SERVICE_KEY_IS_NOT_REGISTERED" in t else
+                       "기간 만료" if "DEADLINE" in t.upper() else
+                       "트래픽 초과" if "LIMITED_NUMBER" in t else
+                       "정상" if r.status_code == 200 and '"resultCode":"00"' in t.replace(" ", "") else
+                       t.replace("\n", " ")[:80])
+                cells.append(f"{kname} {r.status_code} {why}")
+            except Exception as exc:                           # noqa: BLE001
+                cells.append(f"{kname} 실패 {type(exc).__name__}")
+        out.append(f"  {label:10s} {op:38s} " + " | ".join(cells))
+    out.append("판정: 한 서비스만 '미등록' 이면 그 서비스의 활용신청(또는 승인 반영 대기) · 전부 '미등록' 이면 "
+               "키 자체(재발급·다른 계정 키) · '반대 인코딩' 만 정상이면 .env 키 형식을 바꿀 것")
+    return out
+
+
 if __name__ == "__main__":
     import sys
     logging.basicConfig(level=logging.INFO,
@@ -874,6 +930,13 @@ if __name__ == "__main__":
         load_dotenv(Path.home() / "stock" / ".env")
     except Exception:
         pass
+    if "--keycheck" in sys.argv:
+        from bot.env_keys import redact as _rd
+        print("=== 금융위 키 점검 (서비스별 · 인코딩별) ===")
+        for _ln in key_check():
+            print(_rd(_ln))
+        raise SystemExit(0)
+
     if "--minor" in sys.argv:
         tk2 = next((a for a in sys.argv[1:] if not a.startswith("--")), "005930.KS")
         print(f"=== 소액주주 RAW 진단 — {tk2} ===")

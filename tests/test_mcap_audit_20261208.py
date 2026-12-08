@@ -96,3 +96,28 @@ def test_fsc_unregistered_key_stops_asking(monkeypatch):
     calls.clear()
     f._fetch2("https://h/service/S", "opY", {}); f._fetch2("https://h/service/S", "opY", {})
     assert len(calls) == 2 and "opY" not in f.unregistered_ops()
+
+
+def test_fsc_keycheck_splits_by_service_and_encoding(monkeypatch):
+    from bot import fsc_client as f
+    import httpx
+    secret = "AbC" + "%2B" + "def" + "%3D%3D"   # 조립 — 스캐너 리터럴 회피(#407)
+    monkeypatch.setattr(f, "_env_key", lambda k: secret)
+
+    class R:
+        def __init__(self, code, text):
+            self.status_code, self.text = code, text
+
+    def fake(url, params=None, timeout=None):
+        sk = (params or {}).get("serviceKey") or url.split("serviceKey=")[1].split("&")[0]
+        if "GetStockSecuritiesInfoService" in url and sk == secret:
+            return R(403, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR")
+        return R(200, '{"response":{"header":{"resultCode": "00"}}}')
+    monkeypatch.setattr(httpx, "get", fake)
+    out = f.key_check()
+    assert all(secret not in ln for ln in out)
+    price = next(ln for ln in out if "getStockPriceInfo" in ln)
+    assert "그대로 403 미등록 키" in price and "반대 인코딩 200 정상" in price
+    item = next(ln for ln in out if "getItemInfo" in ln)
+    assert "그대로 200 정상" in item
+    assert "인코딩된 키" in out[0] and str(len(secret)) in out[0]
