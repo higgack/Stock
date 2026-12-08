@@ -95,7 +95,8 @@ def moves_line(rows: list, quiet, why: str) -> tuple[str, str]:
     """(표식, 문장) — 순위변화가 전 행 0 일 때 **속성이 없어서인지 원천이 0 을 줬는지**.
 
     속성은 있는데 전부 0 이면 원천 화면도 0 이다 — 우리가 고칠 게 없으니 ⚠️(#260).
-    속성이 한 행에도 없으면 원천 구조가 바뀌었거나 파서가 놓친 것 — ❌.
+    속성이 한 행에도 없으면 (참고) — 2026-12-08 원문 실측으로 원천이 moves 를 더 이상 안 준다
+    (옛 판은 ❌ 였다 — 그 판정이 `--raw` 로 원인을 확정시켰다, #222).
     옛 캐시(moves_attr 없음)는 갈래를 모르므로 옛 판정을 그대로 둔다(#54)."""
     nmv = sum(1 for r in rows if r.get("rank_move"))
     if nmv:
@@ -109,8 +110,11 @@ def moves_line(rows: list, quiet, why: str) -> tuple[str, str]:
         return _WARN, (f"순위변화(moves) 비영 0행 — {why} · moves 속성은 {nattr}/{len(rows)}행에 있고 "
                        "값이 전부 0 = 원천 화면도 순위변화 0(아직 재계산 전일 수 있다 — 파서 문제 아님)")
     if known:
-        return _NG, (f"순위변화(moves) 비영 0행 — {why} · moves 속성이 0/{len(rows)}행 = "
-                     "원천 구조 변경 또는 파서 회귀(rank-td 의 moves 속성)")
+        # 2026-12-08 `--raw` 실측: 원천 rank-td 에 moves 속성이 아예 없다(data-sort 뿐) — 원천이
+        # 순위변화를 더 이상 주지 않는다. 고칠 게 없는 사실을 매일 ❌ 로 찍으면 진짜 ❌ 를
+        # 가린다(#260) → 참고로 적고, 속성이 돌아오면 위 갈래가 다시 잰다.
+        return "(참고)", (f"순위변화 — moves 속성 0/{len(rows)}행: 원천이 순위변화를 주지 않는다"
+                         "(2026-12-08 원문 실측) · 화면의 ▲▼ 칩은 비어 있다")
     if quiet is None:
         return _WARN, f"순위변화(moves) 비영 0행 — {why}"
     return _NG, f"순위변화(moves) 비영 0행 — {why} · 옛 캐시라 속성 유무 판정 불가 · 전 행 0 = moves 속성 파서 회귀 의심"
