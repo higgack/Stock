@@ -91,7 +91,9 @@ def test_fsc_unregistered_key_stops_asking(monkeypatch):
     monkeypatch.setattr(f, "_FAIL", {})
     for _ in range(5):
         assert f._fetch2("https://h/service/S", "opX", {}) == ([], False)
-    assert len(calls) == 1 and "opX" in f.unregistered_ops()
+    # 옛 주소 1 + 버전 주소 후보 4(_V2/_V3 × /service 유무) — 그 뒤 6시간은 0
+    assert len(calls) == 1 + len(f._route_candidates("https://h/service/S", "opX")) == 5
+    assert "opX" in f.unregistered_ops()
     # 다른 403(파라미터 등)은 op 을 막지 않는다
     R.text = "other"
     calls.clear()
@@ -109,7 +111,7 @@ def test_fsc_keycheck_splits_by_service_and_encoding(monkeypatch):
         def __init__(self, code, text):
             self.status_code, self.text = code, text
 
-    def fake(url, params=None, timeout=None):
+    def fake(url, params=None, timeout=None, **kw):
         sk = (params or {}).get("serviceKey") or url.split("serviceKey=")[1].split("&")[0]
         if "GetStockSecuritiesInfoService" in url and sk == secret:
             return R(403, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR")
@@ -135,7 +137,7 @@ def test_fsc_keycheck_verdict_names_unregistered_services(monkeypatch):
         def __init__(self, code, text):
             self.status_code, self.text = code, text
     bad = ("GetStockSecuritiesInfoService", "GetKrxListedInfoService", "GetStkIssuInfoService")
-    monkeypatch.setattr(httpx, "get", lambda url, params=None, timeout=None: (
+    monkeypatch.setattr(httpx, "get", lambda url, params=None, timeout=None, **kw: (
         R(403, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR") if any(b in url for b in bad)
         else R(200, '{"resultCode":"00"}')))
     v = f.key_check()[-1]
@@ -159,3 +161,67 @@ def test_price_td_reads_only_div_price():
     r = mc._parse_rank_rows(tr)[0]
     assert (r["ticker"], r["metric"], r["price"], r["chg_pct"], r["country"]) == (
         "AAPL", "$5.078 T", "$349.46", -1.04, "USA")
+
+
+def test_fsc_unregistered_old_route_switches_to_versioned(monkeypatch, tmp_path):
+    """12-08: 옛 주소만 '미등록' 이고 _V2 가 정상이면 _V2 로 바꿔 값을 주고 기억한다."""
+    from bot import fsc_client as f
+    import httpx
+    seen = []
+
+    class R:
+        def __init__(self, code, body):
+            self.status_code, self._b = code, body
+            self.text = body if isinstance(body, str) else "json"
+
+        def json(self):
+            return self._b
+
+    ok = {"response": {"header": {"resultCode": "00"},
+                       "body": {"items": {"item": [{"basDt": "20261205", "clpr": "100"}]}}}}
+
+    def fake(url, params=None, **kw):
+        seen.append(url)
+        if "_V2/getStockPriceInfo_V2" in url and "/service/" not in url:
+            return R(200, ok)
+        return R(403, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR")
+    monkeypatch.setattr(httpx, "get", fake)
+    monkeypatch.setattr(f, "fsc_key_ready", lambda: True)
+    monkeypatch.setattr(f, "_env_key", lambda k: "x")
+    for name, val in (("_UNREG", {}), ("_FAIL", {}), ("_ROUTE", {})):
+        monkeypatch.setattr(f, name, val)
+    monkeypatch.setattr(f, "_CACHE_DIR", str(tmp_path))
+    items, ok_ = f._fetch2(f._PRICE[0], f._PRICE[1], {})
+    assert ok_ and items[0]["clpr"] == "100"
+    assert f._ROUTE["getStockPriceInfo"][1] == "getStockPriceInfo_V2"
+    seen.clear()
+    f._fetch2(f._PRICE[0], f._PRICE[1], {})
+    assert len(seen) == 1 and "_V2" in seen[0]                   # 두 번째는 곧장 V2
+    monkeypatch.setattr(f, "_ROUTE", {})                         # 재시작 흉내 — 디스크 메모
+    seen.clear()
+    f._fetch2(f._PRICE[0], f._PRICE[1], {})
+    assert len(seen) == 1 and "_V2" in seen[0]
+    assert f._route_candidates(*f._RIGHT) == []                  # 이미 버전 주소면 후보 없음
+
+
+def test_fsc_keycheck_reports_versioned_route(monkeypatch):
+    from bot import fsc_client as f
+    import httpx
+    monkeypatch.setattr(f, "_env_key", lambda k: "k" * 64)
+
+    class R:
+        def __init__(self, code, text, js=None):
+            self.status_code, self.text, self._j = code, text, js
+
+        def json(self):
+            return self._j
+    ok = {"response": {"header": {"resultCode": "00"}, "body": {"items": {"item": [{"srtnCd": "005930"}]}}}}
+
+    def fake(url, params=None, **kw):
+        if "GetStockSecuritiesInfoService" in url and "_V2" not in url:
+            return R(403, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR")
+        return R(200, '{"resultCode":"00"}', ok)
+    monkeypatch.setattr(httpx, "get", fake)
+    out = f.key_check()
+    assert any("↪ 주식시세: 버전 주소" in ln and "srtnCd" in ln for ln in out)
+    assert out[-1].startswith("판정: ✅ 옛 주소만") and "주식시세" in out[-1]
