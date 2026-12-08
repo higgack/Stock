@@ -505,7 +505,16 @@ def audit_marketcap() -> None:
             _p(f"  {_mark(not odd)} 시총÷주가 = 발행주식수 이상치 {len(odd)}행 {odd[:4]}"
                if key == "marketcap" else
                f"  (참고) {key} 는 주식수 검산 대상 아님")
+        # 주가가 비면 위 주식수 검산이 그 행을 건너뛰어 '이상치 0행' ✅ 가 된다 — 빈칸 자체를
+        # 센다(2026-12-08 VM: 전 축 1위 주가가 빈칸인데 ✅ 였다, #54).
+        _nop = sum(1 for r in rows if not r.get("price"))
+        _p(f"  {_mark(_nop * 2 <= len(rows))} 빈 주가 {_nop}/{len(rows)}행"
+           + ("" if _nop * 2 <= len(rows) else " — 주가 칸 구조 변경 의심(위 주식수 검산은 이 행들을 못 잰다)"))
         tks = [str(r.get("ticker") or "") for r in rows]
+        # 티커가 순위 숫자로 시작하면 company-code 안의 순위 글자가 섞인 것(2026-12-08 '1AAPL')
+        _rk = [r.get("ticker") for r in rows
+               if str(r.get("ticker") or "").startswith(str(r.get("rank"))) and str(r.get("rank")).isdigit()]
+        _p(f"  {_mark(len(_rk) * 2 <= len(rows))} 티커가 순위 숫자로 시작 {len(_rk)}행 {_rk[:4]}")
         dups = [k for k, v in Counter(t for t in tks if t).items() if v > 1]
         _p(f"  {_mark(not dups)} 티커 중복 {len(dups)} {dups[:6]} · "
            f"빈 티커 {sum(1 for t in tks if not t)}행")

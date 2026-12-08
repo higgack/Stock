@@ -101,6 +101,20 @@ def _breaker_open(op: str) -> bool:
     return n >= _FAIL_MAX and (time.time() - ts) < _FAIL_COOL
 
 
+# 키가 그 서비스에 활용신청되지 않음(403 SERVICE_KEY_IS_NOT_REGISTERED_ERROR) — 4xx 라 차단기가
+# 안 셌고, 2026-12-08 VM 감사 한 번에 getStockPriceInfo 를 60번 넘게 두드려 같은 403 을 받았다.
+# 다시 물어도 답이 안 바뀌므로(#279) 그 op 은 6시간 쉬고 한 번만 사유를 남긴다(키를 등록하면
+# 다음 창에 저절로 다시 묻는다).
+_UNREG: dict[str, float] = {}
+_UNREG_COOL = 6 * 3600.0
+
+
+def unregistered_ops() -> dict[str, float]:
+    """op → 처음 '미등록 키' 를 받은 시각(epoch). 진단·화면이 사유를 말할 때 쓴다."""
+    now = time.time()
+    return {k: v for k, v in _UNREG.items() if now - v < _UNREG_COOL}
+
+
 def _breaker_mark(op: str, ok: bool) -> None:
     if ok:
         _FAIL.pop(op, None)
@@ -124,7 +138,7 @@ def _fetch2(base: str, op: str, params: dict) -> tuple[list[dict], bool]:
     ⚠️ 서비스가 연속 실패하면 냉각 동안 **네트워크를 아예 안 친다**."""
     if not fsc_key_ready():
         return [], False
-    if _breaker_open(op):
+    if _breaker_open(op) or op in unregistered_ops():
         return [], False
     import httpx
     key = _env_key("DATA_GO_KR_API_KEY")
@@ -144,6 +158,13 @@ def _fetch2(base: str, op: str, params: dict) -> tuple[list[dict], bool]:
             # 5xx = 서비스 장애(우리 요청 문제 아님) → 차단기 대상.
             # 4xx 는 파라미터·키 문제라 재시도해도 같으므로 세지 않는다.
             _breaker_mark(op, r.status_code < 500)
+            if "SERVICE_KEY_IS_NOT_REGISTERED" in r.text:
+                _UNREG[op] = time.time()
+                log.warning("fsc: %s — DATA_GO_KR 키가 이 서비스에 활용신청되지 않음(HTTP %d · "
+                            "SERVICE_KEY_IS_NOT_REGISTERED_ERROR). data.go.kr 에서 '%s' 서비스 "
+                            "활용신청 필요 — 6시간 동안 이 op 은 묻지 않는다",
+                            op, r.status_code, base.rsplit("/", 1)[-1])
+                return [], False
             log.warning("fsc: %s HTTP %d — %s", op, r.status_code, r.text[:160])
             return [], False
         _breaker_mark(op, True)

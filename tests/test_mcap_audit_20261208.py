@@ -61,3 +61,38 @@ def test_audit_wiring_uses_helpers():
     calls = {n.func.id for n in ast.walk(ast.parse(src))
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     assert {"rank_break", "sort_break", "moves_line", "moves_zero_expected"} <= calls
+
+
+# ── 2026-12-08 VM 감사 출력의 다음 층 ────────────────────────────────────
+def test_rank_span_inside_company_code_is_dropped():
+    """VM: 티커가 '1AAPL'·'1GOOG' — company-code 안 span.rank 에 순위가 채워져 왔다."""
+    from bot import marketcap_client as mc
+    assert mc._PARSER_V >= 8
+    tr = ('<tr><td class="rank-td td-right">12</td><td><div class="company-name">Apple</div>'
+          '<div class="company-code"><span class="rank d-none">12</span>AAPL</div></td>'
+          '<td>$5.0 T</td><td>$270</td></tr>')
+    assert mc._parse_rank_rows(tr)[0]["ticker"] == "AAPL"
+
+
+def test_fsc_unregistered_key_stops_asking(monkeypatch):
+    from bot import fsc_client as f
+    calls = []
+
+    class R:
+        status_code = 403
+        text = '{"errMsg": "SERVICE_KEY_IS_NOT_REGISTERED_ERROR"}'
+
+    import httpx
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: calls.append(1) or R())
+    monkeypatch.setattr(f, "fsc_key_ready", lambda: True)
+    monkeypatch.setattr(f, "_env_key", lambda k: "x")
+    monkeypatch.setattr(f, "_UNREG", {})
+    monkeypatch.setattr(f, "_FAIL", {})
+    for _ in range(5):
+        assert f._fetch2("https://h/service/S", "opX", {}) == ([], False)
+    assert len(calls) == 1 and "opX" in f.unregistered_ops()
+    # 다른 403(파라미터 등)은 op 을 막지 않는다
+    R.text = "other"
+    calls.clear()
+    f._fetch2("https://h/service/S", "opY", {}); f._fetch2("https://h/service/S", "opY", {})
+    assert len(calls) == 2 and "opY" not in f.unregistered_ops()
