@@ -90,14 +90,14 @@ def test_fsc_unregistered_key_stops_asking(monkeypatch):
     monkeypatch.setattr(f, "_UNREG", {})
     monkeypatch.setattr(f, "_FAIL", {})
     for _ in range(5):
-        assert f._fetch2("https://h/service/S", "opX", {}) == ([], False)
+        assert f._fetch2("https://apis.data.go.kr/1160100/service/SvcS", "opX", {}) == ([], False)
     # 옛 주소 1 + 버전 주소 후보 4(_V2/_V3 × /service 유무) — 그 뒤 6시간은 0
-    assert len(calls) == 1 + len(f._route_candidates("https://h/service/S", "opX")) == 5
+    assert len(calls) == 1 + len(f._route_candidates("https://apis.data.go.kr/1160100/service/SvcS", "opX")) == 5
     assert "opX" in f.unregistered_ops()
     # 다른 403(파라미터 등)은 op 을 막지 않는다
     R.text = "other"
     calls.clear()
-    f._fetch2("https://h/service/S", "opY", {}); f._fetch2("https://h/service/S", "opY", {})
+    f._fetch2("https://apis.data.go.kr/1160100/service/SvcS", "opY", {}); f._fetch2("https://apis.data.go.kr/1160100/service/SvcS", "opY", {})
     assert len(calls) == 2 and "opY" not in f.unregistered_ops()
 
 
