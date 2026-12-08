@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
@@ -128,6 +129,86 @@ def _fetch(base: str, op: str, params: dict) -> list[dict]:
     return _fetch2(base, op, params)[0]
 
 
+def _route_candidates(base: str, op: str) -> list[tuple[str, str]]:
+    """옛 주소 → 버전 주소 후보(`_V2` → `_V3`, `/service/` 유무 둘 다).
+
+    2026-12-08 VM `--keycheck`: 같은 키로 권리일정(_V2)·소액주주·협회는 200 인데 주식시세·
+    종목정보·주식발행 3종만 '미등록 서비스키' — 사용자는 셋 다 오래전 승인됐다고 확인했다.
+    여러 외부 프로젝트가 같은 증상을 'V2 주소로 옮겨 가서 옛 주소는 미등록으로 거부' 로
+    보고한다(공식 공지는 못 찾음). 주소를 지어내 못박지 않고(#151) 후보를 **실호출**해
+    정상 응답(resultCode 00)이 오는 것만 쓴다."""
+    svc = base.rsplit("/", 1)[-1]
+    if re.search(r"_V\d+$", svc):
+        return []
+    root = _HOST
+    out = []
+    for v in ("_V2", "_V3"):
+        for pre in ("", "/service"):
+            out.append((f"{root}{pre}/{svc}{v}", f"{op}{v}"))
+    return out
+
+
+# op → 실호출로 확인한 (base, op). 프로세스 메모리 + 디스크(다음 실행이 다시 탐색하지 않게).
+_ROUTE: dict[str, tuple[str, str]] = {}
+_ROUTE_FILE = "fsc_routes"
+
+
+def _route_for(base: str, op: str) -> tuple[str, str]:
+    if op not in _ROUTE:
+        c = _cache_get(_ROUTE_FILE, ttl=30 * 86400) or {}
+        if isinstance(c, dict) and isinstance(c.get(op), list) and len(c[op]) == 2:
+            _ROUTE[op] = (c[op][0], c[op][1])
+    return _ROUTE.get(op, (base, op))
+
+
+def _http(base: str, op: str, q: dict, key: str):
+    import httpx
+    h = {"User-Agent": _UA, "Accept": "application/json, */*"}
+    url = f"{base}/{op}"
+    if "%" in key:
+        from urllib.parse import urlencode
+        return httpx.get(f"{url}?serviceKey={key}&{urlencode(q)}",
+                         headers=h, timeout=_TIMEOUT, follow_redirects=True)
+    return httpx.get(url, params={"serviceKey": key, **q},
+                     headers=h, timeout=_TIMEOUT, follow_redirects=True)
+
+
+def _ok_body(r) -> bool:
+    if r.status_code != 200:
+        return False
+    try:
+        hd = ((r.json() or {}).get("response") or {}).get("header") or {}
+    except Exception:                                          # noqa: BLE001
+        return False
+    return str(hd.get("resultCode", "")) in ("00", "0")
+
+
+def _try_versioned(base: str, op: str, q: dict, key: str):
+    """옛 주소가 '미등록' 일 때 버전 주소를 실호출해 찾는다 — 찾으면 기억하고 응답을 준다."""
+    for b2, o2 in _route_candidates(base, op):
+        try:
+            r2 = _http(b2, o2, q, key)
+        except Exception:                                      # noqa: BLE001
+            continue
+        if _ok_body(r2):
+            _ROUTE[op] = (b2, o2)
+            c = _cache_get(_ROUTE_FILE, ttl=30 * 86400) or {}
+            c = c if isinstance(c, dict) else {}
+            c[op] = [b2, o2]
+            _cache_put(_ROUTE_FILE, c)
+            try:
+                it = ((r2.json()["response"].get("body") or {}).get("items") or {}).get("item")
+                it = it[0] if isinstance(it, list) and it else it
+                keys = sorted(it)[:30] if isinstance(it, dict) else []
+            except Exception:                                  # noqa: BLE001
+                keys = []
+            # 필드 이름이 옛 판과 다르면 값이 조용히 빈다 — 첫 행 키를 한 번 남긴다(#82).
+            log.warning("fsc: %s — 옛 주소가 '미등록 서비스키' → 버전 주소 %s/%s 로 전환(실호출 정상) · "
+                        "첫 행 키 %s", op, b2.rsplit("/", 1)[-1], o2, keys)
+            return r2
+    return None
+
+
 def _fetch2(base: str, op: str, params: dict) -> tuple[list[dict], bool]:
     """`(items, 요청 성공 여부)`.
 
@@ -135,37 +216,33 @@ def _fetch2(base: str, op: str, params: dict) -> tuple[list[dict], bool]:
     다루면 죽은 서비스에 남은 날짜를 계속 쏘게 된다(#72). 호출부가
     가를 수 있게 성공 여부를 같이 돌려준다.
 
-    ⚠️ 서비스가 연속 실패하면 냉각 동안 **네트워크를 아예 안 친다**."""
+    ⚠️ 서비스가 연속 실패하면 냉각 동안 **네트워크를 아예 안 친다**.
+    ⚠️ 옛 주소가 '미등록 서비스키' 면 버전 주소(`_V2` 등)를 실호출로 찾아 쓴다(2026-12-08)."""
     if not fsc_key_ready():
         return [], False
     if _breaker_open(op) or op in unregistered_ops():
         return [], False
-    import httpx
     key = _env_key("DATA_GO_KR_API_KEY")
     q = {"resultType": "json", "numOfRows": params.pop("numOfRows", 100),
          "pageNo": 1, **params}
-    url = f"{base}/{op}"
-    h = {"User-Agent": _UA, "Accept": "application/json, */*"}
+    b0, o0 = _route_for(base, op)
     try:
-        if "%" in key:
-            from urllib.parse import urlencode
-            r = httpx.get(f"{url}?serviceKey={key}&{urlencode(q)}",
-                          headers=h, timeout=_TIMEOUT, follow_redirects=True)
-        else:
-            r = httpx.get(url, params={"serviceKey": key, **q},
-                          headers=h, timeout=_TIMEOUT, follow_redirects=True)
+        r = _http(b0, o0, q, key)
+        if r.status_code != 200 and "SERVICE_KEY_IS_NOT_REGISTERED" in r.text:
+            r2 = _try_versioned(base, op, q, key)
+            if r2 is not None:
+                r = r2
         if r.status_code != 200:
             # 5xx = 서비스 장애(우리 요청 문제 아님) → 차단기 대상.
             # 4xx 는 파라미터·키 문제라 재시도해도 같으므로 세지 않는다.
             _breaker_mark(op, r.status_code < 500)
             if "SERVICE_KEY_IS_NOT_REGISTERED" in r.text:
                 _UNREG[op] = time.time()
-                # 문구가 '미등록' 이어도 원인은 셋이다 — 미신청 · 승인 반영 대기 · 키 인코딩
-                # 어긋남(2026-12-08 사용자: 활용신청은 돼 있다). 단정하지 않고 가르는 명령을 댄다(#165).
-                log.warning("fsc: %s — '미등록 서비스키' 응답(HTTP %d · %s · "
-                            "SERVICE_KEY_IS_NOT_REGISTERED_ERROR): 미신청·승인 반영 대기·키 인코딩 "
-                            "어긋남 중 하나 — `cd ~/stock && .venv/bin/python -m bot.fsc_client "
-                            "--keycheck` 가 가른다 · 6시간 동안 이 op 은 묻지 않는다",
+                # 문구가 '미등록' 이어도 원인은 여럿이다 — 미신청 · 승인 반영 대기 · 주소 버전 변경
+                # (2026-12-08 사용자: 활용신청은 돼 있다). 버전 주소도 다 실패한 경우다(#165).
+                log.warning("fsc: %s — '미등록 서비스키' 응답(HTTP %d · %s · 버전 주소 후보도 실패): "
+                            "`cd ~/stock && .venv/bin/python -m bot.fsc_client --keycheck` 가 가른다 · "
+                            "6시간 동안 이 op 은 묻지 않는다",
                             op, r.status_code, base.rsplit("/", 1)[-1])
                 return [], False
             log.warning("fsc: %s HTTP %d — %s", op, r.status_code, r.text[:160])
@@ -180,7 +257,6 @@ def _fetch2(base: str, op: str, params: dict) -> tuple[list[dict], bool]:
         _breaker_mark(op, False)          # 타임아웃·연결실패도 서비스 장애
         log.warning("fsc: %s 호출 실패: %s", op, exc)
         return [], False
-
 
 def _f(v):
     try:
@@ -921,6 +997,39 @@ def key_check() -> list[str]:
     ok_raw = [lb for lb, _s, c in verdicts if "정상" in c[0]]
     ok_alt = [lb for lb, _s, c in verdicts if "정상" in c[1] and "정상" not in c[0]]
     unreg = [(lb, sv) for lb, sv, c in verdicts if all("미등록" in x for x in c)]
+    # 미등록 서비스는 버전 주소(`_V2` 등)를 실호출해 본다 — 제품 `_fetch2` 가 같은 후보를 탄다.
+    moved = []
+    for lb, sv in list(unreg):
+        b, o = next((bb, oo) for (l2, (bb, oo), _e) in svcs if l2 == lb)
+        extra = next(e for (l2, _bo, e) in svcs if l2 == lb)
+        q = {"resultType": "json", "numOfRows": 1, "pageNo": 1, **extra}
+        hit, tried = None, []
+        for b2, o2 in _route_candidates(b, o):
+            try:
+                r2 = _http(b2, o2, q, key)
+            except Exception as exc:                           # noqa: BLE001
+                tried.append(f"{b2.split('/1160100')[-1]}/{o2} 실패 {type(exc).__name__}")
+                continue
+            if _ok_body(r2):
+                hit = (b2, o2, r2)
+                break
+            tried.append(f"{b2.split('/1160100')[-1]}/{o2} {r2.status_code}"
+                         + (" 미등록" if "SERVICE_KEY_IS_NOT_REGISTERED" in r2.text else ""))
+        if hit:
+            try:
+                it = ((hit[2].json()["response"].get("body") or {}).get("items") or {}).get("item")
+                it = it[0] if isinstance(it, list) and it else it
+                keys = sorted(it)[:20] if isinstance(it, dict) else []
+            except Exception:                                  # noqa: BLE001
+                keys = []
+            out.append(f"  ↪ {lb}: 버전 주소 {hit[0].split('/1160100')[-1]}/{hit[1]} 정상 · 첫 행 키 {keys}")
+            moved.append(lb)
+        else:
+            out.append(f"  ↪ {lb}: 버전 주소 후보 전부 실패 — " + " · ".join(tried))
+    unreg = [(lb, sv) for lb, sv in unreg if lb not in moved]
+    if moved and not unreg and not ok_alt:
+        out.append(f"판정: ✅ 옛 주소만 '미등록' — 버전 주소로 정상 {moved} · 수집은 자동으로 버전 주소를 쓴다")
+        return out
     if ok_alt:
         out.append(f"판정: ❌ 반대 인코딩에서만 정상 {ok_alt} — .env 키를 반대 형식(인코딩/디코딩)으로 바꿀 것")
     elif unreg and ok_raw:
