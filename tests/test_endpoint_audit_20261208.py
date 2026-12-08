@@ -197,3 +197,20 @@ def test_trade_price_endpoint_is_v2():
     assert pp.DATAPORTAL_ENDPOINT.endswith("/GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2")
     from bot import datagokr_routes as dr
     assert dr.candidates(pp.DATAPORTAL_ENDPOINT) == []      # 이미 버전 주소 — 감사가 후보를 또 찾지 않는다
+
+
+# ── 사용자 2026-12-08 결정: 폴백 가운데 단은 주소가 없어도 (참고) ─────────
+def test_fallback_step_missing_route_is_reference(monkeypatch):
+    import httpx
+    monkeypatch.setattr(httpx, "get", lambda url, params=None, **k: (
+        _R(403, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR") if "_V" not in url else _R(404, "API not found")))
+    monkeypatch.setattr(ea, "_key", lambda names: ("k", names[0]))
+    sb = next(s for s in ea._specs() if s["owner"] == "bot/seibro_client.py")
+    assert sb["fallback"] and "pykrx" in sb["fallback"]
+    mark, line = ea.verdict(sb, ea.probe(sb))
+    assert mark == "(참고)" and "원천 오퍼레이션 없음" in line and "네이버" in line
+    # 폴백이 없는 서비스는 그대로 ❌ — 면제가 새지 않는다
+    sp = _spec(url="https://apis.data.go.kr/1160100/GetStkIssuInfoService/getStkIssuInfo")
+    assert ea.verdict(sp, ea.probe(sp))[0] == "❌"
+    # 원천은 답하는데 키가 만료면 폴백이 있어도 ❌(고칠 수 있다)
+    assert ea.verdict(sb, {"kind": "expired", "status": 200, "tried": [], "new_url": "", "sample": "", "secs": 0})[0] == "❌"

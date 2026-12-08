@@ -26,7 +26,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-_VER = 1
+_VER = 2
 _KST = timezone(timedelta(hours=9))
 _TIMEOUT = 15
 _UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -83,11 +83,11 @@ def _specs() -> list[dict]:
     dg = ("DATA_GO_KR_API_KEY",)
 
     def add(group, label, url, params=None, *, keys=dg, family="datagokr", key_param="serviceKey",
-            owner="", auto=False, headers=None, alts=(), need=()):
+            owner="", auto=False, headers=None, alts=(), need=(), fallback=""):
         S.append({"group": group, "label": label, "url": url, "params": params or {},
                   "keys": keys, "family": family, "key_param": key_param,
                   "owner": owner, "auto": auto, "headers": headers or {}, "alts": tuple(alts),
-                  "need": tuple(need)})
+                  "need": tuple(need), "fallback": fallback})
 
     try:
         from bot import fsc_client as f
@@ -110,7 +110,10 @@ def _specs() -> list[dict]:
         from bot import seibro_client as sb
         add("금융위원회 (data.go.kr · DATA_GO_KR_API_KEY)", "금융위원회_주식시세(외국인 보유)",
             f"{sb._SERVICE_NEW}/{sb._OP}", {"beginBasDt": begin, "likeSrtnCd": "005930"},
-            owner="bot/seibro_client.py")
+            owner="bot/seibro_client.py",
+            # 이 주소는 폴백 가운데 단 — 주소가 사라지면 고칠 게 없으므로 매일 ❌ 대신 (참고)(사용자 2026-12-08 결정).
+            # 대체 경로는 호출부 그대로(dashboard 보유 상세 · pykrx_client.get_kr_flow_trend) — 추이는 pykrx 만이다.
+            fallback="보유 상세는 pykrx·네이버가 대체 · 보유 추이는 pykrx(KRX 로그인)만 남음")
     except Exception as exc:                                   # noqa: BLE001
         add("금융위원회 (data.go.kr)", f"seibro 주소 읽기 실패({type(exc).__name__})", "", family="broken")
     try:
@@ -401,6 +404,9 @@ def verdict(spec: dict, res: dict) -> tuple[str, str]:
                  else f"코드 반영 필요({spec['owner'] or '?'} — 새 주소로 바꿀 것)")
         mark = "(참고)" if spec["auto"] else "❌"
         return mark, (f"{head} — 주소 이전: 옛 주소 '{words}' · 새 주소 {_path(res['new_url'])} 정상 → {where}")
+    if spec.get("fallback") and kind in ("unreg", "not_found"):
+        # 폴백 사다리의 한 단 — 주소가 없어도 화면은 다른 단이 채운다. 못 고칠 ❌ 가 매일 쌓이면 진짜 ❌ 를 가린다(#260).
+        return "(참고)", f"{head} — {words} (HTTP {res['status']}) · 원천 오퍼레이션 없음 → 고칠 것 없음({spec['fallback']})"
     if kind in ("unreg", "not_found") and res["tried"]:
         tried = " · ".join(f"{p.split('/')[-1]} {k}" for p, k in res["tried"])
         if res.get("ladder"):
