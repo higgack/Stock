@@ -895,6 +895,7 @@ def key_check() -> list[str]:
             ("지배구조(소액주주)", _CGDISC, {}),
             ("주식발행", _STKISSU, {}),
             ("협회 증시자금", (_KOFIA_BASE, _OP_DEPOSIT), {})]
+    verdicts: list = []
     for label, (base, op), extra in svcs:
         cells = []
         for kname, kval, kenc in (("그대로", key, enc), ("반대 인코딩", alt, not enc)):
@@ -914,8 +915,24 @@ def key_check() -> list[str]:
             except Exception as exc:                           # noqa: BLE001
                 cells.append(f"{kname} 실패 {type(exc).__name__}")
         out.append(f"  {label:10s} {op:38s} " + " | ".join(cells))
-    out.append("판정: 한 서비스만 '미등록' 이면 그 서비스의 활용신청(또는 승인 반영 대기) · 전부 '미등록' 이면 "
-               "키 자체(재발급·다른 계정 키) · '반대 인코딩' 만 정상이면 .env 키 형식을 바꿀 것")
+        verdicts.append((label, base.rsplit("/", 1)[-1], cells))
+    # 판정은 결과에서 낸다 — 고정 문구는 '서비스 셋만 미등록' 같은 실제 갈래를 못 짚었다
+    # (2026-12-08 VM: 6종 중 3종만 403, 인코딩 무관, #274·#356).
+    ok_raw = [lb for lb, _s, c in verdicts if "정상" in c[0]]
+    ok_alt = [lb for lb, _s, c in verdicts if "정상" in c[1] and "정상" not in c[0]]
+    unreg = [(lb, sv) for lb, sv, c in verdicts if all("미등록" in x for x in c)]
+    if ok_alt:
+        out.append(f"판정: ❌ 반대 인코딩에서만 정상 {ok_alt} — .env 키를 반대 형식(인코딩/디코딩)으로 바꿀 것")
+    elif unreg and ok_raw:
+        out.append(f"판정: ❌ 키는 유효(정상 {len(ok_raw)}종) · 인코딩 무관 — 이 {len(unreg)}개 서비스만 이 키에 "
+                   "등록돼 있지 않다: " + ", ".join(f"{lb}({sv})" for lb, sv in unreg)
+                   + " → data.go.kr 마이페이지 > 개발계정에서 그 서비스가 **이 키의 계정**으로 승인·활용기간 "
+                     "안인지 확인(신청 직후면 반영까지 시간이 걸린다)")
+    elif unreg:
+        out.append("판정: ❌ 전 서비스 '미등록' — 키 자체(재발급·다른 계정 키)")
+    else:
+        out.append("판정: ✅ 전 서비스 정상" if len(ok_raw) == len(verdicts)
+                   else "판정: ❓ 미등록 외 실패가 섞였다 — 위 줄의 사유를 볼 것")
     return out
 
 

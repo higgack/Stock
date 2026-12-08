@@ -122,6 +122,25 @@ def test_fsc_keycheck_splits_by_service_and_encoding(monkeypatch):
     item = next(ln for ln in out if "getItemInfo" in ln)
     assert "그대로 200 정상" in item
     assert "인코딩된 키" in out[0] and str(len(secret)) in out[0]
+    assert "반대 인코딩에서만 정상" in out[-1] and "주식시세" in out[-1]
+
+
+def test_fsc_keycheck_verdict_names_unregistered_services(monkeypatch):
+    """12-08 VM: 키 유효(3종 200) · 인코딩 무관 · 3종만 403 — 판정이 그 서비스를 짚는다."""
+    from bot import fsc_client as f
+    import httpx
+    monkeypatch.setattr(f, "_env_key", lambda k: "k" * 64)
+
+    class R:
+        def __init__(self, code, text):
+            self.status_code, self.text = code, text
+    bad = ("GetStockSecuritiesInfoService", "GetKrxListedInfoService", "GetStkIssuInfoService")
+    monkeypatch.setattr(httpx, "get", lambda url, params=None, timeout=None: (
+        R(403, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR") if any(b in url for b in bad)
+        else R(200, '{"resultCode":"00"}')))
+    v = f.key_check()[-1]
+    assert "키는 유효(정상 3종)" in v and "3개 서비스만" in v
+    assert all(b in v for b in bad) and "권리일정" not in v
 
 
 def test_price_td_reads_only_div_price():
