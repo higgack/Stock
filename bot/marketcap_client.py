@@ -39,7 +39,8 @@ _CACHE_DIR = Path.home() / ".tradingagents"
 _TTL = 2.5 * 3600
 # 파서 버전 — 파싱 로직 변경 시 +1 (구버전 파싱 결과 캐시 1회 무효화.
 # 2026-07-08 엔티티/로고 fix 가 3h 캐시에 막혀 안 보이던 것 재발 방지).
-_PARSER_V = 6   # 6 = rank-td 셀을 클래스로 식별(정수 메트릭 유실 fix, 2026-08-20)
+_PARSER_V = 7   # 7 = moves 속성 유무(moves_attr)를 행에 싣는다(2026-12-08 감사 — 0 이 속성 부재인지 원천의 0 인지 가른다)
+#   6 = rank-td 셀을 클래스로 식별(정수 메트릭 유실 fix, 2026-08-20)
 _AXIS_GAP_SEC = 1.5     # 축 간 수집 간격(안티봇 예의)
 
 # 임베드 축 (사용자 2026-07-08 지정 6축) — key, 필 라벨, slug, 메트릭 컬럼 라벨.
@@ -227,6 +228,8 @@ def _parse_rank_rows(html: str) -> list[dict]:
             "price": price,
             "chg_pct": chg_pct, "chg_dir": chg_dir,
             "rank_move": rank_move,
+            # 속성이 없어 0 인지, 원천이 0 을 준 것인지 — 감사가 갈래를 가른다(2026-12-08).
+            "moves_attr": mv_m is not None,
             "spark": spark, "spark_d": spark_d, "spark_neg": spark_neg,
             "country": country_cands[-1] if country_cands else "",
         })
