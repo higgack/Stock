@@ -127,7 +127,28 @@ def _strip_md_bold(text: str) -> str:
 
 
 # ── archive ───────────────────────────────────────────────────────────────
-def _save_archive(msg_id: int, ts_iso: str, text: str, *, when: datetime | None = None) -> None:
+def _image_dir() -> Path:
+    """대시보드가 서빙하는 archive/ 아래 — 카드가 `<img src="reddit_insider_img/…">` 로 싣는다(Daily Byte 패턴)."""
+    from bot.archive import ARCHIVE_ROOT
+    return Path(ARCHIVE_ROOT) / "reddit_insider_img"
+
+
+def _save_image(msg_id: int, photo: bytes | None) -> str:
+    """사진을 저장하고 archive/ 기준 상대경로를 돌려준다. 없거나 실패면 ''(사유는 로그)."""
+    if not photo:
+        return ""
+    try:
+        d = _image_dir()
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{int(msg_id)}.jpg").write_bytes(photo)
+        return f"reddit_insider_img/{int(msg_id)}.jpg"
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("image write failed msg=%s: %s", msg_id, exc)
+        return ""
+
+
+def _save_archive(msg_id: int, ts_iso: str, text: str, *, when: datetime | None = None,
+                  photo: bytes | None = None) -> None:
     """ingest 저장 — 대시보드 + 향후 재참조용. body 는 원본 그대로 보관. `when` = 기록 날짜(기본 지금) — 되찾기
     (`--backfill`)는 원래 게시 시각을 넘겨 화면이 그 글을 게시한 날에 묶는다."""
     try:
@@ -145,6 +166,9 @@ def _save_archive(msg_id: int, ts_iso: str, text: str, *, when: datetime | None 
             "body": text,
             "source": "t.me/insidertracking",
         }
+        img = _save_image(msg_id, photo)
+        if img:
+            rec["image"] = img
         path.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
         log.info("archive saved: %s", path.name)
     except Exception as exc:
@@ -152,15 +176,60 @@ def _save_archive(msg_id: int, ts_iso: str, text: str, *, when: datetime | None 
 
 
 # ── Telegram push (우리 봇 → 우리 채널) ─────────────────────────────────
-def _push_to_noah_channel(text: str) -> bool:
+_CAPTION_CAP = 1024     # 텔레그램 사진 캡션 상한(글자)
+
+
+def _send_photo(token: str, chat: str, photo: bytes, caption: str) -> bool:
+    """sendPhoto multipart — 외부 의존 없이 urllib 로."""
+    import uuid
+    bnd = uuid.uuid4().hex
+    parts = []
+    for k, v in (("chat_id", chat), ("caption", caption)):
+        if v:
+            parts.append(f"--{bnd}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode("utf-8"))
+    parts.append(f"--{bnd}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"reddit.jpg\"\r\n"
+                 "Content-Type: image/jpeg\r\n\r\n".encode("utf-8") + photo + b"\r\n")
+    parts.append(f"--{bnd}--\r\n".encode("utf-8"))
+    req = urllib.request.Request(f"https://api.telegram.org/bot{token}/sendPhoto", data=b"".join(parts),
+                                 method="POST", headers={"Content-Type": f"multipart/form-data; boundary={bnd}"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            if resp.status != 200:
+                log.warning("sendPhoto HTTP %d chat=%s", resp.status, chat)
+                return False
+            return True
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("sendPhoto 실패 chat=%s: %s", chat, type(exc).__name__)
+        return False
+
+
+def _push_to_noah_channel(text: str, photo: bytes | None = None) -> bool:
     """우리 NOAH 봇으로 우리 채널에 forward. sendMessage HTTP API 직접 호출
-    (python-telegram-bot 의존 안 함 — Telethon 과 라이브러리 충돌 회피)."""
+    (python-telegram-bot 의존 안 함 — Telethon 과 라이브러리 충돌 회피).
+
+    ⚠️ 2026-12-08: 원천의 「미국 레딧 관심도」 연재는 **제목 한 줄 + 사진**이고 내용이 사진에 있다(`--why` 실측
+    3건 모두). 글자만 보내면 제목 한 줄만 간다 — 사진이 있으면 사진에 글을 캡션으로 붙여 보낸다. 캡션이 상한을
+    넘으면 사진 뒤에 글을 따로 보낸다. 사진 전송이 실패하면 글이라도 보낸다(전부 잃지 않게)."""
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     chat_ids_raw = os.environ.get("CHANNEL_CHAT_IDS", "")
     chat_ids = [c.strip() for c in chat_ids_raw.split(",") if c.strip()]
     if not token or not chat_ids:
         log.error("TELEGRAM_BOT_TOKEN / CHANNEL_CHAT_IDS 미설정")
         return False
+    if photo:
+        fits = len(text) <= _CAPTION_CAP
+        ok = True
+        rest = []
+        for chat in chat_ids:
+            if _send_photo(token, chat, photo, text if fits else ""):
+                if not fits:
+                    rest.append(chat)
+            else:
+                ok = False
+                rest.append(chat)          # 사진이 실패한 채널엔 글이라도
+        if not rest:
+            return ok
+        chat_ids = rest
     # Telegram 4096 char cap — split on blank lines.
     chunks: list[str] = []
     cap = 3900  # leave headroom
@@ -201,6 +270,18 @@ def _push_to_noah_channel(text: str) -> bool:
 
 
 # ── 메인 ──────────────────────────────────────────────────────────────────
+async def _download_photo(client, m) -> bytes | None:
+    """글에 사진이 붙어 있으면 그 바이트. 없거나 받기 실패면 None(실패는 로그 — 글은 그래도 보낸다)."""
+    if not getattr(m, "photo", None):
+        return None
+    try:
+        data = await client.download_media(m, file=bytes)
+        return data or None
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("사진 받기 실패 msg=%s: %s", getattr(m, "id", "?"), type(exc).__name__)
+        return None
+
+
 async def _run_async() -> int:
     """Telethon 으로 채널 폴링 → 필터 → forward + archive."""
     try:
@@ -298,10 +379,11 @@ async def _run_async() -> int:
             if not _matches_filter(text):
                 continue
             ts_iso = (m.date or _now_kst()).isoformat() if m.date else ""
+            photo = await _download_photo(client, m)
             # archive 먼저 (실패해도 push 는 시도)
-            _save_archive(mid, ts_iso, text)
+            _save_archive(mid, ts_iso, text, photo=photo)
             new_archived += 1
-            if _push_to_noah_channel(text):
+            if _push_to_noah_channel(text, photo=photo):
                 new_pushed += 1
 
         state.update({
@@ -508,6 +590,8 @@ async def _backfill_async(days: int) -> int:
     cutoff = _now_kst() - timedelta(days=days)
     tmp = tempfile.mkdtemp(prefix="reddit_backfill_")
     msgs: list[tuple[int, datetime, str]] = []
+    raw_by_id: dict = {}
+    photos: dict[int, bytes] = {}
     try:
         shutil.copy2(src, Path(tmp) / "s.session")      # 수집기와 세션 잠금이 겹치지 않게(사본)
         client = TelegramClient(str(Path(tmp) / "s"), int(api_id), api_hash)
@@ -521,6 +605,13 @@ async def _backfill_async(days: int) -> int:
                 if at < cutoff:
                     break
                 msgs.append((int(m.id), at, _strip_md_bold((m.text or m.message or "").strip())))
+                raw_by_id[int(m.id)] = m
+            # 사진 연재(「관심도」)는 내용이 사진에 있다 — 아카이브에 넣을 글의 사진도 같이 받는다(2026-12-08)
+            _have = archived_ids()
+            for mid, at, text in select_backfill(msgs, cutoff, _have):
+                ph = await _download_photo(client, raw_by_id.get(mid))
+                if ph:
+                    photos[mid] = ph
         except Exception as exc:                                   # noqa: BLE001
             print(f"❌ 채널 검색 실패({type(exc).__name__}: {str(exc)[:160]})")
             return 2
@@ -532,7 +623,7 @@ async def _backfill_async(days: int) -> int:
     pick = select_backfill(msgs, cutoff, have)
     skipped = skipped_heads(msgs, cutoff, have | {m[0] for m in pick})
     for mid, at, text in pick:
-        _save_archive(mid, at.isoformat(), text, when=at)
+        _save_archive(mid, at.isoformat(), text, when=at, photo=photos.get(mid))
     print(f"검색 결과 {len(msgs)}건('{_SEARCH_WORD}', {cutoff:%Y-%m-%d} 이후) 중 연재 제목 일치·미보관 {len(pick)}건을 아카이브에 넣었습니다"
           + (f" ({pick[0][1]:%m-%d} ~ {pick[-1][1]:%m-%d})" if pick else ""))
     already = sum(1 for mid, t, _ in msgs if t >= cutoff and mid in have)

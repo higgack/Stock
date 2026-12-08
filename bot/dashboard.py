@@ -13739,6 +13739,11 @@ def _render_reddit_insider_page(runs: list[dict]) -> str:
                 body_raw = (r.get("body") or "").strip()
                 # plain text (Telegram body 가 HTML 아님) → escape + <br>.
                 body_html = _html.escape(body_raw).replace("\n", "<br>")
+                # 「관심도」 연재는 내용이 사진에 있다(2026-12-08) — 수집기가 archive/ 아래 저장한 사진을 싣는다.
+                _ri_rel = (r.get("image") or "").strip()
+                _ri_img = (f'<img src="{_html.escape(_ri_rel)}" alt="원본 사진" loading="lazy" '
+                           'style="width:100%;max-width:680px;border-radius:10px;margin:8px auto 14px;display:block">'
+                           if re.match(r"^reddit_insider_img/\d+\.jpg$", _ri_rel) else "")
                 plain = body_raw
                 card_lines: list[dict] = []
                 for ln in plain.splitlines():
@@ -13767,7 +13772,7 @@ def _render_reddit_insider_page(runs: list[dict]) -> str:
       <span class="domain">📨 {title} ({ts_html})</span>
     </summary>
     <div class="card-body">
-      <div class="analysis-sec"><div class="analysis-b" data-section="brief">{body_html}</div></div>
+      {_ri_img}<div class="analysis-sec"><div class="analysis-b" data-section="brief">{body_html}</div></div>
     </div>
   </details>
 """)
