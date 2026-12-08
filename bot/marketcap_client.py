@@ -39,7 +39,8 @@ _CACHE_DIR = Path.home() / ".tradingagents"
 _TTL = 2.5 * 3600
 # 파서 버전 — 파싱 로직 변경 시 +1 (구버전 파싱 결과 캐시 1회 무효화.
 # 2026-07-08 엔티티/로고 fix 가 3h 캐시에 막혀 안 보이던 것 재발 방지).
-_PARSER_V = 7   # 7 = moves 속성 유무(moves_attr)를 행에 싣는다(2026-12-08 감사 — 0 이 속성 부재인지 원천의 0 인지 가른다)
+_PARSER_V = 8   # 8 = company-code 안의 순위 span 을 걷는다(2026-12-08 VM: 티커가 "1AAPL" — span.rank 에 순위가 채워져 옴)
+#   7 = moves 속성 유무(moves_attr)를 행에 싣는다(2026-12-08 감사 — 0 이 속성 부재인지 원천의 0 인지 가른다)
 #   6 = rank-td 셀을 클래스로 식별(정수 메트릭 유실 fix, 2026-08-20)
 _AXIS_GAP_SEC = 1.5     # 축 간 수집 간격(안티봇 예의)
 
@@ -144,7 +145,11 @@ def _parse_rank_rows(html: str) -> list[dict]:
         # 재현). div 전체 텍스트를 잡고 중첩 태그 제거로 티커만 남김.
         code_m = re.search(r'class="company-code"[^>]*>(.*?)</div>', tr, re.S)
         _nm = name_m.group(1).strip()
-        _cd = re.sub(r"<[^>]+>", "", code_m.group(1)).strip() if code_m else ""
+        # 2026-12-08 VM 실측: 그 빈 span 에 이제 순위가 채워져 와 티커가 '1AAPL'·'1GOOG'
+        # 가 됐다(태그만 지우면 span 안 글자가 남는다) → rank span 은 내용째 걷는다.
+        _cd = (re.sub(r"<[^>]+>", "", re.sub(
+            r'<span[^>]*class="[^"]*\brank\b[^"]*"[^>]*>.*?</span>', "", code_m.group(1), flags=re.S)).strip()
+               if code_m else "")
         # 이미지 분류는 src 내용으로만(위치 추정 금지 — 2026-07-08 실화면서
         # 즐겨찾기 ★ 아이콘이 첫 img 라 로고 자리에 별이 찍힘): 로고 = 'logo'
         # 포함 src, 30일 차트 = 'spark'/'chart' 포함 src. 그 외(별/국기 등) 무시.
@@ -349,3 +354,26 @@ def fetch_all_axes(limit: int = 100) -> dict:
 def fetch_top_companies(limit: int = 100) -> dict:
     """(하위호환) Market Cap 축 단독."""
     return fetch_axis("marketcap", "", limit)
+
+
+def raw_probe(slug: str = "", n: int = 2) -> str:
+    """원천 순위 페이지의 앞 데이터 행 n 개 원문 + 파싱 결과 — 구조 변경 진단용(읽기 전용,
+    캐시를 안 쓴다). 2026-12-08: moves 속성이 0/100행 · 주가 칸 전부 빈칸이 됐는데 원문 없이
+    고치면 추측이다(#151) — 이 출력이 새 구조를 말한다."""
+    html = _get(_BASE + slug)
+    trs = [t for t in re.findall(r"<tr[^>]*>.*?</tr>", html, re.S) if "company-name" in t][:n]
+    out = [f"# {_BASE + slug} · HTML {len(html):,}자 · 데이터 행 {len(trs)}개 표본"]
+    for t in trs:
+        out.append(re.sub(r"\s+", " ", t)[:4000])
+        out.append("→ " + json.dumps(_parse_rank_rows(t), ensure_ascii=False)[:1500])
+    return "\n".join(out)
+
+
+if __name__ == "__main__":
+    import sys as _sys
+    if "--raw" in _sys.argv:
+        _a = [x for x in _sys.argv[1:] if not x.startswith("-")]
+        _slug = dict((k, sl) for k, _l, sl, _m in EMBED_AXES).get(_a[0], "") if _a else ""
+        print(raw_probe(_slug))
+    else:
+        print("사용: python -m bot.marketcap_client --raw [marketcap|earnings|revenue|pe|mc_gain|mc_loss]")
