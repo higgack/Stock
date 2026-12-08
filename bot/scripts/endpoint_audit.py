@@ -301,7 +301,8 @@ def classify(family: str, status: int, text: str) -> str:
     elif family == "fred":
         if status == 400 and "api_key" in t:
             return "unreg"
-        if status == 200 and '"seriess"' in t:
+        # series → "seriess", series/observations → "observations"(제품 경로, 2026-12-08 VM 이 ⚠️ 로 오판)
+        if status == 200 and ('"seriess"' in t or '"observations"' in t):
             return "ok"
     elif family == "edinet":
         if status == 401 or '"statusCode": 401' in t or '"statusCode":401' in t:
@@ -405,8 +406,15 @@ def verdict(spec: dict, res: dict) -> tuple[str, str]:
         if res.get("ladder"):
             tried = ("클라이언트 사다리 " + " · ".join(f"{p.split('/')[-1]} {k}" for p, k in res["ladder"])
                      + " / 버전 후보 " + tried)
-        act = ("data.go.kr 마이페이지 > 개발계정에서 이 서비스의 승인·활용기간 확인"
-               if kind == "unreg" else "원천 공식 문서에서 새 주소 확인")
+        vers = [k for p, k in res["tried"]]
+        if vers and all(k == "not_found" for k in vers):
+            # 버전 주소가 '없다' 면 그 서비스는 버전이 아니라 **이름**이 바뀌었거나 다른 데이터셋이다 — '승인 확인'
+            # 만 적으면 사용자는 이미 승인된 걸 또 확인하러 간다(2026-12-08: 사용자 "이미 신청·승인됐다").
+            act = ("버전 주소가 없다 — 서비스가 다른 이름으로 개편됐거나 별도 데이터셋이다: data.go.kr 에서 이 데이터셋 "
+                   "상세의 'End Point'(서비스 URL)를 확인해 코드 주소를 바꾸거나, 그 데이터셋을 이 키로 활용신청")
+        else:
+            act = ("data.go.kr 마이페이지 > 개발계정에서 이 서비스의 승인·활용기간 확인"
+                   if kind == "unreg" else "원천 공식 문서에서 새 주소 확인")
         return "❌", f"{head} — {words} (HTTP {res['status']}) · 버전 주소 후보도 실패[{tried}] → {act}"
     if kind == "unreg":
         return "❌", f"{head} — {words} (HTTP {res['status']}) → 원천 사이트에서 키 등록·승인 상태 확인"

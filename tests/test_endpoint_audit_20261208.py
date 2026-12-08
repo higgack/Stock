@@ -174,3 +174,26 @@ def test_ladder_and_version_tries_are_named_apart(monkeypatch):
                alts=("https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev",))
     _m, line = ea.verdict(sp, ea.probe(sp))
     assert "클라이언트 사다리 getRTMSDataSvcAptTradeDev" in line and "/ 버전 후보 " in line
+
+
+# ── 2026-12-08 VM 실측 반영 ─────────────────────────────────────────────
+def test_fred_observations_is_ok():
+    assert ea.classify("fred", 200, '{"realtime_start":"2026-11-26","observations":[{}]}') == "ok"
+
+
+def test_all_versions_missing_says_service_renamed(monkeypatch):
+    """주식발행: 옛 주소 미등록 · _V2/_V3 전부 not_found — '승인 확인' 이 아니라 '이름 개편·별도 데이터셋'."""
+    import httpx
+    monkeypatch.setattr(httpx, "get", lambda url, params=None, **k: (
+        _R(403, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR") if "_V" not in url else _R(400, "API not found")))
+    monkeypatch.setattr(ea, "_key", lambda names: ("k", names[0]))
+    sp = _spec(url="https://apis.data.go.kr/1160100/GetStkIssuInfoService/getStkIssuInfo")
+    _m, line = ea.verdict(sp, ea.probe(sp))
+    assert "버전 주소가 없다" in line and "End Point" in line and "승인·활용기간 확인" not in line
+
+
+def test_trade_price_endpoint_is_v2():
+    from trade import price_provider as pp
+    assert pp.DATAPORTAL_ENDPOINT.endswith("/GetStockSecuritiesInfoService_V2/getStockPriceInfo_V2")
+    from bot import datagokr_routes as dr
+    assert dr.candidates(pp.DATAPORTAL_ENDPOINT) == []      # 이미 버전 주소 — 감사가 후보를 또 찾지 않는다
