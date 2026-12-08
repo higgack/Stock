@@ -39,7 +39,8 @@ _CACHE_DIR = Path.home() / ".tradingagents"
 _TTL = 2.5 * 3600
 # 파서 버전 — 파싱 로직 변경 시 +1 (구버전 파싱 결과 캐시 1회 무효화.
 # 2026-07-08 엔티티/로고 fix 가 3h 캐시에 막혀 안 보이던 것 재발 방지).
-_PARSER_V = 8   # 8 = company-code 안의 순위 span 을 걷는다(2026-12-08 VM: 티커가 "1AAPL" — span.rank 에 순위가 채워져 옴)
+_PARSER_V = 9   # 9 = price-td 의 div.price 만 주가로 읽는다(2026-12-08 --raw 실측: 주가·1일 등락이 한 칸)
+#   8 = company-code 안의 순위 span 을 걷는다(2026-12-08 VM: 티커가 "1AAPL" — span.rank 에 순위가 채워져 옴)
 #   7 = moves 속성 유무(moves_attr)를 행에 싣는다(2026-12-08 감사 — 0 이 속성 부재인지 원천의 0 인지 가른다)
 #   6 = rank-td 셀을 클래스로 식별(정수 메트릭 유실 fix, 2026-08-20)
 _AXIS_GAP_SEC = 1.5     # 축 간 수집 간격(안티봇 예의)
@@ -185,6 +186,14 @@ def _parse_rank_rows(html: str) -> list[dict]:
         # 되면서 주가가 시총 컬럼으로 밀리던 실버그(2026-07-08 실화면).
         txt = [re.sub(r"\s+", " ", _h.unescape(t).replace(" ", " ")).strip()
                for t in txt]
+        # 2026-12-08 --raw 실측: 주가 칸이 <td class="price-td"><div class="price">$349.46</div>
+        # <div class="price-1d">…1.04%</div></td> 로 바뀌어 셀 글자가 '$349.46 1.04%' 가 됐고, 금액도
+        # 등락률도 아니라 통째로 버려져 전 행 주가가 빈칸이었다 → 그 칸은 div.price 만 읽는다.
+        for _i, _m in enumerate(_tdm):
+            if "price-td" in (_m.group(1) or ""):
+                _pm = re.search(r'<div[^>]*class="(?:[^"]*\s)?price(?:\s[^"]*)?"[^>]*>(.*?)</div>', _m.group(2), re.S)
+                if _pm:
+                    txt[_i] = re.sub(r"\s+", " ", _h.unescape(re.sub(r"<[^>]+>", " ", _pm.group(1)))).strip()
         vals: list[str] = []          # 메트릭·주가류(원문) — 등장 순서 유지
         chg_pct = None
         chg_dir = 0

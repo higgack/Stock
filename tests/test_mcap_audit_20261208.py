@@ -33,8 +33,9 @@ def test_moves_line_branches():
     assert mk == a._OK
     mk, ln = a.moves_line(_rows(100, True), False, "x")
     assert mk == a._WARN and "100/100" in ln and "파서 문제 아님" in ln
+    # 속성 부재: 12-08 첫 판은 ❌ 였으나 `--raw` 원문이 원천에 moves 가 없음을 확정 → 참고(#222)
     mk, ln = a.moves_line(_rows(100, False), False, "x")
-    assert mk == a._NG and "0/100" in ln
+    assert mk == "(참고)" and "0/100" in ln and "원천이 순위변화를 주지 않는다" in ln
     mk, ln = a.moves_line(_rows(100, False), True, "주말")
     assert mk == a._WARN
     mk, ln = a.moves_line([{"rank_move": 0}], False, "x")        # 옛 캐시
@@ -96,3 +97,46 @@ def test_fsc_unregistered_key_stops_asking(monkeypatch):
     calls.clear()
     f._fetch2("https://h/service/S", "opY", {}); f._fetch2("https://h/service/S", "opY", {})
     assert len(calls) == 2 and "opY" not in f.unregistered_ops()
+
+
+def test_fsc_keycheck_splits_by_service_and_encoding(monkeypatch):
+    from bot import fsc_client as f
+    import httpx
+    secret = "AbC" + "%2B" + "def" + "%3D%3D"   # 조립 — 스캐너 리터럴 회피(#407)
+    monkeypatch.setattr(f, "_env_key", lambda k: secret)
+
+    class R:
+        def __init__(self, code, text):
+            self.status_code, self.text = code, text
+
+    def fake(url, params=None, timeout=None):
+        sk = (params or {}).get("serviceKey") or url.split("serviceKey=")[1].split("&")[0]
+        if "GetStockSecuritiesInfoService" in url and sk == secret:
+            return R(403, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR")
+        return R(200, '{"response":{"header":{"resultCode": "00"}}}')
+    monkeypatch.setattr(httpx, "get", fake)
+    out = f.key_check()
+    assert all(secret not in ln for ln in out)
+    price = next(ln for ln in out if "getStockPriceInfo" in ln)
+    assert "그대로 403 미등록 키" in price and "반대 인코딩 200 정상" in price
+    item = next(ln for ln in out if "getItemInfo" in ln)
+    assert "그대로 200 정상" in item
+    assert "인코딩된 키" in out[0] and str(len(secret)) in out[0]
+
+
+def test_price_td_reads_only_div_price():
+    """12-08 --raw 원문 그대로: 주가·1일 등락이 한 칸 → 전 행 주가 빈칸이던 것."""
+    from bot import marketcap_client as mc
+    assert mc._PARSER_V >= 9
+    tr = ('<tr><td class="fav"><img alt="favorite icon" src="/img/fav.svg?v2"></td>'
+          '<td class="rank-td td-right" data-sort="1">1</td><td class="name-td"><div class="name-div">'
+          '<a href="/apple/marketcap/"><div class="company-name">Apple</div><div class="company-code">'
+          '<span class="rank">1</span>AAPL</div></a></div></td><td class="td-right" data-sort="5078416097280">'
+          '<span class="currency-symbol-left">$</span>5.078 T</td><td class="td-right price-td" data-sort="34946">'
+          '<div class="price">$349.46</div><div class="price-1d"><span class="percentage-red"><svg class="a">'
+          '<path d="M10 8H2l4-4 4 4z"></path></svg>1.04%</span></div></td><td data-sort="104" class="rh-sm">'
+          '<span class="percentage-red"><svg></svg>1.04%</span></td><td><img class="flag" src="/img/flags/us.png"> '
+          '<span class="responsive-hidden">USA</span></td></tr>')
+    r = mc._parse_rank_rows(tr)[0]
+    assert (r["ticker"], r["metric"], r["price"], r["chg_pct"], r["country"]) == (
+        "AAPL", "$5.078 T", "$349.46", -1.04, "USA")
