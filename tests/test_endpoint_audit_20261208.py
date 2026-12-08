@@ -136,3 +136,41 @@ def test_client_ladder_alt_counts_as_ok(monkeypatch):
     assert mark == "✅" and "사다리" in line and "Dev" in line
     real = [s for s in ea._specs() if "실거래" in s["label"]]
     assert real and all(s["alts"] for s in real)
+
+
+# ── 배포 전 리뷰 반영 ────────────────────────────────────────────────────
+def test_sec_probe_uses_product_user_agent():
+    from bot.edgar_client import _UA
+    sec = next(s for s in ea._specs() if s["family"] == "sec")
+    assert sec["headers"]["User-Agent"] == _UA
+
+
+def test_naver_missing_secret_is_nokey_not_unregistered(monkeypatch):
+    monkeypatch.setattr(ea, "_key", lambda names: ("id", names[0]) if names[0] == "NAVER_CLIENT_ID" else ("", names[0]))
+    sp = next(s for s in ea._specs() if s["family"] == "naver")
+    res = ea.probe(sp)
+    mark, line = ea.verdict(sp, res)
+    assert res["kind"] == "nokey" and mark == "(참고)" and "NAVER_CLIENT_SECRET" in line
+
+
+def test_encoded_key_keeps_minimal_params(monkeypatch):
+    import httpx
+    seen = []
+    monkeypatch.setattr(httpx, "get", lambda url, params=None, **k: seen.append(url) or _R(200, "<resultCode>00</resultCode>"))
+    ea._request(_spec(), _spec()["url"], "Ab%2Bc")
+    assert "numOfRows=1" in seen[0] and "resultType=json" in seen[0] and "serviceKey=Ab%2Bc" in seen[0]
+
+
+def test_fred_probe_matches_product_path():
+    fred = next(s for s in ea._specs() if s["family"] == "fred")
+    assert fred["url"].endswith("/fred/series/observations")
+
+
+def test_ladder_and_version_tries_are_named_apart(monkeypatch):
+    import httpx
+    monkeypatch.setattr(httpx, "get", lambda url, params=None, **k: _R(403, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR"))
+    monkeypatch.setattr(ea, "_key", lambda names: ("k", names[0]))
+    sp = _spec(url="https://apis.data.go.kr/1613000/RTMSDataSvcAptTrade/getRTMSDataSvcAptTrade",
+               alts=("https://apis.data.go.kr/1613000/RTMSDataSvcAptTradeDev/getRTMSDataSvcAptTradeDev",))
+    _m, line = ea.verdict(sp, ea.probe(sp))
+    assert "클라이언트 사다리 getRTMSDataSvcAptTradeDev" in line and "/ 버전 후보 " in line

@@ -19,7 +19,6 @@
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import sys
@@ -84,10 +83,11 @@ def _specs() -> list[dict]:
     dg = ("DATA_GO_KR_API_KEY",)
 
     def add(group, label, url, params=None, *, keys=dg, family="datagokr", key_param="serviceKey",
-            owner="", auto=False, headers=None, alts=()):
+            owner="", auto=False, headers=None, alts=(), need=()):
         S.append({"group": group, "label": label, "url": url, "params": params or {},
                   "keys": keys, "family": family, "key_param": key_param,
-                  "owner": owner, "auto": auto, "headers": headers or {}, "alts": tuple(alts)})
+                  "owner": owner, "auto": auto, "headers": headers or {}, "alts": tuple(alts),
+                  "need": tuple(need)})
 
     try:
         from bot import fsc_client as f
@@ -174,22 +174,25 @@ def _specs() -> list[dict]:
     add("한국은행 ECOS (BOK_ECOS_API_KEY)", "통계표 목록(StatisticTableList)",
         "https://ecos.bok.or.kr/api/StatisticTableList/{KEY}/json/kr/1/1/", {},
         keys=("BOK_ECOS_API_KEY",), family="ecos", key_param="", owner="bot/bok_ecos_client.py")
-    add("FRED (FRED_API_KEY)", "series(GNP)", "https://api.stlouisfed.org/fred/series",
-        {"series_id": "GNP", "file_type": "json"}, keys=("FRED_API_KEY",), family="fred",
+    add("FRED (FRED_API_KEY)", "series/observations(GNP)", "https://api.stlouisfed.org/fred/series/observations",
+        {"series_id": "GNP", "file_type": "json", "limit": 1, "sort_order": "desc"}, keys=("FRED_API_KEY",), family="fred",
         key_param="api_key", owner="bot/market_overview.py")
-    # 주소는 클라이언트 상수에서(#35). 문자열을 나눈 건 캐시 이름 드리프트 회귀가 경로의
-    # "documents.json" 을 캐시 파일 이름으로 읽는 오탐을 피하려는 것이다.
-    from bot import edinet_client as _ed
-    add("EDINET (EDINET_API_KEY)", "제출 서류 목록", f"{_ed._BASE}/documents" + ".json",
-        {"date": (_now().date() - timedelta(days=3)).isoformat(), "type": 1},
-        keys=("EDINET_API_KEY",), family="edinet", key_param="Subscription-Key", owner="bot/edinet_client.py")
+    try:
+        # 주소는 클라이언트 상수에서(#35). 문자열을 나눈 건 캐시 이름 드리프트 회귀가 경로의
+        # "documents.json" 을 캐시 파일 이름으로 읽는 오탐을 피하려는 것이다.
+        from bot import edinet_client as _ed
+        add("EDINET (EDINET_API_KEY)", "제출 서류 목록", f"{_ed._BASE}/documents" + ".json",
+            {"date": (_now().date() - timedelta(days=3)).isoformat(), "type": 1},
+            keys=("EDINET_API_KEY",), family="edinet", key_param="Subscription-Key", owner="bot/edinet_client.py")
+    except Exception as exc:                                   # noqa: BLE001
+        add("EDINET", f"주소 읽기 실패({type(exc).__name__})", "", family="broken")
     add("Finnhub (FINNHUB_API_KEY)", "quote(AAPL)", "https://finnhub.io/api/v1/quote", {"symbol": "AAPL"},
         keys=("FINNHUB_API_KEY",), family="finnhub", key_param="token", owner="bot/finnhub_client.py")
     add("Alpha Vantage (ALPHA_VANTAGE_API_KEY)", "GLOBAL_QUOTE(IBM)", "https://www.alphavantage.co/query",
         {"function": "GLOBAL_QUOTE", "symbol": "IBM"}, keys=("ALPHA_VANTAGE_API_KEY",), family="alphav",
         key_param="apikey")
     add("네이버 오픈API (NAVER_CLIENT_ID/SECRET)", "뉴스 검색", "https://openapi.naver.com/v1/search/news.json",
-        {"query": "삼성전자", "display": 1}, keys=("NAVER_CLIENT_ID",), family="naver", key_param="",
+        {"query": "삼성전자", "display": 1}, keys=("NAVER_CLIENT_ID",), need=("NAVER_CLIENT_SECRET",), family="naver", key_param="",
         owner="bot/naver_news_client.py")
     try:
         from bot import rone_client as ro
@@ -198,8 +201,12 @@ def _specs() -> list[dict]:
             key_param="KEY", owner="bot/rone_client.py")
     except Exception as exc:                                   # noqa: BLE001
         add("R-ONE", f"주소 읽기 실패({type(exc).__name__})", "", family="broken")
+    try:
+        from bot.edgar_client import _UA as _sec_ua      # 제품과 같은 User-Agent(SEC 는 UA 로 거른다, #35)
+    except Exception:                                    # noqa: BLE001
+        _sec_ua = _UA
     add("SEC EDGAR (키 없음)", "submissions(AAPL)", "https://data.sec.gov/submissions/CIK0000320193.json", {},
-        keys=(), family="sec", key_param="", headers={"User-Agent": "NOAH research bot admin@example.invalid"})
+        keys=(), family="sec", key_param="", headers={"User-Agent": _sec_ua}, owner="bot/edgar_client.py")
     return S
 
 
@@ -221,16 +228,16 @@ def _request(spec: dict, url: str, key: str):
         headers["X-Naver-Client-Secret"] = _key(("NAVER_CLIENT_SECRET",))[0]
     elif fam == "edinet":
         params[kp] = key
-    elif kp:
+    if fam == "datagokr":
+        params.setdefault("numOfRows", 1)
+        params.setdefault("pageNo", 1)
+        params.setdefault("resultType", "json")
+    if fam not in ("ecos", "naver", "edinet") and kp:
         if "%" in key:          # data.go.kr '인코딩 키' — 다시 인코딩하지 않는다
             from urllib.parse import urlencode
             return httpx.get(f"{url}?{kp}={key}&{urlencode(params)}", headers=headers,
                              timeout=_TIMEOUT, follow_redirects=True)
         params[kp] = key
-    if fam in ("datagokr",):
-        params.setdefault("numOfRows", 1)
-        params.setdefault("pageNo", 1)
-        params.setdefault("resultType", "json")
     return httpx.get(url, params=params, headers=headers, timeout=_TIMEOUT, follow_redirects=True)
 
 
@@ -328,11 +335,12 @@ def classify(family: str, status: int, text: str) -> str:
 def probe(spec: dict) -> dict:
     """한 원천을 재서 {kind, status, secs, sample, moved:[(경로, 갈래)], new_url}."""
     out = {"kind": "unknown", "status": 0, "secs": 0.0, "sample": "", "tried": [], "new_url": "",
-           "ladder_ok": "", "first_kind": ""}
+           "ladder_ok": "", "first_kind": "", "ladder": []}
     if spec["family"] == "broken" or not spec["url"]:
         return out
     key, _kn = _key(spec["keys"]) if spec["keys"] else ("", "")
-    if spec["keys"] and not key:
+    # 둘이 한 쌍인 키(네이버 ID·SECRET)는 하나만 없어도 '키 미설정' — 401 을 '미등록' 으로 읽지 않는다.
+    if (spec["keys"] and not key) or any(not _key((n,))[0] for n in spec.get("need", ())):
         out["kind"] = "nokey"
         return out
     t0 = time.time()
@@ -355,7 +363,7 @@ def probe(spec: dict) -> dict:
                 ka = classify(spec["family"], ra.status_code, ra.text or "")
             except Exception as exc:                           # noqa: BLE001
                 ka = f"실패 {type(exc).__name__}"
-            out["tried"].append((_path(au), ka))
+            out["ladder"].append((_path(au), ka))
             if ka in ("ok", "nodata"):
                 out["ladder_ok"] = au
                 out["first_kind"], out["kind"] = out["kind"], ka
@@ -394,6 +402,9 @@ def verdict(spec: dict, res: dict) -> tuple[str, str]:
         return mark, (f"{head} — 주소 이전: 옛 주소 '{words}' · 새 주소 {_path(res['new_url'])} 정상 → {where}")
     if kind in ("unreg", "not_found") and res["tried"]:
         tried = " · ".join(f"{p.split('/')[-1]} {k}" for p, k in res["tried"])
+        if res.get("ladder"):
+            tried = ("클라이언트 사다리 " + " · ".join(f"{p.split('/')[-1]} {k}" for p, k in res["ladder"])
+                     + " / 버전 후보 " + tried)
         act = ("data.go.kr 마이페이지 > 개발계정에서 이 서비스의 승인·활용기간 확인"
                if kind == "unreg" else "원천 공식 문서에서 새 주소 확인")
         return "❌", f"{head} — {words} (HTTP {res['status']}) · 버전 주소 후보도 실패[{tried}] → {act}"
@@ -404,7 +415,7 @@ def verdict(spec: dict, res: dict) -> tuple[str, str]:
     if kind in ("denied", "not_found"):
         return "❌", f"{head} — {words} (HTTP {res['status']})"
     if kind == "nokey":
-        names = "/".join(spec["keys"])
+        names = "/".join(spec["keys"] + spec.get("need", ()))
         return mark, f"{head} — {words} ({names})"
     tail = f" (HTTP {res['status']} · {res['secs']}s)" if res["status"] else ""
     sample = f" · 응답 머리 {res['sample']!r}" if res["sample"] else ""
