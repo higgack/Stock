@@ -498,6 +498,12 @@ def provisional_silence(rows_by_kind: dict, today) -> tuple[str | None, dict]:
             info)
 
 
+# 원천이 활동을 멈춘 소스 — 침묵을 ⚠️ 로 세지 않는다(사유는 줄에 그대로 싣는다, #43).
+_RETIRED_SOURCES = {
+    "관세청 BeOn 알림(store.db)": "원천(BeOn) 활동 중단으로 판단(사용자 2026-12-09)",
+}
+
+
 def source_silence(dates, today) -> tuple[str | None, dict]:
     """소스 하나의 게시일 목록 → (⚠️ 문구 | None, 근거). 상한은 그 소스의 **평소 간격**
     (중앙값 × `_SILENCE_GAP_MULT`, 최소 `_SILENCE_MIN_DAYS`)에서 나온다 — 소스마다
@@ -626,6 +632,9 @@ def audit_source_silence(data_dir: Path, today=None) -> tuple[list[str], list[st
                    f"저장 최신 {info['latest'][0]} {_DECILE_KO.get(info['latest'][1], info['latest'][1])}")
     # (b) 관세청 BeOn 알림(store.db) + (c) 나쁜양파 소스별 — 게시 간격은 자기 이력에서
     sources = [("관세청 BeOn 알림(store.db)", Path(data_dir) / "store.db")]
+    # BeOn 은 원천이 활동을 멈췄다(사용자 2026-12-09 — 07-22 뒤 게시 없음). 못 고칠 침묵을 매일
+    # ⚠️ 로 보내면 진짜 경고를 가린다(#260) — 사실은 ℹ️ 로 남기고 알림에서 뺀다. 다시 게시하면
+    # 평소처럼 ✅ 줄이 나온다.
     try:
         from trade import badonion_sources
         sources += [(s.label, Path(data_dir) / s.db_file) for s in badonion_sources.SOURCES]
@@ -645,7 +654,9 @@ def audit_source_silence(data_dir: Path, today=None) -> tuple[list[str], list[st
             continue
         txt, info = source_silence(dates, today)
         judged += 1
-        if txt:
+        if txt and label in _RETIRED_SOURCES:
+            _p(f"ℹ️ {label}: {txt} — {_RETIRED_SOURCES[label]} · 알림 안 함")
+        elif txt:
             warn.append(f"{label}: {txt}")
             _p(f"{_WARN} {label}: {txt}")
         elif info.get("reason"):

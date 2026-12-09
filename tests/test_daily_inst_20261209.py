@@ -33,3 +33,48 @@ def test_probe_without_known_phrase_shows_raw(monkeypatch, capsys):
 
 def test_outage_reason_points_to_probe():
     assert "--probe" in di._PROBE_HINT and di._PROBE_HINT.startswith("cd ~/stock && ")
+
+
+def _state_tick(monkeypatch, tmp_path, env_mtime):
+    from datetime import datetime, timedelta
+    import os
+    monkeypatch.setattr(di, "_DIR", tmp_path)
+    monkeypatch.setattr(di, "_STATE", tmp_path / "state.json")
+    env = tmp_path / ".env"
+    env.write_text("X=1\n")
+    monkeypatch.setattr(di, "_ENV_FILE", env)
+    now = di._now(datetime(2026, 12, 9, 17, 30))
+    last = now - timedelta(hours=2)
+    os.utime(env, (env_mtime(last).timestamp(),) * 2)
+    di._write_json(di._STATE, {"fails": 18, "last_try": di._iso(last),
+                               "next_try": di._iso(now + timedelta(hours=1)),
+                               "reason": "KRX 가 답하지 않음",
+                               "days": {"recheck:2026-12-04": {
+                                   "n": 38, "next_try": di._iso(now + timedelta(hours=1))}}})
+    seen = {}
+
+    def body(st, now_, budget, res):
+        seen["env_reset"] = res.get("env_reset")
+    monkeypatch.setattr(di, "_tick_body", body)
+    res = di.tick(now=now)
+    return res, seen
+
+
+def test_env_changed_after_last_try_skips_backoff(monkeypatch, tmp_path):
+    """2026-12-09: KRX 비밀번호를 바꿨는데 연속 실패 대기(3시간)를 다 기다렸다."""
+    from datetime import timedelta
+    res, seen = _state_tick(monkeypatch, tmp_path, lambda last: last + timedelta(minutes=30))
+    assert res["status"] != "backoff" and seen.get("env_reset") is True
+
+
+def test_env_older_than_last_try_keeps_backoff(monkeypatch, tmp_path):
+    from datetime import timedelta
+    res, seen = _state_tick(monkeypatch, tmp_path, lambda last: last - timedelta(minutes=30))
+    assert res["status"] == "backoff" and not seen       # 대기를 지킨다(한 번만 당겨진다)
+
+
+def test_missing_env_file_keeps_backoff(monkeypatch, tmp_path):
+    from datetime import datetime
+    monkeypatch.setattr(di, "_ENV_FILE", tmp_path / "nope")
+    assert di._env_changed_since(datetime(2026, 1, 1)) is False
+    assert di._env_changed_since(None) is False
