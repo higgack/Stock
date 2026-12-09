@@ -16675,12 +16675,12 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
     Pro+web search 로 식별한 후보. 항목마다 <b>✅ 채택 · ❌ 거부 · ⏸ 보류</b>
     를 누르면 결정이 저장됩니다(같은 제안 slug 가 다음 분기에 다시 나와도 같은 결정).
   </p>
-  <p class="sub">
+  <p class="sub">{_ph_static('''
     ⚠️ 채택은 결정 기록이지 모듈 생성이 아닙니다 — 스크리너 도메인 모듈은 종목
     큐레이션이 필요한 코드라, Claude Code 세션에 "GICS 채택 대기 모듈 추가해줘" 라고
     요청하면 '🛠 채택 결정' 목록을 읽어 구현합니다. 모듈이 들어오면 그 후보는 이
     목록에서 빠지고(분기마다 '반영된 후보' 한 줄로 남습니다) 스크리너 도메인 목록에
-    나타납니다.
+    나타납니다.''')}
   </p>
   <style>
     .gics-btns{{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}}
