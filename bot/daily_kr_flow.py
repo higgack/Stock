@@ -980,7 +980,7 @@ _LOAD_FIX = {
 }
 
 
-def _timer_line(facts: dict) -> str:
+def _timer_line(facts: dict, *, cause_shown: bool = True) -> str:
     """systemd 가 말한 사실 한 줄(↪ 없이). 갈래마다 처방이 다르다(#82)."""
     if not facts.get("ok"):
         why = facts.get("err") or "사유 미상"
@@ -1022,10 +1022,17 @@ def _timer_line(facts: dict) -> str:
                 f"exit={status or '?'}) — 아래 ⑦ 참고")
     return (f"타이머는 켜져 있고 발화했으며(마지막 {trig}, 다음 {nxt}) 서비스도 "
             f"정상 종료했다(마지막 실행 {started}) — 실행은 됐다는 뜻이므로 "
-            f"위 사유가 원인이다")
+            + ("위 사유가 원인이다" if cause_shown else _NOW_OK))
 
 
-def timer_verdict(facts: dict, stamp: str, stamp_stale: bool = False) -> str:
+# 실행은 됐는데 기록이 없고 **지금은 재료가 온다** — 위에 사유 줄이 없으므로 '위 사유' 를
+# 가리키면 빈 곳을 가리킨다(2026-12-09 VM 실측: KRX 비밀번호 변경 직후 ④ ✅ 인데 ⑥ 이
+# '위 사유가 원인이다' — #55·#187b).
+_NOW_OK = ("지금은 KRX 재료가 온다(④ ✅) — 공백은 그 전의 실패이고 지금은 풀렸을 수 있다. 다음 정기 실행이 그날 것을 만든다(지나간 날은 다시 만들지 않는다)")
+
+
+def timer_verdict(facts: dict, stamp: str, stamp_stale: bool = False, *,
+                  cause_shown: bool = True) -> str:
     """↪ 한 줄을 **값으로** 만든다 — 갈래마다 처방이 다르다(#82).
 
     도장이 없다는 것과 타이머가 안 돌았다는 것은 다른 사실이다(도장 코드가
@@ -1036,10 +1043,11 @@ def timer_verdict(facts: dict, stamp: str, stamp_stale: bool = False) -> str:
     """
     if stamp and not stamp_stale:
         return (f"↪ 타이머는 돌았다(마지막 점검 {stamp}) — 실행은 됐는데 "
-                f"생성이 실패한 것이므로 위 사유가 원인이다")
+                f"생성이 실패했다 — "
+                + ("위 사유가 원인이다" if cause_shown else _NOW_OK))
     head = (f"↪ 점검 도장이 낡았다(마지막 {stamp}). " if stamp
             else "↪ 점검 도장이 없다. ")
-    return head + _timer_line(facts)
+    return head + _timer_line(facts, cause_shown=cause_shown)
 
 
 
@@ -1450,7 +1458,9 @@ def why(argv: list[str] | None = None) -> int:
                             missed_sessions=missed, stamp=stamp,
                             timer=timer_verdict(
                                 facts, stamp,
-                                stamp_stale=bool(stamp and not fresh_stamp))):
+                                stamp_stale=bool(stamp and not fresh_stamp),
+                                # 재료가 오면 ⑥ 에 사유 줄이 없다 — '위 사유' 를 가리키지 않는다
+                                cause_shown=not krx_ok)):
         print(f"   {line}")
 
     # ⑦ 서비스가 실패했으면 **저널까지 보여준다** — "journalctl 로 확인
