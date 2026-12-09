@@ -662,7 +662,8 @@ def _classify(stop: _Stop, target: str, budget: _Budget, now: datetime) -> tuple
             return "waiting", (f"{bad} 기관 순매수가 아직 비었다(시가총액은 나옴) — "
                                "KRX 가 아직 그날 기관 집계를 내지 않은 것으로 보임")
         return "day", f"{stop.reason}(시가총액은 나옴)"
-    return "outage", f"{stop.reason} · {why} — KRX 가 답하지 않음(로그인·장애)"
+    return "outage", (f"{stop.reason} · {why} — KRX 가 답하지 않음(로그인·장애 — 갈래는 "
+                      f"`{_PROBE_HINT}` 가 가른다)")
 
 
 def tick(*, now: datetime | None = None, budget: int = CALL_BUDGET) -> dict:
@@ -1471,6 +1472,7 @@ def tick_and_render() -> dict:
 # ── 진단 CLI ────────────────────────────────────────────────────────────────
 _WHY_VER = 4   # 2026-10-12 최종 델타 리뷰 반영(③ 휴장으로 뺀 날 전부 · 지난 거래일 여럿 결측 판정)
 _RUN_HINT = "cd ~/stock && .venv/bin/python -m bot.daily_inst --why"
+_PROBE_HINT = "cd ~/stock && .venv/bin/python -m bot.daily_inst --probe"
 
 
 def _src_sig() -> str:
@@ -1566,8 +1568,30 @@ def probe(date: str | None) -> int:
     d = date or now.date().isoformat()
     print(f"[Daily 기관매수 probe · 소스 {_src_sig()}] {d} — 지금 "
           f"{now.strftime('%H:%M KST')} (아무것도 안 씁니다)")
-    nets, why_n, kind_n = fetch_nets(d)
-    mcap, why_m, kind_m = fetch_mcap(d)
+    # pykrx 는 로그인 사유를 **stdout 으로** 찍는다(첫 import·재로그인 때) — 가로채 갈래를
+    # 읽는다. '로그인·장애' 를 한 문장으로 두면 처방이 정반대인 둘을 못 가른다(#82·#279).
+    # 판정기는 daily_kr_flow 의 것을 그대로 쓴다(#38). 별도 프로세스라 가로채도 남의 출력이
+    # 섞이지 않는다.
+    import io
+    from contextlib import redirect_stderr, redirect_stdout
+    buf = io.StringIO()
+    with redirect_stdout(buf), redirect_stderr(buf):
+        nets, why_n, kind_n = fetch_nets(d)
+        mcap, why_m, kind_m = fetch_mcap(d)
+    try:
+        from bot.daily_kr_flow import _LOGIN_CONFIRMED, krx_login_verdict
+        lk, lfix = krx_login_verdict(buf.getvalue())
+    except Exception as exc:                                   # noqa: BLE001
+        lk, lfix = "unjudged", f"로그인 판정 실패({type(exc).__name__})"
+        _LOGIN_CONFIRMED = ()
+    if lk in _LOGIN_CONFIRMED:
+        print(f"❌ KRX 로그인 [{lk}] {lfix}")
+    elif lk != "ok":
+        print(f"❓ KRX 로그인 [{lk}] {lfix}")
+    elif nets is None and mcap is None:
+        tail = [ln.strip() for ln in buf.getvalue().splitlines() if ln.strip()][-3:]
+        print("❓ KRX 로그인: 아는 실패 문구는 없었다 — 원문 "
+              + (" / ".join(tail) if tail else "없음(라이브러리가 아무것도 안 찍었다)"))
     if mcap is None:
         print(f"{'⏸' if kind_m == 'holiday' else '❌'} 시가총액[{kind_m}]: {why_m}")
     else:
