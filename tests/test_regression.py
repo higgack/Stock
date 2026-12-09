@@ -58639,14 +58639,20 @@ class TestTradeSourceSilence20260910:
                  ["2026-05-10", "2026-06-10", "2026-07-10", "2026-08-10"])   # 관세청 BeOn 침묵
         self._db(tmp_path / "fresh.db", "whatever_table",
                  ["2026-06-01", "2026-07-01", "2026-08-01", "2026-09-01"])   # 정상
+        self._db(tmp_path / "quiet.db", "t",
+                 ["2026-05-10", "2026-06-10", "2026-07-10", "2026-08-10"])   # 나쁜양파 침묵
         monkeypatch.setattr(bs, "SOURCES", (
             NS(label="정상 소스", db_file="fresh.db"),
+            NS(label="조용한 소스", db_file="quiet.db"),
             NS(label="미구성 소스", db_file="nope.db")))
         bad, warn = da.audit_source_silence(tmp_path, today=date(2026, 11, 1))
         assert bad == []
-        assert len(warn) == 1 and warn[0].startswith("관세청 BeOn 알림(store.db): ") \
-            and "83일 전" in warn[0], warn
+        # 2026-12-09 다시 씀(#222): BeOn 은 원천 활동 중단(사용자) — 침묵을 ⚠️ 로 세지 않고
+        # ℹ️ 사실 줄로만 남긴다. 다른 소스의 침묵은 여전히 ⚠️.
+        assert len(warn) == 1 and warn[0].startswith("조용한 소스: ") and "83일 전" in warn[0], warn
         out = capsys.readouterr().out
+        assert "ℹ️ 관세청 BeOn 알림(store.db): 마지막 게시 2026-08-10(83일 전)" in out
+        assert "알림 안 함" in out
         assert "✅ 정상 소스: 마지막 게시 2026-09-01" in out
         assert "미구성 소스: nope.db 없음" in out
         # 읽기 전용 — 없는 customs.db·nope.db 를 만들지 않는다(#264·#323)
@@ -58757,13 +58763,18 @@ class TestTradeSourceSilence20260910:
     def test_run_audit_full_carries_the_silence_warnings(self, tmp_path, monkeypatch):
         from trade import badonion_sources as bs
         from trade.scripts import dashboard_audit as da
-        self._db(tmp_path / "store.db", "alerts",
-                 ["2025-05-10", "2025-06-10", "2025-07-10", "2025-08-10"])
-        monkeypatch.setattr(bs, "SOURCES", ())
+        from types import SimpleNamespace as NS
+        old = ["2025-05-10", "2025-06-10", "2025-07-10", "2025-08-10"]
+        self._db(tmp_path / "store.db", "alerts", old)
+        self._db(tmp_path / "quiet.db", "t", old)
+        monkeypatch.setattr(bs, "SOURCES", (NS(label="조용한 소스", db_file="quiet.db"),))
         monkeypatch.setattr(da, "_data_dir", lambda: tmp_path)
         monkeypatch.setattr(da, "run_audit", lambda: [])
         bad, warn = da.run_audit_full()
-        assert bad == [] and len(warn) == 1 and "관세청 BeOn" in warn[0]
+        # 2026-12-09 다시 씀(#222): BeOn 침묵은 알림에서 뺐다(원천 활동 중단 — 사용자). 다른
+        # 소스의 침묵은 여전히 결산까지 실린다.
+        assert bad == [] and len(warn) == 1 and warn[0].startswith("조용한 소스: ")
+        assert not any("BeOn" in w for w in warn)
 
     def test_main_notifies_on_warnings_alone_with_rc_zero(self, monkeypatch, capsys):
         import sys

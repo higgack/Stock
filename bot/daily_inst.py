@@ -601,6 +601,19 @@ def _save_state(st: dict) -> bool:
         return False
 
 
+_ENV_FILE = Path.home() / "stock" / ".env"   # `_load_env` 와 같은 파일
+
+
+def _env_changed_since(t: datetime | None) -> bool:
+    """`.env` 수정 시각이 `t` 뒤인가 — 못 재면 False(대기를 지킨다). 값은 안 읽는다."""
+    if t is None:
+        return False
+    try:
+        return _ENV_FILE.stat().st_mtime > t.timestamp()
+    except OSError:
+        return False
+
+
 def _ladder(n: int) -> int:
     return _BACKOFF_MIN[min(max(n, 1), len(_BACKOFF_MIN)) - 1]
 
@@ -677,9 +690,19 @@ def tick(*, now: datetime | None = None, budget: int = CALL_BUDGET) -> dict:
     res = {"built": [], "rechecked": [], "holidays": [], "status": "idle",
            "reason": "", "calls": 0}
     nt = _parse(st.get("next_try"))
-    if nt and now < nt:
+    # `.env` 가 마지막 시도 뒤에 바뀌었으면 실패 대기를 건너뛴다 — 자격증명을 고친 뒤에도
+    # 연속 실패로 늘어난 대기(최대 3시간)를 다 기다리게 했다(2026-12-09 KRX 비밀번호 변경 뒤
+    # 18:51 까지 대기). 마지막 시도가 그 뒤면 다시 늦추므로 한 번만 당겨진다.
+    env_new = _env_changed_since(_parse(st.get("last_try")))
+    if nt and now < nt and not env_new:
         res.update(status="backoff", reason=st.get("reason", ""))
         return res
+    if env_new:
+        # 날짜별 대기(재확인 등)도 같은 원인으로 늘어났으므로 같이 푼다. ⚠️ 봇 프로세스는 시작할
+        # 때 읽은 환경을 쥐고 있어, 재시작 없이 `.env` 만 바뀌었으면 이 한 번은 옛 값으로 실패하고
+        # 다시 대기로 돌아간다(못 보는 축, #274).
+        log.warning("daily_inst: .env 가 마지막 시도 뒤에 바뀌어 실패 대기를 건너뛰고 지금 다시 시도")
+        res["env_reset"] = True
     st["last_try"] = _iso(now)
     st["running_since"] = _iso(now)
     _save_state(st)
@@ -749,8 +772,8 @@ def _tick_body(st: dict, now: datetime, budget: int, res: dict) -> None:
     for k in [k for k in days if k.split(":")[-1] not in span]:
         days.pop(k, None)
     st["days"] = days
-    deferred = {k for k, v in days.items()
-                if (t := _parse((v or {}).get("next_try"))) and now < t}
+    deferred = set() if res.get("env_reset") else {
+        k for k, v in days.items() if (t := _parse((v or {}).get("next_try"))) and now < t}
     try:
         if out_of_budget:
             raise _Stop()
