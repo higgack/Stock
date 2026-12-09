@@ -64,6 +64,12 @@ def store(monkeypatch, tmp_path):
     monkeypatch.setattr(di, "_REC_DIR", base / "records")
     monkeypatch.setattr(di, "_RAW_DIR", base / "raw")
     monkeypatch.setattr(di, "_STATE", base / "state.json")
+    # 2026-12-09: 재시작·`.env` 변경이 실패 대기를 푼다 — 테스트 프로세스는 픽스처 시각보다
+    # 늦게 떴으므로 실제 시작 시각을 쓰면 모든 백오프가 풀린다. 대기 계약을 재는 테스트는
+    # '오래전에 뜬 프로세스 · .env 없음' 에서 잰다.
+    from bot import code_freshness as cf
+    monkeypatch.setattr(cf, "process_started", lambda: 0.0)
+    monkeypatch.setattr(di, "_ENV_FILE", base / "no.env")
     return base
 
 

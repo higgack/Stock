@@ -43,6 +43,8 @@ def _state_tick(monkeypatch, tmp_path, env_mtime):
     env = tmp_path / ".env"
     env.write_text("X=1\n")
     monkeypatch.setattr(di, "_ENV_FILE", env)
+    from bot import code_freshness as cf
+    monkeypatch.setattr(cf, "process_started", lambda: 0.0)   # 오래전에 뜬 프로세스
     now = di._now(datetime(2026, 12, 9, 17, 30))
     last = now - timedelta(hours=2)
     os.utime(env, (env_mtime(last).timestamp(),) * 2)
@@ -75,6 +77,26 @@ def test_env_older_than_last_try_keeps_backoff(monkeypatch, tmp_path):
 
 def test_missing_env_file_keeps_backoff(monkeypatch, tmp_path):
     from datetime import datetime
+    from bot import code_freshness as cf
+    monkeypatch.setattr(cf, "process_started", lambda: 0.0)
     monkeypatch.setattr(di, "_ENV_FILE", tmp_path / "nope")
     assert di._env_changed_since(datetime(2026, 1, 1)) is False
     assert di._env_changed_since(None) is False
+
+
+def test_restart_after_last_try_skips_backoff(monkeypatch, tmp_path):
+    """2026-12-09 실측: 계정 잠금만 풀려 `.env` 는 9월 이후 그대로였다 — 봇 재시작이 신호다."""
+    from datetime import timedelta
+    from bot import code_freshness as cf
+    _, _ = _state_tick(monkeypatch, tmp_path, lambda last: last - timedelta(days=90))
+    di._write_json(di._STATE, {"fails": 18, "last_try": "2026-12-09T15:51:24+09:00",
+                               "next_try": "2026-12-09T23:00:00+09:00"})
+    from datetime import datetime
+    now = di._now(datetime(2026, 12, 9, 18, 35))
+    monkeypatch.setattr(cf, "process_started", lambda: now.timestamp() - 60)
+    res = di.tick(now=now)
+    assert res["status"] != "backoff" and res.get("env_reset") is True
+    monkeypatch.setattr(cf, "process_started", lambda: now.timestamp() - 86400)
+    di._write_json(di._STATE, {"fails": 18, "last_try": di._iso(now),
+                               "next_try": "2026-12-09T23:00:00+09:00"})
+    assert di.tick(now=now)["status"] == "backoff"     # 재시작 뒤 한 번 시도했으면 다시 대기
