@@ -26,7 +26,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 
-_VER = 2
+_VER = 3
 _KST = timezone(timedelta(hours=9))
 _TIMEOUT = 15
 _UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -413,6 +413,14 @@ def verdict(spec: dict, res: dict) -> tuple[str, str]:
             tried = ("클라이언트 사다리 " + " · ".join(f"{p.split('/')[-1]} {k}" for p, k in res["ladder"])
                      + " / 버전 후보 " + tried)
         vers = [k for p, k in res["tried"]]
+        lim = [p.split("/")[-1] for p, k in res["tried"] if k == "limit"]
+        if lim:
+            # 한도 초과는 '그 주소가 있다' 는 답이다(없는 오퍼레이션은 404) — '새 주소 확인' 을 시키면 이미 아는
+            # 주소를 찾으러 간다(2026-12-09 getStockPriceInfo_V2 limit). 한도는 하루면 풀린다 → ⚠️(#260).
+            return "⚠️", (f"{head} — 옛 주소 {words} (HTTP {res['status']}) · 버전 주소 {', '.join(dict.fromkeys(lim))} 는 "
+                         f"답했으나 호출 한도 초과[{tried}] → 주소는 있다 · 내일 다시 잰다"
+                         + (f"(수집은 자동 전환한다 — {spec['owner']})" if spec["auto"] else
+                            f"(코드는 아직 옛 주소 — {spec['owner'] or '?'} 를 새 주소로 바꿀 것)"))
         if vers and all(k == "not_found" for k in vers):
             # 버전 주소가 '없다' 면 그 서비스는 버전이 아니라 **이름**이 바뀌었거나 다른 데이터셋이다 — '승인 확인'
             # 만 적으면 사용자는 이미 승인된 걸 또 확인하러 간다(2026-12-08: 사용자 "이미 신청·승인됐다").
