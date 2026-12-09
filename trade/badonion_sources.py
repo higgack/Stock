@@ -45,6 +45,7 @@ from trade import th_exports as _th
 from trade import tw_exports as _tw
 from trade import tw_monthly_revenue as _twr
 from trade import tw_stock_exports as _tws
+from trade import us_stock_imports as _usi
 from trade import us_imports as _us
 from trade import us_ppi as _uppi
 from trade import us_stock_exports as _uss
@@ -172,6 +173,17 @@ SOURCES: tuple[Source, ...] = (
            "us_stock.db", "us_stock.html",
            "🦅 미국 수출 데이터(종목별·나쁜양파)",
            country="미국", basis="company", flow="export", grammars=("amount",)),
+    # 미국 **수입** 종목별 지표판(사용자 2026-12-09 Cisco 26년 10월 스크린샷 "미국수입종목
+    # 이렇게 업데이트되었는데 우리쪽 제대로 업데이트되는거야?") — `Cisco Systems, Inc. (CSCO)` /
+    # `미국 수입` / `26년 10월 Update` / 단가·수입액 YoY / 상관. 대만·중국 종목판과 같은
+    # 지표판 문법이라 엔진(`cn_stock_flow`)을 나라만 바꿔 쓴다. 받는 파서가 없어 관련성
+    # 필터에서 조용히 드랍되던 것(#441 계열). 마커(`미국 수입` + 헤더 3줄)는 품목판
+    # `N월 수입 미국`(us)·금액판 `N월 수출 미국`(uss)과 어순·문법이 달라 겹치지 않는다.
+    Source("usi", "미국 수입(종목별)", _usi.parse_us_stock_import,
+           _usi.open_us_stock_import_db, _usi.ingest, _usi.regenerate,
+           "us_stock_import.db", "us_stock_import.html",
+           "🗽 미국 수입 데이터(종목별·나쁜양파)",
+           country="미국", basis="company", flow="import", grammars=("corr",)),
     # 일본도 품목(jp2)과 **종목** 두 갈래다. 종목판은 jp2 파서가 회사 헤더를
     # 못 읽어 관련성 필터에서 통째로 드랍되고 있었다(2026-08-16 실측 8건).
     Source("jps", "일본 수출(종목별)", _jps.parse_jp_stock_export,
