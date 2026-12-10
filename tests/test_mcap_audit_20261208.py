@@ -136,13 +136,20 @@ def test_fsc_keycheck_verdict_names_unregistered_services(monkeypatch):
     class R:
         def __init__(self, code, text):
             self.status_code, self.text = code, text
-    bad = ("GetStockSecuritiesInfoService", "GetKrxListedInfoService", "GetStkIssuInfoService")
-    monkeypatch.setattr(httpx, "get", lambda url, params=None, timeout=None, **kw: (
-        R(403, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR") if any(b in url for b in bad)
-        else R(200, '{"resultCode":"00"}')))
+    # 2026-12-10: 옛 주식발행(GetStkIssuInfoService)은 제품이 안 쓰는 죽은 주소라
+    # keycheck·감사에서 뺐다(#260) — 남은 미등록 2종을 짚고, 그 주소는 다시 묻지 않는다.
+    bad = ("GetStockSecuritiesInfoService", "GetKrxListedInfoService")
+    seen = []
+
+    def _get(url, params=None, timeout=None, **kw):
+        seen.append(url)
+        return (R(403, "SERVICE_KEY_IS_NOT_REGISTERED_ERROR") if any(b in url for b in bad)
+                else R(200, '{"resultCode":"00"}'))
+    monkeypatch.setattr(httpx, "get", _get)
     v = f.key_check()[-1]
-    assert "키는 유효(정상 3종)" in v and "3개 서비스만" in v
+    assert "키는 유효(정상 3종)" in v and "2개 서비스만" in v
     assert all(b in v for b in bad) and "권리일정" not in v
+    assert seen and not any("GetStkIssuInfoService" in u for u in seen)
 
 
 def test_price_td_reads_only_div_price():

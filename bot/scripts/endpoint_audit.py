@@ -95,7 +95,6 @@ def _specs() -> list[dict]:
         own = "bot/fsc_client.py"
         add(g, "금융위원회_주식시세정보", "/".join(f._PRICE), {"beginBasDt": begin, "likeSrtnCd": "005930"}, owner=own, auto=True)
         add(g, "금융위원회_KRX상장종목정보", "/".join(f._ITEM), {"likeSrtnCd": "005930"}, owner=own, auto=True)
-        add(g, "금융위원회_주식발행정보", "/".join(f._STKISSU), {}, owner=own, auto=True)
         add(g, "금융위원회_주식권리일정", "/".join(f._RIGHT), {}, owner=own, auto=True)
         add(g, "금융위원회_기업지배구조(소액주주)", "/".join(f._CGDISC), {}, owner=own, auto=True)
         add(g, "금융위원회_주식발행(의무보호예수)", "/".join(f._LOCKUP), {}, owner=own, auto=True)
