@@ -39,7 +39,7 @@ from typing import Optional
 
 import yfinance as yf
 
-from tradingagents.agents.utils.memory import TradingMemoryLog
+from tradingagents.agents.utils.memory import AUTO_RESOLVED_REFLECTION, TradingMemoryLog
 from tradingagents.dataflows.config import get_config
 
 log = logging.getLogger("bot.auto_resolve")
@@ -54,9 +54,8 @@ _SCREENER_MEMORY_PATH = (
 )
 
 
-_AUTO_RESOLVED_REFLECTION = (
-    "(자동 해소 — 5거래일 윈도 경과로 백그라운드 resolver가 raw / alpha만 기록.)"
-)
+# 문구는 memory.py 한 곳(PM 프롬프트가 그 문구를 거른다, #38).
+_AUTO_RESOLVED_REFLECTION = AUTO_RESOLVED_REFLECTION
 
 # Long-horizon evaluation windows. 5d stays in the entry tag; 15d and
 # 30d are appended to the body's OUTCOMES section by a separate pass.

@@ -6,6 +6,20 @@ import re
 
 from tradingagents.agents.utils.rating import parse_rating
 
+# 백그라운드 채점(`bot.auto_resolve`)이 교훈 칸에 넣는 고정 문구 — 단일 출처(#38).
+# 이 문구는 정보가 없어 PM 프롬프트로 보내지 않는다(사용자 2026-12-14 Alpha-lab:
+# VM 실측 교훈 118건 중 117건이 이 문구였고, PM 의 '다른 종목 교훈' 3건이 사실상
+# 같은 문장 세 줄이었다).
+AUTO_RESOLVED_REFLECTION = (
+    "(자동 해소 — 5거래일 윈도 경과로 백그라운드 resolver가 raw / alpha만 기록.)"
+)
+_AUTO_PREFIX = "(자동 해소"
+
+
+def is_auto_reflection(text: Optional[str]) -> bool:
+    """자동 채점 고정 문구인가. 옛 판의 문구 변형도 같은 접두로 잡는다."""
+    return (text or "").strip().startswith(_AUTO_PREFIX)
+
 
 class TradingMemoryLog:
     """Append-only markdown log of trading decisions and reflections."""
@@ -88,7 +102,9 @@ class TradingMemoryLog:
                 break
             if e["ticker"] == ticker and len(same) < n_same:
                 same.append(e)
-            elif e["ticker"] != ticker and len(cross) < n_cross:
+            elif (e["ticker"] != ticker and len(cross) < n_cross
+                  and not is_auto_reflection(e.get("reflection"))):
+                # 고정 문구뿐인 기록은 '교훈' 이 아니다 — 건너뛰고 실제 교훈을 찾는다.
                 cross.append(e)
 
         if not same and not cross:
@@ -413,7 +429,7 @@ class TradingMemoryLog:
         holding = e["holding"] or "n/a"
         tag = f"[{e['date']} | {e['ticker']} | {e['rating']} | {raw} | {alpha} | {holding}]"
         parts = [tag, f"DECISION:\n{e['decision']}"]
-        if e["reflection"]:
+        if e["reflection"] and not is_auto_reflection(e["reflection"]):
             parts.append(f"REFLECTION:\n{e['reflection']}")
         # Surface long-horizon outcomes (15d / 30d) so the next analysis
         # sees how the previous call played out beyond the 5d window.

@@ -439,6 +439,17 @@ class TradingAgentsGraph:
 
         # Initialize state — inject memory log context for PM.
         past_context = self.memory_log.get_past_context(company_name)
+        # Alpha-lab 성적표(사용자 2026-12-14) — 결정적으로 센 지난 판정 적중 수를 PM 에게.
+        # 곁들이라 실패해도 분석은 그대로 간다(#315). 기준일 = 분석 기준일(미래정보 차단).
+        try:
+            from datetime import date as _date
+            from bot.alpha_playbook import pm_block
+            _block = pm_block(self.memory_log.load_entries(), company_name,
+                              _date.fromisoformat(str(trade_date)[:10]))
+            if _block:
+                past_context = f"{past_context}\n\n{_block}" if past_context else _block
+        except Exception as exc:
+            logger.warning("alpha playbook block skipped for %s: %s", company_name, exc)
 
         # F1-MVP Gemini context caching (2026-05-19). Create one
         # CachedContent containing this ticker's full instrument_context

@@ -10566,6 +10566,10 @@ def regenerate_index() -> None:
             set_cache_only(False)
         except Exception:
             pass
+    # 🧪 Alpha-lab(사용자 2026-12-14) — 종목분석이 끝날 때·auto_resolve 채점 뒤 같이 돈다.
+    # 기억 파일만 읽고(네트워크 0) 내용이 바뀔 때만 쓴다. 내부에서 예외를 삼킨다.
+    from bot.alpha_playbook import regenerate as _regen_alpha_lab
+    _regen_alpha_lab()
 
 
 # ── Screener archive view ────────────────────────────────────────────────
@@ -19780,6 +19784,7 @@ def _render_market_page(data: dict) -> str:
     <a href="holdings_news.html">🗞️ 보유종목 News</a>
     &middot; <a href="asia.html">🏯 ASIA</a>
     &middot; <a href="index.html">🦉 종목분석</a>
+    &middot; <a href="alpha_lab.html">🧪 Alpha-lab</a>
     &middot; <a href="screener.html">📊 Screener</a>
     &middot; <a href="dart_feed.html">📋 DART</a>
     &middot; <a href="valuechain.html">🔗 밸류체인</a>

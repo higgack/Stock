@@ -45439,6 +45439,24 @@ def _world_sector_html() -> dict:
     return _WORLD_SECTOR_PAGES
 
 
+def _alpha_lab_html() -> str:
+    """🧪 Alpha-lab — 성적표 표·근거·워크포워드 표·표본 부족 칸이 **전부 그려지는**
+    기록으로(빈 기록은 표를 안 그려 표 클래스를 못 본다, #91c)."""
+    from datetime import date as _d, timedelta as _td
+
+    from bot import alpha_playbook as _ap
+    as_of = _d(2026, 12, 1)
+    ents = []
+    for i in range(40):                          # 매수 30맞음·10틀림 → 비율·근거가 그려진다
+        ents.append({"date": (as_of - _td(days=20 + i)).isoformat(), "ticker": f"T{i}",
+                     "rating": "Buy", "alpha": "+5.0%" if i < 30 else "-5.0%",
+                     "pending": False, "reflection": "x"})
+    ents.append({"date": (as_of - _td(days=25)).isoformat(), "ticker": "005930.KS",
+                 "rating": "Hold", "alpha": "+1.0%", "pending": False,
+                 "reflection": "(자동 해소 — x)"})      # 표본 부족 칸
+    return _ap.render_page(ents, as_of, "2026-12-01 09:00 KST")
+
+
 def _daily_inst_html() -> str:
     """🏦 Daily 기관매수 — 행·재확인 메타·'판정 불가' 사유·'N개뿐' 줄이 **전부
     그려지는** 기록 둘로(빈 기록은 껍데기만 그려 표 클래스를 못 본다, #91c)."""
@@ -45638,6 +45656,7 @@ def _render_all_pages():
         # 하드코딩 목록을 또 늘려야 한다(#24).
         ("bollinger_board", _bollinger_html()),
         ("daily_inst", _daily_inst_html()),
+        ("alpha_playbook", _alpha_lab_html()),
         ("holdings_news", _holdings_news_html()),
         # 이름은 모듈 stem(커버리지 대조) — 한 모듈이 세 페이지를 그린다.
         ("world_sector_pages", _world_sector_html()["map"]),
