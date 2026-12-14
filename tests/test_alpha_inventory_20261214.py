@@ -38,8 +38,8 @@ def test_inventory_counts_ranges_and_hides_values(tmp_path):
     assert "3줄 (파싱 실패 1) · date: 2026-01-05 ~ 2026-03-01 (3건)" in out
     assert "날짜 키 2026-01-02 ~ 2026-03-04 (2개)" in out
     assert "[rows] 2개 as_of: 2026-02-01 ~ 2026-04-01" in out
-    assert f"파일 {inv.DIR_DETAIL_CAP + 3}개" in out and "최신 5개만 상세" in out
-    assert sum(1 for ln in out.splitlines() if ln.strip().startswith("T") and ".json" in ln) == 5
+    assert f"파일 {inv.DIR_DETAIL_CAP + 3}개" in out and "파일명 패턴 1개별 최신 1개 상세" in out
+    assert f"[T#.json] ×{inv.DIR_DETAIL_CAP + 3}" in out
     # 읽기 전용: DB 를 건드리지 않는다(저널 파일도 안 생긴다)
     assert db.stat().st_mtime_ns == before
     assert not list(tmp_path.glob("customs.db-*"))
@@ -86,3 +86,24 @@ def test_crowded_dir_still_details_every_db(tmp_path):
     os.utime(d / "customs.db", (old, old))     # 가장 오래된 파일이어도
     out = "\n".join(inv.inventory([tmp_path]))
     assert "customs_stats: 1행" in out and "DB 1개 전부" in out
+
+
+def test_crowded_cache_shows_every_series_pattern_with_name_dates(tmp_path):
+    """v3(사용자 2026-12-15 "CPI, PPI 도 있고 엄청많잖아"): 최신 5개로 자르면 계열이 사라진다."""
+    d = tmp_path / "cache" / "bok_ecos"
+    d.mkdir(parents=True)
+    import os, time
+    t0 = time.time() - 30 * 86400
+    for i in range(30):
+        day = f"2026-11-{i + 1:02d}"
+        for name in ("kr_cpi", "kr_ppi"):
+            f = d / f"{name}_{day}.json"
+            f.write_text(json.dumps({"총지수": [1, 2]}))
+            os.utime(f, (t0 + i * 86400, t0 + i * 86400))
+    # 더 최근 파일이 많은 다른 계열 — v2 였다면 이것만 보였다
+    for i in range(10):
+        (d / f"series_v2_m2_{i}_2026-12-14.json").write_text("[]")
+    out = "\n".join(inv.inventory([tmp_path]))
+    assert "[kr_cpi_#-#-#.json] ×30 · 파일명 날짜 2026-11-01 ~ 2026-11-30 (30개)" in out
+    assert "[kr_ppi_#-#-#.json] ×30" in out
+    assert "최신 kr_cpi_2026-11-30.json" in out
