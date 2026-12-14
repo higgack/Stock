@@ -70,3 +70,19 @@ def test_sqlite_is_opened_read_only(tmp_path, monkeypatch):
                         lambda target, *a, **k: seen.append((target, k.get("uri"))) or real(target, *a, **k))
     inv.describe_sqlite(tmp_path / "customs.db")
     assert seen and all(t.endswith("?mode=ro") and u for t, u in seen)
+
+
+def test_crowded_dir_still_details_every_db(tmp_path):
+    d = tmp_path / "trade"
+    d.mkdir()
+    for i in range(inv.DIR_DETAIL_CAP + 3):
+        (d / f"j{i}.json").write_text("{}")
+    con = sqlite3.connect(d / "customs.db")
+    con.execute("CREATE TABLE customs_stats (year_month TEXT)")
+    con.execute("INSERT INTO customs_stats VALUES ('2025-01')")
+    con.commit(); con.close()
+    import os, time
+    old = time.time() - 86400
+    os.utime(d / "customs.db", (old, old))     # 가장 오래된 파일이어도
+    out = "\n".join(inv.inventory([tmp_path]))
+    assert "customs_stats: 1행" in out and "DB 1개 전부" in out
