@@ -504,6 +504,9 @@ _RETIRED_SOURCES = {
 }
 
 
+_IRREGULAR_REASON = "나쁜양파 비정기 게시(게시자 재량 — 사용자 2026-12-14)"
+
+
 def source_silence(dates, today) -> tuple[str | None, dict]:
     """소스 하나의 게시일 목록 → (⚠️ 문구 | None, 근거). 상한은 그 소스의 **평소 간격**
     (중앙값 × `_SILENCE_GAP_MULT`, 최소 `_SILENCE_MIN_DAYS`)에서 나온다 — 소스마다
@@ -635,9 +638,15 @@ def audit_source_silence(data_dir: Path, today=None) -> tuple[list[str], list[st
     # BeOn 은 원천이 활동을 멈췄다(사용자 2026-12-09 — 07-22 뒤 게시 없음). 못 고칠 침묵을 매일
     # ⚠️ 로 보내면 진짜 경고를 가린다(#260) — 사실은 ℹ️ 로 남기고 알림에서 뺀다. 다시 게시하면
     # 평소처럼 ✅ 줄이 나온다.
+    # 나쁜양파 보드는 게시자가 올리고 싶을 때 올리는 **비정기** 원천이다(사용자 2026-12-14 —
+    # 미국 수입 68일 침묵에 ⚠️). 평소 간격으로 '중단' 을 물을 근거가 없고 우리가 고칠 것도
+    # 없다(#260) — 레지스트리 전체를 ℹ️ 로 남기고 알림에서 뺀다(이름 열거 금지, #24).
+    retired = dict(_RETIRED_SOURCES)
     try:
         from trade import badonion_sources
-        sources += [(s.label, Path(data_dir) / s.db_file) for s in badonion_sources.SOURCES]
+        for s in badonion_sources.SOURCES:
+            sources.append((s.label, Path(data_dir) / s.db_file))
+            retired[s.label] = _IRREGULAR_REASON
     except Exception as exc:                              # noqa: BLE001
         bad.append(f"badonion_sources 로드 실패: {exc}")
         _p(f"{_NG} badonion_sources 로드 실패: {exc}")
@@ -654,8 +663,8 @@ def audit_source_silence(data_dir: Path, today=None) -> tuple[list[str], list[st
             continue
         txt, info = source_silence(dates, today)
         judged += 1
-        if txt and label in _RETIRED_SOURCES:
-            _p(f"ℹ️ {label}: {txt} — {_RETIRED_SOURCES[label]} · 알림 안 함")
+        if txt and label in retired:
+            _p(f"ℹ️ {label}: {txt} — {retired[label]} · 알림 안 함")
         elif txt:
             warn.append(f"{label}: {txt}")
             _p(f"{_WARN} {label}: {txt}")
