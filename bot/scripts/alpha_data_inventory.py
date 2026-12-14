@@ -28,11 +28,24 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "alpha_data_inventory v2 (2026-12-14)"
+VERSION = "alpha_data_inventory v3 (2026-12-15)"
 KST = timezone(timedelta(hours=9))
 SUFFIXES = {".db", ".sqlite", ".jsonl", ".json", ".csv"}
 DIR_DETAIL_CAP = 40        # 이보다 파일이 많은 디렉터리는 요약 + 최신 몇 개만
 DIR_NEWEST = 5
+PATTERN_CAP = 60           # 붐비는 디렉터리에서 상세로 보여 줄 '파일명 패턴' 수 상한
+_NAME_DATE = re.compile(r"(\d{4}-\d{2}-\d{2}|\d{8})")
+
+
+def name_pattern(name: str) -> str:
+    """파일명의 숫자 덩어리를 # 로 — 날짜·티커코드만 다른 스냅샷을 한 계열로 묶는다."""
+    return re.sub(r"\d+", "#", name)
+
+
+def name_dates(names) -> str:
+    """파일명에 박힌 날짜의 범위 — 일별 스냅샷 캐시가 몇 날치 쌓였는지(내용이 아니라 이름)."""
+    ds = sorted(_norm_date(m.group(1)) for n in names for m in [_NAME_DATE.search(n)] if m)
+    return f"파일명 날짜 {ds[0]} ~ {ds[-1]} ({len(ds)}개)" if ds else ""
 PARSE_MAX_BYTES = 64 * 1024 * 1024   # 이보다 큰 JSON 은 구조를 안 읽는다(크기만)
 _DATE_RE = re.compile(r"^(\d{4}-\d{2}(-\d{2})?|\d{8})([T ].*)?$")
 
@@ -217,11 +230,31 @@ def inventory(roots: list[Path]) -> list[str]:
                 tot = sum(p.stat().st_size for p in files) / 2**20
                 # DB 는 데이터셋 본체라 묶지 않는다 — v1 은 ~/.trade 의 store.db·customs.db 를
                 # '최신 5개' 밖으로 밀어 정작 핵심 표를 안 보였다(VM 실측 2026-12-14).
+                # v3(사용자 2026-12-15 "CPI, PPI 도 있고 엄청많잖아"): v2 는 '최신 5개' 로 잘라
+                # bok_ecos·fred·dart 같은 캐시에서 kr_cpi·kr_ppi 등 계열 대부분이 안 보였다.
+                # 이제 파일명 패턴(숫자→#)별로 묶어 계열마다 최신 1개를 상세하고 개수·날짜 범위를 적는다.
                 dbs = [p for p in files if p.suffix.lower() in (".db", ".sqlite")]
-                rest = [p for p in files if p not in dbs]
-                lines.append(f"── {rel}/ : 파일 {len(files):,}개 ({dict(sfx)}) · "
-                             f"합계 {tot:.1f}MB — DB {len(dbs)}개 전부 + 그 밖 최신 {DIR_NEWEST}개만 상세")
-                files = dbs + rest[:DIR_NEWEST]
+                groups: dict = {}
+                for p in files:
+                    if p not in dbs:
+                        groups.setdefault(name_pattern(p.name), []).append(p)   # mtime 내림차순 유지
+                order = sorted(groups, key=lambda k: -groups[k][0].stat().st_mtime)
+                shown = order[:PATTERN_CAP]
+                more = f" · 패턴 {len(order) - len(shown)}개 생략(오래된 순)" if len(order) > len(shown) else ""
+                lines.append(f"── {rel}/ : 파일 {len(files):,}개 ({dict(sfx)}) · 합계 {tot:.1f}MB — "
+                             f"DB {len(dbs)}개 전부 + 파일명 패턴 {len(order)}개별 최신 1개 상세{more}")
+                for p in sorted(dbs):
+                    desc = _describe(p)
+                    lines.append(f"  {p.name} · {_meta(p)} · {desc[0]}")
+                    lines.extend("    " + x for x in desc[1:])
+                for k in sorted(shown):
+                    g = groups[k]
+                    desc = _describe(g[0])
+                    nd = name_dates(x.name for x in g)
+                    lines.append(f"  [{k}] ×{len(g)}{(' · ' + nd) if nd else ''} · 최신 {g[0].name} · "
+                                 f"{_meta(g[0])} · {desc[0]}")
+                    lines.extend("    " + x for x in desc[1:])
+                continue
             else:
                 lines.append(f"── {rel}/")
             for p in sorted(files):
