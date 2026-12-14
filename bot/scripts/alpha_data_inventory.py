@@ -28,7 +28,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "alpha_data_inventory v1 (2026-12-14)"
+VERSION = "alpha_data_inventory v2 (2026-12-14)"
 KST = timezone(timedelta(hours=9))
 SUFFIXES = {".db", ".sqlite", ".jsonl", ".json", ".csv"}
 DIR_DETAIL_CAP = 40        # 이보다 파일이 많은 디렉터리는 요약 + 최신 몇 개만
@@ -215,9 +215,13 @@ def inventory(roots: list[Path]) -> list[str]:
             if len(files) > DIR_DETAIL_CAP:
                 sfx = Counter(p.suffix.lower() for p in files)
                 tot = sum(p.stat().st_size for p in files) / 2**20
+                # DB 는 데이터셋 본체라 묶지 않는다 — v1 은 ~/.trade 의 store.db·customs.db 를
+                # '최신 5개' 밖으로 밀어 정작 핵심 표를 안 보였다(VM 실측 2026-12-14).
+                dbs = [p for p in files if p.suffix.lower() in (".db", ".sqlite")]
+                rest = [p for p in files if p not in dbs]
                 lines.append(f"── {rel}/ : 파일 {len(files):,}개 ({dict(sfx)}) · "
-                             f"합계 {tot:.1f}MB — 최신 {DIR_NEWEST}개만 상세")
-                files = files[:DIR_NEWEST]
+                             f"합계 {tot:.1f}MB — DB {len(dbs)}개 전부 + 그 밖 최신 {DIR_NEWEST}개만 상세")
+                files = dbs + rest[:DIR_NEWEST]
             else:
                 lines.append(f"── {rel}/")
             for p in sorted(files):
