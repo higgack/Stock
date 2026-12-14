@@ -188,3 +188,9 @@ def test_regenerate_index_also_regenerates_alpha_lab(tmp_path, monkeypatch):
     monkeypatch.setattr(ap, "regenerate", lambda **kw: calls.append(1) or True)
     d.regenerate_index()
     assert calls == [1]
+
+
+def test_bare_six_digit_code_is_korea_not_us(tmp_path):
+    rows = [(_days(20), "005930", "Buy", 0.05, "x")]
+    g = ap.graded(_log(tmp_path, rows).load_entries())
+    assert g[0]["market"] == "KR"

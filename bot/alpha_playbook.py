@@ -66,7 +66,7 @@ def graded(entries: list[dict]) -> list[dict]:
     """해소된 기록 → [{date, ticker, market, dir, alpha, verdict}]. 알파가 없거나 채점
     불가면 뺀다(정확도 카드와 같은 규칙). 순수."""
     from bot.dashboard import _parse_pct
-    from bot.market import detect_market
+    from bot.live_pct import market_of as detect_market   # 접미 없는 6자리 = 국내(#399)
     from bot.outcome_verdict import verdict
     out = []
     for e in entries:
@@ -114,7 +114,7 @@ def _ev_str(r: dict) -> str:
 def pm_block(entries: list[dict], ticker: str, as_of: date) -> str:
     """PM 프롬프트에 붙일 성적표 블록(영문 — 주변 past_context 와 같은 언어). 기록이
     없으면 빈 문자열. 표본이 부족한 칸은 비율 대신 그 사실만 적는다(규칙 ①)."""
-    from bot.market import detect_market
+    from bot.live_pct import market_of as detect_market
     rows = in_window(graded(entries), as_of)
     if not rows:
         return ""
@@ -361,4 +361,6 @@ def regenerate(*, entries: list[dict] | None = None) -> bool:
 if __name__ == "__main__":
     import sys
     logging.basicConfig(level=logging.INFO)
-    sys.exit(0 if regenerate() is not None else 1)
+    from bot.dashboard import ARCHIVE_ROOT
+    regenerate()
+    sys.exit(0 if (ARCHIVE_ROOT / PAGE).exists() else 1)
