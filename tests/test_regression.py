@@ -58668,8 +58668,12 @@ class TestTradeSourceSilence20260910:
         assert bad == []
         # 2026-12-09 다시 씀(#222): BeOn 은 원천 활동 중단(사용자) — 침묵을 ⚠️ 로 세지 않고
         # ℹ️ 사실 줄로만 남긴다. 다른 소스의 침묵은 여전히 ⚠️.
-        assert len(warn) == 1 and warn[0].startswith("조용한 소스: ") and "83일 전" in warn[0], warn
+        # 2026-12-14 다시 씀(#222): 나쁜양파 보드는 비정기 게시(사용자) — 침묵해도 ⚠️ 를
+        # 보내지 않고 ℹ️ 사실 줄만 남긴다(레지스트리 전체, 이름 열거 없음).
+        assert warn == [], warn
         out = capsys.readouterr().out
+        assert "ℹ️ 조용한 소스: 마지막 게시 2026-08-10(83일 전)" in out
+        assert "비정기 게시" in out
         assert "ℹ️ 관세청 BeOn 알림(store.db): 마지막 게시 2026-08-10(83일 전)" in out
         assert "알림 안 함" in out
         assert "✅ 정상 소스: 마지막 게시 2026-09-01" in out
@@ -58790,10 +58794,10 @@ class TestTradeSourceSilence20260910:
         monkeypatch.setattr(da, "_data_dir", lambda: tmp_path)
         monkeypatch.setattr(da, "run_audit", lambda: [])
         bad, warn = da.run_audit_full()
-        # 2026-12-09 다시 씀(#222): BeOn 침묵은 알림에서 뺐다(원천 활동 중단 — 사용자). 다른
-        # 소스의 침묵은 여전히 결산까지 실린다.
-        assert bad == [] and len(warn) == 1 and warn[0].startswith("조용한 소스: ")
-        assert not any("BeOn" in w for w in warn)
+        # 2026-12-09 다시 씀(#222): BeOn 침묵은 알림에서 뺐다(원천 활동 중단 — 사용자).
+        # 2026-12-14 다시 씀: 나쁜양파 소스도 비정기 게시라 결산에 안 실린다(사용자).
+        # 남는 경보(잠정 기한)가 결산까지 실리는 배선은 아래 테스트가 잰다.
+        assert bad == [] and warn == [], warn
 
     def test_main_notifies_on_warnings_alone_with_rc_zero(self, monkeypatch, capsys):
         import sys
