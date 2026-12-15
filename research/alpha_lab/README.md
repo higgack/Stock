@@ -26,7 +26,7 @@ Critic** 이 감사 · 표본·기준선) → 4. `insights.md` 에 질문·근�
 
 ## 캠페인: 언급 급증 → 이후 수익률 (사용자 2026-12-15)
 thesis 봇의 `~/Thesis/data/alpha/mentions_daily.csv`·`coverage.csv`·`checks.json`(읽기만) × 내 유니버스(보유 ∪ 관심종목).
-러너 `bot/scripts/alpha_mentions.py` — MSML alpha-lab 과 같은 파일 배치(`experiments.db`·`adapter/manifest.json`·
+러너 `bot/alpha_mentions.py` — MSML alpha-lab 과 같은 파일 배치(`experiments.db`·`adapter/manifest.json`·
 `playbook.md`·`output/04_milestone_NNN.md`)를 워크스페이스 `~/alpha_mentions` 에 쓴다(thesis 대시보드가 읽는다). 자율
 에이전트(`run.py`)는 쓰지 않는 결정적 러너이고, 봇이 하루 한 번 돌린다. Critic 체크리스트 C1~C7 은 러너 docstring 과
-`critic_checks` 에 있다. 확인: `cd ~/stock && .venv/bin/python -m bot.scripts.alpha_mentions check`.
+`critic_checks` 에 있다. 확인: `cd ~/stock && .venv/bin/python -m bot.alpha_mentions check`.

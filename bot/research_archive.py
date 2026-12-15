@@ -29,6 +29,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import sys
 from datetime import datetime, timedelta, timezone
@@ -75,8 +76,14 @@ def _existing_digest(path: Path) -> str | None:
         return None
 
 
+_KEY_RE = re.compile(r"[0-9A-Za-z_:-]{1,64}")
+
+
 def write(kind: str, key: str, payload) -> str:
-    """kind/key 로 payload 를 쓴다. 'wrote' | 'same'. 원자적 교체."""
+    """kind/key 로 payload 를 쓴다. 'wrote' | 'same'. 원자적 교체.
+    키는 파일 이름이 되므로 모양을 확인한다(원천 값에 '/'·'..' 가 오면 쓰지 않는다)."""
+    if not _KEY_RE.fullmatch(str(key)):
+        raise ValueError(f"키 모양이 이상함: {key!r}")
     body = _canon(payload)
     d = root() / kind
     out = d / f"{key}.json.gz"
@@ -84,9 +91,12 @@ def write(kind: str, key: str, payload) -> str:
         return "same"
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / f".{key}.tmp{os.getpid()}"
-    with gzip.open(tmp, "wb") as f:
-        f.write(body)
-    os.replace(tmp, out)
+    try:
+        with gzip.open(tmp, "wb") as f:
+            f.write(body)
+        os.replace(tmp, out)
+    finally:
+        tmp.unlink(missing_ok=True)
     return "wrote"
 
 
@@ -101,43 +111,54 @@ class Skip(Exception):
     """원천이 없거나 쓸 수 없음 — 사유를 상태에 남기고 그 종류만 건너뛴다."""
 
 
+def _mtime_day(paths) -> str:
+    """원천 파일이 **마지막으로 바뀐 날**(KST) — 적재 키. 실행 날짜로 키를 잡으면 아무도 화면을 안 연
+    주말에 금요일 캐시가 토·일·월 세 날짜로 복제된다(독립 리뷰 2026-12-15 High)."""
+    ts = max(p.stat().st_mtime for p in paths)
+    return datetime.fromtimestamp(ts, _KST).date().isoformat()
+
+
 def collect_marketcap(now=None):
     from bot.marketcap_client import EMBED_AXES, _cache_path
-    axes, missing = {}, []
+    axes, missing, paths = {}, [], []
     for axis, *_ in EMBED_AXES:
         p = _cache_path(axis)
         if not p.exists():
             missing.append(axis)
             continue
         axes[axis] = _read_json(p)
+        paths.append(p)
     if not axes:
         raise Skip(f"캐시 파일 없음({', '.join(missing)})")
-    return [(_today(now), {"axes": axes, "missing": missing})]
+    return [(_mtime_day(paths), {"axes": axes, "missing": missing})]
 
 
 def collect_theme(now=None):
     from bot.naver_sector_client import _CACHE_DIR
-    out, missing = {}, []
+    out, missing, paths = {}, [], []
     for name in ("theme.json", "upjong.json"):
         p = _CACHE_DIR / name
         if p.exists():
             out[name[:-5]] = _read_json(p)
+            paths.append(p)
         else:
             missing.append(name)
     if not out:
         raise Skip(f"캐시 파일 없음({', '.join(missing)})")
-    key = _today(now)
-    # 부분 수집(원천 일부 실패) 결과가 같은 날의 완전본을 덮지 않게 한다(#280).
-    if (out.get("theme") or {}).get("partial"):
-        prev = root() / "theme" / f"{key}.json.gz"
-        try:
-            with gzip.open(prev, "rb") as f:
-                old = json.loads(f.read())
-            if not (old.get("theme") or {}).get("partial"):
-                out["theme"] = old["theme"]
-                out.setdefault("note", "theme 부분 수집이라 같은 날 완전본 유지")
-        except Exception:                                      # noqa: BLE001
-            pass
+    key = _mtime_day(paths)
+    # 부분 수집(원천 일부 실패) 결과가 같은 날의 완전본을 덮지 않게 한다(#280) — 테마·업종 **둘 다**
+    # (실제로 partial 로 캐시되는 쪽은 업종이다, 독립 리뷰 2026-12-15).
+    try:
+        with gzip.open(root() / "theme" / f"{key}.json.gz", "rb") as f:
+            old = json.loads(f.read())
+    except Exception:                                          # noqa: BLE001
+        old = {}
+    for part in ("theme", "upjong"):
+        new_p, old_p = out.get(part) or {}, old.get(part) or {}
+        if new_p.get("partial") and old_p and not old_p.get("partial"):
+            out[part] = old_p
+            out.setdefault("note", [])
+            out["note"].append(f"{part} 부분 수집이라 같은 날 완전본 유지")
     out["missing"] = missing
     return [(key, out)]
 

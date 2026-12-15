@@ -1,4 +1,4 @@
-"""bot.scripts.alpha_mentions — 언급 급증 캠페인 러너(합성 데이터만, 2026-12-15)."""
+"""bot.alpha_mentions — 언급 급증 캠페인 러너(합성 데이터만, 2026-12-15)."""
 from __future__ import annotations
 
 import csv
@@ -10,7 +10,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from bot.scripts import alpha_mentions as am
+from bot import alpha_mentions as am
 
 
 def test_norm_strips_corporate_tails_only():
@@ -264,3 +264,13 @@ def test_critic_c2_checks_every_field_not_only_sig():
     cov = {date(2026, 1, 1): "low"}
     panel = {"k": {date(2026, 1, 1): {"sig": math.nan, "raw": math.nan, "nl": 2.0, "fs": None}}}
     assert any(b.startswith("C2") for b in am.critic_checks([], cov, panel, []))
+
+
+def test_milestone_number_follows_highest_file_not_count(tmp_path):
+    """독립 리뷰 2026-12-15: 옛 마일스톤을 지워도 최신 번호를 덮지 않는다."""
+    out = tmp_path / "output"
+    out.mkdir()
+    (out / "04_milestone_002.md").write_text("x")
+    (out / ".milestones.json").write_text(json.dumps({"2": "2026-01-01"}))
+    assert am._milestone_path(tmp_path, "2026-01-10").name == "04_milestone_002.md"
+    assert am._milestone_path(tmp_path, "2026-02-15").name == "04_milestone_003.md"

@@ -4122,7 +4122,7 @@ async def _periodic_research_archive() -> None:
 
 
 async def _periodic_alpha_mentions() -> None:
-    """Alpha-lab '언급 급증' 캠페인(bot.scripts.alpha_mentions) — 하루 한 번(KST 07:00 이후 첫 깨어남).
+    """Alpha-lab '언급 급증' 캠페인(bot.alpha_mentions) — 하루 한 번(KST 07:00 이후 첫 깨어남).
 
     thesis 봇의 ~/Thesis/data/alpha/*.csv 를 읽기만 하고 결과는 ~/alpha_mentions 에 쓴다(사용자
     2026-12-15). 입력이 아직 없으면 워크스페이스 설계·별칭표만 준비하고 끝난다 — 파일이 생기면
@@ -4134,9 +4134,9 @@ async def _periodic_alpha_mentions() -> None:
             now = datetime.now(_KST)
             if now.hour < 7 or done_day == now.date():
                 continue
-            from bot.scripts.alpha_mentions import cmd_run, workspace
+            done_day = now.date()      # 실패해도 그날은 다시 안 돈다(입력이 깨졌으면 매시간 Yahoo 를 두드리지 않게)
+            from bot.alpha_mentions import cmd_run, workspace
             lines = await asyncio.to_thread(cmd_run, workspace())
-            done_day = now.date()
             log.info("alpha_mentions: %s", " | ".join(lines[-2:]))
         except asyncio.CancelledError:
             raise

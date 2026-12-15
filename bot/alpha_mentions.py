@@ -26,10 +26,10 @@ Critic 체크리스트(코드가 단언으로 강제한다 — `critic_checks`):
   C7 표본이 작으면(실효 n < 30) FLAGGED — 근거로 쓰지 않는다.
 
 사용:
-  cd ~/stock && .venv/bin/python -m bot.scripts.alpha_mentions map      # 유니버스 별칭표(입력 없어도 됨)
-  cd ~/stock && .venv/bin/python -m bot.scripts.alpha_mentions design   # 워크스페이스 뼈대 + 실험 설계 기록
-  cd ~/stock && .venv/bin/python -m bot.scripts.alpha_mentions run      # 입력이 있으면 실행
-  cd ~/stock && .venv/bin/python -m bot.scripts.alpha_mentions check    # 읽기 전용 상태
+  cd ~/stock && .venv/bin/python -m bot.alpha_mentions map      # 유니버스 별칭표(입력 없어도 됨)
+  cd ~/stock && .venv/bin/python -m bot.alpha_mentions design   # 워크스페이스 뼈대 + 실험 설계 기록
+  cd ~/stock && .venv/bin/python -m bot.alpha_mentions run      # 입력이 있으면 실행
+  cd ~/stock && .venv/bin/python -m bot.alpha_mentions check    # 읽기 전용 상태
 """
 from __future__ import annotations
 
@@ -567,10 +567,10 @@ def write_manifest(ws: Path):
     (ws / "adapter").mkdir(parents=True, exist_ok=True)
     m = {"domain_name": "alpha_mentions",
          "domain_description": "언급 급증(docs − late_docs)이 이후 수익률을 앞서는가 — thesis 언급량 × 내 유니버스",
-         "phase2_framework_description": f"{VERSION} 결정적 러너(bot/scripts/alpha_mentions.py)",
+         "phase2_framework_description": f"{VERSION} 결정적 러너(bot/alpha_mentions.py)",
          "phase2_review_file": "review.md",
          "metric": PRIMARY,
-         "experiment": {"required_files": [], "entry_point": "bot/scripts/alpha_mentions.py",
+         "experiment": {"required_files": [], "entry_point": "bot/alpha_mentions.py",
                         "results_dir": "results", "results_file": "metrics.json",
                         "framework_dir": "", "framework_files": []}}
     (ws / "adapter" / "manifest.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -595,20 +595,24 @@ def write_playbook(ws: Path, lines: list[str]):
 
 
 def _milestone_path(ws: Path, data_end: str) -> Path:
-    """데이터가 20거래일(약 한 달) 넘게 늘면 새 번호, 아니면 마지막 번호를 덮어쓴다."""
+    """데이터가 28일 넘게 늘면 새 번호, 아니면 마지막 번호를 덮어쓴다. 번호 = 파일 이름의 **최댓값**
+    (개수로 세면 옛 파일 하나만 지워도 최신 마일스톤을 덮는다 — 독립 리뷰 2026-12-15)."""
     out = ws / "output"
     out.mkdir(parents=True, exist_ok=True)
-    olds = sorted(out.glob("04_milestone_*.md"))
-    state_p = ws / "output" / ".milestones.json"
+    nums = [int(m.group(1)) for p in out.glob("04_milestone_*.md")
+            if (m := re.fullmatch(r"04_milestone_(\d+)\.md", p.name))]
+    state_p = out / ".milestones.json"
     try:
         st = json.loads(state_p.read_text(encoding="utf-8"))
     except Exception:                                          # noqa: BLE001
         st = {}
-    n = len(olds)
-    last_end = st.get(str(n))
-    if n == 0 or (last_end and (_d(data_end) - _d(last_end)).days >= 28):
+    n = max(nums, default=0)
+    anchor = st.get(str(n))
+    if n == 0 or (anchor and (_d(data_end) - _d(anchor)).days >= 28):
         n += 1
-    st[str(n)] = data_end if str(n) not in st or n > len(olds) else st[str(n)]
+        st[str(n)] = data_end
+    elif not anchor:
+        st[str(n)] = data_end          # 기록이 없던 마지막 번호 — 지금부터 그 번호의 기준일로 센다
     state_p.write_text(json.dumps(st), encoding="utf-8")
     return out / f"04_milestone_{n:03d}.md"
 
