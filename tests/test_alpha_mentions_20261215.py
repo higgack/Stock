@@ -166,3 +166,59 @@ def test_metrics_named_in_knowledge_match_manifest():
     dk = (SRC.parent / "adapter/domain_knowledge.md").read_text()
     for k in [man["metric"]["primary_metric"], *man["metric"]["secondary_metrics"]]:
         assert k in dk, k
+
+
+def test_suffix_stripped_only_as_whole_word(prep):
+    # 붙인 뒤 자르면 Visa→vi · Cisco→cis · Costco→cost 가 된다 (리뷰 2026-12-15)
+    assert prep.norm_key("Visa Inc.") == "visa"
+    assert prep.norm_key("Cisco Systems, Inc.") == "ciscosystems"
+    assert prep.norm_key("Costco") == "costco" and prep.norm_key("POSCO") == "posco"
+    assert prep.norm_key("Co") == "co"  # 이름 전체가 접미어면 남긴다
+
+
+def test_short_letter_tickers_need_manual_alias(prep):
+    univ = pd.DataFrame({"ticker": ["AI", "MU", "NVDA", "005930.KS"],
+                         "name": ["C3.ai, Inc.", "Micron Technology", "NVIDIA", "Samsung"],
+                         "name_kr": [None] * 4}).assign(market="US")
+    m = prep.match_entities(["AI", "MU", "NVDA", "005930"], univ, {"MU": "MU"})
+    got = dict(zip(m["entity"], zip(m["ticker"], m["matched_by"])))
+    assert got["AI"] == (None, "short_ticker_needs_manual")
+    assert got["MU"] == ("MU", "manual")
+    assert got["NVDA"] == ("NVDA", "ticker") and got["005930"] == ("005930.KS", "ticker")
+
+
+def test_aliases_take_max_not_sum_and_blank_flag_is_unknown(prep):
+    univ = _univ(prep)
+    mentions = pd.DataFrame([("2026-12-03", "삼성전자", 5, 1, 0, 0, "2026-12-03"),
+                             ("2026-12-03", "Samsung Electronics", 3, 0, 0, 0, "2026-12-03"),
+                             ("2026-12-04", "삼성전자", 2, 0, 0, 0, "2026-12-03")],
+                            columns=["date", "entity", "docs", "late_docs", "edges",
+                                     "new_links", "first_seen"])
+    coverage = pd.DataFrame({"date": ["2026-12-03", "2026-12-04"], "flag": ["ok", None]})
+    match = prep.match_entities(sorted(mentions["entity"].unique()), univ, {})
+    p, _ = prep.build_panel(mentions, coverage, match, None, univ)
+    r3 = p[(p["date"] == "2026-12-03") & (p["ticker"] == "005930.KS")].iloc[0]
+    assert r3.signal == 4 and r3.docs == 5 and r3.docs_sum == 8
+    r4 = p[(p["date"] == "2026-12-04") & (p["ticker"] == "005930.KS")].iloc[0]
+    assert r4.coverage_flag == "unknown" and math.isnan(r4.signal)
+
+
+def test_drop_unfinished_uses_market_local_date(prep):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    pr = pd.DataFrame({"date": pd.to_datetime(["2026-12-14", "2026-12-15"] * 2),
+                       "ticker": ["005930.KS"] * 2 + ["NVDA"] * 2, "open": 1.0, "close": 1.0})
+    # KST 12-15 10:00 = 뉴욕 12-14 20:00 — 한국은 12-15 장중 봉을 버리고 미국은 12-14 를 남긴다
+    now = datetime(2026, 12, 15, 10, 0, tzinfo=ZoneInfo("Asia/Seoul"))
+    kept = prep.drop_unfinished(pr, now)
+    got = {(t, d.strftime("%m-%d")) for t, d in zip(kept["ticker"], kept["date"])}
+    assert got == {("005930.KS", "12-14")}
+    assert prep.market_of("7203.T") == "JP" and prep.market_of("2330.TW") == "TW"
+
+
+def test_missing_template_prompt_reports_instead_of_crashing(prep, tmp_path):
+    al = _fake_alpha_lab(tmp_path)
+    (al / "src/alpha_lab/adapters/time_series/phase3_fixer.md").unlink()
+    msg = prep.install_adapter(tmp_path / "ws", al, force=False)
+    assert msg.startswith("❌") and "phase3_fixer.md" in msg
+    assert not (tmp_path / "ws/adapter").exists()

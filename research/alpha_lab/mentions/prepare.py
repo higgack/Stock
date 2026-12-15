@@ -24,6 +24,7 @@ import sys
 import unicodedata
 from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
@@ -38,30 +39,42 @@ DROP_FLAGS = {"before"}
 COUNT_COLS = ("docs", "late_docs", "edges", "new_links")
 
 _CORP_RE = re.compile(r"(주식회사|\(주\)|㈜|\(유\)|유한회사)")
-_SUFFIX_RE = re.compile(
-    r"(incorporated|inc|corporation|corp|company|co|limited|ltd|plc|sa|ag|nv|se|llc|lp)$")
+_SUFFIXES = {"incorporated", "inc", "corporation", "corp", "company", "co", "limited", "ltd",
+             "plc", "sa", "ag", "nv", "se", "llc", "lp"}
+# 시장 → (접미어, 현지 시간대). 접미어 없는 티커는 US.
+_MARKETS = {"KR": ((".KS", ".KQ"), "Asia/Seoul"), "JP": ((".T",), "Asia/Tokyo"),
+            "TW": ((".TW", ".TWO"), "Asia/Taipei"), "HK": ((".HK",), "Asia/Hong_Kong"),
+            "CN_A": ((".SS", ".SZ"), "Asia/Shanghai")}
+KST = ZoneInfo("Asia/Seoul")
 
 
 def norm_key(s) -> str:
-    """이름 대조용 키 — 대소문자·공백·문장부호·법인 접미어를 걷는다."""
+    """이름 대조용 키 — 대소문자·공백·문장부호·법인 접미어를 걷는다.
+
+    접미어는 **낱말 단위**로만 뗀다 — 붙인 뒤에 자르면 'Visa'→'vi'·'Cisco'→'cis' 가 된다.
+    """
     if s is None or (isinstance(s, float) and pd.isna(s)):
         return ""
     t = unicodedata.normalize("NFKC", str(s)).lower()
-    t = _CORP_RE.sub("", t)
-    t = re.sub(r"[^\w]", "", t)
-    for _ in range(3):  # "Co., Ltd." 처럼 접미어가 겹친다
-        nt = _SUFFIX_RE.sub("", t)
-        if nt == t or not nt:
-            break
-        t = nt
-    return t
+    t = _CORP_RE.sub(" ", t)
+    toks = [w for w in re.split(r"[^\w]+", t) if w]
+    while len(toks) > 1 and toks[-1] in _SUFFIXES:  # "Co., Ltd." 처럼 겹친다
+        toks.pop()
+    return "".join(toks)
 
 
 def market_of(ticker: str) -> str:
     t = str(ticker).upper()
-    if t.endswith((".KS", ".KQ")):
-        return "KR"
+    for mk, (sufs, _tz) in _MARKETS.items():
+        if t.endswith(sufs):
+            return mk
     return "US" if "." not in t else "other"
+
+
+def market_tz(market: str) -> ZoneInfo:
+    if market in _MARKETS:
+        return ZoneInfo(_MARKETS[market][1])
+    return ZoneInfo("America/New_York" if market == "US" else "UTC")
 
 
 # ── 유니버스 · 매핑 ──────────────────────────────────────────────────────────
@@ -110,6 +123,9 @@ def match_entities(entities, univ: pd.DataFrame, manual: dict[str, str]) -> pd.D
         b = t.split(".")[0]
         if len(b) >= 2:
             base.setdefault(b, set()).add(t)
+    # 숫자가 없는 3자 이하 티커(AI·ON·NOW·MU)는 일반 낱말과 겹친다 — 자동으로 붙이지 않고
+    # 사람이 manual_aliases.csv 로 정하게 후보로만 남긴다.
+    short = {b for b in base if len(b) <= 3 and not any(ch.isdigit() for ch in b)}
     rows = []
     for e in entities:
         es = str(e).strip()
@@ -122,6 +138,8 @@ def match_entities(entities, univ: pd.DataFrame, manual: dict[str, str]) -> pd.D
             rows.append((e, alias[k], "name"))
         elif k in ambiguous:
             rows.append((e, None, "ambiguous"))
+        elif es in short:
+            rows.append((e, None, "short_ticker_needs_manual"))
         elif es in base and len(base[es]) == 1:
             rows.append((e, next(iter(base[es])), "ticker"))
         else:
@@ -143,15 +161,19 @@ def build_panel(mentions: pd.DataFrame, coverage: pd.DataFrame, match: pd.DataFr
     m = m.merge(match[match["ticker"].notna()][["entity", "ticker"]], on="entity", how="inner")
     m["signal"] = m["docs"] - m["late_docs"].fillna(0)
     m["first_seen"] = pd.to_datetime(m.get("first_seen"), errors="coerce")
+    # 한 종목의 여러 이름(삼성전자·Samsung Electronics)은 문서 id 가 없어 중복을 못 걷는다 —
+    # 합치면 두 이름을 다 쓴 문서가 두 번 세어져 신호가 '별칭 수'를 따라간다. 최댓값(하한)을 쓰고
+    # 합계는 docs_sum 으로 따로 싣는다.
     agg = m.groupby(["date", "ticker"]).agg(
-        signal=("signal", "sum"), docs=("docs", "sum"), late_docs=("late_docs", "sum"),
-        edges=("edges", "sum"), new_links=("new_links", "sum"),
+        signal=("signal", "max"), docs=("docs", "max"), late_docs=("late_docs", "max"),
+        edges=("edges", "max"), new_links=("new_links", "max"), docs_sum=("docs", "sum"),
         n_entities=("entity", "nunique")).reset_index()
     first = m.groupby("ticker")["first_seen"].min()
 
     cov = coverage.copy()
     cov["date"] = pd.to_datetime(cov["date"]).dt.normalize()
     cov["flag"] = cov["flag"].fillna("").astype(str).str.strip().str.lower()
+    cov.loc[cov["flag"] == "", "flag"] = "unknown"   # 분류 안 된 날은 '덮인 날' 이 아니다
     cov = cov.drop_duplicates("date", keep="last")
     flag_by_date = dict(zip(cov["date"], cov["flag"]))
     unknown_dates = sorted(set(agg["date"]) - set(flag_by_date))
@@ -164,7 +186,7 @@ def build_panel(mentions: pd.DataFrame, coverage: pd.DataFrame, match: pd.DataFr
     p["coverage_flag"] = p["date"].map(lambda d: flag_by_date.get(d, "unknown"))
     nan_day = p["coverage_flag"].isin(NAN_FLAGS | {"unknown"})
     ok = ~nan_day
-    for c in ("signal",) + COUNT_COLS:
+    for c in ("signal", "docs_sum") + COUNT_COLS:
         p.loc[ok, c] = p.loc[ok, c].fillna(0)      # 덮인 날의 '언급 없음' 은 0
         p.loc[nan_day, c] = float("nan")             # gap/low/모름 은 결측 — 0 아님
     p["n_entities"] = p["n_entities"].fillna(0).astype(int)
@@ -173,7 +195,7 @@ def build_panel(mentions: pd.DataFrame, coverage: pd.DataFrame, match: pd.DataFr
     p["market"] = p["ticker"].map(dict(zip(univ["ticker"], univ["market"])))
     p["entry_date"] = entry_dates(p[["date", "ticker"]], prices)
     p = p[["date", "ticker", "market", "signal", "docs", "late_docs", "edges", "new_links",
-           "first_seen", "n_entities", "coverage_flag", "entry_date"]]
+           "docs_sum", "first_seen", "n_entities", "coverage_flag", "entry_date"]]
     stats = {
         "panel_rows": int(len(p)), "tickers": len(tickers), "days": len(dates),
         "nan_days": int(p.loc[nan_day, "date"].nunique()),
@@ -208,6 +230,20 @@ def entry_dates(keys: pd.DataFrame, prices: pd.DataFrame | None) -> pd.Series:
     return out
 
 
+def drop_unfinished(prices: pd.DataFrame, now: datetime | None = None) -> pd.DataFrame:
+    """그 시장 현지 날짜로 오늘 이후의 봉을 버린다 — 장중이면 시가·종가가 확정이 아니다.
+
+    다음 실행이 확정된 봉을 받는다. 시간대는 티커 접미어의 시장에서.
+    """
+    if prices.empty:
+        return prices
+    now = now or datetime.now(tz=KST)
+    mk = prices["ticker"].map(market_of)
+    today = {m: pd.Timestamp(now.astimezone(market_tz(m)).date()) for m in set(mk)}
+    keep = pd.to_datetime(prices["date"]) < mk.map(today)
+    return prices[keep].reset_index(drop=True)
+
+
 def fetch_prices(tickers, start: datetime) -> tuple[pd.DataFrame, list[str]]:
     import yfinance as yf
     frames, failed = [], []
@@ -226,7 +262,7 @@ def fetch_prices(tickers, start: datetime) -> tuple[pd.DataFrame, list[str]]:
             "ticker": t, "open": h["Open"], "close": h["Close"]}))
     df = pd.concat(frames, ignore_index=True) if frames else pd.DataFrame(
         columns=["date", "ticker", "open", "close"])
-    return df, failed
+    return drop_unfinished(df), failed
 
 
 # ── 어댑터 · 설정 ────────────────────────────────────────────────────────────
@@ -251,8 +287,11 @@ def install_adapter(ws: Path, alpha_lab: Path | None, *, force: bool) -> str:
     if alpha_lab is None:
         return ("❌ MSML alpha-lab 위치를 못 찾았습니다 — --alpha-lab-dir <…/projects/alpha-lab> "
                 "로 알려 주세요(나머지 프롬프트 8개를 그 판에서 복사합니다)")
-    dst.mkdir(parents=True, exist_ok=True)
     tpl = alpha_lab / "src/alpha_lab/adapters/time_series"
+    lack = [f"{k}.md" for k in TEMPLATE_PROMPTS if not (tpl / f"{k}.md").exists()]
+    if lack:
+        return f"❌ {tpl} 에 템플릿이 없습니다: {', '.join(lack)} — 그 alpha-lab 판을 확인해 주세요"
+    dst.mkdir(parents=True, exist_ok=True)
     for k in TEMPLATE_PROMPTS:
         shutil.copy2(tpl / f"{k}.md", dst / f"{k}.md")
     for f in OWN_ADAPTER_FILES:
@@ -275,8 +314,9 @@ def campaign_config(ws: Path, thesis: Path, *, provider: str, model: str) -> dic
         "target": (
             "Test whether mention surges (e.g. 7-day/28-day signal ratio, new_links, days since "
             "first_seen) lead subsequent returns measured from the open of entry_date "
-            "(1/5/20 sessions). Walk-forward, train-only fitting, KR and US cross-sections "
-            "separately, net of trading costs (KR 0.30%, US 0.10% round trip; report 0x/1x/2x). "
+            "(1/5/20 sessions). Walk-forward, train-only fitting, one cross-section per market "
+            "(column market: KR/US/JP/TW/HK/CN_A/other), net of trading costs (assumed round "
+            "trip: US 0.10%, every other market 0.30%; report 0x/1x/2x). "
             "Report sub-period robustness. 'No edge after costs' is an acceptable answer."),
         "provider": provider, "model": model, "reasoning_effort": "medium",
         "domain": "",
@@ -302,7 +342,7 @@ def _inside(p: Path, root: Path) -> bool:
 def _provenance(p: Path) -> dict:
     st = p.stat()
     return {"path": str(p), "bytes": st.st_size,
-            "mtime": datetime.fromtimestamp(st.st_mtime).strftime("%Y-%m-%d %H:%M:%S")}
+            "mtime_kst": datetime.fromtimestamp(st.st_mtime, tz=KST).strftime("%Y-%m-%d %H:%M:%S")}
 
 
 def main(argv=None) -> int:
@@ -347,8 +387,7 @@ def main(argv=None) -> int:
     if not manual_path.exists():
         manual_path.write_text("entity,ticker\n", encoding="utf-8")
     print(f"✅ 유니버스 {len(univ)}종목 → mapping/universe.csv "
-          f"(KR {int((univ.market == 'KR').sum())} · US {int((univ.market == 'US').sum())} · "
-          f"기타 {int((univ.market == 'other').sum())})")
+          f"({' · '.join(f'{k} {v}' for k, v in univ['market'].value_counts().items())})")
 
     men_p, cov_p, chk_p = (thesis / "mentions_daily.csv", thesis / "coverage.csv",
                            thesis / "checks.json")
@@ -370,14 +409,16 @@ def main(argv=None) -> int:
                            load_manual(manual_path))
     match.to_csv(ws / "mapping" / "entity_match.csv", index=False)
     vol = mentions.groupby("entity")["docs"].sum()
-    um = match[match["matched_by"].isin(["unmatched", "ambiguous"])].assign(
+    um = match[match["matched_by"].isin(["unmatched", "ambiguous",
+                                         "short_ticker_needs_manual"])].assign(
         docs_total=lambda d: d["entity"].map(vol)).sort_values("docs_total", ascending=False)
     um.head(300).to_csv(ws / "mapping" / "unmatched_top.csv", index=False)
 
     prices, failed = None, []
     tickers = sorted(match["ticker"].dropna().unique())
     if not a.no_prices and tickers:
-        start = pd.to_datetime(coverage["date"]).min() - timedelta(days=10)
+        start = min(pd.to_datetime(coverage["date"]).min(),
+                    pd.to_datetime(mentions["date"]).min()) - timedelta(days=10)
         prices, failed = fetch_prices(tickers, start.to_pydatetime())
         prices.to_csv(ws / "data" / "prices.csv", index=False)
     panel, stats = build_panel(mentions, coverage, match, prices, univ)
@@ -390,7 +431,7 @@ def main(argv=None) -> int:
         except ValueError as e:
             checks = {"_unreadable": str(e)}
     report = {
-        "built_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "built_at_kst": datetime.now(tz=KST).strftime("%Y-%m-%d %H:%M:%S"),
         "inputs": [_provenance(p) for p in (men_p, cov_p, chk_p) if p.exists()],
         "universe": len(univ), "entities": int(len(match)),
         "matched_by": match["matched_by"].value_counts().to_dict(),
