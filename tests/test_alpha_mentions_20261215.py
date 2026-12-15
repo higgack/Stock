@@ -328,3 +328,49 @@ def test_short_data_reports_reason_not_bare_no_samples(tmp_path):
     con.close()
     out = "\n".join(am.cmd_check(ws))
     assert am.VERSION in out and "too_short: KR: 평일 신호일" in out
+
+
+def test_fetch_chunks_and_retries_only_missing(monkeypatch):
+    """2026-12-15 VM: 411개를 한 번에 물어 105개가 429 — 묶음으로 나누고 못 받은 것만 한 번 더."""
+    import sys
+    import types
+    import pandas as pd
+    calls = []
+
+    def download(syms, **kw):
+        calls.append(list(syms))
+        ok = [s for s in syms if not (s == "B.KS" and len(calls) == 1)]   # 첫 묶음에서 B 만 실패
+        if not ok:
+            return pd.DataFrame()
+        idx = pd.to_datetime(["2026-01-05", "2026-01-06"])
+        cols = pd.MultiIndex.from_product([ok, ["Open"]])
+        return pd.DataFrame([[1.0] * len(ok), [2.0] * len(ok)], index=idx, columns=cols)
+    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(download=download))
+    monkeypatch.setattr(am, "YF_CHUNK", 2)
+    slept = []
+    syms = ["A.KS", "B.KS", "C.KS"]
+    out = am.fetch_open_bars(syms, date(2026, 1, 1), sleep=slept.append)
+    assert set(out) == set(syms)
+    assert calls[:2] == [["A.KS", "B.KS"], ["C.KS"]] and calls[2] == ["B.KS"]
+    assert am.YF_RETRY_WAIT_SEC in slept
+
+
+def test_kr_suffix_uses_krx_market_lists(monkeypatch):
+    import bot.market as mkt
+    monkeypatch.setattr(mkt, "_kr_market_code_sets", lambda: ({"005930"}, {"033170"}))
+    assert am.kr_suffix("033170.KS") == "033170.KQ" and am.kr_suffix("005930.KS") == "005930.KS"
+    assert am.kr_suffix("NVDA") == "NVDA"
+
+
+def test_universe_aliases_wires_kr_suffix_fix(monkeypatch):
+    """배선: 보유 종목(접미 없음 → .KS 짐작)이 코스닥이면 .KQ 로 묻는다."""
+    import bot.holdings_news as hn
+    import bot.market as mkt
+    import bot.market_favorites as mf
+    monkeypatch.setattr(mkt, "_kr_market_code_sets", lambda: ({"005930"}, {"033170", "045970"}))
+    monkeypatch.setattr(hn, "universe", lambda *a, **k: ([
+        {"key": "KR:033170", "market": "KR", "ticker": "033170", "name": "가상코스닥", "sym": "033170"}], {}))
+    monkeypatch.setattr(mf, "_load", lambda *a, **k: [{"ticker": "033170.KS", "name": "x", "saved_date": "2026-07-01"},
+                                                      {"ticker": "045970.KS", "name": "y", "saved_date": "2026-07-01"}])
+    yfs = {r["yf"] for r in am.universe_aliases()}
+    assert yfs == {"033170.KQ", "045970.KQ"}      # 보유 경로·관심종목 경로 둘 다

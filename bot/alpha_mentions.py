@@ -45,7 +45,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "alpha_mentions v2 (2026-12-15)"
+VERSION = "alpha_mentions v3 (2026-12-15)"
 KST = timezone(timedelta(hours=9))
 
 # 왕복 거래비용(진입+청산) — 국내: 매도 거래세 0.18%(2026 코스피·코스닥 기준 가정)+수수료·슬리피지,
@@ -112,6 +112,17 @@ def norm(name: str) -> str:
     return s
 
 
+def kr_suffix(sym: str) -> str:
+    """국내 심볼의 .KS/.KQ 를 KRX 시장 목록으로 바로잡는다(`bot.market.normalize_kr_ticker_suffix`, #38).
+    보유 기록은 접미가 없으면 .KS 로 짐작해, 코스닥 종목이 야후에서 '상장폐지 의심'으로 통째로 빠졌다
+    (2026-12-15 VM 실행: 시세 305/411). 목록을 못 읽으면 그대로 둔다."""
+    try:
+        from bot.market import normalize_kr_ticker_suffix
+        return normalize_kr_ticker_suffix(sym)
+    except Exception:                                          # noqa: BLE001
+        return sym
+
+
 def universe_aliases() -> list[dict]:
     """내 유니버스(보유 ∪ 관심종목)의 종목별 별칭. 행 = {key, market, ticker, yf, alias, src, since}.
 
@@ -128,7 +139,7 @@ def universe_aliases() -> list[dict]:
         if s["market"] not in COST_RT:
             continue
         ent = {"key": s["key"], "market": s["market"], "ticker": s["ticker"],
-               "yf": yahoo_symbol(s) if yahoo_symbol else s["ticker"]}
+               "yf": kr_suffix(yahoo_symbol(s) if yahoo_symbol else s["ticker"])}
         seen_keys[s["key"]] = ent
         rows.append({**ent, "alias": s.get("name") or "", "src": "holding", "since": None})
     try:
@@ -141,7 +152,7 @@ def universe_aliases() -> list[dict]:
         if not tk:
             continue
         if tk.endswith((".KS", ".KQ")):
-            mk, code, yf = "KR", tk.split(".")[0], tk
+            mk, code, yf = "KR", tk.split(".")[0], kr_suffix(tk)
         elif "." not in tk:
             mk, code, yf = "US", tk, tk.replace(".", "-")
         else:
@@ -527,14 +538,54 @@ def critic_checks(audit: list[dict], coverage: dict[date, str], panel: dict, day
     return bad[:50]
 
 
-def fetch_open_bars(yf_syms: list[str], start: date) -> dict[str, dict[date, float]]:
+YF_CHUNK = 40          # 한 번에 묻는 심볼 수 — 400여 개를 한 번에 물으면 야후가 429(YFRateLimitError)
+YF_PAUSE_SEC = 3.0     # 묶음 사이 쉼
+YF_RETRY_WAIT_SEC = 60.0
+
+
+def _yf_open(yf, syms, start, today, sink: dict) -> None:
+    df = yf.download(syms, start=start.isoformat(), interval="1d", group_by="ticker",
+                     auto_adjust=True, threads=True, progress=False, timeout=30)
+    if df is None or getattr(df, "empty", True):
+        return
+    for s in syms:
+        try:
+            sub = df[s] if getattr(df.columns, "nlevels", 1) > 1 else df
+            col = sub["Open"].dropna()
+        except Exception:                                      # noqa: BLE001
+            continue
+        bars = {ix.date(): float(v) for ix, v in col.items() if ix.date() < today and v > 0}
+        if bars:
+            sink[s] = bars
+
+
+def fetch_open_bars(yf_syms: list[str], start: date, *, sleep=time.sleep) -> dict[str, dict[date, float]]:
     """Yahoo 일봉 시가 — `auto_adjust=True`(배당·분할 반영 총수익 기준, Critic M9). 수익률은 두 시가의
     비율만 쓰므로 조정 계수는 두 날 사이의 배당·분할만 반영된다(그 뒤 사건은 두 값에 똑같이 곱해진다).
-    오늘(KST) 봉은 버린다 — 완결 세션만."""
+    오늘(KST) 봉은 버린다 — 완결 세션만.
+
+    YF_CHUNK 개씩 나눠 묻고(사이 YF_PAUSE_SEC), 못 받은 심볼만 YF_RETRY_WAIT_SEC 쉰 뒤 **한 번** 더 묻는다
+    (2026-12-15 VM: 411개를 한 번에 물어 105개가 429)."""
     import yfinance as yf
     out: dict[str, dict[date, float]] = {}
     if not yf_syms:
         return out
+    today = datetime.now(KST).date()
+    syms = list(dict.fromkeys(yf_syms))
+    for attempt in range(2):
+        todo = [x for x in syms if x not in out]
+        if not todo:
+            break
+        if attempt:
+            sleep(YF_RETRY_WAIT_SEC)
+        for i in range(0, len(todo), YF_CHUNK):
+            if i:
+                sleep(YF_PAUSE_SEC)
+            try:
+                _yf_open(yf, todo[i:i + YF_CHUNK], start, today, out)
+            except Exception:                                  # noqa: BLE001
+                continue
+    return out
     df = yf.download(yf_syms, start=start.isoformat(), interval="1d", group_by="ticker",
                      auto_adjust=True, threads=True, progress=False, timeout=30)
     if df is None or getattr(df, "empty", True):
@@ -783,7 +834,8 @@ def cmd_run(ws: Path) -> list[str]:
                      {u: len(ufeats[u]) for u, _ in UNIVERSES})
     _milestone_path(ws, data_end).write_text(report, encoding="utf-8")
     write_playbook(ws, _lessons(results, viol))
-    lines.append(f"실행 완료 — 종목 {len(panel)}(시세 {len(bars)}) · 날짜 {days[0]}~{days[-1]} · "
+    lines.append(f"실행 완료 — 종목 {len(panel)}(시세 {len(bars)} · 못 받음 {len(panel) - len(bars)}) · "
+                 f"날짜 {days[0]}~{days[-1]} · "
                  f"Critic {'✅ 통과' if not viol else f'❌ {len(viol)}건'}")
     return lines
 
