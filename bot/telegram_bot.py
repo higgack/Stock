@@ -4101,6 +4101,25 @@ async def _periodic_marketcap() -> None:
             log.exception("marketcap regen failed")
 
 
+async def _periodic_research_archive() -> None:
+    """연구용 이력 적재(bot.research_archive) — 1시간마다, 첫 실행은 시작 2분 뒤.
+
+    덮어쓰기 표면(시총 랭킹·테마/업종·HS 히트맵·주간 스냅샷·자산)을 날짜별로
+    떠 둔다(사용자 2026-12-15 Alpha-lab). 원천을 읽기만 하고 내용이 같으면 안
+    쓴다. 같은 날 여러 번 돌면 그날 키를 덮어써 마지막 상태가 남는다."""
+    first = True
+    while True:
+        try:
+            await asyncio.sleep(120 if first else 3600)
+            first = False
+            from bot.research_archive import run_once
+            await asyncio.to_thread(run_once)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("research_archive failed")
+
+
 async def _periodic_backlog_review(application) -> None:
     """수주잔고 파서 미스 리포트 — **격주 금요일 16:00 KST** (사용자 2026-08-17
     "2주에 한번 해서 오류 잡아줘, 내가 기억을 못하니까").
@@ -5020,6 +5039,7 @@ async def _on_startup(application) -> None:
     application._backlog_review_task = asyncio.create_task(
         _periodic_backlog_review(application))
     application._marketcap_task = asyncio.create_task(_periodic_marketcap())
+    application._research_archive_task = asyncio.create_task(_periodic_research_archive())
     application._audit_sweep_task = asyncio.create_task(
         _periodic_audit_sweep(application))
     application._paper_pending_task = asyncio.create_task(_periodic_paper_pending(application))
