@@ -1565,12 +1565,19 @@ def _correct_kr_suffix(base6: str, current_suffix: str,
     return base6 + current_suffix
 
 
+_KR_CODES_FAIL_TTL = 600.0      # 실패는 10분만 기억 — 그 사이 같은 프로세스가 다시 묻지 않게(#161·#303)
+_kr_codes_fail_at: list[float] = []
+
+
 def _kr_market_code_sets():
     """(kospi_set, kosdaq_set) of 6-digit codes — pykrx + 7d 디스크 캐시.
-    실패(creds/pykrx 부재) 시 (빈, 빈) → 호출부 no-op."""
+    실패(creds/pykrx 부재) 시 (빈, 빈) → 호출부 no-op. 실패는 10분 기억한다 — 안 그러면 종목마다
+    pykrx 를 다시 불러 영업일 조회가 수천 번 실패 로그를 찍는다(2026-12-15 VM alpha_events, KRX 미로그인)."""
     import json
     import os
     import time
+    if _kr_codes_fail_at and time.time() - _kr_codes_fail_at[-1] < _KR_CODES_FAIL_TTL:
+        return set(), set()
 
     cache = os.path.expanduser("~/.tradingagents/kr_market_codes.json")
     try:
@@ -1591,8 +1598,11 @@ def _kr_market_code_sets():
                     json.dump({"KOSPI": kospi, "KOSDAQ": kosdaq}, fh)
             except Exception:
                 pass
+        if not (kospi or kosdaq):
+            _kr_codes_fail_at.append(time.time())
         return set(kospi), set(kosdaq)
     except Exception:
+        _kr_codes_fail_at.append(time.time())
         return set(), set()
 
 
