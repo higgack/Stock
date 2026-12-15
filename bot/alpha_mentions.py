@@ -45,7 +45,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "alpha_mentions v1 (2026-12-15)"
+VERSION = "alpha_mentions v2 (2026-12-15)"
 KST = timezone(timedelta(hours=9))
 
 # 왕복 거래비용(진입+청산) — 국내: 매도 거래세 0.18%(2026 코스피·코스닥 기준 가정)+수수료·슬리피지,
@@ -374,8 +374,13 @@ def run_market(features, bars_by_key, keys, days, feat, h, mk, audit):
       종목이 MIN_LEGS 미만인 날은 판정 불가로 빼고 그 수를 센다."""
     cal = sorted({d for k in keys for d in (bars_by_key.get(k) or {})})
     signal_days = [d for d in days if d.weekday() < 5]
-    if len(signal_days) < MIN_TRAIN_DAYS + 20 or not cal:
-        return [], {"too_short": True}
+    need = MIN_TRAIN_DAYS + 20
+    if not cal:
+        return [], {"reason": f"{mk}: 시세 받은 종목 없음"}
+    if len(signal_days) < need:
+        return [], {"too_short": True,
+                    "reason": f"{mk}: 평일 신호일 {len(signal_days)}일 < 필요 {need}일"
+                              f"(학습 {MIN_TRAIN_DAYS} + 검증 20)"}
     months = sorted({(d.year, d.month) for d in signal_days})
     ref = signal_days[MIN_TRAIN_DAYS]
     samples, info, last_exit = [], {"dropped_thin": 0, "folds": 0}, None
@@ -468,19 +473,27 @@ def walk_forward(features, bars_by_key, market_of, days, feat, h, *, audit=None)
     반환 = 합친 지표 + 시장별 지표(KR_/US_ 접두)."""
     if audit is None:
         audit = []
-    allv, out = [], {}
+    allv, out, reasons = [], {}, []
     for mk in ("KR", "US"):
         keys = sorted(k for k in features if market_of.get(k) == mk)
         if not keys:
             continue
         s, info = run_market(features, bars_by_key, keys, days, feat, h, mk, audit)
         allv += s
+        if not s:
+            reasons.append((bool(info.get("too_short")), info.get("reason") or
+                            f"{mk}: 검증 표본 없음(폴드 {info.get('folds', 0)} · 종목 부족 {info.get('dropped_thin', 0)}일)"))
         r = summarize(s, info)
         for f in ("oos_sharpe_net", "oos_mean_excess_net_bp", "eff_n", "flagged", "split_consistent",
                   "dropped_thin"):
             out[f"{mk}_{f}"] = r.get(f)
     res = summarize(allv)
     res.update(out)
+    if not allv:
+        # 표본이 없을 때 사유를 결과에 싣는다 — 'no_samples' 만 남기면 기간 부족·종목 부족·시세 없음을
+        # 가를 수 없다(2026-12-15 VM 첫 실행, #43·#82).
+        res["status"] = "too_short" if reasons and all(t for t, _ in reasons) else "no_samples"
+        res["reason"] = "; ".join(r for _, r in reasons) or "검증 표본 없음(종목·시세 부족)"
     return res
 
 
@@ -789,7 +802,8 @@ def _report(results, viol, checks, n_keys, n_bars, days, mapped, ucount=None):
     for e in RUNS:
         r = results.get(e["name"]) or {}
         if r.get("status") != "ok":
-            L.append(f"| {e['name']} | {e['universe_label']} | — | — | — | — | — | — | — | — | {r.get('status')} |")
+            L.append(f"| {e['name']} | {e['universe_label']} | — | — | — | — | — | — | — | — | "
+                     f"{r.get('status')}: {r.get('reason') or r.get('error') or ''} |")
             continue
         verdict = "FLAGGED(표본 부족)" if r["flagged"] else ("기간 일관" if r["split_consistent"] else "기간 불일치")
         L.append(f"| {e['name']} | {e['universe_label']} | {_fmt(r['oos_sharpe_net'])} | {_fmt(r['oos_mean_excess_net_bp'], '{:.1f}')}/"
@@ -818,7 +832,7 @@ def _lessons(results, viol):
     for e in RUNS:
         r = results.get(e["name"]) or {}
         if r.get("status") != "ok":
-            out.append(f"- {e['name']}: {r.get('status')} — 판정 불가")
+            out.append(f"- {e['name']}: {r.get('status')} — 판정 불가({r.get('reason') or r.get('error') or ''})")
         elif r["flagged"]:
             out.append(f"- {e['name']}: 실효 n={r['eff_n']} < {EFF_N_MIN} → FLAGGED, 근거로 쓰지 않음")
         else:
@@ -841,8 +855,14 @@ def cmd_check(ws: Path) -> list[str]:
     L.append(f"  마일스톤 {len(ms)}개" + (f" (최신 {ms[-1].name})" if ms else ""))
     if (ws / "experiments.db").exists():
         con = sqlite3.connect(f"file:{ws / 'experiments.db'}?mode=ro", uri=True)
-        for name, st in con.execute("SELECT name, status FROM experiments ORDER BY id"):
-            L.append(f"    {name}: {st}")
+        for name, st, rj, err in con.execute(
+                "SELECT name, status, results_json, error FROM experiments ORDER BY id"):
+            try:
+                j = json.loads(rj) if rj else {}
+            except ValueError:
+                j = {}
+            why = j.get("reason") or err or ""
+            L.append(f"    {name}: {st}" + (f" — {j.get('status')}: {why}" if why else ""))
         con.close()
     return L
 

@@ -303,3 +303,18 @@ def test_old_unsplit_rows_are_cancelled_not_deleted(tmp_path):
     st = dict(con.execute("SELECT name, status FROM experiments"))
     assert st[am.EXPERIMENTS[0]["name"]] == "cancelled"
     assert all(st[r["name"]] == "to_implement" for r in am.RUNS)
+
+
+def test_short_data_reports_reason_not_bare_no_samples(tmp_path):
+    """2026-12-15 VM 첫 실행: 90일 데이터에 7개 전부 'no_samples' 만 찍혀 원인을 못 갈랐다."""
+    feats, bars, mk, days = _synthetic(n_days=90)
+    r = am.walk_forward(feats, bars, mk, days, "surge", 5)
+    assert r["status"] == "too_short"
+    assert "신호일" in r["reason"] and "필요 80일" in r["reason"] and "KR" in r["reason"] and "US" in r["reason"]
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    con = am._db(ws)
+    am.upsert(con, am.RUNS[0], "analyzed", r)
+    con.close()
+    out = "\n".join(am.cmd_check(ws))
+    assert am.VERSION in out and "too_short: KR: 평일 신호일" in out
