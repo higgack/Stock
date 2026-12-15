@@ -135,3 +135,28 @@ def test_kg_events_use_only_relations_known_by_then(tmp_path, monkeypatch):
     assert all(d >= date(2026, 1, 10) for d, *_ in got)        # 관계를 알기 전 사건은 없다
     assert info["pairs"] == 2 and "_bars" in info
     assert ae.rel_group("competitor of") == "경쟁" and ae.rel_group("CEO") == "기타 관계"
+
+
+def test_inst_events_lists_and_control(tmp_path, monkeypatch):
+    from bot import daily_inst as di
+    rec_dir, raw_dir = tmp_path / "records", tmp_path / "raw"
+    rec_dir.mkdir(); raw_dir.mkdir()
+    monkeypatch.setattr(di, "_REC_DIR", rec_dir)
+    monkeypatch.setattr(di, "_RAW_DIR", raw_dir)
+    rec = {"ver": di.REC_VER, "date": "2026-12-01", "tiers": [
+        {"key": "big", "label": "시가총액 1조 이상",
+         "lists": {"strength": [{"t": "000001.KS", "n": "a"}], "turn": None, "streak": []}}]}
+    (rec_dir / "2026-12-01.json").write_text(json.dumps(rec), encoding="utf-8")
+    (rec_dir / "2026-12-02.json").write_text(json.dumps(
+        {"ver": di.REC_VER, "date": "2026-12-02", "nodata": "missing", "tiers": []}), encoding="utf-8")
+    raw = {"date": "2026-12-01", "nets": {"000002.KQ": ["b", -5e9], "000003.KS": ["c", 1e9]},
+           "mcap": {"000002": 2e12, "000003": 2e12}}
+    (raw_dir / "2026-12-01.json").write_text(json.dumps(raw), encoding="utf-8")
+    evs, info = ae._inst_events()
+    got = sorted((e["yf"], e["group"]) for e in evs)
+    assert ("000001.KS", "순매수 강도 TOP 10 · 시가총액 1조 이상") in got
+    assert ("000001.KS", "순매수 강도 TOP 10 · 전체 구간") in got
+    assert ("000002.KQ", "대조군 순매도 강도 하위 10 · 시가총액 1조 이상") in got
+    assert not any(e["yf"] == "000003.KS" for e in evs)       # 순매수는 대조군이 아니다
+    assert all(e["date"] == date(2026, 12, 1) for e in evs)
+    assert info == {"records": 1, "nodata": 1, "control_days": 1}
