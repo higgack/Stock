@@ -33,6 +33,7 @@ Critic 체크리스트(코드가 단언으로 강제한다 — `critic_checks`):
 """
 from __future__ import annotations
 
+import bisect
 import csv
 import json
 import math
@@ -105,7 +106,10 @@ def norm(name: str) -> str:
 
 
 def universe_aliases() -> list[dict]:
-    """내 유니버스(보유 ∪ 관심종목)의 종목별 별칭. 행 = {key, market, ticker, yf, alias, src}."""
+    """내 유니버스(보유 ∪ 관심종목)의 종목별 별칭. 행 = {key, market, ticker, yf, alias, src, since}.
+
+    since = 그 종목이 유니버스에 들어온 날(관심종목 saved_date). 보유 종목은 매수일 기록이 없어 None —
+    그 종목은 **사후 유니버스**(지금 들고 있어서 들어온 것)라 결과가 낙관적으로 기울 수 있다(Critic H1)."""
     rows: list[dict] = []
     seen_keys: dict[str, dict] = {}
     try:
@@ -119,7 +123,7 @@ def universe_aliases() -> list[dict]:
         ent = {"key": s["key"], "market": s["market"], "ticker": s["ticker"],
                "yf": yahoo_symbol(s) if yahoo_symbol else s["ticker"]}
         seen_keys[s["key"]] = ent
-        rows.append({**ent, "alias": s.get("name") or "", "src": "holding"})
+        rows.append({**ent, "alias": s.get("name") or "", "src": "holding", "since": None})
     try:
         from bot.market_favorites import _load
         favs = _load()
@@ -137,11 +141,12 @@ def universe_aliases() -> list[dict]:
             continue                                            # 그 밖 시장은 거래비용 가정이 없어 제외
         key = f"{mk}:{code}"
         ent = seen_keys.setdefault(key, {"key": key, "market": mk, "ticker": code, "yf": yf})
+        since = str(f.get("saved_date") or "")[:10] or None
         for a, src in ((f.get("name"), "fav_name"), (f.get("name_kr"), "fav_name_kr")):
             if a:
-                rows.append({**ent, "alias": str(a), "src": src})
+                rows.append({**ent, "alias": str(a), "src": src, "since": since})
         if mk == "US" and len(code) >= 3:
-            rows.append({**ent, "alias": code, "src": "ticker"})
+            rows.append({**ent, "alias": code, "src": "ticker", "since": since})
     return [r for r in rows if norm(r["alias"])]
 
 
@@ -215,16 +220,26 @@ def load_mentions(p: Path) -> list[dict]:
     return rows
 
 
-def daily_panel(rows, mapped, coverage):
-    """{key: {date: {sig, raw, new_links, first_seen}}} — 같은 종목의 별칭 여러 개는 **max**(문서 합집합의
-    하한 — 한 문서가 두 별칭에 걸리면 합은 중복 계산이다). 날짜축 = coverage 의 비-before 날짜.
-    gap/low 날은 NaN(C2) — 0 으로 채우지 않는다. 그 밖 날에 행이 없으면 0(그날 언급 없음)."""
-    days = sorted(d for d, fl in coverage.items() if fl != "before")
-    bad = {d for d, fl in coverage.items() if fl in ("gap", "low")}
+def daily_panel(rows, mapped, coverage, since=None):
+    """{key: {date: {sig, raw, nl, fs}}} + 연속 달력 날짜축.
+
+    - 날짜축 = before 가 아닌 첫 날 ~ coverage 마지막 날의 **연속 달력**(롤링 창이 날짜를 센다 — 행을
+      세면 coverage 가 빠진 날만큼 창이 늘어난다, Critic M5).
+    - gap·low 이거나 coverage 에 없는 날 = 결측(NaN, C2). before = 축에서 제외.
+    - 같은 종목의 별칭 여러 개는 max(문서 합집합의 하한 — 합은 중복 계산).
+    - fs(처음 등장일) = **그날까지 들어온 행**의 first_seen 최소(미래 행이 과거 날짜를 바꾸지 않게, Critic H2).
+    - since = {key: 날짜}: 그 종목이 내 유니버스에 들어온 날. 그 전 날은 결측(사후 유니버스 축소, Critic H1)."""
+    since = since or {}
+    valid = sorted(d for d, fl in coverage.items() if fl != "before")
+    if not valid:
+        return {}, []
+    first, last = valid[0], max(coverage)
+    days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+    bad = {d for d in days if coverage.get(d) in ("gap", "low") or d not in coverage}
     acc: dict[str, dict[date, dict]] = {}
     for r in rows:
         ent = mapped.get(r["entity"])
-        if not ent or r["date"] not in coverage or coverage[r["date"]] == "before":
+        if not ent or r["date"] < first or r["date"] > last:
             continue
         slot = acc.setdefault(ent["key"], {}).setdefault(r["date"], {"sig": 0.0, "raw": 0.0, "nl": 0.0, "fs": None})
         slot["sig"] = max(slot["sig"], r["docs"] - r["late_docs"])
@@ -232,16 +247,20 @@ def daily_panel(rows, mapped, coverage):
         slot["nl"] = max(slot["nl"], r["new_links"])
         if r["first_seen"] and (slot["fs"] is None or r["first_seen"] < slot["fs"]):
             slot["fs"] = r["first_seen"]
+    nan = {"sig": math.nan, "raw": math.nan, "nl": math.nan, "fs": None}
     panel = {}
     for k, by in acc.items():
-        fs = min((v["fs"] for v in by.values() if v["fs"]), default=None)
-        series = {}
+        fs_run, series, sk = None, {}, since.get(k)
         for d in days:
-            if d in bad:
-                series[d] = {"sig": math.nan, "raw": math.nan, "nl": math.nan, "fs": fs}
+            v = by.get(d)
+            if v and v["fs"] and (fs_run is None or v["fs"] < fs_run):
+                fs_run = v["fs"]
+            if d in bad or (sk and d < sk):
+                series[d] = dict(nan)
             else:
-                v = by.get(d) or {"sig": 0.0, "raw": 0.0, "nl": 0.0}
-                series[d] = {"sig": v["sig"], "raw": v["raw"], "nl": v["nl"], "fs": fs}
+                v = v or {"sig": 0.0, "raw": 0.0, "nl": 0.0}
+                series[d] = {"sig": v["sig"], "raw": v["raw"], "nl": v["nl"],
+                             "fs": fs_run if fs_run and fs_run <= d else None}
         panel[k] = series
     return panel, days
 
@@ -253,16 +272,17 @@ def _mean(xs):
 
 def build_features(panel, days):
     """{key: {date: {surge, surge_raw, level, newlinks, fresh}}} — t 의 피처는 t 이하 창만 본다(C5).
-    창의 절반 넘게 결측이면 NaN."""
+    창(연속 달력)의 절반 넘게 결측이면 NaN. 그날 자체가 결측이면 모든 피처 NaN(C2)."""
     out = {}
-    idx = {d: i for i, d in enumerate(days)}
     for k, ser in panel.items():
         sig = [ser[d]["sig"] for d in days]
         raw = [ser[d]["raw"] for d in days]
         nl = [ser[d]["nl"] for d in days]
         feats = {}
-        for d in days:
-            i = idx[d]
+        for i, d in enumerate(days):
+            if math.isnan(sig[i]):
+                feats[d] = {f: math.nan for f in FEATURES}
+                continue
 
             def win(xs, n):
                 w = xs[max(0, i - n + 1): i + 1]
@@ -274,25 +294,26 @@ def build_features(panel, days):
                 "surge_raw": (_mean(r7) + 1) / (_mean(r28) + 1) if r7 and r28 else math.nan,
                 "level": math.log1p(7 * _mean(s7)) if s7 else math.nan,
                 "newlinks": 7 * _mean(n7) if n7 else math.nan,
-                # 경과일이 짧을수록 크게 — 부호를 뒤집어 '클수록 신선'
-                "fresh": -float((d - fs).days) if fs and fs <= d else math.nan,
+                "fresh": -float((d - fs).days) if fs else math.nan,      # 클수록 신선
             }
         out[k] = feats
     return out
 
 
+FEATURES = ("surge", "surge_raw", "level", "newlinks", "fresh")
+
+
 # ── 3. 수익률 · 검증 ────────────────────────────────────────────────────────────
-def entry_exit(bars: dict[date, float], d: date, h: int):
-    """t=d 신호 → 진입 = d **다음** 거래일 시가, 청산 = 그로부터 h 거래일 뒤 시가(C1).
-    반환 (진입일, 수익률) 또는 None."""
-    ds = sorted(x for x in bars if x > d)
-    if len(ds) <= h:
+MAX_ENTRY_GAP_DAYS = 7          # 신호 뒤 진입 봉이 이보다 멀면(거래정지·상장 전) 그 표본은 버린다
+
+
+def entry_exit(cal: list[date], d: date, h: int):
+    """시장 달력 `cal`(그 시장 거래일 오름차순) 위에서 t=d 신호의 (진입일, 청산일).
+    진입 = d **다음** 거래일 시가, 청산 = 그로부터 h 거래일 뒤 시가(C1). 없으면 None."""
+    i = bisect.bisect_right(cal, d)
+    if i + h >= len(cal) or (cal[i] - d).days > MAX_ENTRY_GAP_DAYS:
         return None
-    e, x = ds[0], ds[h]
-    po, px = bars[e], bars[x]
-    if not po or not px or po <= 0:
-        return None
-    return e, px / po - 1.0
+    return cal[i], cal[i + h]
 
 
 def _rank(xs):
@@ -330,125 +351,166 @@ def _quantile(xs, q):
     return s[lo] + (s[hi] - s[lo]) * (pos - lo)
 
 
-def walk_forward(features, bars_by_key, market_of, days, feat, h, *, step_months=1, audit=None):
-    """확장 학습창 walk-forward. 학습 구간에서 **피처의 상위 1/3 임계값**을 fit(C3)하고 다음 달(테스트)에
-    적용: 신호일마다 임계값을 넘는 종목 동일가중 롱 − 같은 날 유니버스 동일가중(초과수익). 비용은
-    롱 바스켓 회전에 왕복 비용을 매긴다(h 일 보유 = 진입·청산 1회). 겹치지 않게 h 거래일마다 표본.
-    반환: dict(지표) + audit 기록."""
-    if audit is None:
-        audit = []
-    # 주말 신호는 표본으로 쓰지 않는다 — 금·토·일 신호가 모두 월요일 시가로 들어가 같은 표본이 겹친다.
-    # 주말 언급은 롤링 피처(7·28일 창)에는 그대로 들어간다.
+MIN_LEGS = 5
+
+
+def run_market(features, bars_by_key, keys, days, feat, h, mk, audit):
+    """한 시장의 확장창 walk-forward 표본 목록.
+
+    - 임계값(피처 상위 1/3)은 **그 시장·학습 구간** 피처로만 fit(C3) — 테스트 = 다음 달.
+    - 표본: 평일 신호 d → 시장 달력의 다음 거래일 시가 진입, h 거래일 뒤 시가 청산. 직전 표본의 청산일
+      전에는 새 표본을 열지 않는다(겹침·중복 진입 금지, Critic M7).
+    - 그날 바스켓 = 진입·청산 봉이 **정확히 그 날** 있는 종목만(거래정지·상장 전 종목은 빠진다).
+    - 초과수익 = 상위 1/3 동일가중 − 같은 날 유니버스 동일가중(롱 온리 초과 — 벤치마크 쪽 비용은 없다).
+      비용 = 고른 종목마다 그 시장 왕복 비용(보수적으로 매 표본 전량 회전).
+    - 고른 종목이 없으면 그 표본은 **0**(포지션 없음)으로 센다(빼면 평균·적중이 부푼다, Critic H3).
+      종목이 MIN_LEGS 미만인 날은 판정 불가로 빼고 그 수를 센다."""
+    cal = sorted({d for k in keys for d in (bars_by_key.get(k) or {})})
     signal_days = [d for d in days if d.weekday() < 5]
-    pos = {d: i for i, d in enumerate(signal_days)}
-    if len(signal_days) < MIN_TRAIN_DAYS + 20:
-        return {"status": "too_short", "n_days": len(signal_days)}
+    if len(signal_days) < MIN_TRAIN_DAYS + 20 or not cal:
+        return [], {"too_short": True}
     months = sorted({(d.year, d.month) for d in signal_days})
-    start_idx = MIN_TRAIN_DAYS
-    test_months = [m for m in months if (m[0], m[1]) > (signal_days[start_idx].year, signal_days[start_idx].month)]
-    rets, ics, ns, hits, sampled = [], [], [], [], []
-    last_pick: set[str] = set()
-    for (y, m) in test_months:
-        train_end = date(y, m, 1)
-        train = [d for d in signal_days if d < train_end]
+    ref = signal_days[MIN_TRAIN_DAYS]
+    samples, info, last_exit = [], {"dropped_thin": 0, "folds": 0}, None
+    for (y, m) in [mm for mm in months if mm > (ref.year, ref.month)]:
+        start = date(y, m, 1)
+        train = [d for d in signal_days if d < start]
         test = [d for d in signal_days if (d.year, d.month) == (y, m)]
-        tv = [features[k][d][feat] for k in features for d in train
-              if not math.isnan(features[k][d][feat])]
-        if len(tv) < 30:
+        tv = [features[k][d][feat] for k in keys for d in train if not math.isnan(features[k][d][feat])]
+        if len(tv) < 30 or not test:
             continue
         thr = _quantile(tv, 2 / 3)
-        audit.append({"fold": f"{y}-{m:02d}", "fit_max_date": max(train).isoformat(),
-                      "test_min_date": min(test).isoformat() if test else None})
+        info["folds"] += 1
+        audit.append({"kind": "fold", "mk": mk, "fold": f"{y}-{m:02d}", "fit_max_date": max(train).isoformat(),
+                      "fit_n": len(tv), "test_min_date": min(test).isoformat()})
         for d in test:
-            if pos[d] % h:
-                continue                                        # 겹치지 않는 표본
-            xs, ys, legs = [], [], []
-            for k in features:
+            ex = entry_exit(cal, d, h)
+            if ex is None:
+                continue
+            e, x = ex
+            if last_exit and e < last_exit:
+                continue
+            legs = []
+            for k in keys:
                 v = features[k][d][feat]
-                bars = bars_by_key.get(k)
-                if math.isnan(v) or not bars:
+                b = bars_by_key.get(k) or {}
+                if math.isnan(v) or e not in b or x not in b or b[e] <= 0:
                     continue
-                ee = entry_exit(bars, d, h)
-                if ee is None:
-                    continue
-                e, r = ee
-                if len(audit) < 5000:
-                    audit.append({"signal": d.isoformat(), "entry": e.isoformat(), "key": k})
-                xs.append(v)
-                ys.append(r)
-                legs.append((k, v, r))
-            if len(legs) < 5:
+                legs.append((k, v, b[x] / b[e] - 1.0))
+            if len(legs) < MIN_LEGS:
+                info["dropped_thin"] += 1
                 continue
-            uni = sum(ys) / len(ys)
-            pick = [(k, r) for k, v, r in legs if v > thr]
-            ic = spearman(xs, ys)
-            if not math.isnan(ic):
-                ics.append(ic)
-            if not pick:
-                continue
-            gross = sum(r for _, r in pick) / len(pick) - uni
-            cur = {k for k, _ in pick}
-            turnover = len(cur - last_pick) / len(cur) if cur else 0.0
-            cost = sum(COST_RT[market_of[k]] for k, _ in pick) / len(pick) * (1.0 if h > 1 else turnover)
-            last_pick = cur
-            rets.append(gross - cost)
-            hits.append(1 if gross - cost > 0 else 0)
-            ns.append(len(pick))
-            sampled.append(d)
-    if not rets:
-        return {"status": "no_samples"}
+            audit.append({"kind": "sample", "mk": mk, "signal": d.isoformat(), "entry": e.isoformat(),
+                          "exit": x.isoformat(), "next_bar": cal[bisect.bisect_right(cal, d)].isoformat()})
+            uni = sum(r for *_, r in legs) / len(legs)
+            pick = [r for _, v, r in legs if v > thr]
+            gross = (sum(pick) / len(pick) - uni) if pick else 0.0
+            net = gross - (COST_RT[mk] if pick else 0.0)
+            samples.append({"d": d, "e": e, "x": x, "net": net, "gross": gross, "n": len(pick),
+                            "ic": spearman([v for _, v, _ in legs], [r for *_, r in legs])})
+            last_exit = x
+    return samples, info
+
+
+def summarize(samples, info=None):
+    """표본 목록 → 지표. 연율화는 **실제 표본 빈도**(표본 수 ÷ 덮은 햇수, Critic L10).
+    기간 분할 = 달력 중간날 기준 전반/후반 + 연도별 부호(C4)."""
+    info = info or {}
+    if not samples:
+        return {"status": "no_samples", **info}
+    samples = sorted(samples, key=lambda s: s["d"])
+    rets = [s["net"] for s in samples]
     n = len(rets)
     mu = sum(rets) / n
     sd = math.sqrt(sum((r - mu) ** 2 for r in rets) / (n - 1)) if n > 1 else math.nan
-    ann = math.sqrt(252 / h)
-    half = n // 2
-    m1 = sum(rets[:half]) / half if half else math.nan
-    m2 = sum(rets[half:]) / (n - half) if n - half else math.nan
+    years = max((samples[-1]["x"] - samples[0]["e"]).days / 365.25, 1 / 365.25)
+    per_year = n / years
+    mid = samples[0]["d"] + (samples[-1]["d"] - samples[0]["d"]) / 2
+    h1 = [s["net"] for s in samples if s["d"] <= mid]
+    h2 = [s["net"] for s in samples if s["d"] > mid]
+    m1 = sum(h1) / len(h1) if h1 else math.nan
+    m2 = sum(h2) / len(h2) if h2 else math.nan
+    by_year: dict[int, list] = {}
+    for s in samples:
+        by_year.setdefault(s["d"].year, []).append(s["net"])
+    ics = [s["ic"] for s in samples if not math.isnan(s["ic"])]
     ic_mu = sum(ics) / len(ics) if ics else math.nan
-    ic_sd = (math.sqrt(sum((x - ic_mu) ** 2 for x in ics) / (len(ics) - 1)) if len(ics) > 1 else math.nan)
+    ic_sd = math.sqrt(sum((x - ic_mu) ** 2 for x in ics) / (len(ics) - 1)) if len(ics) > 1 else math.nan
     return {
         "status": "ok",
-        "oos_sharpe_net": mu / sd * ann if sd and sd > 0 else math.nan,
+        "oos_sharpe_net": mu / sd * math.sqrt(per_year) if sd and sd > 0 else math.nan,
         "oos_mean_excess_net_bp": mu * 1e4,
+        "oos_mean_excess_gross_bp": sum(s["gross"] for s in samples) / n * 1e4,
         "ic_mean": ic_mu,
         "ic_t": ic_mu / (ic_sd / math.sqrt(len(ics))) if ic_sd and ic_sd > 0 else math.nan,
-        "hit_rate": sum(hits) / n,
+        "hit_rate": sum(1 for r in rets if r > 0) / n,
+        "no_pick_samples": sum(1 for s in samples if s["n"] == 0),
         "eff_n": n,
         "flagged": n < EFF_N_MIN,
         "first_half_bp": m1 * 1e4, "second_half_bp": m2 * 1e4,
-        "split_consistent": (m1 > 0) == (m2 > 0) if half and n - half else None,
-        "avg_picks": sum(ns) / n,
-        "sample_from": sampled[0].isoformat(), "sample_to": sampled[-1].isoformat(),
+        "split_consistent": (m1 > 0) == (m2 > 0) if h1 and h2 else None,
+        "year_mean_bp": {str(y): sum(v) / len(v) * 1e4 for y, v in sorted(by_year.items())},
+        "samples_per_year": per_year,
+        "sample_from": samples[0]["d"].isoformat(), "sample_to": samples[-1]["d"].isoformat(),
+        **info,
     }
 
 
-def critic_checks(audit: list[dict], coverage: dict[date, str], panel: dict) -> list[str]:
-    """C1·C2·C3 을 기록으로 재검사 — 하나라도 어기면 실패 문자열을 돌려준다(빈 목록 = 통과)."""
+def walk_forward(features, bars_by_key, market_of, days, feat, h, *, audit=None):
+    """시장별로 따로 돌려(달력·임계값·비용이 시장마다 다르다, Critic M7·L15) 표본을 합친다.
+    반환 = 합친 지표 + 시장별 지표(KR_/US_ 접두)."""
+    if audit is None:
+        audit = []
+    allv, out = [], {}
+    for mk in ("KR", "US"):
+        keys = sorted(k for k in features if market_of.get(k) == mk)
+        if not keys:
+            continue
+        s, info = run_market(features, bars_by_key, keys, days, feat, h, mk, audit)
+        allv += s
+        r = summarize(s, info)
+        for f in ("oos_sharpe_net", "oos_mean_excess_net_bp", "eff_n", "flagged", "split_consistent",
+                  "dropped_thin"):
+            out[f"{mk}_{f}"] = r.get(f)
+    res = summarize(allv)
+    res.update(out)
+    return res
+
+
+def critic_checks(audit: list[dict], coverage: dict[date, str], panel: dict, days: list[date]) -> list[str]:
+    """C1·C2·C3 을 **실행 기록**으로 재검사(빈 목록 = 통과).
+    C1 진입일 = 신호 뒤 그 시장의 첫 거래일(시장 달력에서 다시 계산한 값과 같아야)·청산 > 진입.
+    C2 날짜축에 before 없음 · gap/low/coverage 없는 날은 모든 값이 결측. C3 학습 마지막 날 < 테스트 첫날."""
     bad = []
     for a in audit:
-        if "entry" in a and not a["entry"] > a["signal"]:
-            bad.append(f"C1 위반: 신호 {a['signal']} 진입 {a['entry']}")
-        if "fit_max_date" in a and a.get("test_min_date") and not a["fit_max_date"] < a["test_min_date"]:
-            bad.append(f"C3 위반: fold {a['fold']} 학습 {a['fit_max_date']} ≥ 테스트 {a['test_min_date']}")
+        if a.get("kind") == "sample":
+            if not (a["signal"] < a["entry"] == a["next_bar"] and a["exit"] > a["entry"]):
+                bad.append(f"C1 위반: {a['mk']} 신호 {a['signal']} 진입 {a['entry']} (다음 봉 {a['next_bar']})")
+        elif a.get("kind") == "fold":
+            if not a["fit_max_date"] < a["test_min_date"]:
+                bad.append(f"C3 위반: {a['mk']} fold {a['fold']} 학습 {a['fit_max_date']} ≥ 테스트 {a['test_min_date']}")
+    for d in days:
+        if coverage.get(d) == "before":
+            bad.append(f"C2 위반: before 날 {d} 가 날짜축에 있음")
     for k, ser in panel.items():
         for d, v in ser.items():
             fl = coverage.get(d)
-            if fl == "before":
-                bad.append(f"C2 위반: before 날 {d} 가 포함됨({k})")
-            if fl in ("gap", "low") and not math.isnan(v["sig"]):
-                bad.append(f"C2 위반: {fl} 날 {d} 가 결측이 아님({k})")
+            if (fl in ("gap", "low") or d not in coverage) and not (
+                    math.isnan(v["sig"]) and math.isnan(v["raw"]) and math.isnan(v["nl"]) and v["fs"] is None):
+                bad.append(f"C2 위반: {fl or '기록 없음'} 날 {d} 가 결측이 아님({k})")
     return bad[:50]
 
 
 def fetch_open_bars(yf_syms: list[str], start: date) -> dict[str, dict[date, float]]:
-    """Yahoo 일봉 시가(auto_adjust=False). 받은 봉 중 **오늘(현지) 봉은 버린다** — 장중 시가만 확정이라도
-    보수적으로 완결 세션만 쓴다."""
+    """Yahoo 일봉 시가 — `auto_adjust=True`(배당·분할 반영 총수익 기준, Critic M9). 수익률은 두 시가의
+    비율만 쓰므로 조정 계수는 두 날 사이의 배당·분할만 반영된다(그 뒤 사건은 두 값에 똑같이 곱해진다).
+    오늘(KST) 봉은 버린다 — 완결 세션만."""
     import yfinance as yf
     out: dict[str, dict[date, float]] = {}
     if not yf_syms:
         return out
     df = yf.download(yf_syms, start=start.isoformat(), interval="1d", group_by="ticker",
-                     auto_adjust=False, threads=True, progress=False, timeout=30)
+                     auto_adjust=True, threads=True, progress=False, timeout=30)
     if df is None or getattr(df, "empty", True):
         return out
     today = datetime.now(KST).date()
@@ -487,7 +549,8 @@ def _clean(v):
 def upsert(con, exp: dict, status: str, results: dict | None = None, error: str | None = None):
     now = time.time()
     cfg = json.dumps({k: exp[k] for k in ("feature", "h")} | {"cost_rt": COST_RT}, ensure_ascii=False)
-    desc = f"{exp['feature']} 상위 1/3 동일가중 롱 − 유니버스, {exp['h']}거래일, t+1 시가 진입, 비용 차감"
+    desc = (f"{exp['feature']} 상위 1/3 동일가중 롱 온리 − 유니버스(시장별), {exp['h']}거래일, "
+            "t+1 거래일 시가 진입, 왕복 비용 차감")
     res = json.dumps({k: _clean(v) for k, v in results.items()}, ensure_ascii=False) if results else None
     con.execute(
         "INSERT INTO experiments (name, description, hypothesis, status, config_json, results_json, error,"
@@ -514,10 +577,11 @@ def write_manifest(ws: Path):
 
 
 CRITIC = """## Critic 체크리스트 (코드가 매 실행 재검사)
-- C1 t일 데이터는 t+1 거래일 시가부터만(한국·미국). t일 신호로 t일 수익률 예측 금지.
-- C2 coverage flag gap·low = 결측(NaN, 0 아님). before = 데이터 시작 전이라 제외.
+- C1 t일 데이터는 t+1 거래일 시가부터만(한국·미국). t일 신호로 t일 수익률 예측 금지. 진입일은 시장 달력에서
+  다시 계산해 대조한다. 진입 봉이 7일 넘게 멀면(거래정지·상장 전) 버린다.
+- C2 coverage flag gap·low·기록 없는 날 = 결측(NaN, 0 아님 — 모든 피처). before = 제외. 롤링 창은 연속 달력.
 - C3 정규화·임계값(상위 1/3)은 학습 구간으로만 fit — 확장창 walk-forward, 테스트 = 다음 달.
-- C4 기간 분할(전반/후반) 부호 일치 보고.
+- C4 기간 분할(달력 전반/후반) 부호 일치 + 연도별·시장별 평균 보고. 편입일 아는 종목만으로 다시.
 - C5 피처는 t 이하 창만(7·28일 롤링). C6 왕복 비용 차감. C7 실효 n < 30 은 FLAGGED.
 """
 
@@ -554,7 +618,7 @@ def cmd_map(ws: Path) -> list[str]:
     (ws / "mapping").mkdir(parents=True, exist_ok=True)
     al = universe_aliases()
     with open(ws / "mapping" / "universe_aliases.csv", "w", encoding="utf-8", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=["key", "market", "ticker", "yf", "alias", "src"])
+        w = csv.DictWriter(f, fieldnames=["key", "market", "ticker", "yf", "alias", "src", "since"])
         w.writeheader()
         w.writerows(al)
     man = ws / "mapping" / "manual_aliases.csv"
@@ -601,6 +665,20 @@ def cmd_design(ws: Path) -> list[str]:
     return [f"워크스페이스 {ws}: manifest·experiments.db({len(EXPERIMENTS)}개 설계)·playbook 준비"]
 
 
+def pit_since(aliases: list[dict]) -> dict[str, date]:
+    """종목 → 유니버스 편입일. 보유 종목(편입일 모름)이 하나라도 섞이면 None(사후 유니버스)."""
+    out: dict[str, date | None] = {}
+    for a in aliases:
+        k, s = a["key"], a.get("since")
+        if a.get("src") == "holding" or not s:
+            out[k] = None
+        elif k not in out:
+            out[k] = _d(s)
+        elif out[k] is not None:
+            out[k] = min(out[k], _d(s))
+    return {k: v for k, v in out.items() if v}
+
+
 def cmd_run(ws: Path) -> list[str]:
     lines = cmd_design(ws) + cmd_map(ws)
     td = thesis_dir()
@@ -613,8 +691,10 @@ def cmd_run(ws: Path) -> list[str]:
     tot: dict[str, float] = {}
     for r in rows:
         tot[r["entity"]] = tot.get(r["entity"], 0) + r["docs"]
-    mapped, _ = build_entity_map(tot, universe_aliases(), load_manual(ws))
-    panel, days = daily_panel(rows, mapped, coverage)
+    al = universe_aliases()
+    mapped, _ = build_entity_map(tot, al, load_manual(ws))
+    since = pit_since(al)
+    panel, days = daily_panel(rows, mapped, coverage, since)
     if not panel or not days:
         lines.append("❓ 매핑된 종목이 없거나 유효한 날짜가 없음 — mapping/unmapped.csv 를 보십시오")
         return lines
@@ -626,16 +706,17 @@ def cmd_run(ws: Path) -> list[str]:
     con = _db(ws)
     results = {}
     all_audit: list[dict] = []
+    pit_keys = {k for k in feats if since.get(k)}
     for e in EXPERIMENTS:
         audit: list[dict] = []
         try:
             res = walk_forward(feats, bars, market_of, days, e["feature"], e["h"], audit=audit)
-            for mk in ("KR", "US"):
-                sub = {k: v for k, v in feats.items() if market_of.get(k) == mk}
-                if len(sub) >= 5:
-                    r2 = walk_forward(sub, bars, market_of, days, e["feature"], e["h"])
-                    res[f"{mk}_sharpe_net"] = r2.get("oos_sharpe_net")
-                    res[f"{mk}_eff_n"] = r2.get("eff_n")
+            # 유니버스 편입일을 아는 종목만(사후 유니버스 제외) — 같은 결과가 남는지 본다(Critic H1)
+            pit = walk_forward({k: feats[k] for k in pit_keys}, bars, market_of, days, e["feature"], e["h"],
+                               audit=audit)
+            res["pit_oos_sharpe_net"] = pit.get("oos_sharpe_net")
+            res["pit_eff_n"] = pit.get("eff_n")
+            res["hindsight_keys"] = len(feats) - len(pit_keys)
             all_audit += audit
             results[e["name"]] = res
             upsert(con, e, "done" if res.get("status") == "ok" else "analyzed", res)
@@ -643,7 +724,7 @@ def cmd_run(ws: Path) -> list[str]:
             upsert(con, e, "analyzed", None, f"{type(exc).__name__}: {exc}")
             results[e["name"]] = {"status": "error", "error": str(exc)}
     con.close()
-    viol = critic_checks(all_audit, coverage, panel)
+    viol = critic_checks(all_audit, coverage, panel, days)
     checks = {}
     try:
         checks = json.loads((td / "checks.json").read_text(encoding="utf-8"))
@@ -668,19 +749,30 @@ def _report(results, viol, checks, n_keys, n_bars, days, mapped):
          f" (시세 받은 종목 {n_bars})",
          f"- 지표: {PRIMARY['display_name']} — 걷는 방식 확장창 walk-forward(테스트 = 다음 달)",
          f"- 비용(왕복): 국내 {COST_RT['KR']:.2%} · 미국 {COST_RT['US']:.2%}", "",
-         "| 실험 | 샤프(순) | 초과(bp, 순) | IC 평균 | IC t | 적중 | 실효 n | 전반/후반(bp) | KR/US 샤프 | 판정 |",
-         "|---|---|---|---|---|---|---|---|---|---|"]
+         "- 전략: 시장마다 따로 — 피처 상위 1/3 동일가중 **롱 온리** − 같은 날 유니버스 동일가중(벤치마크 쪽 비용 없음)",
+         "",
+         "| 실험 | 샤프(순) | 초과(bp, 순/총) | IC 평균 | IC t | 적중 | 실효 n | 전반/후반(bp) | KR/US 샤프(n) | 편입일 아는 종목만 샤프(n) | 판정 |",
+         "|---|---|---|---|---|---|---|---|---|---|---|"]
     for e in EXPERIMENTS:
         r = results.get(e["name"]) or {}
         if r.get("status") != "ok":
-            L.append(f"| {e['name']} | — | — | — | — | — | — | — | — | {r.get('status')} |")
+            L.append(f"| {e['name']} | — | — | — | — | — | — | — | — | — | {r.get('status')} |")
             continue
         verdict = "FLAGGED(표본 부족)" if r["flagged"] else ("기간 일관" if r["split_consistent"] else "기간 불일치")
-        L.append(f"| {e['name']} | {_fmt(r['oos_sharpe_net'])} | {_fmt(r['oos_mean_excess_net_bp'], '{:.1f}')} | "
+        L.append(f"| {e['name']} | {_fmt(r['oos_sharpe_net'])} | {_fmt(r['oos_mean_excess_net_bp'], '{:.1f}')}/"
+                 f"{_fmt(r.get('oos_mean_excess_gross_bp'), '{:.1f}')} | "
                  f"{_fmt(r['ic_mean'], '{:.3f}')} | {_fmt(r['ic_t'])} | {_fmt(r['hit_rate'], '{:.0%}')} | {r['eff_n']} | "
                  f"{_fmt(r['first_half_bp'], '{:.1f}')}/{_fmt(r['second_half_bp'], '{:.1f}')} | "
-                 f"{_fmt(r.get('KR_sharpe_net'))}/{_fmt(r.get('US_sharpe_net'))} | {verdict} |")
-    L += ["", "## Critic 재검사", "✅ C1·C2·C3 위반 없음" if not viol else "❌ 위반:\n" + "\n".join(f"- {v}" for v in viol),
+                 f"{_fmt(r.get('KR_oos_sharpe_net'))}({r.get('KR_eff_n') or 0})/"
+                 f"{_fmt(r.get('US_oos_sharpe_net'))}({r.get('US_eff_n') or 0}) | "
+                 f"{_fmt(r.get('pit_oos_sharpe_net'))}({r.get('pit_eff_n') or 0}) | {verdict} |")
+    hs = next((r.get("hindsight_keys") for r in results.values() if r.get("hindsight_keys") is not None), None)
+    L += ["", "## 한계(읽을 때 꼭 볼 것)",
+          f"- 사후 유니버스: 편입일을 모르는 종목(보유 종목) {hs if hs is not None else '—'}개가 섞여 있다 — 지금 들고"
+          " 있는 종목은 '언급되고 올라서' 들어왔을 수 있어 결과가 낙관적으로 기운다. '편입일 아는 종목만' 열이 대조군이다.",
+          "- 상장폐지·관심 해제 종목은 빠져 있다(생존 편향). entity 매핑은 전 기간 합계·현재 수동 별칭으로 정했다.",
+          "- 연율화는 실제 표본 빈도로 했지만 종목 간 상관을 반영하지 않은 실효 n 이다.",
+          "", "## Critic 재검사", "✅ C1·C2·C3 위반 없음" if not viol else "❌ 위반:\n" + "\n".join(f"- {v}" for v in viol),
           "", "## thesis checks.json", "```", json.dumps(checks, ensure_ascii=False)[:1500] or "(없음)", "```",
           "", CRITIC]
     return "\n".join(L) + "\n"

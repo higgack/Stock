@@ -34,19 +34,46 @@ def _days(n, start=date(2026, 1, 1)):
     return [start + timedelta(days=i) for i in range(n)]
 
 
-def test_panel_gap_low_nan_before_excluded_absent_zero():
-    ds = _days(5)
-    cov = {ds[0]: "before", ds[1]: "ok", ds[2]: "gap", ds[3]: "low", ds[4]: "ok"}
-    rows = [{"date": d, "entity": "가나", "docs": 4, "late_docs": 1, "new_links": 0, "first_seen": ds[1]}
-            for d in (ds[0], ds[2], ds[3], ds[4])]
-    mapped = {"가나": {"key": "KR:1", "market": "KR", "ticker": "1", "yf": "1.KS"}}
-    panel, days = am.daily_panel(rows, mapped, cov)
+M = {"가나": {"key": "KR:1", "market": "KR", "ticker": "1", "yf": "1.KS"}}
+
+
+def test_panel_gap_low_missing_nan_before_excluded_absent_zero():
+    ds = _days(6)
+    cov = {ds[0]: "before", ds[1]: "ok", ds[2]: "gap", ds[3]: "low", ds[5]: "ok"}   # ds[4] 기록 없음
+    rows = [{"date": d, "entity": "가나", "docs": 4, "late_docs": 1, "new_links": 2, "first_seen": ds[1]}
+            for d in (ds[0], ds[2], ds[3], ds[4], ds[5])]
+    panel, days = am.daily_panel(rows, M, cov)
     s = panel["KR:1"]
-    assert ds[0] not in s and days == ds[1:]
+    assert days == ds[1:] and ds[0] not in s
     assert s[ds[1]]["sig"] == 0.0                     # 행 없음 = 언급 없음
-    assert math.isnan(s[ds[2]]["sig"]) and math.isnan(s[ds[3]]["sig"])
-    assert s[ds[4]]["sig"] == 3.0                     # docs − late_docs
-    assert am.critic_checks([], cov, panel) == []
+    for d in (ds[2], ds[3], ds[4]):                   # gap·low·기록 없음 = 모든 값 결측(C2, Critic M5·M6)
+        assert math.isnan(s[d]["sig"]) and math.isnan(s[d]["nl"]) and s[d]["fs"] is None
+    assert s[ds[5]]["sig"] == 3.0                     # docs − late_docs
+    assert am.critic_checks([], cov, panel, days) == []
+    f = am.build_features(panel, days)
+    assert all(math.isnan(v) for v in f["KR:1"][ds[2]].values())
+
+
+def test_first_seen_uses_only_rows_known_by_that_day():
+    """Critic H2: 뒤늦게 온 행이 더 이른 first_seen 을 들고 와도 그 전 날의 값을 바꾸지 않는다."""
+    ds = _days(10)
+    cov = {d: "ok" for d in ds}
+    rows = [{"date": ds[1], "entity": "가나", "docs": 1, "late_docs": 0, "new_links": 0, "first_seen": ds[1]},
+            {"date": ds[8], "entity": "가나", "docs": 1, "late_docs": 1, "new_links": 0, "first_seen": ds[0]}]
+    panel, days = am.daily_panel(rows, M, cov)
+    s = panel["KR:1"]
+    assert s[ds[0]]["fs"] is None and s[ds[5]]["fs"] == ds[1] and s[ds[8]]["fs"] == ds[0]
+
+
+def test_since_masks_days_before_universe_entry():
+    """Critic H1: 유니버스 편입 전 날은 결측."""
+    ds = _days(10)
+    rows = [{"date": d, "entity": "가나", "docs": 2, "late_docs": 0, "new_links": 0, "first_seen": ds[0]} for d in ds]
+    panel, _ = am.daily_panel(rows, M, {d: "ok" for d in ds}, {"KR:1": ds[5]})
+    assert math.isnan(panel["KR:1"][ds[4]]["sig"]) and panel["KR:1"][ds[5]]["sig"] == 2.0
+    al = [{"key": "KR:1", "since": "2026-01-03", "src": "fav_name"}, {"key": "KR:1", "since": "2026-01-02", "src": "fav_name_kr"},
+          {"key": "US:H", "since": "2026-01-01", "src": "fav_name"}, {"key": "US:H", "since": None, "src": "holding"}]
+    assert am.pit_since(al) == {"KR:1": date(2026, 1, 2)}       # 보유가 섞이면 편입일 모름
 
 
 def test_features_use_only_past_window():
@@ -61,28 +88,34 @@ def test_features_use_only_past_window():
     assert math.isnan(f1["k"][ds[10]]["surge"])       # 28일 창이 안 차면 NaN
 
 
-def test_entry_is_next_trading_day_open():
-    bars = {date(2026, 1, 2): 100.0, date(2026, 1, 5): 110.0, date(2026, 1, 6): 121.0}
-    e, r = am.entry_exit(bars, date(2026, 1, 2), 1)   # t 당일 봉은 쓰지 않는다(C1)
-    assert e == date(2026, 1, 5) and abs(r - 0.1) < 1e-12
-    assert am.entry_exit(bars, date(2026, 1, 6), 1) is None
+def test_entry_is_next_trading_day_open_and_gap_limit():
+    cal = [date(2026, 1, 2), date(2026, 1, 5), date(2026, 1, 6), date(2026, 1, 20), date(2026, 1, 21)]
+    assert am.entry_exit(cal, date(2026, 1, 2), 1) == (date(2026, 1, 5), date(2026, 1, 6))   # t 당일 봉 제외(C1)
+    assert am.entry_exit(cal, date(2026, 1, 6), 1) is None    # 다음 봉이 14일 뒤 — 거래정지 등(Critic L14)
+    assert am.entry_exit(cal, date(2026, 1, 20), 1) is None   # 청산 봉 없음
 
 
-def _synthetic(n_days=260, n_keys=12, leak=False, seed=1):
+def _synthetic(n_days=260, n_keys=12, seed=1, power=0.01):
     rnd = random.Random(seed)
     days = _days(n_days)
     feats, bars, mk = {}, {}, {}
     for j in range(n_keys):
-        k = f"KR:{j:06d}"
+        k = f"K:{j:03d}"
         mk[k] = "KR" if j % 2 else "US"
         px, b, f = 100.0, {}, {}
         sig = [rnd.random() for _ in days]
         for i, d in enumerate(days):
             f[d] = {"surge": sig[i], "level": 0.0, "newlinks": 0.0, "fresh": 0.0, "surge_raw": sig[i]}
-            # t 신호가 t+1→t+2 시가 수익을 만든다(설계상 진짜 예측력 — C1 창과 같은 자리)
-            drift = 0.01 * (sig[i - 2] - 0.5) if i >= 2 else 0.0   # t 신호 → t+1 시가→t+2 시가
+        bar_sigs: list[float] = []
+        for i, d in enumerate(days):
+            if d.weekday() >= 5:                       # 주말엔 봉이 없다(시장 달력)
+                continue
+            # 봉 j 의 시가 = 봉 j-1 시가 × (1 + 봉 j-2 날 신호의 효과) — 즉 t 신호가 t+1 시가 → t+2 시가
+            # 수익을 만든다(C1 창과 같은 자리)
+            drift = power * (bar_sigs[-2] - 0.5) if len(bar_sigs) >= 2 else 0.0
             px *= 1 + drift + rnd.gauss(0, 0.002)
             b[d] = px
+            bar_sigs.append(sig[i])
         feats[k], bars[k] = f, b
     return feats, bars, mk, days
 
@@ -92,36 +125,75 @@ def test_walk_forward_detects_real_signal_and_audits_order():
     audit = []
     r = am.walk_forward(feats, bars, mk, days, "surge", 1, audit=audit)
     assert r["status"] == "ok" and r["oos_sharpe_net"] > 1 and r["ic_mean"] > 0
-    assert am.critic_checks(audit, {}, {}) == []
-    assert any("fit_max_date" in a for a in audit) and any("entry" in a for a in audit)
+    assert r["KR_eff_n"] and r["US_eff_n"]
+    assert am.critic_checks(audit, {}, {}, []) == []
+    assert any(a["kind"] == "fold" for a in audit) and any(a["kind"] == "sample" for a in audit)
+
+
+def test_samples_never_overlap_or_share_entry():
+    """Critic M7: 평일 휴장으로 신호 둘이 같은 진입 봉에 몰리거나 보유 기간이 겹치면 안 된다."""
+    feats, bars, mk, days = _synthetic()
+    hol = date(2026, 6, 3)                            # 수요일 휴장
+    for k in bars:
+        bars[k].pop(hol, None)
+    for h in (1, 5):
+        audit = []
+        am.walk_forward(feats, bars, mk, days, "surge", h, audit=audit)
+        for m in ("KR", "US"):
+            ss = [a for a in audit if a["kind"] == "sample" and a["mk"] == m]
+            assert len({a["entry"] for a in ss}) == len(ss)
+            assert all(b["entry"] >= a["exit"] for a, b in zip(ss, ss[1:]))
+
+
+def test_no_pick_counts_as_zero_not_dropped():
+    """Critic H3: 임계값을 넘는 종목이 없는 날은 0 으로 센다."""
+    feats, bars, mk, days = _synthetic(power=0.0)
+    cut = days[200]
+    for k in feats:
+        for d in days:
+            if d >= cut:
+                feats[k][d]["surge"] = 0.0             # 테스트 후반엔 아무도 임계값을 못 넘는다
+    r = am.walk_forward(feats, bars, mk, days, "surge", 1)
+    assert r["no_pick_samples"] > 0
 
 
 def test_walk_forward_noise_is_not_significant():
-    feats, bars, mk, days = _synthetic(seed=7)
-    rnd = random.Random(3)
-    for k in feats:                                    # 신호를 수익과 무관한 잡음으로 바꾼다
-        for d in feats[k]:
-            feats[k][d]["surge"] = rnd.random()
+    feats, bars, mk, days = _synthetic(seed=7, power=0.0, n_keys=40)
     r = am.walk_forward(feats, bars, mk, days, "surge", 5)
-    assert r["status"] == "ok" and abs(r["ic_mean"]) < 0.1
+    assert r["status"] == "ok" and abs(r["ic_t"]) < 3
 
 
 def test_critic_catches_violations():
-    bad = am.critic_checks([{"signal": "2026-01-05", "entry": "2026-01-05", "key": "k"},
-                            {"fold": "2026-02", "fit_max_date": "2026-02-03", "test_min_date": "2026-02-01"}],
-                           {date(2026, 1, 1): "gap"}, {"k": {date(2026, 1, 1): {"sig": 1.0}}})
+    bad = am.critic_checks(
+        [{"kind": "sample", "mk": "KR", "signal": "2026-01-05", "entry": "2026-01-06", "exit": "2026-01-07",
+          "next_bar": "2026-01-05"},                   # 진입이 '다음 봉' 이 아니다
+         {"kind": "fold", "mk": "KR", "fold": "2026-02", "fit_max_date": "2026-02-03", "test_min_date": "2026-02-01"}],
+        {date(2026, 1, 1): "gap", date(2026, 1, 2): "before"},
+        {"k": {date(2026, 1, 1): {"sig": 1.0, "raw": 1.0, "nl": 0.0, "fs": None}}},
+        [date(2026, 1, 2)])
     assert any(b.startswith("C1") for b in bad) and any(b.startswith("C3") for b in bad)
-    assert any(b.startswith("C2") for b in bad)
+    assert sum(b.startswith("C2") for b in bad) == 2
+
+
+def test_critic_catches_leak_seeded_through_pipeline(monkeypatch):
+    """Critic M4: 실제 파이프라인에 '당일 봉 진입' 결함을 심으면 critic_checks 가 잡는다."""
+    feats, bars, mk, days = _synthetic()
+    monkeypatch.setattr(am, "entry_exit", lambda cal, d, h: (d, cal[cal.index(d) + h]) if d in cal and
+                        cal.index(d) + h < len(cal) else None)
+    audit = []
+    am.walk_forward(feats, bars, mk, days, "surge", 1, audit=audit)
+    assert any(b.startswith("C1") for b in am.critic_checks(audit, {}, {}, []))
 
 
 def test_run_end_to_end_writes_dashboard_files(tmp_path, monkeypatch):
     inp, ws = tmp_path / "in", tmp_path / "ws"
     inp.mkdir()
     monkeypatch.setenv("ALPHA_MENTIONS_INPUT", str(inp))
-    feats, bars, mk, days = _synthetic(n_days=200, n_keys=10)
+    feats, bars, mk, days = _synthetic(n_days=200, n_keys=21)
     names = {k: f"회사{i}" for i, k in enumerate(feats)}
-    al = [{"key": k, "market": mk[k], "ticker": k.split(":")[1], "yf": k, "alias": names[k], "src": "t"}
-          for k in feats]
+    al = [{"key": k, "market": mk[k], "ticker": k.split(":")[1], "yf": k, "alias": names[k],
+           "src": "holding" if i % 3 == 0 else "fav_name", "since": None if i % 3 == 0 else days[0].isoformat()}
+          for i, k in enumerate(feats)]
     monkeypatch.setattr(am, "universe_aliases", lambda: al)
     monkeypatch.setattr(am, "fetch_open_bars", lambda syms, start: {s: bars[s] for s in syms})
     with open(inp / "coverage.csv", "w", newline="") as f:
@@ -150,7 +222,9 @@ def test_run_end_to_end_writes_dashboard_files(tmp_path, monkeypatch):
     assert any("oos_sharpe_net" in r for r in res.values())
     assert sorted(p.name for p in (ws / "output").glob("04_milestone_*.md")) == ["04_milestone_001.md"]
     rep = (ws / "output" / "04_milestone_001.md").read_text()
-    assert "✅ C1·C2·C3 위반 없음" in rep
+    assert "✅ C1·C2·C3 위반 없음" in rep and "사후 유니버스" in rep
+    assert any(r.get("pit_eff_n") for r in res.values()) and all(r.get("hindsight_keys") == 7 for r in res.values()
+                                                              if r.get("status") == "ok")
     assert (ws / "playbook.md").exists()
     unm = (ws / "mapping" / "unmapped.csv").read_text()
     assert "유니버스밖회사" in unm
@@ -173,3 +247,20 @@ def test_registered_as_daily_task():
     src = (Path(__file__).resolve().parents[1] / "bot" / "telegram_bot.py").read_text(encoding="utf-8")
     assert "async def _periodic_alpha_mentions" in src
     assert "asyncio.create_task(_periodic_alpha_mentions())" in src
+
+
+def test_bad_day_features_all_nan_even_with_full_window():
+    """C2: 창이 다 찼어도 그날 자체가 gap 이면 모든 피처가 결측(롤링 창이 그날을 '값'으로 만들지 않게)."""
+    ds = _days(60)
+    cov = {d: ("gap" if d == ds[45] else "ok") for d in ds}
+    rows = [{"date": d, "entity": "가나", "docs": 3, "late_docs": 0, "new_links": 1, "first_seen": ds[0]} for d in ds]
+    panel, days = am.daily_panel(rows, M, cov)
+    f = am.build_features(panel, days)["KR:1"]
+    assert not math.isnan(f[ds[44]]["surge"]) and not math.isnan(f[ds[46]]["surge"])
+    assert all(math.isnan(v) for v in f[ds[45]].values())
+
+
+def test_critic_c2_checks_every_field_not_only_sig():
+    cov = {date(2026, 1, 1): "low"}
+    panel = {"k": {date(2026, 1, 1): {"sig": math.nan, "raw": math.nan, "nl": 2.0, "fs": None}}}
+    assert any(b.startswith("C2") for b in am.critic_checks([], cov, panel, []))
