@@ -36,3 +36,4 @@ thesis 봇의 `~/Thesis/data/alpha/mentions_daily.csv`·`coverage.csv`·`checks.
 ## 이벤트 스터디 캠페인 (사용자 2026-12-15 "1에서 6까지")
 `bot/alpha_events.py` — 공통 엔진(다음 거래일 시가 진입 · 시장 지수 대비 · 날짜 단위 t · 왕복 비용 · 유의 = |t|≥3·날짜≥30·기간 일관) +
 캠페인 레지스트리. 결과는 `~/alpha_campaigns/<이름>/`(MSML 배치). ① `dart_events` — DART 공시 🔥 톤·분류별. ② `research_targets` — 같은 증권사 직전 목표가 대비 상향·하향. ③ `kg_propagation` — thesis KG(`~/Thesis/data/kg.db`, 읽기 전용)로 엮인 유니버스 종목이 ±5% 움직인 뒤 전파(그날까지 알려진 관계만).
+④ `inst_persistence` — Daily 기관매수 기록의 강도·전환·5일 연속 TOP 10(구간별·전체) vs 대조군 순매도 강도 하위 10(원자료가 남은 최근 45일만).

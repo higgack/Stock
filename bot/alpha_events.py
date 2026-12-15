@@ -211,6 +211,47 @@ def _research_events() -> tuple[list[dict], dict]:
     return evs, info
 
 
+def _inst_events() -> tuple[list[dict], dict]:
+    """④ 기관 순매수 지속성: Daily 기관매수 기록(`~/.tradingagents/daily_inst/records`)의 구간 × 목록(강도·전환·
+    5일 연속) TOP 10 에 오른 종목. 기록은 그날 애프터마켓 뒤에 굳으므로 다음 거래일 시가 진입이 정직하다.
+    대조군 = 원자료(최근 45일만 남는다)의 같은 구간 **순매도 강도** 하위 10 — 기록에 없는 날은 만들지 않는다."""
+    from bot import daily_inst as di
+    evs, info = [], {"records": 0, "nodata": 0, "control_days": 0}
+    labels = dict(di.LISTS)
+    for rec in di.load_records():
+        try:
+            d = date.fromisoformat(str(rec.get("date")))
+        except ValueError:
+            continue
+        if rec.get("nodata"):
+            info["nodata"] += 1
+            continue
+        info["records"] += 1
+        for tier in rec.get("tiers") or []:
+            for lk, rows in (tier.get("lists") or {}).items():
+                for r in rows or []:
+                    t = str(r.get("t") or "")
+                    if not t:
+                        continue
+                    base = {"date": d, "key": f"KR:{t.split('.')[0]}", "yf": t}
+                    evs.append({**base, "group": f"{labels.get(lk, lk)} · {tier.get('label')}"})
+                    evs.append({**base, "group": f"{labels.get(lk, lk)} · 전체 구간"})
+        raw, cap = di.load_raw(d.isoformat()), di.cached_mcap(d.isoformat())
+        if not (raw and isinstance(raw.get("nets"), dict) and cap):
+            continue
+        info["control_days"] += 1
+        for key, label, lo, hi in di.TIERS:
+            neg = []
+            for t, v in raw["nets"].items():
+                c = cap.get(t.split(".")[0])
+                if c and c > 0 and c >= lo and (hi is None or c < hi) and v[1] < 0:
+                    neg.append((v[1] / c, t))
+            for _, t in sorted(neg)[:di.TOP_N]:
+                evs.append({"date": d, "key": f"KR:{t.split('.')[0]}", "yf": t,
+                            "group": f"대조군 순매도 강도 하위 10 · {label}"})
+    return evs, info
+
+
 SHOCK = 0.05          # 연결사 '큰 움직임' — 시가→다음 시가 ±5%(고정값, 학습하지 않는다)
 _REL_GROUPS = (("공급·거래", ("공급", "납품", "고객", "발주", "수주", "계약", "supplier", "supplies", "customer",
                              "supply", "order", "contract")),
@@ -301,6 +342,9 @@ CAMPAIGNS: dict[str, dict] = {
     "kg_propagation": dict(title="③ KG 관계 전파",
                            question="thesis KG 로 엮인 회사가 ±5% 움직인 뒤 내 종목이 따라가는가(공급·거래/경쟁/기타)",
                            events=_kg_events),
+    "inst_persistence": dict(title="④ 기관 순매수 지속성",
+                             question="기관 순매수 강도·전환·5일 연속 TOP 10 종목이 다음 거래일 시가부터 시장 대비 초과수익을 내는가(대조군: 순매도 강도 하위 10)",
+                             events=_inst_events),
 }
 
 
