@@ -72,16 +72,19 @@ def test_dart_events_tone_and_category(tmp_path, monkeypatch):
 def test_run_campaign_writes_alpha_lab_layout(tmp_path, monkeypatch):
     monkeypatch.setattr(ae, "root", lambda: tmp_path)
     cal = _cal(200)
-    bars = {"^KS11": _bars(cal, lambda i: 100.0), "A.KS": _bars(cal, lambda i: 100.0 * (1.01 ** i))}
+    bars = {"^KS11": _bars(cal, lambda i: 100.0), "A.KS": _bars(cal, lambda i: 100.0 * (1.01 ** i)),
+            "B.KS": _bars(cal, lambda i: 100.0 + (i % 2))}
+    # 판정은 '전체 대비' — 같은 날 다른 사건(B: 제자리)이 있어야 A 가 갈린다(2026-12-16)
     monkeypatch.setitem(ae.CAMPAIGNS, "t", dict(title="t", question="q", events=lambda: (
-        [{"date": d, "key": "A", "yf": "A.KS", "group": "g"} for d in cal[:60]], {"x": 1})))
+        [{"date": d, "key": k, "yf": f"{k}.KS", "group": g} for d in cal[:60]
+         for k, g in (("A", "g"), ("B", "b"))], {"x": 1})))
     out = ae.run_campaign("t", fetch=lambda syms, start: {s: bars[s] for s in syms if s in bars})
     ws = tmp_path / "t"
     assert "Critic ✅" in out[0]
     man = json.loads((ws / "adapter" / "manifest.json").read_text())
     assert man["metric"]["primary_metric"] == man["metric"]["extract_key"] == "mean_excess_net_bp"
     rows = sqlite3.connect(ws / "experiments.db").execute("SELECT name, status FROM experiments").fetchall()
-    assert {n for n, _ in rows} == {"g__h1", "g__h5", "g__h20"}
+    assert {n for n, _ in rows} == {f"{g}__h{h}" for g in ("g", "b") for h in (1, 5, 20)}
     assert (ws / "output" / "04_milestone_001.md").exists() and (ws / "playbook.md").exists()
     assert "⭐" in (ws / "playbook.md").read_text()
 
@@ -233,3 +236,56 @@ def test_run_all_shares_bars_across_campaigns(tmp_path, monkeypatch):
     assert len(calls) == 2, calls                       # c2 는 c1 시세를 그대로 쓴다(못 받은 Z.KS 도 다시 안 묻는다)
     assert calls[1][1] < calls[0][1]                    # c3 은 더 이른 날부터 필요해 다시 묻는다
     assert all("시세 붙음 0" not in o for o in out), out
+
+
+
+def test_summarize_judges_against_same_day_baseline_and_clips():
+    d0 = date(2026, 3, 2)
+    rows = []
+    for i in range(40):
+        d = d0 + timedelta(days=i)
+        rows.append({"key": "A", "entry": d, "mk": "KR", "group": "g", "ret": {20: 0.05 + 0.001 * (-1) ** i}})
+        rows.append({"key": "B", "entry": d, "mk": "KR", "group": "z", "ret": {20: 0.05 - 0.001 * (-1) ** i}})
+    base = ae.baseline(rows, 20)
+    g = ae.summarize([r for r in rows if r["group"] == "g"], 20, base)
+    assert g["mean_excess_net_bp"] > 400                 # 시장 대비는 크게 + 지만
+    assert abs(g["vs_base_bp"]) < 20 and not g["significant"]   # 같은 날 다른 사건과 비슷하면 유의 아님
+    cal = [d0 + timedelta(days=i) for i in range(30)]
+    bars = {"^KS11": {d: 100.0 for d in cal}, "X.KS": {d: (100.0 if i < 2 else 10000.0) for i, d in enumerate(cal)}}
+    r = ae.event_returns([{"date": cal[0], "key": "X", "yf": "X.KS", "group": "g"}], bars)
+    assert r[0]["ret"][5] == ae.CLIP                    # 시세 오류 한 건이 평균을 +9900% 로 만들지 않게
+
+
+def test_disk_bar_cache_fills_gaps_across_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    monkeypatch.setattr(ae, "FETCH_BUDGET", 2)
+    cal = _cal(120)
+    full = {s: _bars(cal, lambda i: 100.0 + i) for s in ("^KS11", "A.KS", "B.KS", "C.KS")}
+    asked = []
+
+    def fetch(syms, start):
+        asked.append(sorted(syms))
+        return {s: full[s] for s in syms}
+    monkeypatch.setitem(ae.CAMPAIGNS, "t", dict(title="t", question="q", events=lambda: (
+        [{"date": cal[10], "key": k, "yf": f"{k}.KS", "group": "g"} for k in "ABC"], {})))
+    ae.run_campaign("t", fetch=fetch)
+    ae.run_campaign("t", fetch=fetch)
+    assert len(asked[0]) == 2                          # 예산만큼만 묻고
+    assert set(asked[1]) | set(asked[0]) == {"^KS11", "A.KS", "B.KS", "C.KS"}   # 다음 실행이 빈자리를 먼저 채운다
+    assert len(asked) == 2
+    ae.run_campaign("t", fetch=fetch)
+    assert len(asked) == 2                             # 같은 날 이미 받은 것은 다시 안 묻는다
+
+
+def test_disk_bar_cache_asks_never_fetched_before_stale(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    monkeypatch.setattr(ae, "FETCH_BUDGET", 2)
+    cal = _cal(120)
+    full = {s: _bars(cal, lambda i: 100.0 + i) for s in ("^KS11", "A.KS", "B.KS", "C.KS")}
+    ae._disk_save({s: {"start": "2000-01-01", "fetched": "2000-01-01",
+                       "bars": {d.isoformat(): v for d, v in full[s].items()}} for s in ("^KS11", "A.KS")})
+    asked = []
+    monkeypatch.setitem(ae.CAMPAIGNS, "t", dict(title="t", question="q", events=lambda: (
+        [{"date": cal[10], "key": k, "yf": f"{k}.KS", "group": "g"} for k in "ABC"], {})))
+    ae.run_campaign("t", fetch=lambda syms, start: asked.append(sorted(syms)) or {s: full[s] for s in syms})
+    assert asked == [["B.KS", "C.KS"]]                 # 한 번도 못 받은 것이 오래된 것보다 먼저
