@@ -211,6 +211,86 @@ def _research_events() -> tuple[list[dict], dict]:
     return evs, info
 
 
+SHOCK = 0.05          # 연결사 '큰 움직임' — 시가→다음 시가 ±5%(고정값, 학습하지 않는다)
+_REL_GROUPS = (("공급·거래", ("공급", "납품", "고객", "발주", "수주", "계약", "supplier", "supplies", "customer",
+                             "supply", "order", "contract")),
+               ("경쟁", ("경쟁", "competitor", "compete", "rival")))
+
+
+def rel_group(rel: str) -> str:
+    r = str(rel or "").casefold()
+    for g, kws in _REL_GROUPS:
+        if any(k in r for k in kws):
+            return g
+    return "기타 관계"
+
+
+def kg_path() -> Path:
+    import os
+    return Path(os.environ.get("THESIS_KG_DB") or Path.home() / "Thesis" / "data" / "kg.db")
+
+
+def _kg_events() -> tuple[list[dict], dict]:
+    """③ KG 관계 전파: thesis KG(읽기 전용)에서 **양 끝이 모두 내 유니버스 종목**인 관계를 뽑고, 한쪽(A)이
+    시가→다음 시가 ±5% 움직인 날을 사건으로 다른 쪽(B)의 이후 초과수익을 잰다.
+
+    - A 의 움직임은 A 의 다음 거래일 시가에야 확정 → 그 날짜가 '알게 된 날'(B 진입은 그 **뒤** 거래일).
+    - 관계는 그 날까지 KG 에 들어온 것만(엣지 ts 날짜 ≤ 사건일) — 나중에 알게 된 관계로 과거를 재지 않는다.
+    - 묶음 = 방향(급등/급락) × 관계 종류(공급·거래/경쟁/기타 — 관계 이름의 낱말로 가른다)."""
+    import sqlite3
+    db = kg_path()
+    info: dict = {"db": str(db)}
+    if not db.exists():
+        return [], {**info, "reason": "KG DB 없음"}
+    al = am.universe_aliases()
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=30)
+    try:
+        names = [r[0] for r in con.execute("SELECT src FROM edges UNION SELECT dst FROM edges")]
+        mapped, _ = am.build_entity_map({n: 1.0 for n in names}, al, {})
+        pair_first: dict[tuple, tuple] = {}
+        rel_count: dict[str, int] = {}
+        for src, rel, dst, ts in con.execute("SELECT src, rel, dst, ts FROM edges"):
+            a, b = mapped.get(src), mapped.get(dst)
+            if not a or not b or a["key"] == b["key"]:
+                continue
+            g = rel_group(rel)
+            rel_count[str(rel)] = rel_count.get(str(rel), 0) + 1
+            try:
+                d = date.fromisoformat(str(ts)[:10])
+            except ValueError:
+                continue
+            for x, y in ((a, b), (b, a)):                      # 관계는 양방향으로 전파를 본다
+                k = (x["yf"], y["yf"], y["key"], g)
+                if k not in pair_first or d < pair_first[k][0]:
+                    pair_first[k] = (d,)
+    finally:
+        con.close()
+    info.update(entities_mapped=len(mapped), pairs=len(pair_first),
+                top_rels=sorted(rel_count.items(), key=lambda kv: -kv[1])[:10])
+    if not pair_first:
+        return [], {**info, "reason": "양 끝이 모두 유니버스 종목인 관계 없음"}
+    a_syms = sorted({k[0] for k in pair_first})
+    start = min(v[0] for v in pair_first.values()) - timedelta(days=10)
+    bars = am.fetch_open_bars(a_syms, start)
+    shocks: dict[str, list[tuple[date, str]]] = {}
+    for sym, b in bars.items():
+        ds = sorted(b)
+        for i in range(len(ds) - 1):
+            r = b[ds[i + 1]] / b[ds[i]] - 1.0
+            if abs(r) >= SHOCK:
+                shocks.setdefault(sym, []).append((ds[i + 1], "급등" if r > 0 else "급락"))
+    evs, seen = [], set()
+    for (a_sym, b_sym, b_key, g), (known,) in pair_first.items():
+        for d, way in shocks.get(a_sym, []):
+            k = (b_key, d, way, g)
+            if d < known or k in seen:
+                continue
+            seen.add(k)
+            evs.append({"date": d, "key": b_key, "yf": b_sym, "group": f"연결사 {way} · {g}"})
+    info["_bars"] = bars
+    return evs, info
+
+
 CAMPAIGNS: dict[str, dict] = {
     "dart_events": dict(title="① DART 공시 이벤트 스터디",
                         question="공시 종류(🔥 호재/악재/판단, 분류)별로 다음 거래일 시가부터 시장 대비 초과수익이 나는가",
@@ -218,6 +298,9 @@ CAMPAIGNS: dict[str, dict] = {
     "research_targets": dict(title="② 리서치 목표가 변경",
                              question="같은 증권사의 직전 목표가 대비 상향/하향 리포트가 다음 거래일 시가부터 시장 대비 초과수익을 내는가",
                              events=_research_events),
+    "kg_propagation": dict(title="③ KG 관계 전파",
+                           question="thesis KG 로 엮인 회사가 ±5% 움직인 뒤 내 종목이 따라가는가(공급·거래/경쟁/기타)",
+                           events=_kg_events),
 }
 
 
@@ -265,11 +348,13 @@ def run_campaign(name: str, *, fetch=None) -> list[str]:
     ws.mkdir(parents=True, exist_ok=True)
     _write_manifest(ws, name, spec)
     evs, info = spec["events"]()
+    pre = info.pop("_bars", {}) or {}                          # 사건을 만들며 이미 받은 시세는 다시 묻지 않는다
     if not evs:
         return [f"{name}: 사건 없음 — {info}"]
     start = min(e["date"] for e in evs) - timedelta(days=10)
     syms = sorted({e["yf"] for e in evs} | {bench_of(e["yf"])[1] for e in evs})
-    bars = (fetch or am.fetch_open_bars)(syms, start)
+    bars = dict(pre)
+    bars.update((fetch or am.fetch_open_bars)([s for s in syms if s not in pre], start))
     audit: list = []
     rows = event_returns(evs, bars, audit)
     groups = sorted({e["group"] for e in evs})
