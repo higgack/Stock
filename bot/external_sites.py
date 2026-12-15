@@ -84,6 +84,8 @@ SITES: tuple[Site, ...] = (
     Site("미국기업 스크리너", "미국기업 스크리너", "https://us-screener-two.vercel.app/?v=2"),
     Site("한국기업 스크리너", "한국기업 스크리너", "https://kr-screener-nine.vercel.app/"),
     Site("Learn Quant", "Learn Quant", "https://hft.md/"),
+    # 사용자 2026-12-14: "Sites 와 메인대시보드 모두 추가, 제목은 seso report" — 두 표면 명시라 nav 등재.
+    Site("seso report", "seso report", "https://seso.kr/report"),
 )
 
 
