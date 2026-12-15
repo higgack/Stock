@@ -210,3 +210,24 @@ def test_export_events_use_post_time_kst_and_yoy_bucket(tmp_path, monkeypatch):
     assert ("KR:000003", date(2026, 11, 10), "전체 게시") in got
     assert not any(k == "KR:000003" and g != "전체 게시" for k, _, g in got)
     assert info == {"rows": 4, "no_yoy": 1, "no_date": 1}
+
+
+def test_run_all_shares_bars_across_campaigns(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    cal = _cal(200)
+    bars = {"^KS11": _bars(cal, lambda i: 100.0), "A.KS": _bars(cal, lambda i: 100.0 + i)}
+    calls = []
+
+    def fake(syms, start, **kw):
+        calls.append((tuple(sorted(syms)), start))
+        return {s: bars[s] for s in syms if s in bars}
+    monkeypatch.setattr(ae.am, "fetch_open_bars", fake)
+    ev = lambda d0: (lambda: ([{"date": d, "key": "A", "yf": s, "group": "g"}      # noqa: E731
+                               for d in cal[d0:d0 + 40] for s in ("A.KS", "Z.KS")], {}))
+    monkeypatch.setattr(ae, "CAMPAIGNS", {"c1": dict(title="1", question="q", events=ev(20)),
+                                          "c2": dict(title="2", question="q", events=ev(30)),
+                                          "c3": dict(title="3", question="q", events=ev(0))})
+    out = ae.run_all()
+    assert len(calls) == 2, calls                       # c2 는 c1 시세를 그대로 쓴다(못 받은 Z.KS 도 다시 안 묻는다)
+    assert calls[1][1] < calls[0][1]                    # c3 은 더 이른 날부터 필요해 다시 묻는다
+    assert all("시세 붙음 0" not in o for o in out), out

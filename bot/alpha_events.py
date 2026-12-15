@@ -493,7 +493,13 @@ def _report(name, spec, results, info, n_events, viol, span) -> str:
     return "\n".join(L) + "\n"
 
 
-def run_campaign(name: str, *, fetch=None) -> list[str]:
+def _progress(done: int, total: int, got: int, attempt: int) -> None:
+    print(f"  [시세{' 재시도' if attempt else ''} {done}/{total} · 받음 {got}]", file=sys.stderr, flush=True)
+
+
+def run_campaign(name: str, *, fetch=None, cache: dict | None = None) -> list[str]:
+    """`cache` = {심볼: (시작일, 봉)} — run_all 이 캠페인끼리 넘긴다. 시작일이 이번 요구보다 이르거나 같으면
+    다시 묻지 않는다(같은 국내 종목을 ①~⑥ 이 각자 받느라 수십 분이 걸렸다)."""
     spec = CAMPAIGNS[name]
     ws = root() / name
     ws.mkdir(parents=True, exist_ok=True)
@@ -504,8 +510,17 @@ def run_campaign(name: str, *, fetch=None) -> list[str]:
         return [f"{name}: 사건 없음 — {info}"]
     start = min(e["date"] for e in evs) - timedelta(days=10)
     syms = sorted({e["yf"] for e in evs} | {bench_of(e["yf"])[1] for e in evs})
-    bars = dict(pre)
-    bars.update((fetch or am.fetch_open_bars)([s for s in syms if s not in pre], start))
+    cache = {} if cache is None else cache
+    for s, b in pre.items():
+        cache[s] = (start, b)
+    need = [s for s in syms if not (s in cache and cache[s][0] <= start)]
+    print(f"{name}: 사건 {len(evs)} · 종목 {len(syms)}(공유 시세 재사용 {len(syms) - len(need)} · 새로 받음 {len(need)})",
+          file=sys.stderr, flush=True)
+    if need:
+        got = (fetch or (lambda x, st: am.fetch_open_bars(x, st, progress=_progress)))(need, start)
+        for s in need:                                         # 못 받은 심볼도 기록 — 다음 캠페인이 또 묻지 않게
+            cache[s] = (start, got.get(s) or {})
+    bars = {s: cache[s][1] for s in syms if cache.get(s) and cache[s][1]}
     audit: list = []
     rows = event_returns(evs, bars, audit)
     groups = sorted({e["group"] for e in evs})
@@ -541,10 +556,10 @@ def run_campaign(name: str, *, fetch=None) -> list[str]:
 
 
 def run_all() -> list[str]:
-    out = []
+    out, cache = [], {}
     for name in CAMPAIGNS:
         try:
-            out += run_campaign(name)
+            out += run_campaign(name, cache=cache)
         except Exception as exc:                               # noqa: BLE001
             out.append(f"{name}: ❌ {type(exc).__name__}: {exc}")
     return out

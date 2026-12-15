@@ -349,8 +349,10 @@ def test_fetch_chunks_and_retries_only_missing(monkeypatch):
     monkeypatch.setattr(am, "YF_CHUNK", 2)
     slept = []
     syms = ["A.KS", "B.KS", "C.KS"]
-    out = am.fetch_open_bars(syms, date(2026, 1, 1), sleep=slept.append)
+    prog = []
+    out = am.fetch_open_bars(syms, date(2026, 1, 1), sleep=slept.append, progress=lambda *a: prog.append(a))
     assert set(out) == set(syms)
+    assert prog == [(2, 3, 1, 0), (3, 3, 2, 0), (1, 1, 3, 1)]      # 묶음마다 (진행, 전체, 받음, 재시도)
     assert calls[:2] == [["A.KS", "B.KS"], ["C.KS"]] and calls[2] == ["B.KS"]
     assert am.YF_RETRY_WAIT_SEC in slept
 
