@@ -2,7 +2,7 @@
 
 입력(읽기만 — 수정·삭제·이동 금지): thesis 봇이 매시간 만드는
   ~/Thesis/data/alpha/mentions_daily.csv  (date, entity, docs, late_docs, edges, new_links, first_seen)
-  ~/Thesis/data/alpha/coverage.csv        (date, ingested, kg_docs, late_docs, flag)
+  ~/Thesis/data/alpha/coverage.csv        (date, ingested, kg_docs, late_docs, flag[, basis])
   ~/Thesis/data/alpha/checks.json         (thesis 쪽 데이터 검증 결과)
 출력(워크스페이스 ~/alpha_mentions — thesis 대시보드가 이 이름·위치 그대로 읽는다):
   experiments.db             MSML alpha-lab 과 같은 `experiments` 표(같은 열)
@@ -20,6 +20,7 @@
 Critic 체크리스트(코드가 단언으로 강제한다 — `critic_checks`):
   C1 t일 신호 → t+1 거래일 **시가** 진입(한국·미국 모두). t일 수익률 예측 금지.
   C2 coverage flag 가 gap·low 인 날은 0 이 아니라 결측(NaN). before 인 날은 제외.
+     basis=arrival(thesis 백필 — 날짜는 도착일, 엔티티 표기는 추출 시점) 인 날도 제외(`BACKFILL`).
   C3 정규화·임계값은 학습 구간 데이터로만 fit(walk-forward).
   C4 기간을 나눠도(전반/후반, 한국/미국) 부호가 유지되는지 보고.
   C5 신호 피처는 t 이하 데이터로만(롤링은 과거 창). C6 거래비용 차감 후 보고.
@@ -221,12 +222,26 @@ def _d(s: str) -> date:
     return date.fromisoformat(str(s).strip()[:10])
 
 
+BACKFILL = "backfill"   # coverage 의 basis=arrival 날 — load_coverage 가 flag 자리에 싣는다
+
+
 def load_coverage(p: Path) -> dict[date, str]:
+    """{날짜: flag}. thesis 가 basis=arrival 로 적은 날(2026-12-15 과거 문서 백필)은 flag 대신 `BACKFILL`.
+
+    그 기간 문서는 날짜를 도착일(ingested_at)로 매기지만 엔티티 표기·연결은 **지금 추출한 KG** 기준이라
+    그 시점에 몰랐을 정보가 섞인다(미세한 look-ahead). 그리고 late_docs 규약(추출일 기준)과도 다르다.
+    그래서 신호 계산에선 before 와 같이 날짜축에서 뺀다 — 결과가 06-24 이후 규약 하나로만 나오게."""
     out = {}
     with open(p, encoding="utf-8-sig", newline="") as f:
         for r in csv.DictReader(f):
-            out[_d(r["date"])] = str(r.get("flag") or "").strip().lower()
+            basis = str(r.get("basis") or "").strip().lower()
+            out[_d(r["date"])] = BACKFILL if basis == "arrival" else str(r.get("flag") or "").strip().lower()
     return out
+
+
+def excluded_days(coverage: dict[date, str]) -> dict[str, int]:
+    """날짜축에서 뺀 날 수(갈래별) — 보고서가 무엇을 왜 뺐는지 말하게."""
+    return {k: sum(1 for fl in coverage.values() if fl == k) for k in ("before", BACKFILL)}
 
 
 def load_mentions(p: Path) -> list[dict]:
@@ -247,19 +262,20 @@ def load_mentions(p: Path) -> list[dict]:
 def daily_panel(rows, mapped, coverage, since=None):
     """{key: {date: {sig, raw, nl, fs}}} + 연속 달력 날짜축.
 
-    - 날짜축 = before 가 아닌 첫 날 ~ coverage 마지막 날의 **연속 달력**(롤링 창이 날짜를 센다 — 행을
+    - 날짜축 = before·백필(BACKFILL)이 아닌 첫 날 ~ coverage 마지막 날의 **연속 달력**(롤링 창이 날짜를 센다 — 행을
       세면 coverage 가 빠진 날만큼 창이 늘어난다, Critic M5).
-    - gap·low 이거나 coverage 에 없는 날 = 결측(NaN, C2). before = 축에서 제외.
+    - gap·low 이거나 coverage 에 없는 날 = 결측(NaN, C2). before·백필 = 축에서 제외(축 안에 백필 날이
+      끼어 있으면 그날은 결측).
     - 같은 종목의 별칭 여러 개는 max(문서 합집합의 하한 — 합은 중복 계산).
     - fs(처음 등장일) = **그날까지 들어온 행**의 first_seen 최소(미래 행이 과거 날짜를 바꾸지 않게, Critic H2).
     - since = {key: 날짜}: 그 종목이 내 유니버스에 들어온 날. 그 전 날은 결측(사후 유니버스 축소, Critic H1)."""
     since = since or {}
-    valid = sorted(d for d, fl in coverage.items() if fl != "before")
+    valid = sorted(d for d, fl in coverage.items() if fl not in ("before", BACKFILL))
     if not valid:
         return {}, []
     first, last = valid[0], max(coverage)
     days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
-    bad = {d for d in days if coverage.get(d) in ("gap", "low") or d not in coverage}
+    bad = {d for d in days if coverage.get(d) in ("gap", "low", BACKFILL) or d not in coverage}
     acc: dict[str, dict[date, dict]] = {}
     for r in rows:
         ent = mapped.get(r["entity"])
@@ -517,7 +533,7 @@ def walk_forward(features, bars_by_key, market_of, days, feat, h, *, audit=None)
 def critic_checks(audit: list[dict], coverage: dict[date, str], panel: dict, days: list[date]) -> list[str]:
     """C1·C2·C3 을 **실행 기록**으로 재검사(빈 목록 = 통과).
     C1 진입일 = 신호 뒤 그 시장의 첫 거래일(시장 달력에서 다시 계산한 값과 같아야)·청산 > 진입.
-    C2 날짜축에 before 없음 · gap/low/coverage 없는 날은 모든 값이 결측. C3 학습 마지막 날 < 테스트 첫날."""
+    C2 날짜축에 before 없음 · gap/low/백필/coverage 없는 날은 모든 값이 결측. C3 학습 마지막 날 < 테스트 첫날."""
     bad = []
     for a in audit:
         if a.get("kind") == "sample":
@@ -532,7 +548,7 @@ def critic_checks(audit: list[dict], coverage: dict[date, str], panel: dict, day
     for k, ser in panel.items():
         for d, v in ser.items():
             fl = coverage.get(d)
-            if (fl in ("gap", "low") or d not in coverage) and not (
+            if (fl in ("gap", "low", BACKFILL) or d not in coverage) and not (
                     math.isnan(v["sig"]) and math.isnan(v["raw"]) and math.isnan(v["nl"]) and v["fs"] is None):
                 bad.append(f"C2 위반: {fl or '기록 없음'} 날 {d} 가 결측이 아님({k})")
     return bad[:50]
@@ -822,11 +838,11 @@ def cmd_run(ws: Path) -> list[str]:
         pass
     data_end = max(days).isoformat()
     report = _report(results, viol, checks, len(panel), len(bars), days, mapped,
-                     {u: len(ufeats[u]) for u, _ in UNIVERSES})
+                     {u: len(ufeats[u]) for u, _ in UNIVERSES}, excl=excluded_days(coverage))
     _milestone_path(ws, data_end).write_text(report, encoding="utf-8")
     write_playbook(ws, _lessons(results, viol))
     lines.append(f"실행 완료 — 종목 {len(panel)}(시세 {len(bars)} · 못 받음 {len(panel) - len(bars)}) · "
-                 f"날짜 {days[0]}~{days[-1]} · "
+                 f"날짜 {days[0]}~{days[-1]}({_excl_note(excluded_days(coverage))}) · "
                  f"Critic {'✅ 통과' if not viol else f'❌ {len(viol)}건'}")
     return lines
 
@@ -835,9 +851,17 @@ def _fmt(v, f="{:.2f}"):
     return "—" if v is None or (isinstance(v, float) and math.isnan(v)) else f.format(v)
 
 
-def _report(results, viol, checks, n_keys, n_bars, days, mapped, ucount=None):
+def _excl_note(excl) -> str:
+    excl = excl or {}
+    parts = [f"before {excl.get('before', 0)}일"]
+    if excl.get(BACKFILL):
+        parts.append(f"thesis 백필(basis=arrival — 도착일 날짜·추출 시점 엔티티) {excl[BACKFILL]}일")
+    return " · ".join(parts) + " 제외"
+
+
+def _report(results, viol, checks, n_keys, n_bars, days, mapped, ucount=None, *, excl=None):
     L = [f"# Milestone — alpha_mentions", f"_{VERSION} · {datetime.now(KST):%Y-%m-%d %H:%M} KST_", "",
-         f"- 데이터: {days[0]} ~ {days[-1]} ({len(days)}일, before 제외) · 매핑 entity {len(mapped)} → 종목 {n_keys}"
+         f"- 데이터: {days[0]} ~ {days[-1]} ({len(days)}일, {_excl_note(excl)}) · 매핑 entity {len(mapped)} → 종목 {n_keys}"
          f" (시세 받은 종목 {n_bars})",
          f"- 지표: {PRIMARY['display_name']} — 걷는 방식 확장창 walk-forward(테스트 = 다음 달)",
          f"- 비용(왕복): 국내 {COST_RT['KR']:.2%} · 미국 {COST_RT['US']:.2%}", "",
