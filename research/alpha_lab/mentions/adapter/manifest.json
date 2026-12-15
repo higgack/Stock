@@ -1,0 +1,21 @@
+{
+  "domain_name": "mention_surge",
+  "domain_description": "Does a surge in daily company mentions (user's reports/news/telegram, by the day the user learned of them) lead subsequent stock returns? Cross-sectional walk-forward test, entry at the next trading session's open, net of trading costs.",
+  "phase2_framework_description": "walk-forward cross-sectional backtesting framework (signal date t -> entry at open of the first trading session strictly after t)",
+  "phase2_review_file": "review.md",
+  "metric": {
+    "primary_metric": "net_sharpe",
+    "direction": "maximize",
+    "extract_key": "net_sharpe",
+    "display_name": "순 Sharpe (거래비용 차감, OOS 연율)",
+    "secondary_metrics": ["oos_rank_ic", "ic_tstat", "gross_sharpe", "turnover", "max_drawdown", "n_test_days", "subperiod_net_sharpe_min"]
+  },
+  "experiment": {
+    "required_files": ["strategy.py", "run_experiment.py"],
+    "entry_point": "run_experiment.py",
+    "results_dir": "results",
+    "results_file": "metrics.json",
+    "framework_dir": "backtest",
+    "framework_files": ["strategy.py", "engine.py", "metrics.py", "baselines.py", "run_backtest.py"]
+  }
+}
