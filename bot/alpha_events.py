@@ -1,0 +1,278 @@
+"""Alpha-lab 이벤트 스터디 엔진 + 캠페인 레지스트리(사용자 2026-12-15 "1에서 6까지 다 해줘").
+
+사건(언제 알게 됐나 · 어느 종목 · 어떤 묶음) → 다음 거래일 시가 진입 → h 거래일 뒤 시가 청산의
+**시장 대비 초과수익**을 묶음별로 잰다. 학습으로 정하는 값이 없으므로 walk-forward 가 아니라
+사건 표본 그 자체를 본다 — 대신 여러 묶음을 동시에 재므로 '유의' 문턱을 높게 둔다(|t| ≥ 3).
+
+규칙(Critic 체크리스트 — `critic_checks` 가 실행 기록으로 재검사):
+  E1 t일에 알게 된 사건은 t+1 거래일 **시가**부터(벤치마크 지수 달력 기준). t일 수익률 금지.
+  E2 같은 날 몰린 사건은 날짜 단위로 평균을 낸 뒤 t 를 잰다(같은 날 사건끼리 상관 → 표본 부풀림 방지).
+  E3 비용: 왕복(국내 0.30% · 미국 0.10%) — 사건 하나를 사고팔았다고 본다.
+  E4 기간 분할(앞 절반 날짜 / 뒤 절반 날짜) 부호 일치 보고.
+  E5 사건 날짜 수 < 30 은 FLAGGED. 묶음이 많아 '유의' = |t| ≥ 3 · FLAGGED 아님 · 기간 일관.
+
+출력 = 캠페인마다 `~/alpha_campaigns/<이름>/` 에 MSML alpha-lab 과 같은 배치
+(experiments.db · adapter/manifest.json · playbook.md · output/04_milestone_NNN.md).
+
+  cd ~/stock && .venv/bin/python -m bot.alpha_events run [이름]   # 전부 또는 하나
+  cd ~/stock && .venv/bin/python -m bot.alpha_events check
+"""
+from __future__ import annotations
+
+import bisect
+import json
+import math
+import sys
+import time
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from bot import alpha_mentions as am
+
+VERSION = "alpha_events v1 (2026-12-15)"
+KST = timezone(timedelta(hours=9))
+HORIZONS = (1, 5, 20)
+COST_RT = am.COST_RT
+MIN_DATES = 30
+SIG_T = 3.0
+MAX_ENTRY_GAP_DAYS = am.MAX_ENTRY_GAP_DAYS
+LOOKBACK_DAYS = 400
+
+
+def root() -> Path:
+    return Path.home() / "alpha_campaigns"
+
+
+def bench_of(yf_sym: str) -> tuple[str, str]:
+    """(시장, 벤치마크 지수). 코스피 .KS → ^KS11 · 코스닥 .KQ → ^KQ11 · 그 밖 = 미국 → ^GSPC."""
+    if yf_sym.endswith(".KQ"):
+        return "KR", "^KQ11"
+    if yf_sym.endswith(".KS"):
+        return "KR", "^KS11"
+    return "US", "^GSPC"
+
+
+# ── 수익률 ─────────────────────────────────────────────────────────────────────
+def event_returns(events: list[dict], bars: dict[str, dict[date, float]], audit: list | None = None) -> list[dict]:
+    """사건마다 horizon 별 초과수익(종목 시가→시가 − 벤치마크 시가→시가).
+    진입 = 벤치마크 달력에서 사건일 **다음** 거래일. 종목 봉이 그 날·청산 날에 정확히 있어야 한다."""
+    out = []
+    cals = {}
+    for ev in events:
+        mk, bench = bench_of(ev["yf"])
+        b = bars.get(bench) or {}
+        s = bars.get(ev["yf"]) or {}
+        cal = cals.setdefault(bench, sorted(b))
+        i = bisect.bisect_right(cal, ev["date"])
+        if i >= len(cal) or (cal[i] - ev["date"]).days > MAX_ENTRY_GAP_DAYS:
+            continue
+        e = cal[i]
+        if e not in s or s[e] <= 0:
+            continue
+        rets = {}
+        for h in HORIZONS:
+            if i + h >= len(cal):
+                continue
+            x = cal[i + h]
+            if x not in s:
+                continue
+            rets[h] = (s[x] / s[e] - 1.0) - (b[x] / b[e] - 1.0)
+        if not rets:
+            continue
+        if audit is not None:
+            audit.append({"signal": ev["date"].isoformat(), "entry": e.isoformat(), "next_bar": e.isoformat(),
+                          "bench": bench})
+        out.append({**ev, "mk": mk, "entry": e, "ret": rets})
+    return out
+
+
+def summarize(rows: list[dict], h: int) -> dict:
+    """한 묶음·한 horizon. 날짜별 평균(순) → 날짜 단위 t(E2)."""
+    by_d: dict[date, list] = {}
+    for r in rows:
+        if h in r["ret"]:
+            by_d.setdefault(r["entry"], []).append(r["ret"][h] - COST_RT[r["mk"]])
+    if not by_d:
+        return {"status": "no_samples", "reason": f"{h}거래일 뒤 시세가 있는 사건 없음"}
+    ds = sorted(by_d)
+    m = [sum(v) / len(v) for v in (by_d[d] for d in ds)]
+    n = len(m)
+    mu = sum(m) / n
+    sd = math.sqrt(sum((x - mu) ** 2 for x in m) / (n - 1)) if n > 1 else math.nan
+    t = mu / (sd / math.sqrt(n)) if sd and sd > 0 else math.nan
+    half = n // 2
+    m1 = sum(m[:half]) / half if half else math.nan
+    m2 = sum(m[half:]) / (n - half) if n - half else math.nan
+    n_ev = sum(len(v) for v in by_d.values())
+    gross = sum(r["ret"][h] for r in rows if h in r["ret"]) / n_ev
+    flagged = n < MIN_DATES
+    consistent = (m1 > 0) == (m2 > 0) if half and n - half else None
+    return {
+        "status": "ok", "h": h, "n_events": n_ev, "n_dates": n,
+        "mean_excess_net_bp": mu * 1e4, "mean_excess_gross_bp": gross * 1e4,
+        "t_dates": t, "hit_rate": sum(1 for x in m if x > 0) / n,
+        "first_half_bp": m1 * 1e4, "second_half_bp": m2 * 1e4, "split_consistent": consistent,
+        "flagged": flagged,
+        "significant": bool(not flagged and consistent and t == t and abs(t) >= SIG_T),
+        "sample_from": ds[0].isoformat(), "sample_to": ds[-1].isoformat(),
+    }
+
+
+def critic_checks(audit: list[dict]) -> list[str]:
+    bad = []
+    for a in audit:
+        if not a["signal"] < a["entry"] == a["next_bar"]:
+            bad.append(f"E1 위반: 사건 {a['signal']} 진입 {a['entry']}")
+    return bad[:50]
+
+
+# ── 캠페인 ─────────────────────────────────────────────────────────────────────
+def _dart_events() -> tuple[list[dict], dict]:
+    """① DART 공시: 공시 접수일(rcept_dt) = 알게 된 날. 묶음 = 🔥 톤(호재/악재/판단/없음) + 분류.
+    톤은 대시보드와 같은 판정(`dart_feed.significance_info`, #38) — 시총·주식수가 필요한 규칙은 빠진다."""
+    from bot import dart_feed as df
+    evs, info = [], {"files": 0, "items": 0, "no_code": 0}
+    for p in sorted(df._ARCHIVE_DIR.glob("????-??-??.json")):
+        info["files"] += 1
+        try:
+            items = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:                                      # noqa: BLE001
+            continue
+        for it in items if isinstance(items, list) else []:
+            info["items"] += 1
+            code = str(it.get("stock_code") or "").strip()
+            try:
+                d = date.fromisoformat(f"{str(it.get('date'))[:4]}-{str(it.get('date'))[4:6]}-{str(it.get('date'))[6:8]}"
+                                       if len(str(it.get("date") or "")) == 8 else str(it.get("date"))[:10])
+            except ValueError:
+                continue
+            if len(code) != 6:
+                info["no_code"] += 1
+                continue
+            try:
+                si = df.significance_info(it)
+            except Exception:                                  # noqa: BLE001
+                si = None
+            tone = df.SIG_TONES[si[1]][1] if si and si[1] in df.SIG_TONES else "없음"
+            yf = am.kr_suffix(f"{code}.KS")
+            for g in (f"톤:{tone}", f"분류:{it.get('category') or '?'}"):
+                evs.append({"date": d, "key": f"KR:{code}", "yf": yf, "group": g})
+    return evs, info
+
+
+CAMPAIGNS: dict[str, dict] = {
+    "dart_events": dict(title="① DART 공시 이벤트 스터디",
+                        question="공시 종류(🔥 호재/악재/판단, 분류)별로 다음 거래일 시가부터 시장 대비 초과수익이 나는가",
+                        events=_dart_events),
+}
+
+
+# ── 워크스페이스 ───────────────────────────────────────────────────────────────
+PRIMARY = {"primary_metric": "mean_excess_net_bp", "extract_key": "mean_excess_net_bp",
+           "direction": "maximize", "display_name": "평균 초과수익(bp, 비용 차감)",
+           "secondary_metrics": ["t_dates", "n_events", "n_dates", "hit_rate", "flagged", "significant"]}
+
+
+def _write_manifest(ws: Path, name: str, spec: dict):
+    (ws / "adapter").mkdir(parents=True, exist_ok=True)
+    m = {"domain_name": name, "domain_description": spec["question"],
+         "phase2_framework_description": f"{VERSION} 결정적 이벤트 스터디(bot/alpha_events.py)",
+         "phase2_review_file": "review.md", "metric": PRIMARY,
+         "experiment": {"required_files": [], "entry_point": "bot/alpha_events.py", "results_dir": "results",
+                        "results_file": "metrics.json", "framework_dir": "", "framework_files": []}}
+    (ws / "adapter" / "manifest.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _report(name, spec, results, info, n_events, viol, span) -> str:
+    L = [f"# Milestone — {name}", f"_{VERSION} · {datetime.now(KST):%Y-%m-%d %H:%M} KST_", "",
+         f"- 질문: {spec['question']}",
+         f"- 사건 {n_events}건(시세 붙은 것) · 기간 {span} · 원천 {json.dumps(info, ensure_ascii=False)}",
+         f"- 측정: 사건일 다음 거래일 시가 진입 → h 거래일 뒤 시가 · 시장 지수 대비 · 비용(왕복) 국내 "
+         f"{COST_RT['KR']:.2%} · 미국 {COST_RT['US']:.2%} · t = 날짜 단위 · '유의' = |t|≥{SIG_T:g}·날짜≥{MIN_DATES}·기간 일관",
+         "", "| 묶음 | h | 사건 | 날짜 | 초과(bp, 순/총) | t | 적중 | 전반/후반(bp) | 판정 |", "|---|---|---|---|---|---|---|---|---|"]
+    for (g, h), r in sorted(results.items()):
+        if r.get("status") != "ok":
+            L.append(f"| {g} | {h} | — | — | — | — | — | — | {r.get('status')}: {r.get('reason', '')} |")
+            continue
+        v = ("FLAGGED(날짜 부족)" if r["flagged"] else "⭐ 유의" if r["significant"]
+             else "기간 불일치" if r["split_consistent"] is False else "유의 아님")
+        L.append(f"| {g} | {h} | {r['n_events']} | {r['n_dates']} | {r['mean_excess_net_bp']:.1f}/"
+                 f"{r['mean_excess_gross_bp']:.1f} | {am._fmt(r['t_dates'])} | {r['hit_rate']:.0%} | "
+                 f"{r['first_half_bp']:.1f}/{am._fmt(r['second_half_bp'], '{:.1f}')} | {v} |")
+    L += ["", "## Critic 재검사", "✅ E1 위반 없음" if not viol else "❌ " + "; ".join(viol), "",
+          "## 한계", "- 묶음을 여럿 동시에 재므로 우연히 |t|≥2 가 몇 개는 나온다 — '유의' 는 |t|≥3 만.",
+          "- 상장폐지·거래정지 종목은 시세가 없어 빠진다(생존 편향 — 악재 묶음이 덜 나쁘게 보일 수 있다)."]
+    return "\n".join(L) + "\n"
+
+
+def run_campaign(name: str, *, fetch=None) -> list[str]:
+    spec = CAMPAIGNS[name]
+    ws = root() / name
+    ws.mkdir(parents=True, exist_ok=True)
+    _write_manifest(ws, name, spec)
+    evs, info = spec["events"]()
+    if not evs:
+        return [f"{name}: 사건 없음 — {info}"]
+    start = min(e["date"] for e in evs) - timedelta(days=10)
+    syms = sorted({e["yf"] for e in evs} | {bench_of(e["yf"])[1] for e in evs})
+    bars = (fetch or am.fetch_open_bars)(syms, start)
+    audit: list = []
+    rows = event_returns(evs, bars, audit)
+    groups = sorted({e["group"] for e in evs})
+    results = {(g, h): summarize([r for r in rows if r["group"] == g], h) for g in groups for h in HORIZONS}
+    viol = critic_checks(audit)
+    con = am._db(ws)
+    now = time.time()
+    for (g, h), r in results.items():
+        nm = f"{g}__h{h}"
+        con.execute(
+            "INSERT INTO experiments (name, description, hypothesis, status, config_json, results_json,"
+            " created_at, updated_at, finished_at) VALUES (?,?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(name) DO UPDATE SET status=excluded.status, results_json=excluded.results_json,"
+            " updated_at=excluded.updated_at, finished_at=excluded.finished_at",
+            (nm, f"{g} 사건 → {h}거래일 시장 대비 초과수익(순)", spec["question"],
+             "done" if r.get("status") == "ok" else "analyzed",
+             json.dumps({"group": g, "h": h, "cost_rt": COST_RT}, ensure_ascii=False),
+             json.dumps({k: am._clean(v) for k, v in r.items()}, ensure_ascii=False), now, now, now))
+    con.commit()
+    con.close()
+    span = f"{min(r['entry'] for r in rows)}~{max(r['entry'] for r in rows)}" if rows else "—"
+    n_rows = len({(r['key'], r['entry']) for r in rows})
+    ms_end = max(e["date"] for e in evs).isoformat()
+    am._milestone_path(ws, ms_end).write_text(_report(name, spec, results, info, n_rows, viol, span), encoding="utf-8")
+    sig = [f"{g} h{h}" for (g, h), r in results.items() if r.get("significant")]
+    (ws / "playbook.md").write_text(
+        f"# Playbook — {name}\n_{VERSION}_\n\n## 질문\n{spec['question']}\n\n## 현재 판정\n"
+        + ("\n".join(f"- ⭐ {s}" for s in sig) if sig else "- 유의한 묶음 없음(|t|≥3·날짜≥30·기간 일관)") + "\n",
+        encoding="utf-8")
+    return [f"{name}: 사건 {len(evs)}(시세 붙음 {len(rows)}) · 묶음 {len(groups)} · 유의 {len(sig)} · "
+            f"Critic {'✅' if not viol else f'❌ {len(viol)}'} · 종목 시세 못 받음 "
+            f"{len({e['yf'] for e in evs} - set(bars))}"]
+
+
+def run_all() -> list[str]:
+    out = []
+    for name in CAMPAIGNS:
+        try:
+            out += run_campaign(name)
+        except Exception as exc:                               # noqa: BLE001
+            out.append(f"{name}: ❌ {type(exc).__name__}: {exc}")
+    return out
+
+
+def check() -> list[str]:
+    L = [f"{VERSION} · python {sys.executable} · {root()}"]
+    for name in CAMPAIGNS:
+        ws = root() / name
+        ms = sorted((ws / "output").glob("04_milestone_*.md")) if (ws / "output").is_dir() else []
+        L.append(f"  {name}: " + (f"마일스톤 {len(ms)}개 (최신 {ms[-1].name})" if ms else "아직 실행 전"))
+    return L
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a[:1] == ["run"]:
+        print(VERSION)
+        print("\n".join(run_campaign(a[1]) if len(a) > 1 else run_all()))
+    else:
+        print("\n".join(check()))

@@ -32,3 +32,7 @@ thesis 봇의 `~/Thesis/data/alpha/mentions_daily.csv`·`coverage.csv`·`checks.
 `critic_checks` 에 있다. 확인: `cd ~/stock && .venv/bin/python -m bot.alpha_mentions check`.
 유니버스는 **보유**·**관심**을 나눠 돈다(사용자 2026-12-15) — 실험 7개 × 2 = 14행. 보유는 매수일 기록이 없어 사후 유니버스(낙관 편향),
 관심은 편입일(saved_date) 이후 날만 쓴다. 둘 다인 종목은 양쪽에 들어간다.
+
+## 이벤트 스터디 캠페인 (사용자 2026-12-15 "1에서 6까지")
+`bot/alpha_events.py` — 공통 엔진(다음 거래일 시가 진입 · 시장 지수 대비 · 날짜 단위 t · 왕복 비용 · 유의 = |t|≥3·날짜≥30·기간 일관) +
+캠페인 레지스트리. 결과는 `~/alpha_campaigns/<이름>/`(MSML 배치). ① `dart_events` — DART 공시 🔥 톤·분류별.
