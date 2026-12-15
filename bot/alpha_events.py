@@ -299,6 +299,60 @@ def _mention_events() -> tuple[list[dict], dict]:
     return evs, info
 
 
+EXPORT_YOY_HI = 20.0          # ⑥ 묶음 경계(%, 고정값 — 학습하지 않는다)
+
+
+def export_db_path() -> Path:
+    import os
+    base = os.environ.get("TRADE_DATA_DIR") or Path.home() / ".trade"
+    return Path(base) / "kr_stock.db"
+
+
+def _kst_day(ts) -> date | None:
+    try:
+        t = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:                                       # 저장 규약이 tz 를 안 붙였으면 KST 로 읽는다
+        t = t.replace(tzinfo=am.KST)
+    return t.astimezone(am.KST).date()
+
+
+def _export_events() -> tuple[list[dict], dict]:
+    """⑥ 수출 YoY → 주가(월간): 나쁜양파 종목별 수출(`~/.trade/kr_stock.db`, 읽기 전용)의 (종목, 월) 행.
+    사건일 = **게시 시각(KST)** — 그 달 수출을 시장이 처음 안 날이다(그 달 말일로 두면 미래를 본다).
+    묶음 = 수출 YoY ≥ +20% / 0~+20% / < 0 + 전체. 월 1건이라 표본이 느리게 쌓인다(FLAGGED 가 정상)."""
+    import sqlite3
+    p = export_db_path()
+    info = {"rows": 0, "no_yoy": 0, "no_date": 0}
+    if not p.exists():
+        info["missing"] = f"{p.name} 없음"
+        return [], info
+    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    try:
+        rows = con.execute("SELECT stock_code, month, export_yoy, posted_at FROM kr_stock_exports").fetchall()
+    finally:
+        con.close()
+    evs = []
+    for code, month, yoy, posted in rows:
+        code = str(code or "").strip()
+        if not code:
+            continue
+        info["rows"] += 1
+        d = _kst_day(posted)
+        if d is None:
+            info["no_date"] += 1
+            continue
+        base = {"date": d, "key": f"KR:{code}", "yf": am.kr_suffix(f"{code}.KS")}
+        evs.append({**base, "group": "전체 게시"})
+        if yoy is None:
+            info["no_yoy"] += 1
+            continue
+        g = ("수출 YoY ≥ +20%" if yoy >= EXPORT_YOY_HI else "수출 YoY 0 ~ +20%" if yoy >= 0 else "수출 YoY < 0")
+        evs.append({**base, "group": g})
+    return evs, info
+
+
 SHOCK = 0.05          # 연결사 '큰 움직임' — 시가→다음 시가 ±5%(고정값, 학습하지 않는다)
 _REL_GROUPS = (("공급·거래", ("공급", "납품", "고객", "발주", "수주", "계약", "supplier", "supplies", "customer",
                              "supply", "order", "contract")),
@@ -395,6 +449,9 @@ CAMPAIGNS: dict[str, dict] = {
     "mention_contrarian": dict(title="⑤ 언급 역추세(사전등록 2026-12-15)",
                                question="언급 수준·신규 연결 단면 상위 10% 는 시장 대비 음(−), 하위 10% 는 양(+)의 초과수익을 내는가 — '확인(등록 후)' 묶음으로만 판정",
                                events=_mention_events),
+    "export_yoy": dict(title="⑥ 수출 YoY → 주가(월간)",
+                       question="종목별 수출 YoY 게시(나쁜양파) 다음 거래일 시가부터 시장 대비 초과수익이 YoY 묶음별로 갈리는가",
+                       events=_export_events),
 }
 
 

@@ -190,3 +190,23 @@ def test_mention_events_top_bottom_and_prereg_phase(tmp_path, monkeypatch):
     assert (d2, keys[0], "언급 수준 하위 10% · 확인(등록 후)") in got
     assert not any("신규 연결" in g for _, _, g in got)               # 값이 없으면 단면을 만들지 않는다
     assert info["cross_sections"] == 2
+
+
+def test_export_events_use_post_time_kst_and_yoy_bucket(tmp_path, monkeypatch):
+    con = sqlite3.connect(tmp_path / "kr_stock.db")
+    con.execute("CREATE TABLE kr_stock_exports (stock_code TEXT, month TEXT, export_yoy REAL, posted_at TEXT)")
+    con.executemany("INSERT INTO kr_stock_exports VALUES (?,?,?,?)", [
+        ("000001", "2026-10", 35.0, "2026-11-10T16:00:00+00:00"),   # KST 11-11 01:00 → 11-11
+        ("000002", "2026-10", -4.0, "2026-11-10T09:00:00+09:00"),
+        ("000003", "2026-10", None, "2026-11-10T09:00:00+09:00"),
+        ("000004", "2026-10", 5.0, "")])
+    con.commit(); con.close()
+    monkeypatch.setenv("TRADE_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(ae.am, "kr_suffix", lambda s: s)
+    evs, info = ae._export_events()
+    got = {(e["key"], e["date"], e["group"]) for e in evs}
+    assert ("KR:000001", date(2026, 11, 11), "수출 YoY ≥ +20%") in got
+    assert ("KR:000002", date(2026, 11, 10), "수출 YoY < 0") in got
+    assert ("KR:000003", date(2026, 11, 10), "전체 게시") in got
+    assert not any(k == "KR:000003" and g != "전체 게시" for k, _, g in got)
+    assert info == {"rows": 4, "no_yoy": 1, "no_date": 1}
