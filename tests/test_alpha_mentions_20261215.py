@@ -30,6 +30,16 @@ def test_entity_map_exact_ambiguous_manual():
     assert reasons["foo"].startswith("모호") and reasons["없는회사"] == "유니버스 밖"
 
 
+def test_ticker_alias_matches_only_case_exact():
+    """3글자 미국 티커 별칭이 정규화로 일반 낱말('Now')을 집어먹지 않는다(사용자 2026-12-15)."""
+    al = [{"key": "US:NOW", "market": "US", "ticker": "NOW", "yf": "NOW", "alias": "ServiceNow, Inc.",
+           "src": "fav_name"},
+          {"key": "US:NOW", "market": "US", "ticker": "NOW", "yf": "NOW", "alias": "NOW", "src": "ticker"}]
+    mapped, dropped = am.build_entity_map({"Now": 9, "now": 4, "NOW": 3, "ServiceNow": 2}, al, {})
+    assert mapped["NOW"]["key"] == "US:NOW" and mapped["ServiceNow"]["key"] == "US:NOW"
+    assert {e for e, _, _ in dropped} == {"Now", "now"}
+
+
 def _days(n, start=date(2026, 1, 1)):
     return [start + timedelta(days=i) for i in range(n)]
 

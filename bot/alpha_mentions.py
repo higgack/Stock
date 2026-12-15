@@ -174,11 +174,17 @@ def build_entity_map(entities: dict[str, float], aliases: list[dict], manual: di
 
     entities = {entity: 총 docs}. 반환 (mapped: {entity: ent}, dropped: [(entity, docs, 사유)])."""
     by_alias: dict[str, dict[str, dict]] = {}
+    by_ticker: dict[str, dict[str, dict]] = {}
     keyinfo: dict[str, dict] = {}
     for a in aliases:
         info = {k: a[k] for k in ("key", "market", "ticker", "yf")}
         keyinfo[a["key"]] = info
-        by_alias.setdefault(norm(a["alias"]), {})[a["key"]] = info
+        if a.get("src") == "ticker":
+            # 티커 별칭은 원문이 **대소문자까지** 같을 때만 — 정규화하면 'Now'·'Key'·'All' 같은
+            # 일반 낱말이 ServiceNow·KeyCorp·Allstate 로 붙는다(사용자 2026-12-15).
+            by_ticker.setdefault(str(a["alias"]).strip(), {})[a["key"]] = info
+        else:
+            by_alias.setdefault(norm(a["alias"]), {})[a["key"]] = info
     mapped, dropped = {}, []
     for e, n in sorted(entities.items(), key=lambda kv: -kv[1]):
         ne = norm(e)
@@ -189,7 +195,7 @@ def build_entity_map(entities: dict[str, float], aliases: list[dict], manual: di
             else:
                 dropped.append((e, n, "manual: 버림" if not k else f"manual: 유니버스에 없는 {k}"))
             continue
-        hits = by_alias.get(ne) or {}
+        hits = by_alias.get(ne) or by_ticker.get(str(e).strip()) or {}
         if len(hits) == 1:
             mapped[e] = {**next(iter(hits.values())), "method": "exact"}
         elif len(hits) > 1:
