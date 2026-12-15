@@ -108,3 +108,30 @@ def test_research_events_compare_same_broker_previous_target(tmp_path, monkeypat
     assert g == [("2026-11-01", "첫 목표가"), ("2026-11-20", "목표가 상향"), ("2026-11-21", "첫 목표가"),
                  ("2026-12-01", "목표가 하향")]       # B 는 A 와 따로 비교
     assert info == {"files": 1, "rows": 4, "with_target": 4}
+
+
+def test_kg_events_use_only_relations_known_by_then(tmp_path, monkeypatch):
+    from bot import alpha_mentions as am
+    db = tmp_path / "kg.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE edges(id INTEGER PRIMARY KEY, src TEXT, rel TEXT, dst TEXT, doc_id TEXT, confidence REAL, ts TEXT)")
+    con.executemany("INSERT INTO edges(src, rel, dst, ts) VALUES (?,?,?,?)", [
+        ("가나", "부품 공급", "다라", "2026-01-10T09:00:00"),
+        ("가나", "언급", "모름회사", "2026-01-01T09:00:00")])
+    con.commit()
+    con.close()
+    monkeypatch.setenv("THESIS_KG_DB", str(db))
+    monkeypatch.setattr(am, "universe_aliases", lambda: [
+        {"key": "KR:1", "market": "KR", "ticker": "1", "yf": "A.KS", "alias": "가나", "src": "holding"},
+        {"key": "KR:2", "market": "KR", "ticker": "2", "yf": "B.KS", "alias": "다라", "src": "holding"}])
+    cal = _cal(40)
+    a = {d: 100.0 for d in cal}
+    a[cal[3]] = 110.0                                   # cal[2]→cal[3] +10% → 알게 된 날 cal[3] (관계 등록 전)
+    a[cal[12]] = 120.0                                  # cal[11]→cal[12] +20% (관계 등록 뒤)
+    monkeypatch.setattr(am, "fetch_open_bars", lambda syms, start, **k: {s: a for s in syms})
+    evs, info = ae._kg_events()
+    got = sorted((e["date"], e["key"], e["group"]) for e in evs)
+    assert (cal[12], "KR:2", "연결사 급등 · 공급·거래") in got
+    assert all(d >= date(2026, 1, 10) for d, *_ in got)        # 관계를 알기 전 사건은 없다
+    assert info["pairs"] == 2 and "_bars" in info
+    assert ae.rel_group("competitor of") == "경쟁" and ae.rel_group("CEO") == "기타 관계"
