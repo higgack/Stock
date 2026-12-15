@@ -199,7 +199,8 @@ def test_export_events_use_post_time_kst_and_yoy_bucket(tmp_path, monkeypatch):
         ("000001", "2026-10", 35.0, "2026-11-10T16:00:00+00:00"),   # KST 11-11 01:00 → 11-11
         ("000002", "2026-10", -4.0, "2026-11-10T09:00:00+09:00"),
         ("000003", "2026-10", None, "2026-11-10T09:00:00+09:00"),
-        ("000004", "2026-10", 5.0, "")])
+        ("000004", "2026-10", 5.0, ""),
+        ("NM:LS ELECTRIC CO., LTD.", "2026-10", 9.0, "2026-11-10T09:00:00+09:00")])
     con.commit(); con.close()
     monkeypatch.setenv("TRADE_DATA_DIR", str(tmp_path))
     monkeypatch.setattr(ae.am, "kr_suffix", lambda s: s)
@@ -209,7 +210,8 @@ def test_export_events_use_post_time_kst_and_yoy_bucket(tmp_path, monkeypatch):
     assert ("KR:000002", date(2026, 11, 10), "수출 YoY < 0") in got
     assert ("KR:000003", date(2026, 11, 10), "전체 게시") in got
     assert not any(k == "KR:000003" and g != "전체 게시" for k, _, g in got)
-    assert info == {"rows": 4, "no_yoy": 1, "no_date": 1}
+    assert info == {"rows": 5, "no_yoy": 1, "no_date": 1, "not_code": 1}
+    assert not any("NM:" in e["yf"] for e in evs)
 
 
 def test_run_all_shares_bars_across_campaigns(tmp_path, monkeypatch):

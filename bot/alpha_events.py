@@ -324,7 +324,8 @@ def _export_events() -> tuple[list[dict], dict]:
     묶음 = 수출 YoY ≥ +20% / 0~+20% / < 0 + 전체. 월 1건이라 표본이 느리게 쌓인다(FLAGGED 가 정상)."""
     import sqlite3
     p = export_db_path()
-    info = {"rows": 0, "no_yoy": 0, "no_date": 0}
+    from bot.krx_code import is_krx_code
+    info = {"rows": 0, "no_yoy": 0, "no_date": 0, "not_code": 0}
     if not p.exists():
         info["missing"] = f"{p.name} 없음"
         return [], info
@@ -339,6 +340,9 @@ def _export_events() -> tuple[list[dict], dict]:
         if not code:
             continue
         info["rows"] += 1
+        if not is_krx_code(code):                              # 'NM:회사명' 처럼 코드를 못 찾은 행(2026-12-16 VM)
+            info["not_code"] += 1
+            continue
         d = _kst_day(posted)
         if d is None:
             info["no_date"] += 1
