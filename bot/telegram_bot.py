@@ -4120,6 +4120,29 @@ async def _periodic_research_archive() -> None:
             log.exception("research_archive failed")
 
 
+async def _periodic_alpha_mentions() -> None:
+    """Alpha-lab '언급 급증' 캠페인(bot.scripts.alpha_mentions) — 하루 한 번(KST 07:00 이후 첫 깨어남).
+
+    thesis 봇의 ~/Thesis/data/alpha/*.csv 를 읽기만 하고 결과는 ~/alpha_mentions 에 쓴다(사용자
+    2026-12-15). 입력이 아직 없으면 워크스페이스 설계·별칭표만 준비하고 끝난다 — 파일이 생기면
+    다음 날 아침 실행이 자동으로 검증까지 돈다. 1시간마다 깨어 '오늘 돌았나'만 본다."""
+    done_day = None
+    while True:
+        try:
+            await asyncio.sleep(3600)
+            now = datetime.now(_KST)
+            if now.hour < 7 or done_day == now.date():
+                continue
+            from bot.scripts.alpha_mentions import cmd_run, workspace
+            lines = await asyncio.to_thread(cmd_run, workspace())
+            done_day = now.date()
+            log.info("alpha_mentions: %s", " | ".join(lines[-2:]))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("alpha_mentions failed")
+
+
 async def _periodic_backlog_review(application) -> None:
     """수주잔고 파서 미스 리포트 — **격주 금요일 16:00 KST** (사용자 2026-08-17
     "2주에 한번 해서 오류 잡아줘, 내가 기억을 못하니까").
@@ -5040,6 +5063,7 @@ async def _on_startup(application) -> None:
         _periodic_backlog_review(application))
     application._marketcap_task = asyncio.create_task(_periodic_marketcap())
     application._research_archive_task = asyncio.create_task(_periodic_research_archive())
+    application._alpha_mentions_task = asyncio.create_task(_periodic_alpha_mentions())
     application._audit_sweep_task = asyncio.create_task(
         _periodic_audit_sweep(application))
     application._paper_pending_task = asyncio.create_task(_periodic_paper_pending(application))
