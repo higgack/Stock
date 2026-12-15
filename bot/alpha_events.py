@@ -252,6 +252,53 @@ def _inst_events() -> tuple[list[dict], dict]:
     return evs, info
 
 
+PREREG = date(2026, 12, 15)   # ⑤ 가설을 적은 날 — 이후 자료만 '확인' 표본(그 전은 이 가설을 낳은 탐색 표본)
+MENTION_Q = 0.10              # 하루 단면의 상·하위 비율(고정값)
+MENTION_MIN_KEYS = 10         # 그날 값이 있는 종목이 이보다 적으면 단면을 만들지 않는다
+_MENTION_FEATS = (("level", "언급 수준"), ("newlinks", "신규 연결"))
+
+
+def _mention_events() -> tuple[list[dict], dict]:
+    """⑤ 언급 역추세(사전등록 2026-12-15): v2 에서 언급 수준·신규 연결의 IC 가 음수(t≈−2, FLAGGED)였다.
+    가설 = 그날 단면 **상위 10%** 는 다음 거래일 시가부터 시장 대비 **음(−)**, 하위 10% 는 양(+). 피처·유니버스
+    (보유 + 관심은 편입일 이후)는 `alpha_mentions` 와 같다. 묶음은 등록 전 '탐색'과 등록 후 '확인'으로 나뉜다 —
+    판정은 확인 표본으로만 한다(탐색 표본은 이 가설을 만든 자료라 다시 쓰면 순환이다)."""
+    td = am.thesis_dir()
+    mp, cp = td / "mentions_daily.csv", td / "coverage.csv"
+    info = {"keys": 0, "days": 0, "cross_sections": 0}
+    if not (mp.exists() and cp.exists()):
+        info["missing"] = "mentions_daily.csv·coverage.csv 없음"
+        return [], info
+    rows = am.load_mentions(mp)
+    tot: dict[str, float] = {}
+    for r in rows:
+        tot[r["entity"]] = tot.get(r["entity"], 0) + r["docs"]
+    al = am.universe_aliases()
+    mapped, _ = am.build_entity_map(tot, al, am.load_manual(am.workspace()))
+    groups, since = am.universe_groups(al)
+    panel, days = am.daily_panel(rows, mapped, am.load_coverage(cp))
+    feats = am.build_features(panel, days)
+    feats = {**{k: v for k, v in feats.items() if k in groups["hold"]},
+             **am.mask_before({k: v for k, v in feats.items() if k in groups["watch"] and k not in groups["hold"]},
+                              since)}
+    yf = {ent["key"]: ent["yf"] for ent in mapped.values()}
+    info.update(keys=len(feats), days=len(days))
+    evs = []
+    for d in days:
+        phase = "확인(등록 후)" if d > PREREG else "탐색(등록 전)"
+        for f, label in _MENTION_FEATS:
+            xs = sorted((v, k) for k in feats
+                        for v in [(feats[k].get(d) or {}).get(f, math.nan)] if not math.isnan(v))
+            if len(xs) < MENTION_MIN_KEYS:
+                continue
+            info["cross_sections"] += 1
+            n = max(1, int(len(xs) * MENTION_Q))
+            for side, picks in (("상위 10%", xs[-n:]), ("하위 10%", xs[:n])):
+                for _, k in picks:
+                    evs.append({"date": d, "key": k, "yf": yf[k], "group": f"{label} {side} · {phase}"})
+    return evs, info
+
+
 SHOCK = 0.05          # 연결사 '큰 움직임' — 시가→다음 시가 ±5%(고정값, 학습하지 않는다)
 _REL_GROUPS = (("공급·거래", ("공급", "납품", "고객", "발주", "수주", "계약", "supplier", "supplies", "customer",
                              "supply", "order", "contract")),
@@ -345,6 +392,9 @@ CAMPAIGNS: dict[str, dict] = {
     "inst_persistence": dict(title="④ 기관 순매수 지속성",
                              question="기관 순매수 강도·전환·5일 연속 TOP 10 종목이 다음 거래일 시가부터 시장 대비 초과수익을 내는가(대조군: 순매도 강도 하위 10)",
                              events=_inst_events),
+    "mention_contrarian": dict(title="⑤ 언급 역추세(사전등록 2026-12-15)",
+                               question="언급 수준·신규 연결 단면 상위 10% 는 시장 대비 음(−), 하위 10% 는 양(+)의 초과수익을 내는가 — '확인(등록 후)' 묶음으로만 판정",
+                               events=_mention_events),
 }
 
 

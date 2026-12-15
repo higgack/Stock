@@ -160,3 +160,33 @@ def test_inst_events_lists_and_control(tmp_path, monkeypatch):
     assert not any(e["yf"] == "000003.KS" for e in evs)       # 순매수는 대조군이 아니다
     assert all(e["date"] == date(2026, 12, 1) for e in evs)
     assert info == {"records": 1, "nodata": 1, "control_days": 1}
+
+
+def test_mention_events_top_bottom_and_prereg_phase(tmp_path, monkeypatch):
+    import math
+    from bot import alpha_mentions as am
+    (tmp_path / "mentions_daily.csv").write_text("x", encoding="utf-8")
+    (tmp_path / "coverage.csv").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(am, "thesis_dir", lambda: tmp_path)
+    monkeypatch.setattr(am, "load_mentions", lambda p: [])
+    monkeypatch.setattr(am, "load_coverage", lambda p: {})
+    monkeypatch.setattr(am, "universe_aliases", lambda: [])
+    monkeypatch.setattr(am, "load_manual", lambda ws: {})
+    keys = [f"KR:{i:06d}" for i in range(20)]
+    monkeypatch.setattr(am, "build_entity_map", lambda t, a, m: (
+        {k: {"key": k, "yf": f"{k[3:]}.KS"} for k in keys}, None))
+    # 관심 전용 종목 K19 는 편입일(12-16) 전 날이 결측이어야 한다
+    monkeypatch.setattr(am, "universe_groups", lambda al: (
+        {"hold": set(keys[:19]), "watch": {keys[19]}}, {keys[19]: date(2026, 12, 16)}))
+    d1, d2 = date(2026, 12, 15), date(2026, 12, 16)
+    monkeypatch.setattr(am, "daily_panel", lambda rows, mapped, cov: ({k: {} for k in keys}, [d1, d2]))
+    feats = {k: {d: {"level": float(i), "newlinks": math.nan} for d in (d1, d2)} for i, k in enumerate(keys)}
+    monkeypatch.setattr(am, "build_features", lambda panel, days: feats)
+    evs, info = ae._mention_events()
+    got = {(e["date"], e["key"], e["group"]) for e in evs}
+    assert (d1, keys[18], "언급 수준 상위 10% · 탐색(등록 전)") in got      # K19 는 편입 전이라 빠진다
+    assert not any(k == keys[19] and d == d1 for d, k, _ in got)
+    assert (d2, keys[19], "언급 수준 상위 10% · 확인(등록 후)") in got
+    assert (d2, keys[0], "언급 수준 하위 10% · 확인(등록 후)") in got
+    assert not any("신규 연결" in g for _, _, g in got)               # 값이 없으면 단면을 만들지 않는다
+    assert info["cross_sections"] == 2
