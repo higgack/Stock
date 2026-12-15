@@ -107,3 +107,15 @@ def test_crowded_cache_shows_every_series_pattern_with_name_dates(tmp_path):
     assert "[kr_cpi_#-#-#.json] ×30 · 파일명 날짜 2026-11-01 ~ 2026-11-30 (30개)" in out
     assert "[kr_ppi_#-#-#.json] ×30" in out
     assert "최신 kr_cpi_2026-11-30.json" in out
+
+
+def test_data_keys_are_hidden_schema_keys_shown(tmp_path):
+    """v4(2026-12-15 VM 출력): 키가 데이터(종목코드·이름)인 dict 는 이름을 찍지 않는다."""
+    secret_key = "".join(["KR", ":", "999", "999"])        # 실재 코드를 쓰지 않는다(#393)
+    (tmp_path / "closes.json").write_text(json.dumps({secret_key: 1, "US:ZZZZ": 2}))
+    (tmp_path / "alias.json").write_text(json.dumps({"가상종목": "x"}), encoding="utf-8")
+    (tmp_path / "state.json").write_text(json.dumps({"as_of": 1, "net_worth": 2}))
+    o = "\n".join(inv.inventory([tmp_path]))
+    assert secret_key not in o and "ZZZZ" not in o and "가상종목" not in o
+    assert "데이터 키 2개 — 이름 숨김" in o
+    assert "as_of,net_worth" in o
