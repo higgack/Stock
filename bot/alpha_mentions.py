@@ -559,13 +559,15 @@ def _yf_open(yf, syms, start, today, sink: dict) -> None:
             sink[s] = bars
 
 
-def fetch_open_bars(yf_syms: list[str], start: date, *, sleep=time.sleep) -> dict[str, dict[date, float]]:
+def fetch_open_bars(yf_syms: list[str], start: date, *, sleep=time.sleep,
+                    progress=None) -> dict[str, dict[date, float]]:
     """Yahoo 일봉 시가 — `auto_adjust=True`(배당·분할 반영 총수익 기준, Critic M9). 수익률은 두 시가의
     비율만 쓰므로 조정 계수는 두 날 사이의 배당·분할만 반영된다(그 뒤 사건은 두 값에 똑같이 곱해진다).
     오늘(KST) 봉은 버린다 — 완결 세션만.
 
     YF_CHUNK 개씩 나눠 묻고(사이 YF_PAUSE_SEC), 못 받은 심볼만 YF_RETRY_WAIT_SEC 쉰 뒤 **한 번** 더 묻는다
-    (2026-12-15 VM: 411개를 한 번에 물어 105개가 429)."""
+    (2026-12-15 VM: 411개를 한 번에 물어 105개가 429). `progress(done, total, got, attempt)` 를 주면 묶음마다
+    부른다 — 수천 종목은 수십 분이라 멈춘 것과 구별되게(#103)."""
     import yfinance as yf
     out: dict[str, dict[date, float]] = {}
     if not yf_syms:
@@ -584,20 +586,9 @@ def fetch_open_bars(yf_syms: list[str], start: date, *, sleep=time.sleep) -> dic
             try:
                 _yf_open(yf, todo[i:i + YF_CHUNK], start, today, out)
             except Exception:                                  # noqa: BLE001
-                continue
-    return out
-    df = yf.download(yf_syms, start=start.isoformat(), interval="1d", group_by="ticker",
-                     auto_adjust=True, threads=True, progress=False, timeout=30)
-    if df is None or getattr(df, "empty", True):
-        return out
-    today = datetime.now(KST).date()
-    for s in yf_syms:
-        try:
-            sub = df[s] if getattr(df.columns, "nlevels", 1) > 1 else df
-            col = sub["Open"].dropna()
-        except Exception:                                      # noqa: BLE001
-            continue
-        out[s] = {ix.date(): float(v) for ix, v in col.items() if ix.date() < today and v > 0}
+                pass
+            if progress:
+                progress(min(i + YF_CHUNK, len(todo)), len(todo), len(out), attempt)
     return out
 
 
