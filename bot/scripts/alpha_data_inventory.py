@@ -28,7 +28,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-VERSION = "alpha_data_inventory v3 (2026-12-15)"
+VERSION = "alpha_data_inventory v4 (2026-12-15)"
 KST = timezone(timedelta(hours=9))
 SUFFIXES = {".db", ".sqlite", ".jsonl", ".json", ".csv"}
 DIR_DETAIL_CAP = 40        # 이보다 파일이 많은 디렉터리는 요약 + 최신 몇 개만
@@ -83,10 +83,23 @@ def _range_of(recs: list[dict]) -> str:
     return f"{k}: {min(vals)} ~ {max(vals)} ({len(vals)}건)"
 
 
+_SCHEMA_KEY_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+
+
 def _keys(rec: dict, n: int = 10) -> str:
+    """키 이름 샘플. 키가 스키마 이름(소문자 snake)일 때만 찍는다.
+
+    v3 까지는 무조건 앞 n 개를 찍어, 키 자체가 데이터인 dict(종목명·티커·코드를
+    키로 쓰는 개인 파일 — 보유 종목 종가·별칭)에서 그 값이 화면에 나왔다(2026-12-15
+    VM 출력). 데이터 키는 값이므로 개수만 말한다 — 시장·파일 이름 열거 없이 모양으로
+    가른다(#24)."""
     ks = list(rec.keys())
+    if not ks:
+        return "(없음)"
+    if not all(isinstance(k, str) and _SCHEMA_KEY_RE.match(k) for k in ks[:n]):
+        return f"(데이터 키 {len(ks):,}개 — 이름 숨김)"
     more = f" 외 {len(ks) - n}" if len(ks) > n else ""
-    return ",".join(str(k) for k in ks[:n]) + more
+    return ",".join(ks[:n]) + more
 
 
 def describe_sqlite(path: Path) -> list[str]:

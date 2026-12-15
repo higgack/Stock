@@ -14,14 +14,19 @@ Critic** 이 감사 · 표본·기준선) → 4. `insights.md` 에 질문·근�
 `cd ~/stock && .venv/bin/python -m bot.scripts.alpha_data_inventory | tee /tmp/alpha_inventory.txt`
 2단계: 그 지도를 보고 내보낼 범위를 정해 스냅샷 경로를 만든다(개인 데이터 — 포트폴리오·가계부 — 제외).
 
-## 캠페인: 언급 급증 → 이후 수익률 (`mentions/`, 사용자 2026-12-15)
-thesis 봇의 `~/Thesis/data/alpha/{mentions_daily,coverage}.csv`(읽기만)를 관심종목 유니버스에
-매핑해 MSML alpha-lab 워크스페이스 `~/alpha_mentions` 를 준비한다. 결과는 thesis 대시보드가 읽는다
-(alpha-lab `serve.py` 에는 연결하지 않는다).
-1. 준비(입력이 없으면 adapter·config·유니버스까지만, 생기면 다시):
-   `cd ~/stock && .venv/bin/python research/alpha_lab/mentions/prepare.py --alpha-lab-dir <…/MSML/projects/alpha-lab>`
-2. 수동 별칭: `~/alpha_mentions/mapping/manual_aliases.csv` (entity,ticker — ticker `-` 는 버림),
-   못 맞춘 상위는 `mapping/unmatched_top.csv`. 고친 뒤 1 을 다시.
-3. 실행: `cd <…/MSML/projects/alpha-lab> && python run.py --config ~/alpha_mentions/campaign_config.json --workspace ~/alpha_mentions`
-규칙(t+1 시가 진입 · gap/low=NaN · before 제외 · 학습구간만 fit · 기간분할 유지)은
-`mentions/adapter/phase2_critic.md`·`domain_knowledge.md` 에 있고, 패널이 앞의 둘을 미리 지킨다.
+## 개인 데이터 (사용자 2026-12-15 "개인데이터도 해줘")
+포트폴리오·보유종목·가계부·모의투자도 분석 대상이다. ⚠️ 이 레포는 **공개**(GitHub visibility public, 2026-12-15 확인)라
+개인 데이터의 **값·종목명·금액·결과**는 이 디렉터리나 커밋에 남기지 않는다 — 분석 결과는 대화로만 전달하고, 로그에는
+"I-NNN 개인 데이터 분석 수행(결과 비공개)" 처럼 사실만 적는다. 연구 스크립트도 개인 값을 stdout 으로만 내고 파일로 쓰지 않는다.
+
+## 이력 적재 (사용자 2026-12-15 "권장안 전부 진행")
+덮어쓰기라 지금 값만 남던 표면을 봇이 1시간마다 VM 로컬 `~/.tradingagents/research_archive/` 에 날짜별로 떠 둔다
+(`bot/research_archive.py`): 시총 랭킹 6축 · 테마/업종(일별) · 관세청 HS 히트맵(기준월별) · 주간 종목 스냅샷(주별) ·
+자산 스냅샷(바뀔 때만 — 개인, 레포 밖). 확인: `cd ~/stock && .venv/bin/python -m bot.research_archive --check`.
+
+## 캠페인: 언급 급증 → 이후 수익률 (사용자 2026-12-15)
+thesis 봇의 `~/Thesis/data/alpha/mentions_daily.csv`·`coverage.csv`·`checks.json`(읽기만) × 내 유니버스(보유 ∪ 관심종목).
+러너 `bot/alpha_mentions.py` — MSML alpha-lab 과 같은 파일 배치(`experiments.db`·`adapter/manifest.json`·
+`playbook.md`·`output/04_milestone_NNN.md`)를 워크스페이스 `~/alpha_mentions` 에 쓴다(thesis 대시보드가 읽는다). 자율
+에이전트(`run.py`)는 쓰지 않는 결정적 러너이고, 봇이 하루 한 번 돌린다. Critic 체크리스트 C1~C7 은 러너 docstring 과
+`critic_checks` 에 있다. 확인: `cd ~/stock && .venv/bin/python -m bot.alpha_mentions check`.
