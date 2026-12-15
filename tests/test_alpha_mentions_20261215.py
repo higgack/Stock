@@ -397,3 +397,36 @@ def test_kr_market_code_sets_remembers_failure(monkeypatch, tmp_path):
     mkt._kr_codes_fail_at[-1] -= mkt._KR_CODES_FAIL_TTL + 1
     mkt._kr_market_code_sets()
     assert len(calls) == 2                     # 지나면 다시 묻는다
+
+
+def test_backfill_arrival_days_are_split_off(tmp_path):
+    """thesis 2026-12-15 백필: coverage 의 basis=arrival 날은 날짜는 도착일·엔티티는 추출 시점이라
+    신호 계산에서 before 와 같이 뺀다(축 안에 끼면 결측). 보고서 문구가 뺀 날 수를 말한다."""
+    p = tmp_path / "coverage.csv"
+    d0 = date(2026, 5, 6)
+    with open(p, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["date", "ingested", "kg_docs", "late_docs", "flag", "basis"])
+        w.writerow([(d0 - timedelta(days=1)).isoformat(), 0, 0, 0, "before", ""])
+        for i in range(3):
+            w.writerow([(d0 + timedelta(days=i)).isoformat(), 5, 5, 0, "ok", "arrival"])
+        for i in range(3, 6):
+            w.writerow([(d0 + timedelta(days=i)).isoformat(), 5, 5, 0, "ok", "Extraction" if i == 3 else ""])
+        w.writerow([(d0 + timedelta(days=6)).isoformat(), 5, 5, 0, "ok", "ARRIVAL"])   # 축 안에 낀 백필
+        w.writerow([(d0 + timedelta(days=7)).isoformat(), 5, 5, 0, "ok", ""])
+    cov = am.load_coverage(p)
+    assert cov[d0] == am.BACKFILL and cov[d0 + timedelta(days=3)] == "ok"
+    assert am.excluded_days(cov) == {"before": 1, am.BACKFILL: 4}
+    mapped = {"회사": {"key": "KR:000001", "market": "KR", "yf": "000001.KS"}}
+    rows = [{"date": d0 + timedelta(days=i), "entity": "회사", "docs": 7.0, "late_docs": 0.0, "new_links": 1.0,
+             "first_seen": d0} for i in range(8)]
+    panel, days = am.daily_panel(rows, mapped, cov)
+    assert days[0] == d0 + timedelta(days=3) and days[-1] == d0 + timedelta(days=7)
+    ser = panel["KR:000001"]
+    assert ser[d0 + timedelta(days=3)]["sig"] == 7.0
+    assert math.isnan(ser[d0 + timedelta(days=6)]["sig"])          # 축 안 백필 = 결측
+    assert am.critic_checks([], cov, panel, days) == []
+    bad = {**panel, "KR:000001": {**ser, d0 + timedelta(days=6): {"sig": 1.0, "raw": 1.0, "nl": 0.0, "fs": None}}}
+    assert any("backfill" in v for v in am.critic_checks([], cov, bad, days))
+    assert "백필" in am._excl_note(am.excluded_days(cov)) and "4일" in am._excl_note(am.excluded_days(cov))
+    assert "백필" not in am._excl_note({"before": 1, am.BACKFILL: 0})

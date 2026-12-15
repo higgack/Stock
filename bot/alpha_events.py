@@ -302,13 +302,14 @@ def _mention_events() -> tuple[list[dict], dict]:
     al = am.universe_aliases()
     mapped, _ = am.build_entity_map(tot, al, am.load_manual(am.workspace()))
     groups, since = am.universe_groups(al)
-    panel, days = am.daily_panel(rows, mapped, am.load_coverage(cp))
+    cov = am.load_coverage(cp)
+    panel, days = am.daily_panel(rows, mapped, cov)   # thesis 백필(basis=arrival) 날은 alpha_mentions 와 같이 뺀다
     feats = am.build_features(panel, days)
     feats = {**{k: v for k, v in feats.items() if k in groups["hold"]},
              **am.mask_before({k: v for k, v in feats.items() if k in groups["watch"] and k not in groups["hold"]},
                               since)}
     yf = {ent["key"]: ent["yf"] for ent in mapped.values()}
-    info.update(keys=len(feats), days=len(days))
+    info.update(keys=len(feats), days=len(days), backfill_days_excluded=am.excluded_days(cov)[am.BACKFILL])
     evs = []
     for d in days:
         phase = "확인(등록 후)" if d > PREREG else "탐색(등록 전)"
