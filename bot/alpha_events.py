@@ -35,6 +35,8 @@ HORIZONS = (1, 5, 20)
 COST_RT = am.COST_RT
 MIN_DATES = 30
 SIG_T = 3.0
+CLIP = 0.5            # 사건 하나의 초과수익을 ±50% 로 자른다 — 시세 오류·코드 재사용 한 건이 평균을 +100% 로 만들었다(2026-12-16 VM)
+FETCH_BUDGET = 1500   # 한 실행이 야후에 새로 묻는 심볼 상한 — 나머지는 디스크 시세를 쓰고 다음 실행이 이어 받는다
 MAX_ENTRY_GAP_DAYS = am.MAX_ENTRY_GAP_DAYS
 LOOKBACK_DAYS = 400
 
@@ -76,7 +78,7 @@ def event_returns(events: list[dict], bars: dict[str, dict[date, float]], audit:
             x = cal[i + h]
             if x not in s:
                 continue
-            rets[h] = (s[x] / s[e] - 1.0) - (b[x] / b[e] - 1.0)
+            rets[h] = max(-CLIP, min(CLIP, (s[x] / s[e] - 1.0) - (b[x] / b[e] - 1.0)))
         if not rets:
             continue
         if audit is not None:
@@ -86,34 +88,58 @@ def event_returns(events: list[dict], bars: dict[str, dict[date, float]], audit:
     return out
 
 
-def summarize(rows: list[dict], h: int) -> dict:
-    """한 묶음·한 horizon. 날짜별 평균(순) → 날짜 단위 t(E2)."""
+def _tstat(xs: list[float]) -> float:
+    n = len(xs)
+    if n < 2:
+        return math.nan
+    mu = sum(xs) / n
+    sd = math.sqrt(sum((x - mu) ** 2 for x in xs) / (n - 1))
+    return mu / (sd / math.sqrt(n)) if sd > 0 else math.nan
+
+
+def baseline(rows: list[dict], h: int) -> dict[date, float]:
+    """같은 캠페인의 **모든** 사건(묶음 중복 제거)의 날짜별 평균 초과수익 — 묶음 판정의 기준선.
+    2026-12-16 VM: 20일 초과수익이 거의 모든 묶음에서 +3~7% 였다(생존·시총 쏠림처럼 묶음과 무관한 치우침).
+    그래서 '시장 대비' 가 아니라 '같은 날 다른 사건 대비' 로 판정한다."""
+    seen, by_d = set(), {}
+    for r in rows:
+        k = (r["key"], r["entry"])
+        if h in r["ret"] and k not in seen:
+            seen.add(k)
+            by_d.setdefault(r["entry"], []).append(r["ret"][h])
+    return {d: sum(v) / len(v) for d, v in by_d.items()}
+
+
+def summarize(rows: list[dict], h: int, base: dict | None = None) -> dict:
+    """한 묶음·한 horizon. 날짜별 평균 → 날짜 단위 t(E2). 순·총 모두 날짜 가중(서로 비교되게).
+    `base` 가 있으면 날짜마다 (묶음 평균 − 기준선) 을 재고 **그 값으로** 유의를 판정한다."""
     by_d: dict[date, list] = {}
     for r in rows:
         if h in r["ret"]:
-            by_d.setdefault(r["entry"], []).append(r["ret"][h] - COST_RT[r["mk"]])
+            by_d.setdefault(r["entry"], []).append((r["ret"][h], COST_RT[r["mk"]]))
     if not by_d:
         return {"status": "no_samples", "reason": f"{h}거래일 뒤 시세가 있는 사건 없음"}
     ds = sorted(by_d)
-    m = [sum(v) / len(v) for v in (by_d[d] for d in ds)]
+    g = [sum(x for x, _ in by_d[d]) / len(by_d[d]) for d in ds]
+    m = [sum(x - c for x, c in by_d[d]) / len(by_d[d]) for d in ds]
+    rel = [g[i] - base[d] for i, d in enumerate(ds)] if base else m
     n = len(m)
-    mu = sum(m) / n
-    sd = math.sqrt(sum((x - mu) ** 2 for x in m) / (n - 1)) if n > 1 else math.nan
-    t = mu / (sd / math.sqrt(n)) if sd and sd > 0 else math.nan
     half = n // 2
-    m1 = sum(m[:half]) / half if half else math.nan
-    m2 = sum(m[half:]) / (n - half) if n - half else math.nan
+    r1 = sum(rel[:half]) / half if half else math.nan
+    r2 = sum(rel[half:]) / (n - half) if n - half else math.nan
     n_ev = sum(len(v) for v in by_d.values())
-    gross = sum(r["ret"][h] for r in rows if h in r["ret"]) / n_ev
+    t_rel = _tstat(rel)
     flagged = n < MIN_DATES
-    consistent = (m1 > 0) == (m2 > 0) if half and n - half else None
+    consistent = (r1 > 0) == (r2 > 0) if half and n - half else None
+    clipped = sum(1 for v in by_d.values() for x, _ in v if abs(x) >= CLIP)
     return {
         "status": "ok", "h": h, "n_events": n_ev, "n_dates": n,
-        "mean_excess_net_bp": mu * 1e4, "mean_excess_gross_bp": gross * 1e4,
-        "t_dates": t, "hit_rate": sum(1 for x in m if x > 0) / n,
-        "first_half_bp": m1 * 1e4, "second_half_bp": m2 * 1e4, "split_consistent": consistent,
-        "flagged": flagged,
-        "significant": bool(not flagged and consistent and t == t and abs(t) >= SIG_T),
+        "mean_excess_net_bp": sum(m) / n * 1e4, "mean_excess_gross_bp": sum(g) / n * 1e4,
+        "t_dates": _tstat(m), "hit_rate": sum(1 for x in m if x > 0) / n,
+        "vs_base_bp": sum(rel) / n * 1e4, "t_vs_base": t_rel,
+        "first_half_bp": r1 * 1e4, "second_half_bp": r2 * 1e4, "split_consistent": consistent,
+        "flagged": flagged, "clipped": clipped,
+        "significant": bool(not flagged and consistent and t_rel == t_rel and abs(t_rel) >= SIG_T),
         "sample_from": ds[0].isoformat(), "sample_to": ds[-1].isoformat(),
     }
 
@@ -324,7 +350,8 @@ def _export_events() -> tuple[list[dict], dict]:
     묶음 = 수출 YoY ≥ +20% / 0~+20% / < 0 + 전체. 월 1건이라 표본이 느리게 쌓인다(FLAGGED 가 정상)."""
     import sqlite3
     p = export_db_path()
-    info = {"rows": 0, "no_yoy": 0, "no_date": 0}
+    from bot.krx_code import is_krx_code
+    info = {"rows": 0, "no_yoy": 0, "no_date": 0, "not_code": 0}
     if not p.exists():
         info["missing"] = f"{p.name} 없음"
         return [], info
@@ -339,6 +366,9 @@ def _export_events() -> tuple[list[dict], dict]:
         if not code:
             continue
         info["rows"] += 1
+        if not is_krx_code(code):                              # 'NM:회사명' 처럼 코드를 못 찾은 행(2026-12-16 VM)
+            info["not_code"] += 1
+            continue
         d = _kst_day(posted)
         if d is None:
             info["no_date"] += 1
@@ -476,8 +506,11 @@ def _report(name, spec, results, info, n_events, viol, span) -> str:
          f"- 질문: {spec['question']}",
          f"- 사건 {n_events}건(시세 붙은 것) · 기간 {span} · 원천 {json.dumps(info, ensure_ascii=False)}",
          f"- 측정: 사건일 다음 거래일 시가 진입 → h 거래일 뒤 시가 · 시장 지수 대비 · 비용(왕복) 국내 "
-         f"{COST_RT['KR']:.2%} · 미국 {COST_RT['US']:.2%} · t = 날짜 단위 · '유의' = |t|≥{SIG_T:g}·날짜≥{MIN_DATES}·기간 일관",
-         "", "| 묶음 | h | 사건 | 날짜 | 초과(bp, 순/총) | t | 적중 | 전반/후반(bp) | 판정 |", "|---|---|---|---|---|---|---|---|---|"]
+         f"{COST_RT['KR']:.2%} · 미국 {COST_RT['US']:.2%} · t = 날짜 단위 · 사건 하나는 ±{CLIP:.0%} 로 자름",
+         f"- **판정 기준 = '전체 대비'**: 같은 날 이 캠페인의 모든 사건 평균을 뺀 값. '유의' = 그 t 의 |t|≥{SIG_T:g}·"
+         f"날짜≥{MIN_DATES}·전반/후반 같은 부호. '시장 대비' 는 참고(모든 묶음에 같은 치우침이 실릴 수 있다).",
+         "", "| 묶음 | h | 사건 | 날짜 | 시장 대비(bp, 순/총) | 전체 대비(bp) | t(전체 대비) | 적중 | 전반/후반(전체 대비) | 잘림 | 판정 |",
+         "|---|---|---|---|---|---|---|---|---|---|---|"]
     for (g, h), r in sorted(results.items()):
         if r.get("status") != "ok":
             L.append(f"| {g} | {h} | — | — | — | — | — | — | {r.get('status')}: {r.get('reason', '')} |")
@@ -485,12 +518,37 @@ def _report(name, spec, results, info, n_events, viol, span) -> str:
         v = ("FLAGGED(날짜 부족)" if r["flagged"] else "⭐ 유의" if r["significant"]
              else "기간 불일치" if r["split_consistent"] is False else "유의 아님")
         L.append(f"| {g} | {h} | {r['n_events']} | {r['n_dates']} | {r['mean_excess_net_bp']:.1f}/"
-                 f"{r['mean_excess_gross_bp']:.1f} | {am._fmt(r['t_dates'])} | {r['hit_rate']:.0%} | "
-                 f"{r['first_half_bp']:.1f}/{am._fmt(r['second_half_bp'], '{:.1f}')} | {v} |")
+                 f"{r['mean_excess_gross_bp']:.1f} | {r['vs_base_bp']:.1f} | {am._fmt(r['t_vs_base'])} | "
+                 f"{r['hit_rate']:.0%} | {am._fmt(r['first_half_bp'], '{:.1f}')}/"
+                 f"{am._fmt(r['second_half_bp'], '{:.1f}')} | {r['clipped']} | {v} |")
     L += ["", "## Critic 재검사", "✅ E1 위반 없음" if not viol else "❌ " + "; ".join(viol), "",
           "## 한계", "- 묶음을 여럿 동시에 재므로 우연히 |t|≥2 가 몇 개는 나온다 — '유의' 는 |t|≥3 만.",
           "- 상장폐지·거래정지 종목은 시세가 없어 빠진다(생존 편향 — 악재 묶음이 덜 나쁘게 보일 수 있다)."]
     return "\n".join(L) + "\n"
+
+
+def _disk_path() -> Path:
+    return root() / "_bars" / "open_bars.json.gz"
+
+
+def _disk_load() -> dict:
+    """{심볼: {start, fetched(KST 날짜), bars: {날짜: 시가}}} — 요청 제한으로 못 받은 종목을 다음 실행이 이어 받는다."""
+    import gzip
+    try:
+        d = json.loads(gzip.decompress(_disk_path().read_bytes()).decode("utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:                                          # noqa: BLE001
+        return {}
+
+
+def _disk_save(d: dict) -> None:
+    import gzip
+    import os
+    p = _disk_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_bytes(gzip.compress(json.dumps(d, ensure_ascii=False).encode("utf-8")))
+    os.replace(tmp, p)
 
 
 def _progress(done: int, total: int, got: int, attempt: int) -> None:
@@ -517,14 +575,34 @@ def run_campaign(name: str, *, fetch=None, cache: dict | None = None) -> list[st
     print(f"{name}: 사건 {len(evs)} · 종목 {len(syms)}(공유 시세 재사용 {len(syms) - len(need)} · 새로 받음 {len(need)})",
           file=sys.stderr, flush=True)
     if need:
-        got = (fetch or (lambda x, st: am.fetch_open_bars(x, st, progress=_progress)))(need, start)
+        disk = _disk_load()
+        today = datetime.now(KST).date().isoformat()
+        fresh = [s for s in need if (disk.get(s) or {}).get("fetched") == today
+                 and (disk[s].get("start") or "9") <= start.isoformat() and disk[s].get("bars")]
+        stale = [s for s in need if s not in fresh]
+        # 한 번도 못 받은 것 먼저, 그다음 오래전에 받은 것 — 한 실행은 FETCH_BUDGET 까지만 묻는다
+        stale.sort(key=lambda s: (bool((disk.get(s) or {}).get("bars")), (disk.get(s) or {}).get("fetched") or ""))
+        ask = stale[:FETCH_BUDGET]
+        print(f"  디스크 시세 오늘분 {len(fresh)} · 야후에 물음 {len(ask)} · 예산 밖(옛 디스크 시세 사용) "
+              f"{len(stale) - len(ask)}", file=sys.stderr, flush=True)
+        got = (fetch or (lambda x, st: am.fetch_open_bars(x, st, progress=_progress)))(ask, start) if ask else {}
+        for s in ask:
+            if got.get(s):
+                old = (disk.get(s) or {}).get("bars") or {}
+                old.update({d.isoformat(): v for d, v in got[s].items()})
+                disk[s] = {"start": min(start.isoformat(), (disk.get(s) or {}).get("start") or "9"),
+                           "fetched": today, "bars": old}
+        _disk_save(disk)
         for s in need:                                         # 못 받은 심볼도 기록 — 다음 캠페인이 또 묻지 않게
-            cache[s] = (start, got.get(s) or {})
+            b = (disk.get(s) or {}).get("bars") or {}
+            cache[s] = (start, {date.fromisoformat(d): v for d, v in b.items()})
     bars = {s: cache[s][1] for s in syms if cache.get(s) and cache[s][1]}
     audit: list = []
     rows = event_returns(evs, bars, audit)
     groups = sorted({e["group"] for e in evs})
-    results = {(g, h): summarize([r for r in rows if r["group"] == g], h) for g in groups for h in HORIZONS}
+    bases = {h: baseline(rows, h) for h in HORIZONS}
+    results = {(g, h): summarize([r for r in rows if r["group"] == g], h, bases[h])
+               for g in groups for h in HORIZONS}
     viol = critic_checks(audit)
     con = am._db(ws)
     now = time.time()
