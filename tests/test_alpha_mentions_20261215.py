@@ -72,8 +72,14 @@ def test_since_masks_days_before_universe_entry():
     panel, _ = am.daily_panel(rows, M, {d: "ok" for d in ds}, {"KR:1": ds[5]})
     assert math.isnan(panel["KR:1"][ds[4]]["sig"]) and panel["KR:1"][ds[5]]["sig"] == 2.0
     al = [{"key": "KR:1", "since": "2026-01-03", "src": "fav_name"}, {"key": "KR:1", "since": "2026-01-02", "src": "fav_name_kr"},
-          {"key": "US:H", "since": "2026-01-01", "src": "fav_name"}, {"key": "US:H", "since": None, "src": "holding"}]
-    assert am.pit_since(al) == {"KR:1": date(2026, 1, 2)}       # 보유가 섞이면 편입일 모름
+          {"key": "US:H", "since": "2026-01-01", "src": "fav_name"}, {"key": "US:H", "since": None, "src": "holding"},
+          {"key": "US:O", "since": None, "src": "holding"}]
+    groups, since = am.universe_groups(al)
+    assert groups == {"hold": {"US:H", "US:O"}, "watch": {"KR:1", "US:H"}}      # 둘 다인 종목은 양쪽
+    assert since == {"KR:1": date(2026, 1, 2), "US:H": date(2026, 1, 1)}
+    f = {"KR:1": {date(2026, 1, 1): {"surge": 1.0}, date(2026, 1, 2): {"surge": 2.0}}}
+    m = am.mask_before(f, since)
+    assert math.isnan(m["KR:1"][date(2026, 1, 1)]["surge"]) and m["KR:1"][date(2026, 1, 2)]["surge"] == 2.0
 
 
 def test_features_use_only_past_window():
@@ -189,10 +195,10 @@ def test_run_end_to_end_writes_dashboard_files(tmp_path, monkeypatch):
     inp, ws = tmp_path / "in", tmp_path / "ws"
     inp.mkdir()
     monkeypatch.setenv("ALPHA_MENTIONS_INPUT", str(inp))
-    feats, bars, mk, days = _synthetic(n_days=200, n_keys=21)
+    feats, bars, mk, days = _synthetic(n_days=200, n_keys=33)
     names = {k: f"회사{i}" for i, k in enumerate(feats)}
     al = [{"key": k, "market": mk[k], "ticker": k.split(":")[1], "yf": k, "alias": names[k],
-           "src": "holding" if i % 3 == 0 else "fav_name", "since": None if i % 3 == 0 else days[0].isoformat()}
+           "src": "holding" if i % 3 == 0 else "fav_name", "since": None if i % 3 == 0 else days[120].isoformat()}
           for i, k in enumerate(feats)]
     monkeypatch.setattr(am, "universe_aliases", lambda: al)
     monkeypatch.setattr(am, "fetch_open_bars", lambda syms, start: {s: bars[s] for s in syms})
@@ -217,14 +223,23 @@ def test_run_end_to_end_writes_dashboard_files(tmp_path, monkeypatch):
     assert man["metric"]["direction"] == "maximize"
     con = sqlite3.connect(ws / "experiments.db")
     rows = con.execute("SELECT name, status, results_json FROM experiments").fetchall()
-    assert len(rows) == len(am.EXPERIMENTS)
+    assert len(rows) == len(am.RUNS) == 2 * len(am.EXPERIMENTS)
     res = {n: json.loads(r) for n, s, r in rows if r}
     assert any("oos_sharpe_net" in r for r in res.values())
     assert sorted(p.name for p in (ws / "output").glob("04_milestone_*.md")) == ["04_milestone_001.md"]
     rep = (ws / "output" / "04_milestone_001.md").read_text()
     assert "✅ C1·C2·C3 위반 없음" in rep and "사후 유니버스" in rep
-    assert any(r.get("pit_eff_n") for r in res.values()) and all(r.get("hindsight_keys") == 7 for r in res.values()
-                                                              if r.get("status") == "ok")
+    assert {r["universe"] for r in res.values()} == {"hold", "watch"}
+    assert {r["n_keys"] for r in res.values() if r["universe"] == "hold"} == {11}
+    assert {r["n_keys"] for r in res.values() if r["universe"] == "watch"} == {22}
+    assert any(r.get("eff_n") for r in res.values() if r["universe"] == "hold")
+    assert any(r.get("eff_n") for r in res.values() if r["universe"] == "watch")
+    assert "보유 = 사후 유니버스" in rep
+    # 관심 쪽은 편입일(days[120]) 전 신호를 쓰지 않는다 — 보유 쪽은 전 기간
+    assert all(r["sample_from"] >= days[120].isoformat() for r in res.values()
+               if r["universe"] == "watch" and r.get("status") == "ok")
+    assert any(r["sample_from"] < days[120].isoformat() for r in res.values()
+               if r["universe"] == "hold" and r.get("status") == "ok")
     assert (ws / "playbook.md").exists()
     unm = (ws / "mapping" / "unmapped.csv").read_text()
     assert "유니버스밖회사" in unm
@@ -274,3 +289,17 @@ def test_milestone_number_follows_highest_file_not_count(tmp_path):
     (out / ".milestones.json").write_text(json.dumps({"2": "2026-01-01"}))
     assert am._milestone_path(tmp_path, "2026-01-10").name == "04_milestone_002.md"
     assert am._milestone_path(tmp_path, "2026-02-15").name == "04_milestone_003.md"
+
+
+def test_old_unsplit_rows_are_cancelled_not_deleted(tmp_path):
+    """유니버스를 나누기 전 이름(surge7_28_h1 등)은 지우지 않고 '취소'로 — 대시보드가 옛 설계를 세지 않게."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    con = am._db(ws)
+    am.upsert(con, am.EXPERIMENTS[0], "to_implement")
+    con.close()
+    am.cmd_design(ws)
+    con = sqlite3.connect(ws / "experiments.db")
+    st = dict(con.execute("SELECT name, status FROM experiments"))
+    assert st[am.EXPERIMENTS[0]["name"]] == "cancelled"
+    assert all(st[r["name"]] == "to_implement" for r in am.RUNS)

@@ -83,6 +83,13 @@ EXPERIMENTS = [
 ]
 
 
+# 유니버스를 나눠 돈다(사용자 2026-12-15 "두개를 나눠서 해줘 보유랑 관심") — 실험 × 유니버스가 한 행.
+# 보유 = 지금 들고 있는 종목(편입일 기록 없음 → 사후 유니버스) · 관심 = 관심종목(편입일 이후 날만 쓴다).
+UNIVERSES = (("hold", "보유"), ("watch", "관심"))
+RUNS = [dict(e, name=f"{e['name']}__{u}", universe=u, universe_label=lb,
+             hypothesis=f"[{lb}] {e['hypothesis']}") for e in EXPERIMENTS for u, lb in UNIVERSES]
+
+
 def workspace(arg: str | None = None) -> Path:
     return Path(arg).expanduser() if arg else Path.home() / "alpha_mentions"
 
@@ -548,8 +555,9 @@ def _clean(v):
 
 def upsert(con, exp: dict, status: str, results: dict | None = None, error: str | None = None):
     now = time.time()
-    cfg = json.dumps({k: exp[k] for k in ("feature", "h")} | {"cost_rt": COST_RT}, ensure_ascii=False)
-    desc = (f"{exp['feature']} 상위 1/3 동일가중 롱 온리 − 유니버스(시장별), {exp['h']}거래일, "
+    cfg = json.dumps({k: exp[k] for k in ("feature", "h", "universe") if k in exp} | {"cost_rt": COST_RT},
+                     ensure_ascii=False)
+    desc = (f"[{exp.get('universe_label', '')}] {exp['feature']} 상위 1/3 동일가중 롱 온리 − 유니버스(시장별), {exp['h']}거래일, "
             "t+1 거래일 시가 진입, 왕복 비용 차감")
     res = json.dumps({k: _clean(v) for k, v in results.items()}, ensure_ascii=False) if results else None
     con.execute(
@@ -659,28 +667,46 @@ def cmd_design(ws: Path) -> list[str]:
     ws.mkdir(parents=True, exist_ok=True)
     write_manifest(ws)
     con = _db(ws)
-    for e in EXPERIMENTS:
+    names = {e["name"] for e in RUNS}
+    for e in RUNS:
         cur = con.execute("SELECT status FROM experiments WHERE name=?", (e["name"],)).fetchone()
         if not cur:
             upsert(con, e, "to_implement")
+    # 유니버스를 나누기 전 이름의 행은 지우지 않고 '취소'로(대시보드가 옛 설계를 현재 것처럼 세지 않게)
+    con.execute("UPDATE experiments SET status='cancelled', updated_at=? WHERE status!='cancelled' AND name NOT IN ("
+                + ",".join("?" * len(names)) + ")", (time.time(), *sorted(names)))
+    con.commit()
     con.close()
     if not (ws / "playbook.md").exists():
         write_playbook(ws, ["- (아직 실행 전 — thesis 입력 파일 대기)"])
-    return [f"워크스페이스 {ws}: manifest·experiments.db({len(EXPERIMENTS)}개 설계)·playbook 준비"]
+    return [f"워크스페이스 {ws}: manifest·experiments.db(실험 {len(EXPERIMENTS)}개 × 유니버스 {len(UNIVERSES)} = "
+            f"{len(RUNS)}행)·playbook 준비"]
 
 
-def pit_since(aliases: list[dict]) -> dict[str, date]:
-    """종목 → 유니버스 편입일. 보유 종목(편입일 모름)이 하나라도 섞이면 None(사후 유니버스)."""
-    out: dict[str, date | None] = {}
+def universe_groups(aliases: list[dict]) -> tuple[dict[str, set], dict[str, date]]:
+    """({hold: 보유 종목 키, watch: 관심종목 키}, {관심종목 키: 편입일}). 둘 다인 종목은 양쪽에 들어간다.
+    편입일 = 관심종목 saved_date 최소(별칭 행마다 같은 값). 보유 쪽은 편입일을 모른다(매수일 기록 없음)."""
+    groups: dict[str, set] = {"hold": set(), "watch": set()}
+    since: dict[str, date] = {}
     for a in aliases:
-        k, s = a["key"], a.get("since")
-        if a.get("src") == "holding" or not s:
-            out[k] = None
-        elif k not in out:
-            out[k] = _d(s)
-        elif out[k] is not None:
-            out[k] = min(out[k], _d(s))
-    return {k: v for k, v in out.items() if v}
+        k = a["key"]
+        if a.get("src") == "holding":
+            groups["hold"].add(k)
+        else:
+            groups["watch"].add(k)
+            if a.get("since"):
+                d = _d(a["since"])
+                since[k] = min(since.get(k, d), d)
+    return groups, since
+
+
+def mask_before(feats: dict, since: dict[str, date]) -> dict:
+    """관심종목 유니버스: 편입일 전 날의 피처를 결측으로(그 전엔 내 유니버스가 아니었다, Critic H1)."""
+    out = {}
+    for k, by in feats.items():
+        sk = since.get(k)
+        out[k] = by if not sk else {d: (v if d >= sk else {f: math.nan for f in v}) for d, v in by.items()}
+    return out
 
 
 def cmd_run(ws: Path) -> list[str]:
@@ -697,8 +723,8 @@ def cmd_run(ws: Path) -> list[str]:
         tot[r["entity"]] = tot.get(r["entity"], 0) + r["docs"]
     al = universe_aliases()
     mapped, _ = build_entity_map(tot, al, load_manual(ws))
-    since = pit_since(al)
-    panel, days = daily_panel(rows, mapped, coverage, since)
+    groups, since = universe_groups(al)
+    panel, days = daily_panel(rows, mapped, coverage)
     if not panel or not days:
         lines.append("❓ 매핑된 종목이 없거나 유효한 날짜가 없음 — mapping/unmapped.csv 를 보십시오")
         return lines
@@ -710,17 +736,16 @@ def cmd_run(ws: Path) -> list[str]:
     con = _db(ws)
     results = {}
     all_audit: list[dict] = []
-    pit_keys = {k for k in feats if since.get(k)}
-    for e in EXPERIMENTS:
+    ufeats = {"hold": {k: feats[k] for k in feats if k in groups["hold"]},
+              "watch": mask_before({k: feats[k] for k in feats if k in groups["watch"]}, since)}
+    for e in RUNS:
         audit: list[dict] = []
         try:
-            res = walk_forward(feats, bars, market_of, days, e["feature"], e["h"], audit=audit)
-            # 유니버스 편입일을 아는 종목만(사후 유니버스 제외) — 같은 결과가 남는지 본다(Critic H1)
-            pit = walk_forward({k: feats[k] for k in pit_keys}, bars, market_of, days, e["feature"], e["h"],
-                               audit=audit)
-            res["pit_oos_sharpe_net"] = pit.get("oos_sharpe_net")
-            res["pit_eff_n"] = pit.get("eff_n")
-            res["hindsight_keys"] = len(feats) - len(pit_keys)
+            fu = ufeats[e["universe"]]
+            res = walk_forward(fu, bars, market_of, days, e["feature"], e["h"], audit=audit)
+            res["universe"] = e["universe"]
+            res["n_keys"] = len(fu)
+            res["no_since_keys"] = 0 if e["universe"] == "hold" else sum(1 for k in fu if k not in since)
             all_audit += audit
             results[e["name"]] = res
             upsert(con, e, "done" if res.get("status") == "ok" else "analyzed", res)
@@ -735,7 +760,8 @@ def cmd_run(ws: Path) -> list[str]:
     except Exception:                                          # noqa: BLE001
         pass
     data_end = max(days).isoformat()
-    report = _report(results, viol, checks, len(panel), len(bars), days, mapped)
+    report = _report(results, viol, checks, len(panel), len(bars), days, mapped,
+                     {u: len(ufeats[u]) for u, _ in UNIVERSES})
     _milestone_path(ws, data_end).write_text(report, encoding="utf-8")
     write_playbook(ws, _lessons(results, viol))
     lines.append(f"실행 완료 — 종목 {len(panel)}(시세 {len(bars)}) · 날짜 {days[0]}~{days[-1]} · "
@@ -747,7 +773,7 @@ def _fmt(v, f="{:.2f}"):
     return "—" if v is None or (isinstance(v, float) and math.isnan(v)) else f.format(v)
 
 
-def _report(results, viol, checks, n_keys, n_bars, days, mapped):
+def _report(results, viol, checks, n_keys, n_bars, days, mapped, ucount=None):
     L = [f"# Milestone — alpha_mentions", f"_{VERSION} · {datetime.now(KST):%Y-%m-%d %H:%M} KST_", "",
          f"- 데이터: {days[0]} ~ {days[-1]} ({len(days)}일, before 제외) · 매핑 entity {len(mapped)} → 종목 {n_keys}"
          f" (시세 받은 종목 {n_bars})",
@@ -755,25 +781,28 @@ def _report(results, viol, checks, n_keys, n_bars, days, mapped):
          f"- 비용(왕복): 국내 {COST_RT['KR']:.2%} · 미국 {COST_RT['US']:.2%}", "",
          "- 전략: 시장마다 따로 — 피처 상위 1/3 동일가중 **롱 온리** − 같은 날 유니버스 동일가중(벤치마크 쪽 비용 없음)",
          "",
-         "| 실험 | 샤프(순) | 초과(bp, 순/총) | IC 평균 | IC t | 적중 | 실효 n | 전반/후반(bp) | KR/US 샤프(n) | 편입일 아는 종목만 샤프(n) | 판정 |",
+         f"- 유니버스(따로 돈다): 보유 {(ucount or {}).get('hold', '—')}종목 · 관심 {(ucount or {}).get('watch', '—')}종목"
+         " — 둘 다인 종목은 양쪽에 들어간다",
+         "",
+         "| 실험 | 유니버스 | 샤프(순) | 초과(bp, 순/총) | IC 평균 | IC t | 적중 | 실효 n | 전반/후반(bp) | KR/US 샤프(n) | 판정 |",
          "|---|---|---|---|---|---|---|---|---|---|---|"]
-    for e in EXPERIMENTS:
+    for e in RUNS:
         r = results.get(e["name"]) or {}
         if r.get("status") != "ok":
-            L.append(f"| {e['name']} | — | — | — | — | — | — | — | — | — | {r.get('status')} |")
+            L.append(f"| {e['name']} | {e['universe_label']} | — | — | — | — | — | — | — | — | {r.get('status')} |")
             continue
         verdict = "FLAGGED(표본 부족)" if r["flagged"] else ("기간 일관" if r["split_consistent"] else "기간 불일치")
-        L.append(f"| {e['name']} | {_fmt(r['oos_sharpe_net'])} | {_fmt(r['oos_mean_excess_net_bp'], '{:.1f}')}/"
+        L.append(f"| {e['name']} | {e['universe_label']} | {_fmt(r['oos_sharpe_net'])} | {_fmt(r['oos_mean_excess_net_bp'], '{:.1f}')}/"
                  f"{_fmt(r.get('oos_mean_excess_gross_bp'), '{:.1f}')} | "
                  f"{_fmt(r['ic_mean'], '{:.3f}')} | {_fmt(r['ic_t'])} | {_fmt(r['hit_rate'], '{:.0%}')} | {r['eff_n']} | "
                  f"{_fmt(r['first_half_bp'], '{:.1f}')}/{_fmt(r['second_half_bp'], '{:.1f}')} | "
                  f"{_fmt(r.get('KR_oos_sharpe_net'))}({r.get('KR_eff_n') or 0})/"
-                 f"{_fmt(r.get('US_oos_sharpe_net'))}({r.get('US_eff_n') or 0}) | "
-                 f"{_fmt(r.get('pit_oos_sharpe_net'))}({r.get('pit_eff_n') or 0}) | {verdict} |")
-    hs = next((r.get("hindsight_keys") for r in results.values() if r.get("hindsight_keys") is not None), None)
+                 f"{_fmt(r.get('US_oos_sharpe_net'))}({r.get('US_eff_n') or 0}) | {verdict} |")
+    ns = next((r.get("no_since_keys") for r in results.values() if r.get("universe") == "watch"), None)
     L += ["", "## 한계(읽을 때 꼭 볼 것)",
-          f"- 사후 유니버스: 편입일을 모르는 종목(보유 종목) {hs if hs is not None else '—'}개가 섞여 있다 — 지금 들고"
-          " 있는 종목은 '언급되고 올라서' 들어왔을 수 있어 결과가 낙관적으로 기운다. '편입일 아는 종목만' 열이 대조군이다.",
+          "- **보유 = 사후 유니버스**: 매수일 기록이 없어 전 기간을 쓴다 — 지금 들고 있는 종목은 '언급되고 올라서'"
+          " 들어왔을 수 있어 결과가 낙관적으로 기운다. 관심 쪽(편입일 이후만)이 대조군이다.",
+          f"- 관심: 편입일(saved_date) 전 날은 결측. 편입일 기록이 없는 종목 {ns if ns is not None else '—'}개는 전 기간을 쓴다.",
           "- 상장폐지·관심 해제 종목은 빠져 있다(생존 편향). entity 매핑은 전 기간 합계·현재 수동 별칭으로 정했다.",
           "- 연율화는 실제 표본 빈도로 했지만 종목 간 상관을 반영하지 않은 실효 n 이다.",
           "", "## Critic 재검사", "✅ C1·C2·C3 위반 없음" if not viol else "❌ 위반:\n" + "\n".join(f"- {v}" for v in viol),
@@ -786,7 +815,7 @@ def _lessons(results, viol):
     out = []
     if viol:
         out.append(f"- ❌ Critic 위반 {len(viol)}건 — 결과를 쓰기 전에 고쳐야 한다")
-    for e in EXPERIMENTS:
+    for e in RUNS:
         r = results.get(e["name"]) or {}
         if r.get("status") != "ok":
             out.append(f"- {e['name']}: {r.get('status')} — 판정 불가")
