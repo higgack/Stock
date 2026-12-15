@@ -376,3 +376,24 @@ def test_universe_aliases_wires_kr_suffix_fix(monkeypatch):
                                                       {"ticker": "045970.KS", "name": "y", "saved_date": "2026-07-01"}])
     yfs = {r["yf"] for r in am.universe_aliases()}
     assert yfs == {"033170.KQ", "045970.KQ"}      # 보유 경로·관심종목 경로 둘 다
+
+
+def test_kr_market_code_sets_remembers_failure(monkeypatch, tmp_path):
+    import sys
+    import types
+    import bot.market as mkt
+    calls = []
+
+    def boom(**kw):
+        calls.append(kw)
+        raise ValueError("Expecting value")
+    monkeypatch.setitem(sys.modules, "pykrx", types.SimpleNamespace(stock=types.SimpleNamespace(get_market_ticker_list=boom)))
+    monkeypatch.setitem(sys.modules, "pykrx.stock", sys.modules["pykrx"].stock)
+    monkeypatch.setattr(mkt, "_kr_codes_fail_at", [])
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for _ in range(5):
+        assert mkt._kr_market_code_sets() == (set(), set())
+    assert len(calls) == 1                     # 실패 뒤 10분은 다시 묻지 않는다
+    mkt._kr_codes_fail_at[-1] -= mkt._KR_CODES_FAIL_TTL + 1
+    mkt._kr_market_code_sets()
+    assert len(calls) == 2                     # 지나면 다시 묻는다

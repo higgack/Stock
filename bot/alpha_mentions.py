@@ -932,4 +932,9 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
+    try:                                                       # CLI 는 봇과 달리 .env 를 안 읽는다(#23) — KRX 로그인용
+        from dotenv import load_dotenv
+        load_dotenv(Path.home() / "stock" / ".env")
+    except Exception:                                          # noqa: BLE001
+        pass
     sys.exit(main(sys.argv[1:]))
