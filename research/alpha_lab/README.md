@@ -30,3 +30,5 @@ thesis 봇의 `~/Thesis/data/alpha/mentions_daily.csv`·`coverage.csv`·`checks.
 `playbook.md`·`output/04_milestone_NNN.md`)를 워크스페이스 `~/alpha_mentions` 에 쓴다(thesis 대시보드가 읽는다). 자율
 에이전트(`run.py`)는 쓰지 않는 결정적 러너이고, 봇이 하루 한 번 돌린다. Critic 체크리스트 C1~C7 은 러너 docstring 과
 `critic_checks` 에 있다. 확인: `cd ~/stock && .venv/bin/python -m bot.alpha_mentions check`.
+유니버스는 **보유**·**관심**을 나눠 돈다(사용자 2026-12-15) — 실험 7개 × 2 = 14행. 보유는 매수일 기록이 없어 사후 유니버스(낙관 편향),
+관심은 편입일(saved_date) 이후 날만 쓴다. 둘 다인 종목은 양쪽에 들어간다.
