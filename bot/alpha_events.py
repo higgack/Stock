@@ -160,10 +160,64 @@ def _dart_events() -> tuple[list[dict], dict]:
     return evs, info
 
 
+def _num(v):
+    try:
+        x = float(str(v).replace(",", ""))
+        return x if x > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _research_events() -> tuple[list[dict], dict]:
+    """② 리서치 목표가 변경: 네이버 종목 리포트 목록(`market_overview` 일별 캐시 kr_YYYY-MM-DD.json)을 합쳐
+    같은 증권사·같은 종목의 **직전 리포트 목표가**와 비교한다. 묶음 = 상향 / 하향 / 유지 / 첫 목표가 + 전체.
+    리포트 날짜 = 알게 된 날(그날 장중에 나온다 — 다음 거래일 시가 진입이 보수적)."""
+    import re
+    from bot.market_overview import _CACHE_DIR
+    rows, seen, info = [], set(), {"files": 0, "rows": 0, "with_target": 0}
+    for p in sorted((_CACHE_DIR / "research").glob("kr_*.json")):
+        if not re.fullmatch(r"kr_\d{4}-\d{2}-\d{2}\.json", p.name):
+            continue                                           # kr_industry_ · kr_strategy_ 는 종목 리포트가 아니다
+        info["files"] += 1
+        try:
+            js = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:                                      # noqa: BLE001
+            continue
+        for r in (js.get("rows") if isinstance(js, dict) else js) or []:
+            code = str(r.get("code") or "").strip()
+            try:
+                d = date.fromisoformat(str(r.get("date") or "").replace(".", "-")[:10])
+            except ValueError:
+                continue
+            k = (code, r.get("broker"), d, r.get("title"))
+            if len(code) != 6 or k in seen:
+                continue
+            seen.add(k)
+            rows.append({"code": code, "broker": r.get("broker") or "", "date": d, "target": _num(r.get("target"))})
+    info["rows"] = len(rows)
+    evs, last = [], {}
+    for r in sorted(rows, key=lambda r: (r["date"], r["code"], r["broker"])):
+        yf = am.kr_suffix(f"{r['code']}.KS")
+        base = {"date": r["date"], "key": f"KR:{r['code']}", "yf": yf}
+        evs.append({**base, "group": "전체 리포트"})
+        if r["target"] is None:
+            continue
+        info["with_target"] += 1
+        prev = last.get((r["code"], r["broker"]))
+        last[(r["code"], r["broker"])] = r["target"]
+        g = ("첫 목표가" if prev is None else "목표가 상향" if r["target"] > prev * 1.001
+             else "목표가 하향" if r["target"] < prev * 0.999 else "목표가 유지")
+        evs.append({**base, "group": g})
+    return evs, info
+
+
 CAMPAIGNS: dict[str, dict] = {
     "dart_events": dict(title="① DART 공시 이벤트 스터디",
                         question="공시 종류(🔥 호재/악재/판단, 분류)별로 다음 거래일 시가부터 시장 대비 초과수익이 나는가",
                         events=_dart_events),
+    "research_targets": dict(title="② 리서치 목표가 변경",
+                             question="같은 증권사의 직전 목표가 대비 상향/하향 리포트가 다음 거래일 시가부터 시장 대비 초과수익을 내는가",
+                             events=_research_events),
 }
 
 

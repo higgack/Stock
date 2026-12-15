@@ -90,3 +90,21 @@ def test_registered_in_daily_task():
     from pathlib import Path
     src = (Path(__file__).resolve().parents[1] / "bot" / "telegram_bot.py").read_text(encoding="utf-8")
     assert "from bot.alpha_events import run_all" in src
+
+
+def test_research_events_compare_same_broker_previous_target(tmp_path, monkeypatch):
+    import bot.market_overview as mo
+    monkeypatch.setattr(mo, "_CACHE_DIR", tmp_path)
+    (tmp_path / "research").mkdir()
+    rows = [{"code": "005930", "broker": "A", "date": "2026-11-01", "target": "100,000", "title": "t1"},
+            {"code": "005930", "broker": "A", "date": "2026-11-20", "target": 120000, "title": "t2"},
+            {"code": "005930", "broker": "B", "date": "2026-11-21", "target": 90000, "title": "t3"},
+            {"code": "005930", "broker": "A", "date": "2026-12-01", "target": 110000, "title": "t4"},
+            {"code": "005930", "broker": "A", "date": "2026-12-01", "target": 110000, "title": "t4"}]   # 중복
+    (tmp_path / "research" / "kr_2026-12-01.json").write_text(json.dumps({"rows": rows}))
+    (tmp_path / "research" / "kr_industry_2026-12-01.json").write_text(json.dumps({"rows": rows}))
+    evs, info = ae._research_events()
+    g = [(e["date"].isoformat(), e["group"]) for e in evs if e["group"] != "전체 리포트"]
+    assert g == [("2026-11-01", "첫 목표가"), ("2026-11-20", "목표가 상향"), ("2026-11-21", "첫 목표가"),
+                 ("2026-12-01", "목표가 하향")]       # B 는 A 와 따로 비교
+    assert info == {"files": 1, "rows": 4, "with_target": 4}
