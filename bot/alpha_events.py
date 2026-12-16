@@ -329,6 +329,56 @@ def _mention_events() -> tuple[list[dict], dict]:
 EXPORT_YOY_HI = 20.0          # ⑥ 묶음 경계(%, 고정값 — 학습하지 않는다)
 
 
+def _mention_market_events(*, market=None) -> tuple[list[dict], dict]:
+    """⑦ 언급 역추세 — 전 시장(사용자 2026-12-16 "보유·관심이 아니라 시장 종목 전체로").
+
+    ⑤ 와 같은 가설·피처·문턱(상·하위 10%)을 KG entity 중 **상장사 이름과 정확히 맞는 것 전부**에 건다
+    (`alpha_mentions.market_aliases`). 단면도 전 시장에서 자른다. 묶음은 그 종목이 내 유니버스(보유 ∪ 관심)
+    안인지 밖인지로 가른다 — ⑤ 의 가설은 **내 유니버스**를 보고 세웠으니, 밖 종목은 그 가설을 만드는 데 안
+    쓰인 표본이다(같은 기간이라 시간상 표본 밖은 아니다). 판정은 '유니버스 밖' 묶음으로 한다.
+    ⚠️ 상장 목록은 **지금** 것이라 그 사이 상장폐지된 종목은 빠진다(생존 편향). 내 유니버스 표시도 지금
+    기준이다(분류 표시일 뿐 신호·단면엔 안 쓴다)."""
+    td = am.thesis_dir()
+    mp, cp = td / "mentions_daily.csv", td / "coverage.csv"
+    info = {"keys": 0, "days": 0, "cross_sections": 0}
+    if not (mp.exists() and cp.exists()):
+        info["missing"] = "mentions_daily.csv·coverage.csv 없음"
+        return [], info
+    rows = am.load_mentions(mp)
+    tot: dict[str, float] = {}
+    for r in rows:
+        tot[r["entity"]] = tot.get(r["entity"], 0) + r["docs"]
+    al = am.universe_aliases()
+    if market is None:
+        market, minfo = am.market_aliases()
+        info["master"] = minfo
+    mapped, dropped = am.build_entity_map(tot, al, am.load_manual(am.workspace()), market=market)
+    info["mapped_by"] = {m: sum(1 for v in mapped.values() if v["method"] == m) for m in ("exact", "manual", "market")}
+    info["ambiguous"] = sum(1 for _, _, why in dropped if why.startswith("모호"))
+    groups, _since = am.universe_groups(al)
+    mine = groups["hold"] | groups["watch"]
+    cov = am.load_coverage(cp)
+    panel, days = am.daily_panel(rows, mapped, cov)
+    feats = am.build_features(panel, days)
+    yf = {ent["key"]: ent["yf"] for ent in mapped.values()}
+    info.update(keys=len(feats), days=len(days), mine=sum(1 for k in feats if k in mine),
+                backfill_days_excluded=am.excluded_days(cov)[am.BACKFILL])
+    evs = []
+    for d in days:
+        for f, label in _MENTION_FEATS:
+            xs = sorted((v, k) for k in feats
+                        for v in [(feats[k].get(d) or {}).get(f, math.nan)] if not math.isnan(v))
+            if len(xs) < MENTION_MIN_KEYS:
+                continue
+            info["cross_sections"] += 1
+            n = max(1, int(len(xs) * MENTION_Q))
+            for side, picks in (("상위 10%", xs[-n:]), ("하위 10%", xs[:n])):
+                for _, k in picks:
+                    where = "내 유니버스" if k in mine else "유니버스 밖"
+                    evs.append({"date": d, "key": k, "yf": yf[k], "group": f"{label} {side} · {where}"})
+    return evs, info
+
+
 def export_db_path() -> Path:
     import os
     base = os.environ.get("TRADE_DATA_DIR") or Path.home() / ".trade"
@@ -483,6 +533,9 @@ CAMPAIGNS: dict[str, dict] = {
     "export_yoy": dict(title="⑥ 수출 YoY → 주가(월간)",
                        question="종목별 수출 YoY 게시(나쁜양파) 다음 거래일 시가부터 시장 대비 초과수익이 YoY 묶음별로 갈리는가",
                        events=_export_events),
+    "mention_market": dict(title="⑦ 언급 역추세 — 전 시장",
+                           question="⑤ 와 같은 가설(언급 수준·신규 연결 단면 상위 10% 는 음, 하위 10% 는 양)이 내 유니버스 밖 상장사에서도 성립하는가 — '유니버스 밖' 묶음으로 판정",
+                           events=_mention_market_events),
 }
 
 
