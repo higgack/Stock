@@ -1,0 +1,291 @@
+"""bot.alpha_events — 이벤트 스터디 엔진 + ① DART 캠페인(합성 데이터만, 2026-12-15)."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import date, timedelta
+
+import pytest
+
+from bot import alpha_events as ae
+
+
+def _cal(n=120, start=date(2026, 1, 1)):
+    return [start + timedelta(days=i) for i in range(n) if (start + timedelta(days=i)).weekday() < 5]
+
+
+def _bars(cal, f):
+    return {d: f(i) for i, d in enumerate(cal)}
+
+
+def test_entry_is_next_bench_bar_and_excess_vs_bench():
+    cal = _cal(30)
+    bars = {"^KS11": _bars(cal, lambda i: 100.0), "A.KS": _bars(cal, lambda i: 100.0 * (1.01 ** i))}
+    ev = [{"date": cal[3], "key": "KR:A", "yf": "A.KS", "group": "g"}]
+    audit = []
+    rows = ae.event_returns(ev, bars, audit)
+    assert rows[0]["entry"] == cal[4]                          # 사건일 당일 봉이 아니라 다음 거래일(E1)
+    assert abs(rows[0]["ret"][1] - 0.01) < 1e-9
+    assert ae.critic_checks(audit) == []
+    assert ae.critic_checks([{"signal": "2026-01-05", "entry": "2026-01-05", "next_bar": "2026-01-05"}])
+
+
+def test_same_day_events_count_as_one_date_and_cost_deducted():
+    cal = _cal(200)
+    bench = _bars(cal, lambda i: 100.0)
+    bars = {"^KS11": bench}
+    evs = []
+    for j in range(3):
+        bars[f"S{j}.KS"] = _bars(cal, lambda i: 100.0 * (1.02 ** i))
+        for d in cal[:40]:
+            evs.append({"date": d, "key": f"K{j}", "yf": f"S{j}.KS", "group": "g"})
+    rows = ae.event_returns(evs, bars)
+    r = ae.summarize(rows, 1)
+    assert r["n_events"] == 120 and r["n_dates"] == 40          # 같은 날 3건 = 날짜 1개(E2)
+    assert abs(r["mean_excess_net_bp"] - (200 - 30)) < 1e-6     # +2% − 왕복 0.30%(E3)
+    assert not r["flagged"]
+
+
+def test_flagged_and_significance_rules():
+    cal = _cal(200)
+    bars = {"^KS11": _bars(cal, lambda i: 100.0), "A.KS": _bars(cal, lambda i: 100.0 * (1.02 ** i) * (1 + 0.001 * (i % 2)))}
+    few = ae.event_returns([{"date": d, "key": "A", "yf": "A.KS", "group": "g"} for d in cal[:10]], bars)
+    assert ae.summarize(few, 1)["flagged"] is True and ae.summarize(few, 1)["significant"] is False
+    many = ae.event_returns([{"date": d, "key": "A", "yf": "A.KS", "group": "g"} for d in cal[:60]], bars)
+    r = ae.summarize(many, 1)
+    assert r["significant"] is True and r["split_consistent"] is True
+
+
+def test_dart_events_tone_and_category(tmp_path, monkeypatch):
+    from bot import dart_feed as df
+    monkeypatch.setattr(df, "_ARCHIVE_DIR", tmp_path)
+    (tmp_path / "2026-12-01.json").write_text(json.dumps([
+        {"date": "20261201", "stock_code": "005930", "category": "계약", "report_nm": "단일판매·공급계약체결"},
+        {"date": "20261201", "stock_code": "", "category": "기타", "report_nm": "x"}]), encoding="utf-8")
+    monkeypatch.setattr(df, "significance_info", lambda it: ("r", df.SIG_GOOD))
+    evs, info = ae._dart_events()
+    assert info == {"files": 1, "items": 2, "no_code": 1}
+    assert {e["group"] for e in evs} == {"톤:호재", "분류:계약"}
+    assert all(e["date"] == date(2026, 12, 1) and e["key"] == "KR:005930" for e in evs)
+
+
+def test_run_campaign_writes_alpha_lab_layout(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    cal = _cal(200)
+    bars = {"^KS11": _bars(cal, lambda i: 100.0), "A.KS": _bars(cal, lambda i: 100.0 * (1.01 ** i)),
+            "B.KS": _bars(cal, lambda i: 100.0 + (i % 2))}
+    # 판정은 '전체 대비' — 같은 날 다른 사건(B: 제자리)이 있어야 A 가 갈린다(2026-12-16)
+    monkeypatch.setitem(ae.CAMPAIGNS, "t", dict(title="t", question="q", events=lambda: (
+        [{"date": d, "key": k, "yf": f"{k}.KS", "group": g} for d in cal[:60]
+         for k, g in (("A", "g"), ("B", "b"))], {"x": 1})))
+    out = ae.run_campaign("t", fetch=lambda syms, start: {s: bars[s] for s in syms if s in bars})
+    ws = tmp_path / "t"
+    assert "Critic ✅" in out[0]
+    man = json.loads((ws / "adapter" / "manifest.json").read_text())
+    assert man["metric"]["primary_metric"] == man["metric"]["extract_key"] == "mean_excess_net_bp"
+    rows = sqlite3.connect(ws / "experiments.db").execute("SELECT name, status FROM experiments").fetchall()
+    assert {n for n, _ in rows} == {f"{g}__h{h}" for g in ("g", "b") for h in (1, 5, 20)}
+    assert (ws / "output" / "04_milestone_001.md").exists() and (ws / "playbook.md").exists()
+    assert "⭐" in (ws / "playbook.md").read_text()
+
+
+def test_registered_in_daily_task():
+    from pathlib import Path
+    src = (Path(__file__).resolve().parents[1] / "bot" / "telegram_bot.py").read_text(encoding="utf-8")
+    assert "from bot.alpha_events import run_all" in src
+
+
+def test_research_events_compare_same_broker_previous_target(tmp_path, monkeypatch):
+    import bot.market_overview as mo
+    monkeypatch.setattr(mo, "_CACHE_DIR", tmp_path)
+    (tmp_path / "research").mkdir()
+    rows = [{"code": "005930", "broker": "A", "date": "2026-11-01", "target": "100,000", "title": "t1"},
+            {"code": "005930", "broker": "A", "date": "2026-11-20", "target": 120000, "title": "t2"},
+            {"code": "005930", "broker": "B", "date": "2026-11-21", "target": 90000, "title": "t3"},
+            {"code": "005930", "broker": "A", "date": "2026-12-01", "target": 110000, "title": "t4"},
+            {"code": "005930", "broker": "A", "date": "2026-12-01", "target": 110000, "title": "t4"}]   # 중복
+    (tmp_path / "research" / "kr_2026-12-01.json").write_text(json.dumps({"rows": rows}))
+    (tmp_path / "research" / "kr_industry_2026-12-01.json").write_text(json.dumps({"rows": rows}))
+    evs, info = ae._research_events()
+    g = [(e["date"].isoformat(), e["group"]) for e in evs if e["group"] != "전체 리포트"]
+    assert g == [("2026-11-01", "첫 목표가"), ("2026-11-20", "목표가 상향"), ("2026-11-21", "첫 목표가"),
+                 ("2026-12-01", "목표가 하향")]       # B 는 A 와 따로 비교
+    assert info == {"files": 1, "rows": 4, "with_target": 4}
+
+
+def test_kg_events_use_only_relations_known_by_then(tmp_path, monkeypatch):
+    from bot import alpha_mentions as am
+    db = tmp_path / "kg.db"
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE edges(id INTEGER PRIMARY KEY, src TEXT, rel TEXT, dst TEXT, doc_id TEXT, confidence REAL, ts TEXT)")
+    con.executemany("INSERT INTO edges(src, rel, dst, ts) VALUES (?,?,?,?)", [
+        ("가나", "부품 공급", "다라", "2026-01-10T09:00:00"),
+        ("가나", "언급", "모름회사", "2026-01-01T09:00:00")])
+    con.commit()
+    con.close()
+    monkeypatch.setenv("THESIS_KG_DB", str(db))
+    monkeypatch.setattr(am, "universe_aliases", lambda: [
+        {"key": "KR:1", "market": "KR", "ticker": "1", "yf": "A.KS", "alias": "가나", "src": "holding"},
+        {"key": "KR:2", "market": "KR", "ticker": "2", "yf": "B.KS", "alias": "다라", "src": "holding"}])
+    cal = _cal(40)
+    a = {d: 100.0 for d in cal}
+    a[cal[3]] = 110.0                                   # cal[2]→cal[3] +10% → 알게 된 날 cal[3] (관계 등록 전)
+    a[cal[12]] = 120.0                                  # cal[11]→cal[12] +20% (관계 등록 뒤)
+    monkeypatch.setattr(am, "fetch_open_bars", lambda syms, start, **k: {s: a for s in syms})
+    evs, info = ae._kg_events()
+    got = sorted((e["date"], e["key"], e["group"]) for e in evs)
+    assert (cal[12], "KR:2", "연결사 급등 · 공급·거래") in got
+    assert all(d >= date(2026, 1, 10) for d, *_ in got)        # 관계를 알기 전 사건은 없다
+    assert info["pairs"] == 2 and "_bars" in info
+    assert ae.rel_group("competitor of") == "경쟁" and ae.rel_group("CEO") == "기타 관계"
+
+
+def test_inst_events_lists_and_control(tmp_path, monkeypatch):
+    from bot import daily_inst as di
+    rec_dir, raw_dir = tmp_path / "records", tmp_path / "raw"
+    rec_dir.mkdir(); raw_dir.mkdir()
+    monkeypatch.setattr(di, "_REC_DIR", rec_dir)
+    monkeypatch.setattr(di, "_RAW_DIR", raw_dir)
+    rec = {"ver": di.REC_VER, "date": "2026-12-01", "tiers": [
+        {"key": "big", "label": "시가총액 1조 이상",
+         "lists": {"strength": [{"t": "000001.KS", "n": "a"}], "turn": None, "streak": []}}]}
+    (rec_dir / "2026-12-01.json").write_text(json.dumps(rec), encoding="utf-8")
+    (rec_dir / "2026-12-02.json").write_text(json.dumps(
+        {"ver": di.REC_VER, "date": "2026-12-02", "nodata": "missing", "tiers": []}), encoding="utf-8")
+    raw = {"date": "2026-12-01", "nets": {"000002.KQ": ["b", -5e9], "000003.KS": ["c", 1e9]},
+           "mcap": {"000002": 2e12, "000003": 2e12}}
+    (raw_dir / "2026-12-01.json").write_text(json.dumps(raw), encoding="utf-8")
+    evs, info = ae._inst_events()
+    got = sorted((e["yf"], e["group"]) for e in evs)
+    assert ("000001.KS", "순매수 강도 TOP 10 · 시가총액 1조 이상") in got
+    assert ("000001.KS", "순매수 강도 TOP 10 · 전체 구간") in got
+    assert ("000002.KQ", "대조군 순매도 강도 하위 10 · 시가총액 1조 이상") in got
+    assert not any(e["yf"] == "000003.KS" for e in evs)       # 순매수는 대조군이 아니다
+    assert all(e["date"] == date(2026, 12, 1) for e in evs)
+    assert info == {"records": 1, "nodata": 1, "control_days": 1}
+
+
+def test_mention_events_top_bottom_and_prereg_phase(tmp_path, monkeypatch):
+    import math
+    from bot import alpha_mentions as am
+    (tmp_path / "mentions_daily.csv").write_text("x", encoding="utf-8")
+    (tmp_path / "coverage.csv").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(am, "thesis_dir", lambda: tmp_path)
+    monkeypatch.setattr(am, "load_mentions", lambda p: [])
+    monkeypatch.setattr(am, "load_coverage", lambda p: {})
+    monkeypatch.setattr(am, "universe_aliases", lambda: [])
+    monkeypatch.setattr(am, "load_manual", lambda ws: {})
+    keys = [f"KR:{i:06d}" for i in range(20)]
+    monkeypatch.setattr(am, "build_entity_map", lambda t, a, m: (
+        {k: {"key": k, "yf": f"{k[3:]}.KS"} for k in keys}, None))
+    # 관심 전용 종목 K19 는 편입일(12-16) 전 날이 결측이어야 한다
+    monkeypatch.setattr(am, "universe_groups", lambda al: (
+        {"hold": set(keys[:19]), "watch": {keys[19]}}, {keys[19]: date(2026, 12, 16)}))
+    d1, d2 = date(2026, 12, 15), date(2026, 12, 16)
+    monkeypatch.setattr(am, "daily_panel", lambda rows, mapped, cov: ({k: {} for k in keys}, [d1, d2]))
+    feats = {k: {d: {"level": float(i), "newlinks": math.nan} for d in (d1, d2)} for i, k in enumerate(keys)}
+    monkeypatch.setattr(am, "build_features", lambda panel, days: feats)
+    evs, info = ae._mention_events()
+    got = {(e["date"], e["key"], e["group"]) for e in evs}
+    assert (d1, keys[18], "언급 수준 상위 10% · 탐색(등록 전)") in got      # K19 는 편입 전이라 빠진다
+    assert not any(k == keys[19] and d == d1 for d, k, _ in got)
+    assert (d2, keys[19], "언급 수준 상위 10% · 확인(등록 후)") in got
+    assert (d2, keys[0], "언급 수준 하위 10% · 확인(등록 후)") in got
+    assert not any("신규 연결" in g for _, _, g in got)               # 값이 없으면 단면을 만들지 않는다
+    assert info["cross_sections"] == 2
+
+
+def test_export_events_use_post_time_kst_and_yoy_bucket(tmp_path, monkeypatch):
+    con = sqlite3.connect(tmp_path / "kr_stock.db")
+    con.execute("CREATE TABLE kr_stock_exports (stock_code TEXT, month TEXT, export_yoy REAL, posted_at TEXT)")
+    con.executemany("INSERT INTO kr_stock_exports VALUES (?,?,?,?)", [
+        ("000001", "2026-10", 35.0, "2026-11-10T16:00:00+00:00"),   # KST 11-11 01:00 → 11-11
+        ("000002", "2026-10", -4.0, "2026-11-10T09:00:00+09:00"),
+        ("000003", "2026-10", None, "2026-11-10T09:00:00+09:00"),
+        ("000004", "2026-10", 5.0, ""),
+        ("NM:LS ELECTRIC CO., LTD.", "2026-10", 9.0, "2026-11-10T09:00:00+09:00")])
+    con.commit(); con.close()
+    monkeypatch.setenv("TRADE_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(ae.am, "kr_suffix", lambda s: s)
+    evs, info = ae._export_events()
+    got = {(e["key"], e["date"], e["group"]) for e in evs}
+    assert ("KR:000001", date(2026, 11, 11), "수출 YoY ≥ +20%") in got
+    assert ("KR:000002", date(2026, 11, 10), "수출 YoY < 0") in got
+    assert ("KR:000003", date(2026, 11, 10), "전체 게시") in got
+    assert not any(k == "KR:000003" and g != "전체 게시" for k, _, g in got)
+    assert info == {"rows": 5, "no_yoy": 1, "no_date": 1, "not_code": 1}
+    assert not any("NM:" in e["yf"] for e in evs)
+
+
+def test_run_all_shares_bars_across_campaigns(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    cal = _cal(200)
+    bars = {"^KS11": _bars(cal, lambda i: 100.0), "A.KS": _bars(cal, lambda i: 100.0 + i)}
+    calls = []
+
+    def fake(syms, start, **kw):
+        calls.append((tuple(sorted(syms)), start))
+        return {s: bars[s] for s in syms if s in bars}
+    monkeypatch.setattr(ae.am, "fetch_open_bars", fake)
+    ev = lambda d0: (lambda: ([{"date": d, "key": "A", "yf": s, "group": "g"}      # noqa: E731
+                               for d in cal[d0:d0 + 40] for s in ("A.KS", "Z.KS")], {}))
+    monkeypatch.setattr(ae, "CAMPAIGNS", {"c1": dict(title="1", question="q", events=ev(20)),
+                                          "c2": dict(title="2", question="q", events=ev(30)),
+                                          "c3": dict(title="3", question="q", events=ev(0))})
+    out = ae.run_all()
+    assert len(calls) == 2, calls                       # c2 는 c1 시세를 그대로 쓴다(못 받은 Z.KS 도 다시 안 묻는다)
+    assert calls[1][1] < calls[0][1]                    # c3 은 더 이른 날부터 필요해 다시 묻는다
+    assert all("시세 붙음 0" not in o for o in out), out
+
+
+
+def test_summarize_judges_against_same_day_baseline_and_clips():
+    d0 = date(2026, 3, 2)
+    rows = []
+    for i in range(40):
+        d = d0 + timedelta(days=i)
+        rows.append({"key": "A", "entry": d, "mk": "KR", "group": "g", "ret": {20: 0.05 + 0.001 * (-1) ** i}})
+        rows.append({"key": "B", "entry": d, "mk": "KR", "group": "z", "ret": {20: 0.05 - 0.001 * (-1) ** i}})
+    base = ae.baseline(rows, 20)
+    g = ae.summarize([r for r in rows if r["group"] == "g"], 20, base)
+    assert g["mean_excess_net_bp"] > 400                 # 시장 대비는 크게 + 지만
+    assert abs(g["vs_base_bp"]) < 20 and not g["significant"]   # 같은 날 다른 사건과 비슷하면 유의 아님
+    cal = [d0 + timedelta(days=i) for i in range(30)]
+    bars = {"^KS11": {d: 100.0 for d in cal}, "X.KS": {d: (100.0 if i < 2 else 10000.0) for i, d in enumerate(cal)}}
+    r = ae.event_returns([{"date": cal[0], "key": "X", "yf": "X.KS", "group": "g"}], bars)
+    assert r[0]["ret"][5] == ae.CLIP                    # 시세 오류 한 건이 평균을 +9900% 로 만들지 않게
+
+
+def test_disk_bar_cache_fills_gaps_across_runs(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    monkeypatch.setattr(ae, "FETCH_BUDGET", 2)
+    cal = _cal(120)
+    full = {s: _bars(cal, lambda i: 100.0 + i) for s in ("^KS11", "A.KS", "B.KS", "C.KS")}
+    asked = []
+
+    def fetch(syms, start):
+        asked.append(sorted(syms))
+        return {s: full[s] for s in syms}
+    monkeypatch.setitem(ae.CAMPAIGNS, "t", dict(title="t", question="q", events=lambda: (
+        [{"date": cal[10], "key": k, "yf": f"{k}.KS", "group": "g"} for k in "ABC"], {})))
+    ae.run_campaign("t", fetch=fetch)
+    ae.run_campaign("t", fetch=fetch)
+    assert len(asked[0]) == 2                          # 예산만큼만 묻고
+    assert set(asked[1]) | set(asked[0]) == {"^KS11", "A.KS", "B.KS", "C.KS"}   # 다음 실행이 빈자리를 먼저 채운다
+    assert len(asked) == 2
+    ae.run_campaign("t", fetch=fetch)
+    assert len(asked) == 2                             # 같은 날 이미 받은 것은 다시 안 묻는다
+
+
+def test_disk_bar_cache_asks_never_fetched_before_stale(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    monkeypatch.setattr(ae, "FETCH_BUDGET", 2)
+    cal = _cal(120)
+    full = {s: _bars(cal, lambda i: 100.0 + i) for s in ("^KS11", "A.KS", "B.KS", "C.KS")}
+    ae._disk_save({s: {"start": "2000-01-01", "fetched": "2000-01-01",
+                       "bars": {d.isoformat(): v for d, v in full[s].items()}} for s in ("^KS11", "A.KS")})
+    asked = []
+    monkeypatch.setitem(ae.CAMPAIGNS, "t", dict(title="t", question="q", events=lambda: (
+        [{"date": cal[10], "key": k, "yf": f"{k}.KS", "group": "g"} for k in "ABC"], {})))
+    ae.run_campaign("t", fetch=lambda syms, start: asked.append(sorted(syms)) or {s: full[s] for s in syms})
+    assert asked == [["B.KS", "C.KS"]]                 # 한 번도 못 받은 것이 오래된 것보다 먼저

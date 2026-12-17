@@ -1,0 +1,667 @@
+"""Alpha-lab 이벤트 스터디 엔진 + 캠페인 레지스트리(사용자 2026-12-15 "1에서 6까지 다 해줘").
+
+사건(언제 알게 됐나 · 어느 종목 · 어떤 묶음) → 다음 거래일 시가 진입 → h 거래일 뒤 시가 청산의
+**시장 대비 초과수익**을 묶음별로 잰다. 학습으로 정하는 값이 없으므로 walk-forward 가 아니라
+사건 표본 그 자체를 본다 — 대신 여러 묶음을 동시에 재므로 '유의' 문턱을 높게 둔다(|t| ≥ 3).
+
+규칙(Critic 체크리스트 — `critic_checks` 가 실행 기록으로 재검사):
+  E1 t일에 알게 된 사건은 t+1 거래일 **시가**부터(벤치마크 지수 달력 기준). t일 수익률 금지.
+  E2 같은 날 몰린 사건은 날짜 단위로 평균을 낸 뒤 t 를 잰다(같은 날 사건끼리 상관 → 표본 부풀림 방지).
+  E3 비용: 왕복(국내 0.30% · 미국 0.10%) — 사건 하나를 사고팔았다고 본다.
+  E4 기간 분할(앞 절반 날짜 / 뒤 절반 날짜) 부호 일치 보고.
+  E5 사건 날짜 수 < 30 은 FLAGGED. 묶음이 많아 '유의' = |t| ≥ 3 · FLAGGED 아님 · 기간 일관.
+
+출력 = 캠페인마다 `~/alpha_campaigns/<이름>/` 에 MSML alpha-lab 과 같은 배치
+(experiments.db · adapter/manifest.json · playbook.md · output/04_milestone_NNN.md).
+
+  cd ~/stock && .venv/bin/python -m bot.alpha_events run [이름]   # 전부 또는 하나
+  cd ~/stock && .venv/bin/python -m bot.alpha_events check
+"""
+from __future__ import annotations
+
+import bisect
+import json
+import math
+import sys
+import time
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from bot import alpha_mentions as am
+
+VERSION = "alpha_events v1 (2026-12-15)"
+KST = timezone(timedelta(hours=9))
+HORIZONS = (1, 5, 20)
+COST_RT = am.COST_RT
+MIN_DATES = 30
+SIG_T = 3.0
+CLIP = 0.5            # 사건 하나의 초과수익을 ±50% 로 자른다 — 시세 오류·코드 재사용 한 건이 평균을 +100% 로 만들었다(2026-12-16 VM)
+FETCH_BUDGET = 1500   # 한 실행이 야후에 새로 묻는 심볼 상한 — 나머지는 디스크 시세를 쓰고 다음 실행이 이어 받는다
+MAX_ENTRY_GAP_DAYS = am.MAX_ENTRY_GAP_DAYS
+LOOKBACK_DAYS = 400
+
+
+def root() -> Path:
+    return Path.home() / "alpha_campaigns"
+
+
+def bench_of(yf_sym: str) -> tuple[str, str]:
+    """(시장, 벤치마크 지수). 코스피 .KS → ^KS11 · 코스닥 .KQ → ^KQ11 · 그 밖 = 미국 → ^GSPC."""
+    if yf_sym.endswith(".KQ"):
+        return "KR", "^KQ11"
+    if yf_sym.endswith(".KS"):
+        return "KR", "^KS11"
+    return "US", "^GSPC"
+
+
+# ── 수익률 ─────────────────────────────────────────────────────────────────────
+def event_returns(events: list[dict], bars: dict[str, dict[date, float]], audit: list | None = None) -> list[dict]:
+    """사건마다 horizon 별 초과수익(종목 시가→시가 − 벤치마크 시가→시가).
+    진입 = 벤치마크 달력에서 사건일 **다음** 거래일. 종목 봉이 그 날·청산 날에 정확히 있어야 한다."""
+    out = []
+    cals = {}
+    for ev in events:
+        mk, bench = bench_of(ev["yf"])
+        b = bars.get(bench) or {}
+        s = bars.get(ev["yf"]) or {}
+        cal = cals.setdefault(bench, sorted(b))
+        i = bisect.bisect_right(cal, ev["date"])
+        if i >= len(cal) or (cal[i] - ev["date"]).days > MAX_ENTRY_GAP_DAYS:
+            continue
+        e = cal[i]
+        if e not in s or s[e] <= 0:
+            continue
+        rets = {}
+        for h in HORIZONS:
+            if i + h >= len(cal):
+                continue
+            x = cal[i + h]
+            if x not in s:
+                continue
+            rets[h] = max(-CLIP, min(CLIP, (s[x] / s[e] - 1.0) - (b[x] / b[e] - 1.0)))
+        if not rets:
+            continue
+        if audit is not None:
+            audit.append({"signal": ev["date"].isoformat(), "entry": e.isoformat(), "next_bar": e.isoformat(),
+                          "bench": bench})
+        out.append({**ev, "mk": mk, "entry": e, "ret": rets})
+    return out
+
+
+def _tstat(xs: list[float]) -> float:
+    n = len(xs)
+    if n < 2:
+        return math.nan
+    mu = sum(xs) / n
+    sd = math.sqrt(sum((x - mu) ** 2 for x in xs) / (n - 1))
+    return mu / (sd / math.sqrt(n)) if sd > 0 else math.nan
+
+
+def baseline(rows: list[dict], h: int) -> dict[date, float]:
+    """같은 캠페인의 **모든** 사건(묶음 중복 제거)의 날짜별 평균 초과수익 — 묶음 판정의 기준선.
+    2026-12-16 VM: 20일 초과수익이 거의 모든 묶음에서 +3~7% 였다(생존·시총 쏠림처럼 묶음과 무관한 치우침).
+    그래서 '시장 대비' 가 아니라 '같은 날 다른 사건 대비' 로 판정한다."""
+    seen, by_d = set(), {}
+    for r in rows:
+        k = (r["key"], r["entry"])
+        if h in r["ret"] and k not in seen:
+            seen.add(k)
+            by_d.setdefault(r["entry"], []).append(r["ret"][h])
+    return {d: sum(v) / len(v) for d, v in by_d.items()}
+
+
+def summarize(rows: list[dict], h: int, base: dict | None = None) -> dict:
+    """한 묶음·한 horizon. 날짜별 평균 → 날짜 단위 t(E2). 순·총 모두 날짜 가중(서로 비교되게).
+    `base` 가 있으면 날짜마다 (묶음 평균 − 기준선) 을 재고 **그 값으로** 유의를 판정한다."""
+    by_d: dict[date, list] = {}
+    for r in rows:
+        if h in r["ret"]:
+            by_d.setdefault(r["entry"], []).append((r["ret"][h], COST_RT[r["mk"]]))
+    if not by_d:
+        return {"status": "no_samples", "reason": f"{h}거래일 뒤 시세가 있는 사건 없음"}
+    ds = sorted(by_d)
+    g = [sum(x for x, _ in by_d[d]) / len(by_d[d]) for d in ds]
+    m = [sum(x - c for x, c in by_d[d]) / len(by_d[d]) for d in ds]
+    rel = [g[i] - base[d] for i, d in enumerate(ds)] if base else m
+    n = len(m)
+    half = n // 2
+    r1 = sum(rel[:half]) / half if half else math.nan
+    r2 = sum(rel[half:]) / (n - half) if n - half else math.nan
+    n_ev = sum(len(v) for v in by_d.values())
+    t_rel = _tstat(rel)
+    flagged = n < MIN_DATES
+    consistent = (r1 > 0) == (r2 > 0) if half and n - half else None
+    clipped = sum(1 for v in by_d.values() for x, _ in v if abs(x) >= CLIP)
+    return {
+        "status": "ok", "h": h, "n_events": n_ev, "n_dates": n,
+        "mean_excess_net_bp": sum(m) / n * 1e4, "mean_excess_gross_bp": sum(g) / n * 1e4,
+        "t_dates": _tstat(m), "hit_rate": sum(1 for x in m if x > 0) / n,
+        "vs_base_bp": sum(rel) / n * 1e4, "t_vs_base": t_rel,
+        "first_half_bp": r1 * 1e4, "second_half_bp": r2 * 1e4, "split_consistent": consistent,
+        "flagged": flagged, "clipped": clipped,
+        "significant": bool(not flagged and consistent and t_rel == t_rel and abs(t_rel) >= SIG_T),
+        "sample_from": ds[0].isoformat(), "sample_to": ds[-1].isoformat(),
+    }
+
+
+def critic_checks(audit: list[dict]) -> list[str]:
+    bad = []
+    for a in audit:
+        if not a["signal"] < a["entry"] == a["next_bar"]:
+            bad.append(f"E1 위반: 사건 {a['signal']} 진입 {a['entry']}")
+    return bad[:50]
+
+
+# ── 캠페인 ─────────────────────────────────────────────────────────────────────
+def _dart_events() -> tuple[list[dict], dict]:
+    """① DART 공시: 공시 접수일(rcept_dt) = 알게 된 날. 묶음 = 🔥 톤(호재/악재/판단/없음) + 분류.
+    톤은 대시보드와 같은 판정(`dart_feed.significance_info`, #38) — 시총·주식수가 필요한 규칙은 빠진다."""
+    from bot import dart_feed as df
+    evs, info = [], {"files": 0, "items": 0, "no_code": 0}
+    for p in sorted(df._ARCHIVE_DIR.glob("????-??-??.json")):
+        info["files"] += 1
+        try:
+            items = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:                                      # noqa: BLE001
+            continue
+        for it in items if isinstance(items, list) else []:
+            info["items"] += 1
+            code = str(it.get("stock_code") or "").strip()
+            try:
+                d = date.fromisoformat(f"{str(it.get('date'))[:4]}-{str(it.get('date'))[4:6]}-{str(it.get('date'))[6:8]}"
+                                       if len(str(it.get("date") or "")) == 8 else str(it.get("date"))[:10])
+            except ValueError:
+                continue
+            if len(code) != 6:
+                info["no_code"] += 1
+                continue
+            try:
+                si = df.significance_info(it)
+            except Exception:                                  # noqa: BLE001
+                si = None
+            tone = df.SIG_TONES[si[1]][1] if si and si[1] in df.SIG_TONES else "없음"
+            yf = am.kr_suffix(f"{code}.KS")
+            for g in (f"톤:{tone}", f"분류:{it.get('category') or '?'}"):
+                evs.append({"date": d, "key": f"KR:{code}", "yf": yf, "group": g})
+    return evs, info
+
+
+def _num(v):
+    try:
+        x = float(str(v).replace(",", ""))
+        return x if x > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _research_events() -> tuple[list[dict], dict]:
+    """② 리서치 목표가 변경: 네이버 종목 리포트 목록(`market_overview` 일별 캐시 kr_YYYY-MM-DD.json)을 합쳐
+    같은 증권사·같은 종목의 **직전 리포트 목표가**와 비교한다. 묶음 = 상향 / 하향 / 유지 / 첫 목표가 + 전체.
+    리포트 날짜 = 알게 된 날(그날 장중에 나온다 — 다음 거래일 시가 진입이 보수적)."""
+    import re
+    from bot.market_overview import _CACHE_DIR
+    rows, seen, info = [], set(), {"files": 0, "rows": 0, "with_target": 0}
+    for p in sorted((_CACHE_DIR / "research").glob("kr_*.json")):
+        if not re.fullmatch(r"kr_\d{4}-\d{2}-\d{2}\.json", p.name):
+            continue                                           # kr_industry_ · kr_strategy_ 는 종목 리포트가 아니다
+        info["files"] += 1
+        try:
+            js = json.loads(p.read_text(encoding="utf-8"))
+        except Exception:                                      # noqa: BLE001
+            continue
+        for r in (js.get("rows") if isinstance(js, dict) else js) or []:
+            code = str(r.get("code") or "").strip()
+            try:
+                d = date.fromisoformat(str(r.get("date") or "").replace(".", "-")[:10])
+            except ValueError:
+                continue
+            k = (code, r.get("broker"), d, r.get("title"))
+            if len(code) != 6 or k in seen:
+                continue
+            seen.add(k)
+            rows.append({"code": code, "broker": r.get("broker") or "", "date": d, "target": _num(r.get("target"))})
+    info["rows"] = len(rows)
+    evs, last = [], {}
+    for r in sorted(rows, key=lambda r: (r["date"], r["code"], r["broker"])):
+        yf = am.kr_suffix(f"{r['code']}.KS")
+        base = {"date": r["date"], "key": f"KR:{r['code']}", "yf": yf}
+        evs.append({**base, "group": "전체 리포트"})
+        if r["target"] is None:
+            continue
+        info["with_target"] += 1
+        prev = last.get((r["code"], r["broker"]))
+        last[(r["code"], r["broker"])] = r["target"]
+        g = ("첫 목표가" if prev is None else "목표가 상향" if r["target"] > prev * 1.001
+             else "목표가 하향" if r["target"] < prev * 0.999 else "목표가 유지")
+        evs.append({**base, "group": g})
+    return evs, info
+
+
+def _inst_events() -> tuple[list[dict], dict]:
+    """④ 기관 순매수 지속성: Daily 기관매수 기록(`~/.tradingagents/daily_inst/records`)의 구간 × 목록(강도·전환·
+    5일 연속) TOP 10 에 오른 종목. 기록은 그날 애프터마켓 뒤에 굳으므로 다음 거래일 시가 진입이 정직하다.
+    대조군 = 원자료(최근 45일만 남는다)의 같은 구간 **순매도 강도** 하위 10 — 기록에 없는 날은 만들지 않는다."""
+    from bot import daily_inst as di
+    evs, info = [], {"records": 0, "nodata": 0, "control_days": 0}
+    labels = dict(di.LISTS)
+    for rec in di.load_records():
+        try:
+            d = date.fromisoformat(str(rec.get("date")))
+        except ValueError:
+            continue
+        if rec.get("nodata"):
+            info["nodata"] += 1
+            continue
+        info["records"] += 1
+        for tier in rec.get("tiers") or []:
+            for lk, rows in (tier.get("lists") or {}).items():
+                for r in rows or []:
+                    t = str(r.get("t") or "")
+                    if not t:
+                        continue
+                    base = {"date": d, "key": f"KR:{t.split('.')[0]}", "yf": t}
+                    evs.append({**base, "group": f"{labels.get(lk, lk)} · {tier.get('label')}"})
+                    evs.append({**base, "group": f"{labels.get(lk, lk)} · 전체 구간"})
+        raw, cap = di.load_raw(d.isoformat()), di.cached_mcap(d.isoformat())
+        if not (raw and isinstance(raw.get("nets"), dict) and cap):
+            continue
+        info["control_days"] += 1
+        for key, label, lo, hi in di.TIERS:
+            neg = []
+            for t, v in raw["nets"].items():
+                c = cap.get(t.split(".")[0])
+                if c and c > 0 and c >= lo and (hi is None or c < hi) and v[1] < 0:
+                    neg.append((v[1] / c, t))
+            for _, t in sorted(neg)[:di.TOP_N]:
+                evs.append({"date": d, "key": f"KR:{t.split('.')[0]}", "yf": t,
+                            "group": f"대조군 순매도 강도 하위 10 · {label}"})
+    return evs, info
+
+
+PREREG = date(2026, 12, 15)   # ⑤ 가설을 적은 날 — 이후 자료만 '확인' 표본(그 전은 이 가설을 낳은 탐색 표본)
+MENTION_Q = 0.10              # 하루 단면의 상·하위 비율(고정값)
+MENTION_MIN_KEYS = 10         # 그날 값이 있는 종목이 이보다 적으면 단면을 만들지 않는다
+_MENTION_FEATS = (("level", "언급 수준"), ("newlinks", "신규 연결"))
+
+
+def _mention_events() -> tuple[list[dict], dict]:
+    """⑤ 언급 역추세(사전등록 2026-12-15): v2 에서 언급 수준·신규 연결의 IC 가 음수(t≈−2, FLAGGED)였다.
+    가설 = 그날 단면 **상위 10%** 는 다음 거래일 시가부터 시장 대비 **음(−)**, 하위 10% 는 양(+). 피처·유니버스
+    (보유 + 관심은 편입일 이후)는 `alpha_mentions` 와 같다. 묶음은 등록 전 '탐색'과 등록 후 '확인'으로 나뉜다 —
+    판정은 확인 표본으로만 한다(탐색 표본은 이 가설을 만든 자료라 다시 쓰면 순환이다)."""
+    td = am.thesis_dir()
+    mp, cp = td / "mentions_daily.csv", td / "coverage.csv"
+    info = {"keys": 0, "days": 0, "cross_sections": 0}
+    if not (mp.exists() and cp.exists()):
+        info["missing"] = "mentions_daily.csv·coverage.csv 없음"
+        return [], info
+    rows = am.load_mentions(mp)
+    tot: dict[str, float] = {}
+    for r in rows:
+        tot[r["entity"]] = tot.get(r["entity"], 0) + r["docs"]
+    al = am.universe_aliases()
+    mapped, _ = am.build_entity_map(tot, al, am.load_manual(am.workspace()))
+    groups, since = am.universe_groups(al)
+    cov = am.load_coverage(cp)
+    panel, days = am.daily_panel(rows, mapped, cov)   # thesis 백필(basis=arrival) 날은 alpha_mentions 와 같이 뺀다
+    feats = am.build_features(panel, days)
+    feats = {**{k: v for k, v in feats.items() if k in groups["hold"]},
+             **am.mask_before({k: v for k, v in feats.items() if k in groups["watch"] and k not in groups["hold"]},
+                              since)}
+    yf = {ent["key"]: ent["yf"] for ent in mapped.values()}
+    info.update(keys=len(feats), days=len(days), backfill_days_excluded=am.excluded_days(cov)[am.BACKFILL])
+    evs = []
+    for d in days:
+        phase = "확인(등록 후)" if d > PREREG else "탐색(등록 전)"
+        for f, label in _MENTION_FEATS:
+            xs = sorted((v, k) for k in feats
+                        for v in [(feats[k].get(d) or {}).get(f, math.nan)] if not math.isnan(v))
+            if len(xs) < MENTION_MIN_KEYS:
+                continue
+            info["cross_sections"] += 1
+            n = max(1, int(len(xs) * MENTION_Q))
+            for side, picks in (("상위 10%", xs[-n:]), ("하위 10%", xs[:n])):
+                for _, k in picks:
+                    evs.append({"date": d, "key": k, "yf": yf[k], "group": f"{label} {side} · {phase}"})
+    return evs, info
+
+
+EXPORT_YOY_HI = 20.0          # ⑥ 묶음 경계(%, 고정값 — 학습하지 않는다)
+
+
+def export_db_path() -> Path:
+    import os
+    base = os.environ.get("TRADE_DATA_DIR") or Path.home() / ".trade"
+    return Path(base) / "kr_stock.db"
+
+
+def _kst_day(ts) -> date | None:
+    try:
+        t = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if t.tzinfo is None:                                       # 저장 규약이 tz 를 안 붙였으면 KST 로 읽는다
+        t = t.replace(tzinfo=am.KST)
+    return t.astimezone(am.KST).date()
+
+
+def _export_events() -> tuple[list[dict], dict]:
+    """⑥ 수출 YoY → 주가(월간): 나쁜양파 종목별 수출(`~/.trade/kr_stock.db`, 읽기 전용)의 (종목, 월) 행.
+    사건일 = **게시 시각(KST)** — 그 달 수출을 시장이 처음 안 날이다(그 달 말일로 두면 미래를 본다).
+    묶음 = 수출 YoY ≥ +20% / 0~+20% / < 0 + 전체. 월 1건이라 표본이 느리게 쌓인다(FLAGGED 가 정상)."""
+    import sqlite3
+    p = export_db_path()
+    from bot.krx_code import is_krx_code
+    info = {"rows": 0, "no_yoy": 0, "no_date": 0, "not_code": 0}
+    if not p.exists():
+        info["missing"] = f"{p.name} 없음"
+        return [], info
+    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    try:
+        rows = con.execute("SELECT stock_code, month, export_yoy, posted_at FROM kr_stock_exports").fetchall()
+    finally:
+        con.close()
+    evs = []
+    for code, month, yoy, posted in rows:
+        code = str(code or "").strip()
+        if not code:
+            continue
+        info["rows"] += 1
+        if not is_krx_code(code):                              # 'NM:회사명' 처럼 코드를 못 찾은 행(2026-12-16 VM)
+            info["not_code"] += 1
+            continue
+        d = _kst_day(posted)
+        if d is None:
+            info["no_date"] += 1
+            continue
+        base = {"date": d, "key": f"KR:{code}", "yf": am.kr_suffix(f"{code}.KS")}
+        evs.append({**base, "group": "전체 게시"})
+        if yoy is None:
+            info["no_yoy"] += 1
+            continue
+        g = ("수출 YoY ≥ +20%" if yoy >= EXPORT_YOY_HI else "수출 YoY 0 ~ +20%" if yoy >= 0 else "수출 YoY < 0")
+        evs.append({**base, "group": g})
+    return evs, info
+
+
+SHOCK = 0.05          # 연결사 '큰 움직임' — 시가→다음 시가 ±5%(고정값, 학습하지 않는다)
+_REL_GROUPS = (("공급·거래", ("공급", "납품", "고객", "발주", "수주", "계약", "supplier", "supplies", "customer",
+                             "supply", "order", "contract")),
+               ("경쟁", ("경쟁", "competitor", "compete", "rival")))
+
+
+def rel_group(rel: str) -> str:
+    r = str(rel or "").casefold()
+    for g, kws in _REL_GROUPS:
+        if any(k in r for k in kws):
+            return g
+    return "기타 관계"
+
+
+def kg_path() -> Path:
+    import os
+    return Path(os.environ.get("THESIS_KG_DB") or Path.home() / "Thesis" / "data" / "kg.db")
+
+
+def _kg_events() -> tuple[list[dict], dict]:
+    """③ KG 관계 전파: thesis KG(읽기 전용)에서 **양 끝이 모두 내 유니버스 종목**인 관계를 뽑고, 한쪽(A)이
+    시가→다음 시가 ±5% 움직인 날을 사건으로 다른 쪽(B)의 이후 초과수익을 잰다.
+
+    - A 의 움직임은 A 의 다음 거래일 시가에야 확정 → 그 날짜가 '알게 된 날'(B 진입은 그 **뒤** 거래일).
+    - 관계는 그 날까지 KG 에 들어온 것만(엣지 ts 날짜 ≤ 사건일) — 나중에 알게 된 관계로 과거를 재지 않는다.
+    - 묶음 = 방향(급등/급락) × 관계 종류(공급·거래/경쟁/기타 — 관계 이름의 낱말로 가른다)."""
+    import sqlite3
+    db = kg_path()
+    info: dict = {"db": str(db)}
+    if not db.exists():
+        return [], {**info, "reason": "KG DB 없음"}
+    al = am.universe_aliases()
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=30)
+    try:
+        names = [r[0] for r in con.execute("SELECT src FROM edges UNION SELECT dst FROM edges")]
+        mapped, _ = am.build_entity_map({n: 1.0 for n in names}, al, {})
+        pair_first: dict[tuple, tuple] = {}
+        rel_count: dict[str, int] = {}
+        for src, rel, dst, ts in con.execute("SELECT src, rel, dst, ts FROM edges"):
+            a, b = mapped.get(src), mapped.get(dst)
+            if not a or not b or a["key"] == b["key"]:
+                continue
+            g = rel_group(rel)
+            rel_count[str(rel)] = rel_count.get(str(rel), 0) + 1
+            try:
+                d = date.fromisoformat(str(ts)[:10])
+            except ValueError:
+                continue
+            for x, y in ((a, b), (b, a)):                      # 관계는 양방향으로 전파를 본다
+                k = (x["yf"], y["yf"], y["key"], g)
+                if k not in pair_first or d < pair_first[k][0]:
+                    pair_first[k] = (d,)
+    finally:
+        con.close()
+    info.update(entities_mapped=len(mapped), pairs=len(pair_first),
+                top_rels=sorted(rel_count.items(), key=lambda kv: -kv[1])[:10])
+    if not pair_first:
+        return [], {**info, "reason": "양 끝이 모두 유니버스 종목인 관계 없음"}
+    a_syms = sorted({k[0] for k in pair_first})
+    start = min(v[0] for v in pair_first.values()) - timedelta(days=10)
+    bars = am.fetch_open_bars(a_syms, start)
+    shocks: dict[str, list[tuple[date, str]]] = {}
+    for sym, b in bars.items():
+        ds = sorted(b)
+        for i in range(len(ds) - 1):
+            r = b[ds[i + 1]] / b[ds[i]] - 1.0
+            if abs(r) >= SHOCK:
+                shocks.setdefault(sym, []).append((ds[i + 1], "급등" if r > 0 else "급락"))
+    evs, seen = [], set()
+    for (a_sym, b_sym, b_key, g), (known,) in pair_first.items():
+        for d, way in shocks.get(a_sym, []):
+            k = (b_key, d, way, g)
+            if d < known or k in seen:
+                continue
+            seen.add(k)
+            evs.append({"date": d, "key": b_key, "yf": b_sym, "group": f"연결사 {way} · {g}"})
+    info["_bars"] = bars
+    return evs, info
+
+
+CAMPAIGNS: dict[str, dict] = {
+    "dart_events": dict(title="① DART 공시 이벤트 스터디",
+                        question="공시 종류(🔥 호재/악재/판단, 분류)별로 다음 거래일 시가부터 시장 대비 초과수익이 나는가",
+                        events=_dart_events),
+    "research_targets": dict(title="② 리서치 목표가 변경",
+                             question="같은 증권사의 직전 목표가 대비 상향/하향 리포트가 다음 거래일 시가부터 시장 대비 초과수익을 내는가",
+                             events=_research_events),
+    "kg_propagation": dict(title="③ KG 관계 전파",
+                           question="thesis KG 로 엮인 회사가 ±5% 움직인 뒤 내 종목이 따라가는가(공급·거래/경쟁/기타)",
+                           events=_kg_events),
+    "inst_persistence": dict(title="④ 기관 순매수 지속성",
+                             question="기관 순매수 강도·전환·5일 연속 TOP 10 종목이 다음 거래일 시가부터 시장 대비 초과수익을 내는가(대조군: 순매도 강도 하위 10)",
+                             events=_inst_events),
+    "mention_contrarian": dict(title="⑤ 언급 역추세(사전등록 2026-12-15)",
+                               question="언급 수준·신규 연결 단면 상위 10% 는 시장 대비 음(−), 하위 10% 는 양(+)의 초과수익을 내는가 — '확인(등록 후)' 묶음으로만 판정",
+                               events=_mention_events),
+    "export_yoy": dict(title="⑥ 수출 YoY → 주가(월간)",
+                       question="종목별 수출 YoY 게시(나쁜양파) 다음 거래일 시가부터 시장 대비 초과수익이 YoY 묶음별로 갈리는가",
+                       events=_export_events),
+}
+
+
+# ── 워크스페이스 ───────────────────────────────────────────────────────────────
+PRIMARY = {"primary_metric": "mean_excess_net_bp", "extract_key": "mean_excess_net_bp",
+           "direction": "maximize", "display_name": "평균 초과수익(bp, 비용 차감)",
+           "secondary_metrics": ["t_dates", "n_events", "n_dates", "hit_rate", "flagged", "significant"]}
+
+
+def _write_manifest(ws: Path, name: str, spec: dict):
+    (ws / "adapter").mkdir(parents=True, exist_ok=True)
+    m = {"domain_name": name, "domain_description": spec["question"],
+         "phase2_framework_description": f"{VERSION} 결정적 이벤트 스터디(bot/alpha_events.py)",
+         "phase2_review_file": "review.md", "metric": PRIMARY,
+         "experiment": {"required_files": [], "entry_point": "bot/alpha_events.py", "results_dir": "results",
+                        "results_file": "metrics.json", "framework_dir": "", "framework_files": []}}
+    (ws / "adapter" / "manifest.json").write_text(json.dumps(m, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _report(name, spec, results, info, n_events, viol, span) -> str:
+    L = [f"# Milestone — {name}", f"_{VERSION} · {datetime.now(KST):%Y-%m-%d %H:%M} KST_", "",
+         f"- 질문: {spec['question']}",
+         f"- 사건 {n_events}건(시세 붙은 것) · 기간 {span} · 원천 {json.dumps(info, ensure_ascii=False)}",
+         f"- 측정: 사건일 다음 거래일 시가 진입 → h 거래일 뒤 시가 · 시장 지수 대비 · 비용(왕복) 국내 "
+         f"{COST_RT['KR']:.2%} · 미국 {COST_RT['US']:.2%} · t = 날짜 단위 · 사건 하나는 ±{CLIP:.0%} 로 자름",
+         f"- **판정 기준 = '전체 대비'**: 같은 날 이 캠페인의 모든 사건 평균을 뺀 값. '유의' = 그 t 의 |t|≥{SIG_T:g}·"
+         f"날짜≥{MIN_DATES}·전반/후반 같은 부호. '시장 대비' 는 참고(모든 묶음에 같은 치우침이 실릴 수 있다).",
+         "", "| 묶음 | h | 사건 | 날짜 | 시장 대비(bp, 순/총) | 전체 대비(bp) | t(전체 대비) | 적중 | 전반/후반(전체 대비) | 잘림 | 판정 |",
+         "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for (g, h), r in sorted(results.items()):
+        if r.get("status") != "ok":
+            L.append(f"| {g} | {h} | — | — | — | — | — | — | {r.get('status')}: {r.get('reason', '')} |")
+            continue
+        v = ("FLAGGED(날짜 부족)" if r["flagged"] else "⭐ 유의" if r["significant"]
+             else "기간 불일치" if r["split_consistent"] is False else "유의 아님")
+        L.append(f"| {g} | {h} | {r['n_events']} | {r['n_dates']} | {r['mean_excess_net_bp']:.1f}/"
+                 f"{r['mean_excess_gross_bp']:.1f} | {r['vs_base_bp']:.1f} | {am._fmt(r['t_vs_base'])} | "
+                 f"{r['hit_rate']:.0%} | {am._fmt(r['first_half_bp'], '{:.1f}')}/"
+                 f"{am._fmt(r['second_half_bp'], '{:.1f}')} | {r['clipped']} | {v} |")
+    L += ["", "## Critic 재검사", "✅ E1 위반 없음" if not viol else "❌ " + "; ".join(viol), "",
+          "## 한계", "- 묶음을 여럿 동시에 재므로 우연히 |t|≥2 가 몇 개는 나온다 — '유의' 는 |t|≥3 만.",
+          "- 상장폐지·거래정지 종목은 시세가 없어 빠진다(생존 편향 — 악재 묶음이 덜 나쁘게 보일 수 있다)."]
+    return "\n".join(L) + "\n"
+
+
+def _disk_path() -> Path:
+    return root() / "_bars" / "open_bars.json.gz"
+
+
+def _disk_load() -> dict:
+    """{심볼: {start, fetched(KST 날짜), bars: {날짜: 시가}}} — 요청 제한으로 못 받은 종목을 다음 실행이 이어 받는다."""
+    import gzip
+    try:
+        d = json.loads(gzip.decompress(_disk_path().read_bytes()).decode("utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:                                          # noqa: BLE001
+        return {}
+
+
+def _disk_save(d: dict) -> None:
+    import gzip
+    import os
+    p = _disk_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_bytes(gzip.compress(json.dumps(d, ensure_ascii=False).encode("utf-8")))
+    os.replace(tmp, p)
+
+
+def _progress(done: int, total: int, got: int, attempt: int) -> None:
+    print(f"  [시세{' 재시도' if attempt else ''} {done}/{total} · 받음 {got}]", file=sys.stderr, flush=True)
+
+
+def run_campaign(name: str, *, fetch=None, cache: dict | None = None) -> list[str]:
+    """`cache` = {심볼: (시작일, 봉)} — run_all 이 캠페인끼리 넘긴다. 시작일이 이번 요구보다 이르거나 같으면
+    다시 묻지 않는다(같은 국내 종목을 ①~⑥ 이 각자 받느라 수십 분이 걸렸다)."""
+    spec = CAMPAIGNS[name]
+    ws = root() / name
+    ws.mkdir(parents=True, exist_ok=True)
+    _write_manifest(ws, name, spec)
+    evs, info = spec["events"]()
+    pre = info.pop("_bars", {}) or {}                          # 사건을 만들며 이미 받은 시세는 다시 묻지 않는다
+    if not evs:
+        return [f"{name}: 사건 없음 — {info}"]
+    start = min(e["date"] for e in evs) - timedelta(days=10)
+    syms = sorted({e["yf"] for e in evs} | {bench_of(e["yf"])[1] for e in evs})
+    cache = {} if cache is None else cache
+    for s, b in pre.items():
+        cache[s] = (start, b)
+    need = [s for s in syms if not (s in cache and cache[s][0] <= start)]
+    print(f"{name}: 사건 {len(evs)} · 종목 {len(syms)}(공유 시세 재사용 {len(syms) - len(need)} · 새로 받음 {len(need)})",
+          file=sys.stderr, flush=True)
+    if need:
+        disk = _disk_load()
+        today = datetime.now(KST).date().isoformat()
+        fresh = [s for s in need if (disk.get(s) or {}).get("fetched") == today
+                 and (disk[s].get("start") or "9") <= start.isoformat() and disk[s].get("bars")]
+        stale = [s for s in need if s not in fresh]
+        # 한 번도 못 받은 것 먼저, 그다음 오래전에 받은 것 — 한 실행은 FETCH_BUDGET 까지만 묻는다
+        stale.sort(key=lambda s: (bool((disk.get(s) or {}).get("bars")), (disk.get(s) or {}).get("fetched") or ""))
+        ask = stale[:FETCH_BUDGET]
+        print(f"  디스크 시세 오늘분 {len(fresh)} · 야후에 물음 {len(ask)} · 예산 밖(옛 디스크 시세 사용) "
+              f"{len(stale) - len(ask)}", file=sys.stderr, flush=True)
+        got = (fetch or (lambda x, st: am.fetch_open_bars(x, st, progress=_progress)))(ask, start) if ask else {}
+        for s in ask:
+            if got.get(s):
+                old = (disk.get(s) or {}).get("bars") or {}
+                old.update({d.isoformat(): v for d, v in got[s].items()})
+                disk[s] = {"start": min(start.isoformat(), (disk.get(s) or {}).get("start") or "9"),
+                           "fetched": today, "bars": old}
+        _disk_save(disk)
+        for s in need:                                         # 못 받은 심볼도 기록 — 다음 캠페인이 또 묻지 않게
+            b = (disk.get(s) or {}).get("bars") or {}
+            cache[s] = (start, {date.fromisoformat(d): v for d, v in b.items()})
+    bars = {s: cache[s][1] for s in syms if cache.get(s) and cache[s][1]}
+    audit: list = []
+    rows = event_returns(evs, bars, audit)
+    groups = sorted({e["group"] for e in evs})
+    bases = {h: baseline(rows, h) for h in HORIZONS}
+    results = {(g, h): summarize([r for r in rows if r["group"] == g], h, bases[h])
+               for g in groups for h in HORIZONS}
+    viol = critic_checks(audit)
+    con = am._db(ws)
+    now = time.time()
+    for (g, h), r in results.items():
+        nm = f"{g}__h{h}"
+        con.execute(
+            "INSERT INTO experiments (name, description, hypothesis, status, config_json, results_json,"
+            " created_at, updated_at, finished_at) VALUES (?,?,?,?,?,?,?,?,?)"
+            " ON CONFLICT(name) DO UPDATE SET status=excluded.status, results_json=excluded.results_json,"
+            " updated_at=excluded.updated_at, finished_at=excluded.finished_at",
+            (nm, f"{g} 사건 → {h}거래일 시장 대비 초과수익(순)", spec["question"],
+             "done" if r.get("status") == "ok" else "analyzed",
+             json.dumps({"group": g, "h": h, "cost_rt": COST_RT}, ensure_ascii=False),
+             json.dumps({k: am._clean(v) for k, v in r.items()}, ensure_ascii=False), now, now, now))
+    con.commit()
+    con.close()
+    span = f"{min(r['entry'] for r in rows)}~{max(r['entry'] for r in rows)}" if rows else "—"
+    n_rows = len({(r['key'], r['entry']) for r in rows})
+    ms_end = max(e["date"] for e in evs).isoformat()
+    am._milestone_path(ws, ms_end).write_text(_report(name, spec, results, info, n_rows, viol, span), encoding="utf-8")
+    sig = [f"{g} h{h}" for (g, h), r in results.items() if r.get("significant")]
+    (ws / "playbook.md").write_text(
+        f"# Playbook — {name}\n_{VERSION}_\n\n## 질문\n{spec['question']}\n\n## 현재 판정\n"
+        + ("\n".join(f"- ⭐ {s}" for s in sig) if sig else "- 유의한 묶음 없음(|t|≥3·날짜≥30·기간 일관)") + "\n",
+        encoding="utf-8")
+    return [f"{name}: 사건 {len(evs)}(시세 붙음 {len(rows)}) · 묶음 {len(groups)} · 유의 {len(sig)} · "
+            f"Critic {'✅' if not viol else f'❌ {len(viol)}'} · 종목 시세 못 받음 "
+            f"{len({e['yf'] for e in evs} - set(bars))}"]
+
+
+def run_all() -> list[str]:
+    out, cache = [], {}
+    for name in CAMPAIGNS:
+        try:
+            out += run_campaign(name, cache=cache)
+        except Exception as exc:                               # noqa: BLE001
+            out.append(f"{name}: ❌ {type(exc).__name__}: {exc}")
+    return out
+
+
+def check() -> list[str]:
+    L = [f"{VERSION} · python {sys.executable} · {root()}"]
+    for name in CAMPAIGNS:
+        ws = root() / name
+        ms = sorted((ws / "output").glob("04_milestone_*.md")) if (ws / "output").is_dir() else []
+        L.append(f"  {name}: " + (f"마일스톤 {len(ms)}개 (최신 {ms[-1].name})" if ms else "아직 실행 전"))
+    return L
+
+
+if __name__ == "__main__":
+    try:                                                       # CLI 는 봇과 달리 .env 를 안 읽는다(#23) — KRX 로그인용
+        from dotenv import load_dotenv
+        load_dotenv(Path.home() / "stock" / ".env")
+    except Exception:                                          # noqa: BLE001
+        pass
+    a = sys.argv[1:]
+    if a[:1] == ["run"]:
+        print(VERSION)
+        print("\n".join(run_campaign(a[1]) if len(a) > 1 else run_all()))
+    else:
+        print("\n".join(check()))

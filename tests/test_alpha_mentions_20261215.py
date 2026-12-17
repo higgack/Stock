@@ -313,3 +313,120 @@ def test_old_unsplit_rows_are_cancelled_not_deleted(tmp_path):
     st = dict(con.execute("SELECT name, status FROM experiments"))
     assert st[am.EXPERIMENTS[0]["name"]] == "cancelled"
     assert all(st[r["name"]] == "to_implement" for r in am.RUNS)
+
+
+def test_short_data_reports_reason_not_bare_no_samples(tmp_path):
+    """2026-12-15 VM 첫 실행: 90일 데이터에 7개 전부 'no_samples' 만 찍혀 원인을 못 갈랐다."""
+    feats, bars, mk, days = _synthetic(n_days=90)
+    r = am.walk_forward(feats, bars, mk, days, "surge", 5)
+    assert r["status"] == "too_short"
+    assert "신호일" in r["reason"] and "필요 80일" in r["reason"] and "KR" in r["reason"] and "US" in r["reason"]
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    con = am._db(ws)
+    am.upsert(con, am.RUNS[0], "analyzed", r)
+    con.close()
+    out = "\n".join(am.cmd_check(ws))
+    assert am.VERSION in out and "too_short: KR: 평일 신호일" in out
+
+
+def test_fetch_chunks_and_retries_only_missing(monkeypatch):
+    """2026-12-15 VM: 411개를 한 번에 물어 105개가 429 — 묶음으로 나누고 못 받은 것만 한 번 더."""
+    import sys
+    import types
+    import pandas as pd
+    calls = []
+
+    def download(syms, **kw):
+        calls.append(list(syms))
+        ok = [s for s in syms if not (s == "B.KS" and len(calls) == 1)]   # 첫 묶음에서 B 만 실패
+        if not ok:
+            return pd.DataFrame()
+        idx = pd.to_datetime(["2026-01-05", "2026-01-06"])
+        cols = pd.MultiIndex.from_product([ok, ["Open"]])
+        return pd.DataFrame([[1.0] * len(ok), [2.0] * len(ok)], index=idx, columns=cols)
+    monkeypatch.setitem(sys.modules, "yfinance", types.SimpleNamespace(download=download))
+    monkeypatch.setattr(am, "YF_CHUNK", 2)
+    slept = []
+    syms = ["A.KS", "B.KS", "C.KS"]
+    prog = []
+    out = am.fetch_open_bars(syms, date(2026, 1, 1), sleep=slept.append, progress=lambda *a: prog.append(a))
+    assert set(out) == set(syms)
+    assert prog == [(2, 3, 1, 0), (3, 3, 2, 0), (1, 1, 3, 1)]      # 묶음마다 (진행, 전체, 받음, 재시도)
+    assert calls[:2] == [["A.KS", "B.KS"], ["C.KS"]] and calls[2] == ["B.KS"]
+    assert am.YF_RETRY_WAIT_SEC in slept
+
+
+def test_kr_suffix_uses_krx_market_lists(monkeypatch):
+    import bot.market as mkt
+    monkeypatch.setattr(mkt, "_kr_market_code_sets", lambda: ({"005930"}, {"033170"}))
+    assert am.kr_suffix("033170.KS") == "033170.KQ" and am.kr_suffix("005930.KS") == "005930.KS"
+    assert am.kr_suffix("NVDA") == "NVDA"
+
+
+def test_universe_aliases_wires_kr_suffix_fix(monkeypatch):
+    """배선: 보유 종목(접미 없음 → .KS 짐작)이 코스닥이면 .KQ 로 묻는다."""
+    import bot.holdings_news as hn
+    import bot.market as mkt
+    import bot.market_favorites as mf
+    monkeypatch.setattr(mkt, "_kr_market_code_sets", lambda: ({"005930"}, {"033170", "045970"}))
+    monkeypatch.setattr(hn, "universe", lambda *a, **k: ([
+        {"key": "KR:033170", "market": "KR", "ticker": "033170", "name": "가상코스닥", "sym": "033170"}], {}))
+    monkeypatch.setattr(mf, "_load", lambda *a, **k: [{"ticker": "033170.KS", "name": "x", "saved_date": "2026-07-01"},
+                                                      {"ticker": "045970.KS", "name": "y", "saved_date": "2026-07-01"}])
+    yfs = {r["yf"] for r in am.universe_aliases()}
+    assert yfs == {"033170.KQ", "045970.KQ"}      # 보유 경로·관심종목 경로 둘 다
+
+
+def test_kr_market_code_sets_remembers_failure(monkeypatch, tmp_path):
+    import sys
+    import types
+    import bot.market as mkt
+    calls = []
+
+    def boom(**kw):
+        calls.append(kw)
+        raise ValueError("Expecting value")
+    monkeypatch.setitem(sys.modules, "pykrx", types.SimpleNamespace(stock=types.SimpleNamespace(get_market_ticker_list=boom)))
+    monkeypatch.setitem(sys.modules, "pykrx.stock", sys.modules["pykrx"].stock)
+    monkeypatch.setattr(mkt, "_kr_codes_fail_at", [])
+    monkeypatch.setenv("HOME", str(tmp_path))
+    for _ in range(5):
+        assert mkt._kr_market_code_sets() == (set(), set())
+    assert len(calls) == 1                     # 실패 뒤 10분은 다시 묻지 않는다
+    mkt._kr_codes_fail_at[-1] -= mkt._KR_CODES_FAIL_TTL + 1
+    mkt._kr_market_code_sets()
+    assert len(calls) == 2                     # 지나면 다시 묻는다
+
+
+def test_backfill_arrival_days_are_split_off(tmp_path):
+    """thesis 2026-12-15 백필: coverage 의 basis=arrival 날은 날짜는 도착일·엔티티는 추출 시점이라
+    신호 계산에서 before 와 같이 뺀다(축 안에 끼면 결측). 보고서 문구가 뺀 날 수를 말한다."""
+    p = tmp_path / "coverage.csv"
+    d0 = date(2026, 5, 6)
+    with open(p, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["date", "ingested", "kg_docs", "late_docs", "flag", "basis"])
+        w.writerow([(d0 - timedelta(days=1)).isoformat(), 0, 0, 0, "before", ""])
+        for i in range(3):
+            w.writerow([(d0 + timedelta(days=i)).isoformat(), 5, 5, 0, "ok", "arrival"])
+        for i in range(3, 6):
+            w.writerow([(d0 + timedelta(days=i)).isoformat(), 5, 5, 0, "ok", "Extraction" if i == 3 else ""])
+        w.writerow([(d0 + timedelta(days=6)).isoformat(), 5, 5, 0, "ok", "ARRIVAL"])   # 축 안에 낀 백필
+        w.writerow([(d0 + timedelta(days=7)).isoformat(), 5, 5, 0, "ok", ""])
+    cov = am.load_coverage(p)
+    assert cov[d0] == am.BACKFILL and cov[d0 + timedelta(days=3)] == "ok"
+    assert am.excluded_days(cov) == {"before": 1, am.BACKFILL: 4}
+    mapped = {"회사": {"key": "KR:000001", "market": "KR", "yf": "000001.KS"}}
+    rows = [{"date": d0 + timedelta(days=i), "entity": "회사", "docs": 7.0, "late_docs": 0.0, "new_links": 1.0,
+             "first_seen": d0} for i in range(8)]
+    panel, days = am.daily_panel(rows, mapped, cov)
+    assert days[0] == d0 + timedelta(days=3) and days[-1] == d0 + timedelta(days=7)
+    ser = panel["KR:000001"]
+    assert ser[d0 + timedelta(days=3)]["sig"] == 7.0
+    assert math.isnan(ser[d0 + timedelta(days=6)]["sig"])          # 축 안 백필 = 결측
+    assert am.critic_checks([], cov, panel, days) == []
+    bad = {**panel, "KR:000001": {**ser, d0 + timedelta(days=6): {"sig": 1.0, "raw": 1.0, "nl": 0.0, "fs": None}}}
+    assert any("backfill" in v for v in am.critic_checks([], cov, bad, days))
+    assert "백필" in am._excl_note(am.excluded_days(cov)) and "4일" in am._excl_note(am.excluded_days(cov))
+    assert "백필" not in am._excl_note({"before": 1, am.BACKFILL: 0})

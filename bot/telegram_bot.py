@@ -4138,6 +4138,11 @@ async def _periodic_alpha_mentions() -> None:
             from bot.alpha_mentions import cmd_run, workspace
             lines = await asyncio.to_thread(cmd_run, workspace())
             log.info("alpha_mentions: %s", " | ".join(lines[-2:]))
+            try:   # 이벤트 스터디 캠페인(①~) — 한 캠페인 실패가 언급 캠페인을 막지 않게 따로
+                from bot.alpha_events import run_all
+                log.info("alpha_events: %s", " | ".join(await asyncio.to_thread(run_all)))
+            except Exception:
+                log.exception("alpha_events failed")
         except asyncio.CancelledError:
             raise
         except Exception:
