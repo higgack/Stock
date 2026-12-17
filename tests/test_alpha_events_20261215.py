@@ -365,3 +365,21 @@ def test_mention_market_events_split_inside_outside(tmp_path, monkeypatch):
     assert (keys[1], "언급 수준 하위 10% · 유니버스 밖") in got
     assert info["mine"] == 2 and info["ambiguous"] == 1 and info["mapped_by"]["market"] == 19
     assert "mention_market" in ae.CAMPAIGNS and list(ae.CAMPAIGNS)[-1] == "mention_market"
+
+
+def test_cross_section_ties_included_whole_and_markets_split():
+    """2026-12-17 ⑦: 대부분 0 인 언급 수준을 (값, 키) 정렬로 잘라 '하위 10%' 가 키 순서(낮은 종목코드)로 정해졌다."""
+    d = date(2026, 12, 10)
+    kr = {f"KR:{i:06d}": {d: {"level": 0.0 if i < 15 else float(i)}} for i in range(20)}
+    info = {"cross_sections": 0}
+    out = dict(ae._cross_section(kr, d, "level", info))
+    assert set(out["하위 10%"]) == {f"KR:{i:06d}" for i in range(15)}    # 동률 0 은 통째로(앞 2개만 아님)
+    assert out["상위 10%"] == ["KR:000018", "KR:000019"]
+    flat = {f"KR:{i:06d}": {d: {"level": 0.0}} for i in range(20)}       # 전부 같으면 단면을 안 만든다
+    info2 = {"cross_sections": 0}
+    assert ae._cross_section(flat, d, "level", info2) == [] and info2["tied_skipped"] == 1
+    mixed = {**{f"KR:{i:06d}": {d: {"level": float(i)}} for i in range(10)},
+             **{f"US:S{i:02d}": {d: {"level": 100.0 + i}} for i in range(10)}}
+    out3 = dict(ae._cross_section(mixed, d, "level", {"cross_sections": 0}))
+    assert set(out3["하위 10%"]) == {"KR:000000", "US:S00"}               # 시장마다 따로 자른다
+    assert set(out3["상위 10%"]) == {"KR:000009", "US:S09"}
