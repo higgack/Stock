@@ -284,6 +284,37 @@ MENTION_MIN_KEYS = 10         # 그날 값이 있는 종목이 이보다 적으�
 _MENTION_FEATS = (("level", "언급 수준"), ("newlinks", "신규 연결"))
 
 
+def _cross_section(feats: dict, d: date, f: str, info: dict) -> list[tuple[str, list[str]]]:
+    """그날 피처 f 의 단면 상·하위 묶음 — **시장마다 따로**, 경계 **동률은 통째로**.
+
+    2026-12-17 ⑦ VM 실행에서 발각: 언급 수준은 최근 7일 언급이 없으면 0 이라 대부분의 종목이 0 으로
+    동률이었는데, (값, 키) 정렬의 앞 n 개를 '하위 10%' 로 잘라 **키 순서**(KR:000020… 낮은 종목코드)가
+    묶음을 정했다 — 언급과 무관한 '오래된 국내 종목' 묶음이 +200bp 로 찍혔고, 같은 날 기준선에도 섞여
+    상위 묶음까지 오염됐다. 그래서 (a) 경계값과 같은 종목은 전부 넣는다(묶음이 10% 를 넘을 수 있다 — 크기는
+    날짜 가중 평균이라 결과를 기울이지 않는다) (b) 상·하위 경계가 같으면(값이 거의 다 같다) 그 단면은 만들지
+    않는다 (c) 국내·미국은 언급량 규모가 달라 따로 자른다."""
+    by_mk: dict[str, list[tuple[float, str]]] = {}
+    for k, by in feats.items():
+        v = (by.get(d) or {}).get(f, math.nan)
+        if not math.isnan(v):
+            by_mk.setdefault(k.split(":")[0], []).append((v, k))
+    top: list[str] = []
+    bot: list[str] = []
+    for mk in sorted(by_mk):
+        xs = sorted(by_mk[mk])
+        if len(xs) < MENTION_MIN_KEYS:
+            continue
+        n = max(1, int(len(xs) * MENTION_Q))
+        lo, hi = xs[n - 1][0], xs[-n][0]
+        if lo >= hi:
+            info["tied_skipped"] = info.get("tied_skipped", 0) + 1
+            continue
+        info["cross_sections"] += 1
+        top += [k for v, k in xs if v >= hi]
+        bot += [k for v, k in xs if v <= lo]
+    return [("상위 10%", top), ("하위 10%", bot)] if top or bot else []
+
+
 def _mention_events() -> tuple[list[dict], dict]:
     """⑤ 언급 역추세(사전등록 2026-12-15): v2 에서 언급 수준·신규 연결의 IC 가 음수(t≈−2, FLAGGED)였다.
     가설 = 그날 단면 **상위 10%** 는 다음 거래일 시가부터 시장 대비 **음(−)**, 하위 10% 는 양(+). 피처·유니버스
@@ -314,14 +345,8 @@ def _mention_events() -> tuple[list[dict], dict]:
     for d in days:
         phase = "확인(등록 후)" if d > PREREG else "탐색(등록 전)"
         for f, label in _MENTION_FEATS:
-            xs = sorted((v, k) for k in feats
-                        for v in [(feats[k].get(d) or {}).get(f, math.nan)] if not math.isnan(v))
-            if len(xs) < MENTION_MIN_KEYS:
-                continue
-            info["cross_sections"] += 1
-            n = max(1, int(len(xs) * MENTION_Q))
-            for side, picks in (("상위 10%", xs[-n:]), ("하위 10%", xs[:n])):
-                for _, k in picks:
+            for side, picks in _cross_section(feats, d, f, info):
+                for k in picks:
                     evs.append({"date": d, "key": k, "yf": yf[k], "group": f"{label} {side} · {phase}"})
     return evs, info
 
@@ -366,14 +391,8 @@ def _mention_market_events(*, market=None) -> tuple[list[dict], dict]:
     evs = []
     for d in days:
         for f, label in _MENTION_FEATS:
-            xs = sorted((v, k) for k in feats
-                        for v in [(feats[k].get(d) or {}).get(f, math.nan)] if not math.isnan(v))
-            if len(xs) < MENTION_MIN_KEYS:
-                continue
-            info["cross_sections"] += 1
-            n = max(1, int(len(xs) * MENTION_Q))
-            for side, picks in (("상위 10%", xs[-n:]), ("하위 10%", xs[:n])):
-                for _, k in picks:
+            for side, picks in _cross_section(feats, d, f, info):
+                for k in picks:
                     where = "내 유니버스" if k in mine else "유니버스 밖"
                     evs.append({"date": d, "key": k, "yf": yf[k], "group": f"{label} {side} · {where}"})
     return evs, info
