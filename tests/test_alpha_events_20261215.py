@@ -289,3 +289,119 @@ def test_disk_bar_cache_asks_never_fetched_before_stale(tmp_path, monkeypatch):
         [{"date": cal[10], "key": k, "yf": f"{k}.KS", "group": "g"} for k in "ABC"], {})))
     ae.run_campaign("t", fetch=lambda syms, start: asked.append(sorted(syms)) or {s: full[s] for s in syms})
     assert asked == [["B.KS", "C.KS"]]                 # 한 번도 못 받은 것이 오래된 것보다 먼저
+
+
+def test_market_aliases_kr_listed_only_and_us_classes():
+    """⑦ 전 시장 별칭: 국내는 지금 상장(KRX 목록)만·스팩·같은 이름 다른 회사 제외, 미국은 ETF 제외·복수 클래스 한 회사."""
+    from bot import alpha_mentions as am
+    kr = {"삼성전자": [{"name": "삼성전자", "stock_code": "005930"}],
+          "에코프로": [{"name": "에코프로", "stock_code": "086520"}],
+          "폐지회사": [{"name": "폐지회사", "stock_code": "999990"}],
+          "하나스팩1호": [{"name": "하나스팩1호", "stock_code": "123450"}],
+          "동명": [{"name": "동명", "stock_code": "111110"}, {"name": "동명", "stock_code": "222220"}]}
+    us = {"GOOGL": "Alphabet Inc.", "GOOG": "Alphabet Inc.", "SPY": "SPDR S&P 500", "BRK.B": "Berkshire Hathaway",
+          "ABC$P": "Pref"}
+    rows, info = am.market_aliases(kr=kr, us=us, kr_sets=({"005930", "111110", "222220"}, {"086520", "123450"}),
+                                   us_etfs={"SPY"})
+    got = {(r["key"], r["yf"]) for r in rows}
+    assert ("KR:005930", "005930.KS") in got and ("KR:086520", "086520.KQ") in got
+    assert not any(k in ("KR:999990", "KR:123450", "KR:111110", "KR:222220") for k, _ in got)
+    assert ("US:GOOG", "GOOG") in got and ("US:BRK.B", "BRK-B") in got
+    assert not any(k in ("US:GOOGL", "US:SPY", "US:ABC$P") for k, _ in got)
+    assert info["kr_ambiguous"] == 1 and info["kr_listed_check"] is True
+    # 목록을 못 받으면 상장 확인 없이 .KS 로 둔다(그 사실을 info 가 말한다)
+    rows2, info2 = am.market_aliases(kr={"삼성전자": kr["삼성전자"]}, us={}, kr_sets=(set(), set()), us_etfs=set())
+    assert info2["kr_listed_check"] is False and rows2[0]["yf"] == "005930.KS"
+
+
+def test_build_entity_map_market_fallback_and_priority():
+    from bot import alpha_mentions as am
+    mine = [{"key": "KR:005930", "market": "KR", "ticker": "005930", "yf": "005930.KS", "alias": "삼성전자",
+             "src": "holding", "since": None}]
+    market = [{"key": "KR:005930", "market": "KR", "ticker": "005930", "yf": "005930.KS", "alias": "삼성전자", "src": "market"},
+              {"key": "KR:000660", "market": "KR", "ticker": "000660", "yf": "000660.KS", "alias": "SK하이닉스", "src": "market"},
+              {"key": "KR:111110", "market": "KR", "ticker": "111110", "yf": "111110.KS", "alias": "중복", "src": "market"},
+              {"key": "US:DUP", "market": "US", "ticker": "DUP", "yf": "DUP", "alias": "중복", "src": "market"}]
+    ents = {"삼성전자": 9, "SK하이닉스": 5, "중복": 3, "엔비디아칩": 1}
+    m, dropped = am.build_entity_map(ents, mine, {}, market=market)
+    assert m["삼성전자"]["method"] == "exact" and m["SK하이닉스"]["method"] == "market"
+    why = {e: w for e, _, w in dropped}
+    assert why["중복"].startswith("모호(시장)") and why["엔비디아칩"] == "상장사 이름과 안 맞음"
+    m0, d0 = am.build_entity_map(ents, mine, {}, market=None)          # 기존 경로는 그대로
+    assert set(m0) == {"삼성전자"} and {w for _, _, w in d0} == {"유니버스 밖"}
+    m1, _ = am.build_entity_map(ents, mine, {am.norm("엔비디아칩"): "KR:000660"}, market=market)
+    assert m1["엔비디아칩"]["key"] == "KR:000660" and m1["엔비디아칩"]["method"] == "manual"
+
+
+def test_mention_market_events_split_inside_outside(tmp_path, monkeypatch):
+    import math
+    from bot import alpha_mentions as am
+    (tmp_path / "mentions_daily.csv").write_text("x", encoding="utf-8")
+    (tmp_path / "coverage.csv").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(am, "thesis_dir", lambda: tmp_path)
+    monkeypatch.setattr(am, "load_mentions", lambda p: [])
+    monkeypatch.setattr(am, "load_coverage", lambda p: {})
+    monkeypatch.setattr(am, "universe_aliases", lambda: [])
+    monkeypatch.setattr(am, "load_manual", lambda ws: {})
+    keys = [f"KR:{i:06d}" for i in range(20)]
+    seen = {}
+
+    def fake_map(t, a, m, market=None):
+        seen["market"] = market
+        return {k: {"key": k, "yf": f"{k[3:]}.KS", "method": "market" if i else "exact"}
+                for i, k in enumerate(keys)}, [("x", 1, "모호(시장): a|b")]
+    monkeypatch.setattr(am, "build_entity_map", fake_map)
+    monkeypatch.setattr(am, "universe_groups", lambda al: ({"hold": {keys[19]}, "watch": {keys[0]}}, {}))
+    d1 = date(2026, 12, 10)
+    monkeypatch.setattr(am, "daily_panel", lambda rows, mapped, cov: ({k: {} for k in keys}, [d1]))
+    feats = {k: {d1: {"level": float(i), "newlinks": math.nan}} for i, k in enumerate(keys)}
+    monkeypatch.setattr(am, "build_features", lambda panel, days: feats)
+    evs, info = ae._mention_market_events(market=["M"])
+    got = {(e["key"], e["group"]) for e in evs}
+    assert seen["market"] == ["M"]
+    assert (keys[19], "언급 수준 상위 10% · 내 유니버스") in got
+    assert (keys[18], "언급 수준 상위 10% · 유니버스 밖") in got
+    assert (keys[0], "언급 수준 하위 10% · 내 유니버스") in got
+    assert (keys[1], "언급 수준 하위 10% · 유니버스 밖") in got
+    assert info["mine"] == 2 and info["ambiguous"] == 1 and info["mapped_by"]["market"] == 19
+    assert "mention_market" in ae.CAMPAIGNS and list(ae.CAMPAIGNS)[-1] == "mention_market"
+
+
+def test_cross_section_ties_included_whole_and_markets_split():
+    """2026-12-17 ⑦: 대부분 0 인 언급 수준을 (값, 키) 정렬로 잘라 '하위 10%' 가 키 순서(낮은 종목코드)로 정해졌다."""
+    d = date(2026, 12, 10)
+    kr = {f"KR:{i:06d}": {d: {"level": 0.0 if i < 15 else float(i)}} for i in range(20)}
+    info = {"cross_sections": 0}
+    out = dict(ae._cross_section(kr, d, "level", info))
+    assert set(out["하위 10%"]) == {f"KR:{i:06d}" for i in range(15)}    # 동률 0 은 통째로(앞 2개만 아님)
+    assert out["상위 10%"] == ["KR:000018", "KR:000019"]
+    flat = {f"KR:{i:06d}": {d: {"level": 0.0}} for i in range(20)}       # 전부 같으면 단면을 안 만든다
+    info2 = {"cross_sections": 0}
+    assert ae._cross_section(flat, d, "level", info2) == [] and info2["tied_skipped"] == 1
+    mixed = {**{f"KR:{i:06d}": {d: {"level": float(i)}} for i in range(10)},
+             **{f"US:S{i:02d}": {d: {"level": 100.0 + i}} for i in range(10)}}
+    out3 = dict(ae._cross_section(mixed, d, "level", {"cross_sections": 0}))
+    assert set(out3["하위 10%"]) == {"KR:000000", "US:S00"}               # 시장마다 따로 자른다
+    assert set(out3["상위 10%"]) == {"KR:000009", "US:S09"}
+
+
+def test_overlap_corrected_t_judges_significance():
+    """2026-12-17 ⑦: h 일 보유를 날마다 새로 잡으면 이웃 날짜가 h−1 일 겹친다 — 보통 t 는 부풀고 판정은 보정 t 로."""
+    import random
+    rnd = random.Random(7)
+    xs = [rnd.gauss(0, 1) for _ in range(40)]
+    assert ae._tstat_nw(xs, 0) == pytest.approx(ae._tstat(xs))           # 시차 0 = 보통 t
+    rn2 = random.Random(1)                                                # 보통 t 8.9 · 보정 t 2.3 인 계열
+    noise = [rn2.gauss(0.004, 0.02) for _ in range(140)]
+    over = [sum(noise[i:i + 20]) for i in range(120)]                      # 20일 겹치는 보유 수익률
+    naive, nw = ae._tstat(over), ae._tstat_nw(over, 19)
+    assert naive >= 3 and abs(nw) < 3 and abs(nw) < naive / 2
+    d0 = date(2026, 7, 1)
+    rows = [{"key": f"K{i}", "entry": d0 + timedelta(days=i), "mk": "US", "ret": {20: v}} for i, v in enumerate(over)]
+    base = {r["entry"]: 0.0 for r in rows}
+    s20 = ae.summarize(rows, 20, base)
+    assert s20["t_vs_base_naive"] == pytest.approx(naive) and s20["t_vs_base"] == pytest.approx(nw)
+    assert s20["split_consistent"] and s20["significant"] is False        # 보정 전 t 였다면 유의
+    rows1 = [{**r, "ret": {1: r["ret"][20]}} for r in rows]               # h=1 은 겹침이 없어 보통 t 그대로
+    s1 = ae.summarize(rows1, 1, base)
+    assert s1["t_vs_base"] == pytest.approx(s1["t_vs_base_naive"])

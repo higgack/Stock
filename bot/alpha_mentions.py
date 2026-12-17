@@ -169,6 +169,84 @@ def universe_aliases() -> list[dict]:
     return [r for r in rows if norm(r["alias"])]
 
 
+def _pick_us(syms: list[str]) -> str:
+    """같은 회사명의 미국 심볼이 여럿(GOOG/GOOGL 같은 복수 클래스)이면 기호 없는 것 → 짧은 것 → 알파벳 순."""
+    return sorted(syms, key=lambda t: (any(c in t for c in ".-$"), len(t), t))[0]
+
+
+def market_aliases(*, kr=None, us=None, kr_sets=None, us_etfs=None) -> tuple[list[dict], dict]:
+    """전 시장 상장사 별칭(사용자 2026-12-16 "시장 종목 전체로"). 행 = universe_aliases 와 같은 모양, src="market".
+
+    - 국내 = DART 회사 목록(상장사만 종목코드가 있다) · KRX 시장 목록이 있으면 지금 상장된 것만 · 스팩 제외.
+      같은 정규화 이름이 둘 이상이면 서로 다른 회사라 넣지 않는다(모호).
+    - 미국 = NASDAQ Trader 상장 목록(`us_symbol_names`) · ETF 제외 · 같은 이름의 여러 심볼은 한 회사(복수 클래스)로 본다.
+    이름이 **정확히** 같을 때만 붙고(build_entity_map) 유사도 추측은 하지 않는다. 인자는 테스트용 주입.
+    반환 (행, 정보 {kr, us, kr_listed_check, dropped_ambiguous})."""
+    info = {"kr": 0, "us": 0, "kr_listed_check": False, "kr_ambiguous": 0}
+    rows: list[dict] = []
+    if kr is None:
+        try:
+            from bot.dart_client import get_dart
+            d = get_dart()
+            d._load_corp_code_map()
+            kr = d._name_map or {}
+        except Exception:                                      # noqa: BLE001
+            kr = {}
+    if kr_sets is None:
+        try:
+            from bot.market import _kr_market_code_sets
+            kr_sets = _kr_market_code_sets()
+        except Exception:                                      # noqa: BLE001
+            kr_sets = (set(), set())
+    kospi, kosdaq = kr_sets
+    info["kr_listed_check"] = bool(kospi or kosdaq)
+    for entries in kr.values():
+        codes = {e["stock_code"] for e in entries}
+        if len(codes) != 1:
+            info["kr_ambiguous"] += 1
+            continue
+        e = entries[0]
+        code, name = e["stock_code"], str(e.get("name") or "")
+        if "스팩" in name or not norm(name):
+            continue
+        if info["kr_listed_check"]:
+            if code in kospi:
+                yf = f"{code}.KS"
+            elif code in kosdaq:
+                yf = f"{code}.KQ"
+            else:
+                continue                                       # 지금 상장 목록에 없음(상장폐지 등)
+        else:
+            yf = f"{code}.KS"
+        rows.append({"key": f"KR:{code}", "market": "KR", "ticker": code, "yf": yf,
+                     "alias": name, "src": "market", "since": None})
+        info["kr"] += 1
+    if us is None:
+        try:
+            from bot.us_symbol_names import us_symbol_names
+            us = us_symbol_names()
+        except Exception:                                      # noqa: BLE001
+            us = {}
+    if us_etfs is None:
+        try:
+            from bot.us_symbol_names import us_etf_symbols
+            us_etfs = us_etf_symbols()
+        except Exception:                                      # noqa: BLE001
+            us_etfs = set()
+    by_name: dict[str, list[str]] = {}
+    for sym, name in (us or {}).items():
+        sym = str(sym).strip().upper()
+        if not sym or "$" in sym or sym in us_etfs or not norm(name):
+            continue
+        by_name.setdefault(norm(name), []).append(sym)
+    for nm, syms in by_name.items():
+        sym = _pick_us(syms)
+        rows.append({"key": f"US:{sym}", "market": "US", "ticker": sym, "yf": sym.replace(".", "-"),
+                     "alias": us[sym] if sym in us else nm, "src": "market", "since": None})
+        info["us"] += 1
+    return rows, info
+
+
 def load_manual(ws: Path) -> dict[str, str]:
     """사용자가 손으로 고친 별칭(mapping/manual_aliases.csv: entity,key). key 가 비면 '버림'."""
     p = ws / "mapping" / "manual_aliases.csv"
@@ -181,10 +259,16 @@ def load_manual(ws: Path) -> dict[str, str]:
     return out
 
 
-def build_entity_map(entities: dict[str, float], aliases: list[dict], manual: dict[str, str]):
+def build_entity_map(entities: dict[str, float], aliases: list[dict], manual: dict[str, str],
+                     market: list[dict] | None = None):
     """entity → 종목. 정규화한 이름이 **정확히** 같을 때만. 둘 이상이면 모호 → 버림(사유 기록).
 
+    market = 전 시장 상장사 별칭(`market_aliases`). 주면 내 유니버스(aliases)에서 못 찾은 entity 만 거기서
+    찾는다(method="market") — 내 별칭(관심종목 한글명 등)이 이긴다.
     entities = {entity: 총 docs}. 반환 (mapped: {entity: ent}, dropped: [(entity, docs, 사유)])."""
+    mk_alias: dict[str, dict[str, dict]] = {}
+    for a in market or []:
+        mk_alias.setdefault(norm(a["alias"]), {})[a["key"]] = {k: a[k] for k in ("key", "market", "ticker", "yf")}
     by_alias: dict[str, dict[str, dict]] = {}
     by_ticker: dict[str, dict[str, dict]] = {}
     keyinfo: dict[str, dict] = {}
@@ -202,8 +286,9 @@ def build_entity_map(entities: dict[str, float], aliases: list[dict], manual: di
         ne = norm(e)
         if ne in manual:
             k = manual[ne]
-            if k and k in keyinfo:
-                mapped[e] = {**keyinfo[k], "method": "manual"}
+            mk_info = next((v[k] for v in mk_alias.values() if k in v), None) if k else None
+            if k and (k in keyinfo or mk_info):
+                mapped[e] = {**(keyinfo.get(k) or mk_info), "method": "manual"}
             else:
                 dropped.append((e, n, "manual: 버림" if not k else f"manual: 유니버스에 없는 {k}"))
             continue
@@ -212,8 +297,12 @@ def build_entity_map(entities: dict[str, float], aliases: list[dict], manual: di
             mapped[e] = {**next(iter(hits.values())), "method": "exact"}
         elif len(hits) > 1:
             dropped.append((e, n, "모호: " + "|".join(sorted(hits))))
+        elif market is not None and len(mk_alias.get(ne) or {}) == 1:
+            mapped[e] = {**next(iter(mk_alias[ne].values())), "method": "market"}
+        elif market is not None and mk_alias.get(ne):
+            dropped.append((e, n, "모호(시장): " + "|".join(sorted(mk_alias[ne]))))
         else:
-            dropped.append((e, n, "유니버스 밖"))
+            dropped.append((e, n, "유니버스 밖" if market is None else "상장사 이름과 안 맞음"))
     return mapped, dropped
 
 
