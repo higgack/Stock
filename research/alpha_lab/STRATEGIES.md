@@ -120,7 +120,7 @@ cd ~/stock && .venv/bin/python -m bot.alpha_events
 # 이상 없을 때: 첫 줄에 버전·파이썬 경로, 그 아래 7줄 "  dart_events: 마일스톤 1개 (최신 04_milestone_001.md)" 꼴
 
 # 2) 캠페인별 ⭐ 유의 묶음만 한눈에
-cd ~/stock && for d in ~/alpha_campaigns/*/; do cat "$d/playbook.md"; echo; done
+cd ~/stock && for f in ~/alpha_campaigns/*/playbook.md; do cat "$f"; echo; done
 # 이상 없을 때: 캠페인마다 "## 현재 판정" 아래 "- ⭐ 분류:자금조달 h20" 꼴 또는 "- 유의한 묶음 없음(...)"
 
 # 3) 한 캠페인의 전체 결과표 (가장 최신 번호)
