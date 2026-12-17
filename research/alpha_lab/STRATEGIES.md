@@ -107,8 +107,12 @@
 
 ## 결과를 보는 법
 
-### 지금 (VM 명령)
-B 는 아직 어느 대시보드에도 없다(thesis 페이지에 올리는 작업은 thesis 레포에서 진행 중). VM 에서:
+### 화면 (thesis 🧪 Alpha 페이지)
+- **A** = "🧪 실험 결과" 칸 — 순위 Top 10(실효 n·판정 열), FLAGGED 는 최고값 후보에서 빠진다. 진짜 결과표는 "📝 마일스톤 리포트".
+- **B** = "🎯 이벤트 캠페인 ①~⑦" 카드 7개(thesis 1ad9f4d) — 기본 표는 ⭐ 유의 묶음만(|t| 큰 순), 전체 행·최신 마일스톤은 펼쳐 보기.
+  유의가 없으면 "유의 묶음 없음 (총 N행 · FLAGGED M행)", 아직 안 돈 캠페인은 "아직 실행 전".
+
+### 보조: VM 명령 (화면이 이상할 때 원본 확인용)
 
 ```bash
 # 1) 캠페인마다 마일스톤이 몇 개 있고 최신이 무엇인지 (읽기만)
@@ -116,7 +120,7 @@ cd ~/stock && .venv/bin/python -m bot.alpha_events
 # 이상 없을 때: 첫 줄에 버전·파이썬 경로, 그 아래 7줄 "  dart_events: 마일스톤 1개 (최신 04_milestone_001.md)" 꼴
 
 # 2) 캠페인별 ⭐ 유의 묶음만 한눈에
-cd ~/stock && for d in ~/alpha_campaigns/*/; do cat "$d/playbook.md"; echo; done
+cd ~/stock && for f in ~/alpha_campaigns/*/playbook.md; do cat "$f"; echo; done
 # 이상 없을 때: 캠페인마다 "## 현재 판정" 아래 "- ⭐ 분류:자금조달 h20" 꼴 또는 "- 유의한 묶음 없음(...)"
 
 # 3) 한 캠페인의 전체 결과표 (가장 최신 번호)
