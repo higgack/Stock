@@ -29,7 +29,7 @@ from pathlib import Path
 
 from bot import alpha_mentions as am
 
-VERSION = "alpha_events v1 (2026-12-15)"
+VERSION = "alpha_events v2 (2026-12-17 · 전체 대비 판정 · ±50% 자르기 · 겹침 보정 t)"
 KST = timezone(timedelta(hours=9))
 HORIZONS = (1, 5, 20)
 COST_RT = am.COST_RT
@@ -718,13 +718,25 @@ def run_campaign(name: str, *, fetch=None, cache: dict | None = None) -> list[st
     ms_end = max(e["date"] for e in evs).isoformat()
     am._milestone_path(ws, ms_end).write_text(_report(name, spec, results, info, n_rows, viol, span), encoding="utf-8")
     sig = [f"{g} h{h}" for (g, h), r in results.items() if r.get("significant")]
+    sig_lines = [_sig_line(g, h, r) for (g, h), r in
+                 sorted(results.items(), key=lambda kv: -abs(kv[1].get("t_vs_base") or 0))
+                 if r.get("significant")]
     (ws / "playbook.md").write_text(
         f"# Playbook — {name}\n_{VERSION}_\n\n## 질문\n{spec['question']}\n\n## 현재 판정\n"
-        + ("\n".join(f"- ⭐ {s}" for s in sig) if sig else "- 유의한 묶음 없음(|t|≥3·날짜≥30·기간 일관)") + "\n",
+        + ("\n".join(sig_lines) if sig_lines else "- 유의한 묶음 없음(|t|≥3·날짜≥30·기간 일관)") + "\n",
         encoding="utf-8")
     return [f"{name}: 사건 {len(evs)}(시세 붙음 {len(rows)}) · 묶음 {len(groups)} · 유의 {len(sig)} · "
             f"Critic {'✅' if not viol else f'❌ {len(viol)}'} · 종목 시세 못 받음 "
             f"{len({e['yf'] for e in evs} - set(bars))}"]
+
+
+def _sig_line(g: str, h: int, r: dict) -> str:
+    """⭐ 한 줄 — 방향(전체 대비 bp 의 부호)·확신(겹침 보정 t)·표본(날짜)을 같은 줄에. 묶음 이름만 적으면 오르는지
+    내리는지를 마일스톤 표를 열어야 알 수 있었다(사용자 2026-12-17)."""
+    bp, t = r.get("vs_base_bp"), r.get("t_vs_base")
+    arrow = "▲" if (bp or 0) > 0 else "▼"
+    return (f"- ⭐ {g} h{h} {arrow} 전체 대비 {bp:+.0f}bp · t {t:+.2f} · 날짜 {r.get('n_dates')}"
+            f" · 사건 {r.get('n_events')}")
 
 
 def run_all() -> list[str]:

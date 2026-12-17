@@ -405,3 +405,33 @@ def test_overlap_corrected_t_judges_significance():
     rows1 = [{**r, "ret": {1: r["ret"][20]}} for r in rows]               # h=1 은 겹침이 없어 보통 t 그대로
     s1 = ae.summarize(rows1, 1, base)
     assert s1["t_vs_base"] == pytest.approx(s1["t_vs_base_naive"])
+
+
+def test_playbook_star_line_carries_direction_t_and_dates(tmp_path, monkeypatch):
+    """2026-12-17: ⭐ 줄이 묶음 이름만 적어 오르는지 내리는지 마일스톤을 열어야 알았다 — 방향·t·날짜를 같은 줄에,
+    값은 experiments.db 의 그 행과 같아야 하고(두 벌이 되면 안 된다), |t| 큰 순."""
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    cal = _cal(200)
+    bars = {"^KS11": _bars(cal, lambda i: 100.0), "A.KS": _bars(cal, lambda i: 100.0 * (1.01 ** i)),
+            "B.KS": _bars(cal, lambda i: 100.0 + (i % 2))}
+    monkeypatch.setitem(ae.CAMPAIGNS, "t", dict(title="t", question="q", events=lambda: (
+        [{"date": d, "key": k, "yf": f"{k}.KS", "group": g} for d in cal[:60]
+         for k, g in (("A", "g"), ("B", "b"))], {"x": 1})))
+    ae.run_campaign("t", fetch=lambda syms, start: {s: bars[s] for s in syms if s in bars})
+    ws = tmp_path / "t"
+    pb = (ws / "playbook.md").read_text()
+    assert ae.VERSION in pb and "v1" not in ae.VERSION
+    star = [ln for ln in pb.splitlines() if ln.startswith("- ⭐")]
+    res = {n: json.loads(j) for n, j in sqlite3.connect(ws / "experiments.db").execute(
+        "SELECT name, results_json FROM experiments")}
+    sig = {n: r for n, r in res.items() if r.get("significant")}
+    assert sig and len(star) == len(sig)
+    for n, r in sig.items():
+        g, h = n.split("__h")
+        ln = next(x for x in star if x.startswith(f"- ⭐ {g} h{h} "))
+        assert ("▲" if r["vs_base_bp"] > 0 else "▼") in ln
+        assert f"{r['vs_base_bp']:+.0f}bp" in ln and f"t {r['t_vs_base']:+.2f}" in ln
+        assert f"날짜 {r['n_dates']}" in ln
+    ts = [abs(float(x.split("· t ")[1].split(" ")[0])) for x in star]
+    assert ts == sorted(ts, reverse=True)
+    assert any("▲" in x for x in star) and any("▼" in x for x in star)   # 두 방향이 실제로 갈리는 픽스처
