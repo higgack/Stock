@@ -121,7 +121,7 @@ cd ~/stock && .venv/bin/python -m bot.alpha_events
 
 # 2) 캠페인별 ⭐ 유의 묶음만 한눈에
 cd ~/stock && for f in ~/alpha_campaigns/*/playbook.md; do cat "$f"; echo; done
-# 이상 없을 때: 캠페인마다 "## 현재 판정" 아래 "- ⭐ 분류:자금조달 h20" 꼴 또는 "- 유의한 묶음 없음(...)"
+# 이상 없을 때: 캠페인마다 "## 현재 판정" 아래 "- ⭐ 분류:자금조달 h20 ▼ 전체 대비 -325bp · t -6.01 · 날짜 114 · 사건 4224" 꼴(▲ 오름 · ▼ 내림, |t| 큰 순) 또는 "- 유의한 묶음 없음(...)"
 
 # 3) 한 캠페인의 전체 결과표 (가장 최신 번호)
 cd ~/stock && cat "$(ls ~/alpha_campaigns/dart_events/output/04_milestone_*.md | tail -1)"
