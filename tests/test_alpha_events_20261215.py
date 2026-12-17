@@ -383,3 +383,25 @@ def test_cross_section_ties_included_whole_and_markets_split():
     out3 = dict(ae._cross_section(mixed, d, "level", {"cross_sections": 0}))
     assert set(out3["하위 10%"]) == {"KR:000000", "US:S00"}               # 시장마다 따로 자른다
     assert set(out3["상위 10%"]) == {"KR:000009", "US:S09"}
+
+
+def test_overlap_corrected_t_judges_significance():
+    """2026-12-17 ⑦: h 일 보유를 날마다 새로 잡으면 이웃 날짜가 h−1 일 겹친다 — 보통 t 는 부풀고 판정은 보정 t 로."""
+    import random
+    rnd = random.Random(7)
+    xs = [rnd.gauss(0, 1) for _ in range(40)]
+    assert ae._tstat_nw(xs, 0) == pytest.approx(ae._tstat(xs))           # 시차 0 = 보통 t
+    rn2 = random.Random(1)                                                # 보통 t 8.9 · 보정 t 2.3 인 계열
+    noise = [rn2.gauss(0.004, 0.02) for _ in range(140)]
+    over = [sum(noise[i:i + 20]) for i in range(120)]                      # 20일 겹치는 보유 수익률
+    naive, nw = ae._tstat(over), ae._tstat_nw(over, 19)
+    assert naive >= 3 and abs(nw) < 3 and abs(nw) < naive / 2
+    d0 = date(2026, 7, 1)
+    rows = [{"key": f"K{i}", "entry": d0 + timedelta(days=i), "mk": "US", "ret": {20: v}} for i, v in enumerate(over)]
+    base = {r["entry"]: 0.0 for r in rows}
+    s20 = ae.summarize(rows, 20, base)
+    assert s20["t_vs_base_naive"] == pytest.approx(naive) and s20["t_vs_base"] == pytest.approx(nw)
+    assert s20["split_consistent"] and s20["significant"] is False        # 보정 전 t 였다면 유의
+    rows1 = [{**r, "ret": {1: r["ret"][20]}} for r in rows]               # h=1 은 겹침이 없어 보통 t 그대로
+    s1 = ae.summarize(rows1, 1, base)
+    assert s1["t_vs_base"] == pytest.approx(s1["t_vs_base_naive"])
