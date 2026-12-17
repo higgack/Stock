@@ -97,6 +97,25 @@ def _tstat(xs: list[float]) -> float:
     return mu / (sd / math.sqrt(n)) if sd > 0 else math.nan
 
 
+def _tstat_nw(xs: list[float], lag: int) -> float:
+    """겹침 보정 t(Newey-West, Bartlett 가중, 시차 `lag`). h 거래일 보유 수익률을 날마다 새로 잡으면 이웃한
+    날짜끼리 h−1 일이 겹쳐 서로 독립이 아니다 — 그걸 독립으로 세면 t 가 최대 √h 배 부푼다(2026-12-17 ⑦ VM
+    실행: 20일 t −4.8 이 판정을 지었다). 시차 = h−1 · lag 0 이면 보통 t 와 같다(같은 n/(n−1) 보정).
+    ⚠️ 날짜 사이 간격은 재지 않는다 — 표본 날짜가 성기면 실제보다 덜 겹친 것을 겹친 것으로 세어 **보수적**이다."""
+    n = len(xs)
+    if n < 2:
+        return math.nan
+    mu = sum(xs) / n
+    d = [x - mu for x in xs]
+    lag = max(0, min(lag, n - 1))
+    lrv = sum(v * v for v in d) / n
+    for k in range(1, lag + 1):
+        g = sum(d[i] * d[i - k] for i in range(k, n)) / n
+        lrv += 2 * (1 - k / (lag + 1)) * g
+    lrv *= n / (n - 1)
+    return mu / math.sqrt(lrv / n) if lrv > 0 else math.nan
+
+
 def baseline(rows: list[dict], h: int) -> dict[date, float]:
     """같은 캠페인의 **모든** 사건(묶음 중복 제거)의 날짜별 평균 초과수익 — 묶음 판정의 기준선.
     2026-12-16 VM: 20일 초과수익이 거의 모든 묶음에서 +3~7% 였다(생존·시총 쏠림처럼 묶음과 무관한 치우침).
@@ -128,15 +147,15 @@ def summarize(rows: list[dict], h: int, base: dict | None = None) -> dict:
     r1 = sum(rel[:half]) / half if half else math.nan
     r2 = sum(rel[half:]) / (n - half) if n - half else math.nan
     n_ev = sum(len(v) for v in by_d.values())
-    t_rel = _tstat(rel)
+    t_rel = _tstat_nw(rel, h - 1)         # 판정은 겹침 보정 t 로(#480)
     flagged = n < MIN_DATES
     consistent = (r1 > 0) == (r2 > 0) if half and n - half else None
     clipped = sum(1 for v in by_d.values() for x, _ in v if abs(x) >= CLIP)
     return {
         "status": "ok", "h": h, "n_events": n_ev, "n_dates": n,
         "mean_excess_net_bp": sum(m) / n * 1e4, "mean_excess_gross_bp": sum(g) / n * 1e4,
-        "t_dates": _tstat(m), "hit_rate": sum(1 for x in m if x > 0) / n,
-        "vs_base_bp": sum(rel) / n * 1e4, "t_vs_base": t_rel,
+        "t_dates": _tstat_nw(m, h - 1), "hit_rate": sum(1 for x in m if x > 0) / n,
+        "vs_base_bp": sum(rel) / n * 1e4, "t_vs_base": t_rel, "t_vs_base_naive": _tstat(rel),
         "first_half_bp": r1 * 1e4, "second_half_bp": r2 * 1e4, "split_consistent": consistent,
         "flagged": flagged, "clipped": clipped,
         "significant": bool(not flagged and consistent and t_rel == t_rel and abs(t_rel) >= SIG_T),
@@ -579,10 +598,11 @@ def _report(name, spec, results, info, n_events, viol, span) -> str:
          f"- 질문: {spec['question']}",
          f"- 사건 {n_events}건(시세 붙은 것) · 기간 {span} · 원천 {json.dumps(info, ensure_ascii=False)}",
          f"- 측정: 사건일 다음 거래일 시가 진입 → h 거래일 뒤 시가 · 시장 지수 대비 · 비용(왕복) 국내 "
-         f"{COST_RT['KR']:.2%} · 미국 {COST_RT['US']:.2%} · t = 날짜 단위 · 사건 하나는 ±{CLIP:.0%} 로 자름",
+         f"{COST_RT['KR']:.2%} · 미국 {COST_RT['US']:.2%} · t = 날짜 단위, h 일 보유가 이웃 날짜와 겹치는 것을 "
+         f"보정(Newey-West, 시차 h−1 · 괄호는 보정 전) · 사건 하나는 ±{CLIP:.0%} 로 자름",
          f"- **판정 기준 = '전체 대비'**: 같은 날 이 캠페인의 모든 사건 평균을 뺀 값. '유의' = 그 t 의 |t|≥{SIG_T:g}·"
          f"날짜≥{MIN_DATES}·전반/후반 같은 부호. '시장 대비' 는 참고(모든 묶음에 같은 치우침이 실릴 수 있다).",
-         "", "| 묶음 | h | 사건 | 날짜 | 시장 대비(bp, 순/총) | 전체 대비(bp) | t(전체 대비) | 적중 | 전반/후반(전체 대비) | 잘림 | 판정 |",
+         "", "| 묶음 | h | 사건 | 날짜 | 시장 대비(bp, 순/총) | 전체 대비(bp) | t(전체 대비, 겹침 보정 · 보정 전) | 적중 | 전반/후반(전체 대비) | 잘림 | 판정 |",
          "|---|---|---|---|---|---|---|---|---|---|---|"]
     for (g, h), r in sorted(results.items()):
         if r.get("status") != "ok":
@@ -591,7 +611,8 @@ def _report(name, spec, results, info, n_events, viol, span) -> str:
         v = ("FLAGGED(날짜 부족)" if r["flagged"] else "⭐ 유의" if r["significant"]
              else "기간 불일치" if r["split_consistent"] is False else "유의 아님")
         L.append(f"| {g} | {h} | {r['n_events']} | {r['n_dates']} | {r['mean_excess_net_bp']:.1f}/"
-                 f"{r['mean_excess_gross_bp']:.1f} | {r['vs_base_bp']:.1f} | {am._fmt(r['t_vs_base'])} | "
+                 f"{r['mean_excess_gross_bp']:.1f} | {r['vs_base_bp']:.1f} | {am._fmt(r['t_vs_base'])} "
+                 f"({am._fmt(r.get('t_vs_base_naive'))}) | "
                  f"{r['hit_rate']:.0%} | {am._fmt(r['first_half_bp'], '{:.1f}')}/"
                  f"{am._fmt(r['second_half_bp'], '{:.1f}')} | {r['clipped']} | {v} |")
     L += ["", "## Critic 재검사", "✅ E1 위반 없음" if not viol else "❌ " + "; ".join(viol), "",
