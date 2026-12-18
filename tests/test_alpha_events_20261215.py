@@ -220,17 +220,108 @@ def test_export_events_customs_item_yoy_to_curated_companies(tmp_path, monkeypat
     monkeypatch.setattr(ae, "datetime", type("DT", (ae.datetime,), {"now": staticmethod(lambda tz=None: real_now(tz).replace(2026, 12, 10))}))
     evs, info = ae._export_events()
     got = {(e["key"], e["date"], e["group"]) for e in evs}
-    assert ("KR:005930", date(2026, 11, 15), "품목 수출 YoY ≥ +20%") in got      # 디램 10월 +50%
-    assert ("KR:005930", date(2026, 11, 15), "품목 수출 YoY < 0") in got         # 낸드 10월 −50%
-    assert ("KR:005930", date(2026, 11, 15), "가속(ΔYoY > 0)") in got            # 디램 +50 vs 9월 +10
-    assert ("KR:005930", date(2026, 10, 15), "품목 수출 YoY 0 ~ +20%") in got
-    assert sum(1 for e in evs if e["group"] == "전체 품목" and e["date"] == date(2026, 11, 15)) == 1  # 두 품목 → 한 번
+    assert ("KR:005930", date(2026, 11, 15), "품목 수출 YoY ≥ +20% · 탐색(과거)") in got      # 디램 10월 +50%
+    assert ("KR:005930", date(2026, 11, 15), "품목 수출 YoY < 0 · 탐색(과거)") in got         # 낸드 10월 −50%
+    assert ("KR:005930", date(2026, 11, 15), "가속(ΔYoY > 0) · 탐색(과거)") in got            # 디램 +50 vs 9월 +10
+    assert ("KR:005930", date(2026, 10, 15), "품목 수출 YoY 0 ~ +20% · 탐색(과거)") in got
+    assert sum(1 for e in evs if e["group"] == "전체 품목 · 탐색(과거)" and e["date"] == date(2026, 11, 15)) == 1  # 두 품목 → 한 번
     assert not any(d == date(2026, 12, 15) for _, d, _ in got)               # 11월분은 공표 규약일 전
     assert info["no_company"] == 1 and info["no_code"] == 1 and info["items"] == 3
     # 장부: mti_series 가 다음 스캔에서 옛 달을 잃어도 사건이 남는다
     con = sqlite3.connect(tmp_path / "customs.db"); con.execute("DELETE FROM mti_series"); con.commit(); con.close()
     evs2, _ = ae._export_events()
     assert {(e["key"], e["date"], e["group"]) for e in evs2} == got
+
+
+def test_matched_yoy_ignores_codes_present_in_only_one_year():
+    """HS 개정으로 코드가 바뀐 달: 작년에만 있는 코드 A·올해에만 있는 코드 B 를 합계로 비교하면 가짜 YoY 가 된다."""
+    leaves = {"1111111111": {"months": {"2025-01": {"exp_dlr": 100}}},           # 옛 코드
+              "2222222222": {"months": {"2026-01": {"exp_dlr": 300}}},           # 새 코드
+              "3333333333": {"months": {"2025-01": {"exp_dlr": 50}, "2026-01": {"exp_dlr": 60}}},
+              "4444444444": {"months": {"2025-01": {"exp_dlr": 9}, "2026-01": {"exp_dlr": 99}}},  # 기타
+              "5555555555": {"months": {"2025-01": {"exp_dlr": 9}, "2026-01": {"exp_dlr": 99}}}}  # 연계표 밖
+    hsk = {"1111111111": ("831110", "반도체", ""), "2222222222": ("831110", "반도체", ""),
+           "3333333333": ("831110", "반도체", ""), "4444444444": ("999999", "기타", "")}
+    tot, yoy = ae.matched_yoy(leaves, hsk, "기타")
+    assert tot == {"831110": {"2025-01": 150, "2026-01": 360}}
+    assert abs(yoy["831110"]["2026-01"] - 20.0) < 1e-9                     # 50 → 60 만 비교(합계로는 +140%)
+
+
+def _xml(rows):
+    items = "".join(f"<item><hsCode>{h}</hsCode><statKor>n</statKor><year>{ym.replace('-', '.')}</year>"
+                    f"<expDlr>{v}</expDlr></item>" for h, ym, v in rows)
+    return f"<response><header><resultCode>00</resultCode></header><body><items>{items}</items></body></response>"
+
+
+def test_backfill_customs_skips_empty_start_resumes_and_never_bakes_partial(tmp_path, monkeypatch):
+    from urllib.parse import parse_qs, urlparse
+    from trade import customs_scan as cs, mti_map
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    monkeypatch.setattr(cs, "CHAPTERS", ["84", "85"])
+    monkeypatch.setattr(mti_map, "load_mti", lambda *a, **k: {"8542321010": ("831110", "반도체", "")})
+    monkeypatch.setattr(mti_map, "mti_names", lambda *a, **k: {"831110": ("디램", "반도체")})
+    calls, fail = [], {"on": True}
+
+    def fetcher(url):
+        q = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+        ch, s = q["hsSgn"], q["strtYymm"]
+        calls.append((ch, s, q["pageNo"]))
+        if s.startswith("2023"):
+            return _xml([])                                    # 원천이 안 주는 앞 구간
+        if ch == "84" and fail["on"]:
+            raise OSError("timeout")
+        if ch == "85":
+            y = int(s[:4])
+            return _xml([("8542321010", f"{y}-01", 100 * (y - 2023))])
+        return _xml([])
+    out = ae.backfill_customs("2023-01", "2025-12", fetcher=fetcher)
+    assert out[0].startswith("⚠️") and not ae._ledger_path().exists()      # 84장이 빠지면 쓰지 않는다
+    n1 = len(calls)
+    fail["on"] = False
+    ae._write_ledger({"831110": {"name": "디램", "months": {"2025-01": 999}}})   # 운영 스캔이 이미 준 달
+    out = ae.backfill_customs("2023-01", "2025-12", fetcher=fetcher)
+    assert out[0].startswith("✅"), out
+    assert all(c[0] == "84" or c[1].startswith("2023") for c in calls[n1:])   # 받은 85장은 다시 안 묻는다
+    led = json.loads(ae._ledger_path().read_text(encoding="utf-8"))
+    assert led["831110"]["months"] == {"2024-01": 100, "2025-01": 999}           # 운영 스캔 값(최신 수정)이 이긴다
+    assert abs(led["831110"]["yoy"]["2025-01"] - 100.0) < 1e-9
+    out = ae.backfill_customs("2023-01", "2025-12", fetcher=fetcher, budget=0)
+    assert out[0].startswith("✅")                                         # 전부 디스크에 있으면 호출 0
+
+
+def test_backfill_customs_stops_at_call_budget(tmp_path, monkeypatch):
+    from trade import customs_scan as cs, mti_map
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    monkeypatch.setattr(cs, "CHAPTERS", ["01", "02", "85"])
+    monkeypatch.setattr(mti_map, "load_mti", lambda *a, **k: {})
+    monkeypatch.setattr(mti_map, "mti_names", lambda *a, **k: {})
+    n = [0]
+
+    def fetcher(url):
+        n[0] += 1
+        return _xml([("8542321010", "2025-01", 1)])
+    out = ae.backfill_customs("2025-01", "2025-12", fetcher=fetcher, budget=2)
+    assert n[0] == 2 and out[0].startswith("⚠️") and any("호출 상한" in o for o in out)
+    assert not ae._ledger_path().exists()
+
+
+def test_export_events_prefer_backfilled_matched_yoy(tmp_path, monkeypatch):
+    from trade import mti_companies as mc
+    monkeypatch.setenv("TRADE_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(ae, "root", lambda: tmp_path / "camp")
+    monkeypatch.setattr(ae.am, "kr_suffix", lambda s: s)
+    monkeypatch.setattr(mc, "companies_for", lambda n: ["삼성전자"])
+    monkeypatch.setattr(mc, "_krx_code", lambda n: "005930")
+    ae._write_ledger({"831110": {"name": "디램", "months": {"2019-01": 100, "2020-01": 300},
+                                 "yoy": {"2020-01": -10.0}}})
+    evs, _ = ae._export_events()
+    got = {(e["date"], e["group"]) for e in evs}
+    assert (date(2020, 2, 15), "품목 수출 YoY < 0 · 탐색(과거)") in got       # 합계(+200%)가 아니라 같은 코드끼리
+    ae._write_ledger({"831110": {"name": "디램", "months": {"2026-01": 100, "2027-01": 130}}})
+    monkeypatch.setattr(ae, "datetime", type("DT", (ae.datetime,), {"now": staticmethod(
+        lambda tz=None: ae.datetime(2027, 3, 1, tzinfo=tz))}))
+    evs, _ = ae._export_events()
+    assert (date(2027, 2, 15), "품목 수출 YoY ≥ +20% · 확인(이후)") in {(e["date"], e["group"]) for e in evs}
 
 
 def test_export_events_without_customs_db_says_why(tmp_path, monkeypatch):

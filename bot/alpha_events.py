@@ -29,7 +29,7 @@ from pathlib import Path
 
 from bot import alpha_mentions as am
 
-VERSION = "alpha_events v3 (2026-12-18 · ⑥ 관세청 품목 수출 · 전체 대비 판정 · ±50% 자르기 · 겹침 보정 t)"
+VERSION = "alpha_events v4 (2026-12-18 · ⑥ 관세청 품목 수출 + 백필 · 탐색/확인 · 전체 대비 판정 · ±50% 자르기 · 겹침 보정 t)"
 KST = timezone(timedelta(hours=9))
 HORIZONS = (1, 5, 20)
 COST_RT = am.COST_RT
@@ -442,12 +442,7 @@ def _customs_ledger(info: dict) -> dict:
     """{mti6: {name, months:{YYYY-MM: 수출 USD}}} — 수출입 대시보드가 쓰는 관세청 확정치 하위품목 시계열
     (`~/.trade/customs.db` mti_series, 읽기 전용)을 캠페인 폴더의 장부에 합쳐 둔다. mti_series 는 스캔마다
     최근 16개월로 갈아 끼워지므로, 장부가 없으면 지난 달들의 사건이 매달 사라진다(표본이 안 쌓인다)."""
-    led_p = root() / "export_yoy" / "customs_mti_months.json"
-    try:
-        led = json.loads(led_p.read_text(encoding="utf-8"))
-        led = led if isinstance(led, dict) else {}
-    except Exception:                                          # noqa: BLE001 — 없거나 깨졌으면 새로 쌓는다
-        led = {}
+    led = _read_ledger()
     p = customs_db_path()
     if not p.exists():
         info["missing"] = f"{p.name} 없음"
@@ -472,10 +467,169 @@ def _customs_ledger(info: dict) -> dict:
             if isinstance(v, (int, float)) and v > 0:
                 cur["months"][ym] = v                          # 같은 달은 최신 스캔 값(수정 반영)
     if rows:
-        led_p.parent.mkdir(parents=True, exist_ok=True)
-        led_p.write_text(json.dumps(led, ensure_ascii=False), encoding="utf-8")
+        _write_ledger(led)
     info["items"] = len(led)
     return led
+
+
+EXPORT_CONFIRM_FROM = date(2026, 12, 18)   # 품목→상장사 목록은 '지금' 고른 것 — 이 날 전 사건은 탐색(소급), 이후가 확인
+BACKFILL_FROM = "2019-01"                  # 기본 백필 시작 월(관세청이 더 앞을 주면 --from 으로 늘린다)
+BACKFILL_CALL_BUDGET = 4000                # 한 실행의 API 호출 상한 — 운영 스캔과 같은 키라 하루 한도(10,000)를 남긴다
+
+
+def _ledger_path() -> Path:
+    return root() / "export_yoy" / "customs_mti_months.json"
+
+
+def _customs_key() -> str:
+    """관세청 키. 봇(`~/stock`)의 .env 에 없으면 수출입 체크아웃의 .env 에서 **그 키만** 읽는다(#23)."""
+    from bot.env_keys import env_key, remember_secret
+    k = env_key("TRADE_DATA_GO_KR_KEY")
+    if k:
+        return k
+    try:
+        from dotenv import dotenv_values
+        k = ((dotenv_values(Path.home() / "stock-trade" / ".env") or {}).get("TRADE_DATA_GO_KR_KEY") or "").strip()
+    except Exception:                                          # noqa: BLE001
+        k = ""
+    if k:
+        remember_secret(k)                                     # 예외 문구·로그에 평문으로 남지 않게(#416)
+    return k
+
+
+def matched_yoy(leaves: dict, hsk: dict, catch_all: str) -> tuple[dict, dict]:
+    """leaf 시계열 → ({mti6: {ym: 합계}}, {mti6: {ym: YoY%}}). YoY 는 **그 달과 작년 같은 달에 둘 다 수출이 있는
+    HS 세부코드만** 더해 비교한다 — HS 개정으로 코드가 바뀐 달에 한쪽에만 있는 코드가 가짜 급등락을 만들지 않게.
+    연계표에 없는 코드(옛 코드)·'기타' 산업은 뺀다(수출입 대시보드 aggregate_by_mti 와 같은 범위)."""
+    tot: dict = {}
+    num: dict = {}
+    den: dict = {}
+    for hs, node in leaves.items():
+        rec = hsk.get(hs)
+        if not rec or not rec[0] or rec[1] == catch_all:
+            continue
+        mti6 = rec[0]
+        ms = {ym: (f.get("exp_dlr") or 0) for ym, f in (node.get("months") or {}).items()}
+        for ym, v in ms.items():
+            if v <= 0:
+                continue
+            tot.setdefault(mti6, {})[ym] = tot.get(mti6, {}).get(ym, 0) + v
+            pv = ms.get(_prev_ym(ym, 12)) or 0
+            if pv > 0:
+                num.setdefault(mti6, {})[ym] = num.get(mti6, {}).get(ym, 0) + v
+                den.setdefault(mti6, {})[ym] = den.get(mti6, {}).get(ym, 0) + pv
+    yoy = {k: {ym: (num[k][ym] / den[k][ym] - 1.0) * 100.0 for ym in num[k]} for k in num}
+    return tot, yoy
+
+
+def backfill_customs(start: str = BACKFILL_FROM, end: str | None = None, *, fetcher=None,
+                     budget: int = BACKFILL_CALL_BUDGET, out=None) -> list[str]:
+    """⑥ 장부에 관세청 확정치 과거분을 채운다(1회성 — 다시 돌리면 받은 구간은 디스크에서 읽고 남은 것만 묻는다).
+    재료 = 수출입 대시보드 스캐너와 같은 함수(`trade.customs_scan.fetch_chapter`, HS 챕터 01~97 × ≤12개월 창).
+    대시보드 표(`customs.db`)는 건드리지 않는다. 챕터·창이 하나라도 빠지면 장부에 쓰지 않는다(부분을 굽지 않는다)."""
+    import gzip
+    from trade import customs, customs_scan as cs, mti_map
+    say = out or (lambda m: print(m, file=sys.stderr, flush=True))
+    today = datetime.now(KST).date()
+    if end is None:
+        y, m = (today.year, today.month - 1) if today.month > 1 else (today.year - 1, 12)
+        end = f"{y:04d}-{m:02d}"
+    key = "" if fetcher else _customs_key()
+    if not fetcher and not key:
+        return ["❌ TRADE_DATA_GO_KR_KEY 를 못 찾음 — ~/stock/.env 또는 ~/stock-trade/.env 에 있어야 한다(값은 찍지 않는다)"]
+    calls = [0]
+    http = fetcher or customs._http_get
+
+    def counted(url: str) -> str:
+        if calls[0] >= budget:
+            raise customs.CustomsAPIError(f"호출 상한 {budget}회 도달 — 내일 같은 명령으로 이어서 받는다")
+        calls[0] += 1
+        return http(url)
+    raw = root() / "export_yoy" / "_customs_raw"
+    raw.mkdir(parents=True, exist_ok=True)
+
+    def get(ch: str, s: str, e: str):
+        p = raw / f"{ch}_{s}_{e}.json.gz"
+        if p.exists():
+            try:
+                return json.loads(gzip.decompress(p.read_bytes()).decode("utf-8"))
+            except Exception:                                  # noqa: BLE001 — 깨진 파일은 다시 받는다
+                pass
+        rows = cs.fetch_chapter(ch, s, e, key=key or "x", fetcher=counted)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_bytes(gzip.compress(json.dumps(rows, ensure_ascii=False).encode("utf-8")))
+        import os
+        os.replace(tmp, p)
+        return rows
+    wins = cs._split_windows(start.replace("-", ""), end.replace("-", ""), 12)
+    first = None
+    for s_, e_ in wins:                                        # 관세청이 어디부터 주나 — 85장(전기·전자)으로 잰다
+        try:
+            if get("85", s_, e_):
+                first = (s_, e_)
+                break
+        except Exception as exc:                               # noqa: BLE001
+            return [f"❌ 85장 {s_}~{e_} 조회 실패 — {type(exc).__name__}: {exc}"]
+        say(f"  85장 {s_}~{e_}: 0행 — 이 창은 원천에 없다(건너뜀)")
+    if first is None:
+        return [f"❌ {start}~{end} 전 구간에서 85장이 0행 — 원천이 이 기간을 안 준다"]
+    wins = wins[wins.index(first):]
+    todo = [(ch, s_, e_) for ch in cs.CHAPTERS for s_, e_ in wins]
+    fails: list[str] = []
+    empty = 0                                                  # 0행 챕터×창 — 원래 빈 챕터(77장 등)인지 원천이 비워 준 것인지는 못 가른다
+    t0 = time.time()
+    for n, (ch, s_, e_) in enumerate(todo, 1):
+        try:
+            empty += not get(ch, s_, e_)
+        except Exception as exc:                               # noqa: BLE001
+            fails.append(f"{ch}:{s_}~{e_} {type(exc).__name__}: {exc}"[:160])
+            if "호출 상한" in str(exc):
+                fails.append(f"… 남은 {len(todo) - n}개 창은 이번 실행에서 묻지 않음")
+                break
+        if n % 50 == 0 or n == len(todo):
+            el = time.time() - t0
+            say(f"  [관세청 {n}/{len(todo)} · 호출 {calls[0]} · 실패 {len(fails)} · "
+                f"남은 약 {el / n * (len(todo) - n) / 60:.0f}분]")
+    head = (f"백필 {wins[0][0][:4]}-{wins[0][0][4:]}~{end} · 챕터×창 {len(todo)} · API 호출 {calls[0]}"
+            f"(상한 {budget}) · 실패 {len(fails)} · 0행 {empty}")
+    if fails:
+        return [f"⚠️ {head} — 하나라도 빠지면 장부에 쓰지 않는다. 같은 명령을 다시 돌리면 받은 것은 건너뛴다.",
+                *[f"  {f}" for f in fails[:8]]]
+    hsk = mti_map.load_mti()
+    names = mti_map.mti_names()
+    led = _read_ledger()
+    n_y = 0
+    for ch in cs.CHAPTERS:                                     # 챕터 단위로 읽고 버린다(메모리)
+        rows = [r for s_, e_ in wins for r in get(ch, s_, e_)]
+        tot, yoy = matched_yoy(cs.build_series(rows), hsk, mti_map.CATCH_ALL)
+        for mti6 in set(tot) | set(yoy):
+            nd = led.setdefault(mti6, {"name": names.get(mti6, (mti6, ""))[0], "months": {}})
+            for ym, v in tot.get(mti6, {}).items():
+                nd["months"].setdefault(ym, v)                 # 운영 스캔 값이 있으면 그쪽(더 최신 수정)이 이긴다
+            ny = nd.setdefault("yoy", {})
+            for ym, v in yoy.get(mti6, {}).items():
+                if ym not in ny:
+                    ny[ym] = v
+                    n_y += 1
+    _write_ledger(led)
+    return [f"✅ {head} · 품목 {len(led)} · 새 YoY(같은 코드끼리) {n_y}개 달·품목"]
+
+
+def _read_ledger() -> dict:
+    try:
+        led = json.loads(_ledger_path().read_text(encoding="utf-8"))
+        return led if isinstance(led, dict) else {}
+    except Exception:                                          # noqa: BLE001 — 없거나 깨졌으면 새로 쌓는다
+        return {}
+
+
+def _write_ledger(led: dict) -> None:
+    import os
+    p = _ledger_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(led, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, p)
 
 
 def _export_events() -> tuple[list[dict], dict]:
@@ -507,13 +661,19 @@ def _export_events() -> tuple[list[dict], dict]:
                 unresolved.add(c)
         if not codes:
             continue
-        for ym in sorted(months):
+        given = node.get("yoy") or {}                          # 백필이 같은 코드끼리 잰 YoY — 있으면 그것을 쓴다
+
+        def yoy_of(ym):
+            if ym in given:
+                return given[ym]
             cur, prev = months.get(ym), months.get(_prev_ym(ym, 12))
-            if not cur or not prev:
+            return (cur / prev - 1.0) * 100.0 if cur and prev else None
+        for ym in sorted(set(months) | set(given)):
+            yoy = yoy_of(ym)
+            if yoy is None:
                 continue
-            yoy = (cur / prev - 1.0) * 100.0
-            p1, p13 = months.get(_prev_ym(ym, 1)), months.get(_prev_ym(ym, 13))
-            dyoy = yoy - (p1 / p13 - 1.0) * 100.0 if p1 and p13 else None
+            yp = yoy_of(_prev_ym(ym, 1))
+            dyoy = yoy - yp if yp is not None else None
             y, m = _next_month(ym)
             d = date(y, m, CUSTOMS_PUB_DAY)
             if d > today:
@@ -529,7 +689,9 @@ def _export_events() -> tuple[list[dict], dict]:
                     if k in seen:                              # 한 회사가 같은 달 여러 품목에 걸리면 한 번만
                         continue
                     seen.add(k)
-                    evs.append({"date": d, "key": f"KR:{code}", "yf": am.kr_suffix(f"{code}.KS"), "group": g})
+                    tag = "확인(이후)" if d >= EXPORT_CONFIRM_FROM else "탐색(과거)"
+                    evs.append({"date": d, "key": f"KR:{code}", "yf": am.kr_suffix(f"{code}.KS"),
+                                "group": f"{g} · {tag}"})
     info["no_code"] = len(unresolved)
     if unresolved:
         info["no_code_sample"] = sorted(unresolved)[:5]
@@ -833,7 +995,10 @@ if __name__ == "__main__":
     except Exception:                                          # noqa: BLE001
         pass
     a = sys.argv[1:]
-    if a[:1] == ["run"]:
+    if a[:1] == ["backfill-customs"]:
+        print(VERSION)
+        print("\n".join(backfill_customs(a[1]) if len(a) > 1 else backfill_customs()))
+    elif a[:1] == ["run"]:
         print(VERSION)
         print("\n".join(run_campaign(a[1]) if len(a) > 1 else run_all()))
     else:
