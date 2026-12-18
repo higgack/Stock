@@ -527,6 +527,27 @@ def backfill_customs(start: str = BACKFILL_FROM, end: str | None = None, *, fetc
     """⑥ 장부에 관세청 확정치 과거분을 채운다(1회성 — 다시 돌리면 받은 구간은 디스크에서 읽고 남은 것만 묻는다).
     재료 = 수출입 대시보드 스캐너와 같은 함수(`trade.customs_scan.fetch_chapter`, HS 챕터 01~97 × ≤12개월 창).
     대시보드 표(`customs.db`)는 건드리지 않는다. 챕터·창이 하나라도 빠지면 장부에 쓰지 않는다(부분을 굽지 않는다)."""
+    import fcntl
+    import os
+    lock_p = root() / "export_yoy" / ".backfill.lock"
+    lock_p.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock_p, os.O_RDWR | os.O_CREAT, 0o644)
+    try:                                                       # 두 번 띄우면 같은 키로 API 를 두 배 부른다(2026-12-18 VM 실측)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        held = os.read(fd, 32).decode("ascii", "ignore").strip() or "?"
+        os.close(fd)
+        return [f"❌ 다른 백필이 이미 실행 중(PID {held}) — 끝나기를 기다리거나 그 프로세스를 끈 뒤 다시 실행"]
+    try:
+        os.ftruncate(fd, 0)
+        os.write(fd, str(os.getpid()).encode())
+        return _backfill_customs(start, end, fetcher=fetcher, budget=budget, out=out)
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN)                         # 프로세스가 죽어도 커널이 푼다 — 남은 파일은 무해
+        os.close(fd)
+
+
+def _backfill_customs(start: str, end: str | None, *, fetcher, budget: int, out) -> list[str]:
     import gzip
     from trade import customs, customs_scan as cs, mti_map
     say = out or (lambda m: print(m, file=sys.stderr, flush=True))

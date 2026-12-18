@@ -305,6 +305,25 @@ def test_backfill_customs_stops_at_call_budget(tmp_path, monkeypatch):
     assert not ae._ledger_path().exists()
 
 
+def test_backfill_customs_refuses_second_concurrent_run(tmp_path, monkeypatch):
+    import fcntl
+    import os
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    (tmp_path / "export_yoy").mkdir()
+    p = tmp_path / "export_yoy" / ".backfill.lock"
+    fd = os.open(p, os.O_RDWR | os.O_CREAT)
+    os.write(fd, b"4242")
+    fcntl.flock(fd, fcntl.LOCK_EX)                             # 다른 프로세스의 백필이 잡고 있는 상태
+    called = []
+    try:
+        out = ae.backfill_customs("2025-01", "2025-12", fetcher=lambda u: called.append(u))
+    finally:
+        fcntl.flock(fd, fcntl.LOCK_UN); os.close(fd)
+    assert out[0].startswith("❌ 다른 백필이 이미 실행 중(PID 4242)") and not called
+    out = ae.backfill_customs("2025-01", "2025-12", fetcher=lambda u: _xml([]))  # 풀리면 다시 된다
+    assert not out[0].startswith("❌ 다른 백필")
+
+
 def test_export_events_prefer_backfilled_matched_yoy(tmp_path, monkeypatch):
     from trade import mti_companies as mc
     monkeypatch.setenv("TRADE_DATA_DIR", str(tmp_path))
