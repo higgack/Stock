@@ -73,3 +73,21 @@ def test_reforward_is_one_row_and_keeps_first_post_time(tmp_path):
 def test_empty_page_says_so(tmp_path):
     c = ko.open_kr_orders_db(tmp_path / "x.db")
     assert "아직 수집된 한국 수주 공시" in ko.render_html(c)
+
+
+# 텔레손(백필)이 보는 마크다운 본문 — 굵게·끝의 DART 링크·나쁜양파 링크가 붙는다(VM --find 실측).
+MD = ("**📝 인텍플러스 A064290 수주 공시(신규)**\n\n계약금액 : 146억 (최근 매출의 16.2%)\n"
+      "상대 : takewin International Ltd\n기간 : ~2028.05\n\n"
+      "추정 수주잔고 : 2,453억 → 2,599억 (+5.9%)\n* 26.3Q 공식 잔고 + 그 뒤 공시 수주 − 소진 추정\n\n"
+      "[[기재정정]단일판매・공급계약체결](https://dart.fss.or.kr/dsaf001/main.do?rcpNo=20261120000123)\n"
+      "[BadOnion(나쁜양파)에서 확인하기 🧅](https://badonion.co.kr/x)")
+
+
+def test_markdown_body_with_dart_link_is_data_not_ignored():
+    """`dart.fss.or.kr` 무시 표식(BeOn DART 릴레이용)이 수주 카드를 삼켰다 — 2026-12-18 9건."""
+    from trade import ignored
+    d = ko.parse_kr_order(MD)
+    assert d and d["stock_code"] == "064290" and d["counterparty"] == "takewin International Ltd"
+    assert not ignored.matches_contains(MD)
+    assert ignored.matches_contains("2026.10.19 10:40:17\n기업명: 가온전선 A000500\n"
+                                    "보고서명: https://dart.fss.or.kr/x")      # 릴레이는 여전히 무시

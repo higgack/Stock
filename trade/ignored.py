@@ -84,10 +84,26 @@ def matches_prefix(caption: str | None) -> bool:
 def matches_contains(caption: str | None) -> bool:
     """True if `caption` contains any IGNORED_CONTAINS substring
     anywhere in the body. Empty / None return False.
+
+    ⚠️ 나쁜양파 데이터 파서가 받는 캡션은 **무시하지 않는다**(2026-12-18): 나쁜양파
+    (Korea) 채널의 수주 공시 카드는 끝에 DART 원문 링크(`dart.fss.or.kr`)를 단다. 이
+    본문 표식은 BeOn 의 DART 공시 릴레이를 거르려고 넣은 것인데, 백필은 텔레손의
+    마크다운 본문(링크 URL 포함)을 여기 넘기므로 새 보드의 9건이 전부 'skip ignored'
+    로 빠졌다(VM `--find "수주 공시"` 실측). 표식은 형식이 아니라 낱말이라 데이터
+    카드에도 걸린다 — 형식을 아는 쪽(파서 레지스트리)이 데이터라고 하면 데이터다(#86).
     """
     if not caption:
         return False
-    return any(needle in caption for needle in IGNORED_CONTAINS)
+    if not any(needle in caption for needle in IGNORED_CONTAINS):
+        return False
+    try:                                   # 늦은 import — 이 모듈은 가볍게 남는다
+        from trade import badonion_sources as _srcs
+        return not _srcs.is_relevant(caption)
+    except Exception:                      # noqa: BLE001 — 판정 불가면 옛 동작(무시)
+        import logging
+        logging.getLogger(__name__).warning(
+            "matches_contains: 나쁜양파 파서 판정 실패 — 옛 규칙(무시)으로", exc_info=True)
+        return True
 
 
 def _ensure(path: Path | str) -> Path:
