@@ -35,6 +35,7 @@ from trade import cn_stock_imports as _cni
 from trade import jp2_exports as _jp2
 from trade import jp_stock_exports as _jps
 from trade import kr_cardnews as _krc
+from trade import kr_orders as _kro
 from trade import kr_stock_exports as _krs
 from trade import kr_stock_imports as _kri
 from trade import mx_exports as _mx
@@ -75,6 +76,7 @@ class Source:
     # 대표하면 한쪽은 반드시 거짓말). 축을 나눠 **문법으로** 고른다.
     #   "hs"      품목(HS) 판          "corr"    종목 지표판(Update 헤더·상관)
     #   "amount"  회사 금액판(▶️·$M)   "revenue" 월매출   "ppi" 미국 PPI
+    #   "order"   한국 수주 공시(A###### 수주 공시 · 계약금액·추정 수주잔고)
     # ⚠️ 기본값을 두지 않는다 — 새 소스가 안 밝히면 조용히 남의 계약에
     # 걸리거나(오탐) 어느 계약에도 안 걸린다(눈멂). 회귀가 전수로 잰다.
     grammars: tuple[str, ...]
@@ -235,6 +237,15 @@ SOURCES: tuple[Source, ...] = (
            "tw_revenue.db", "tw_revenue.html",
            "🧋 대만 월매출 데이터(종목별·나쁜양파)",
            country="대만", basis="company", flow="revenue", grammars=("revenue",)),
+    # 한국 수주 공시(사용자 2026-12-18 산일전기 카드 "수출입에 나쁜 양파에 한국수주공시
+    # 대시보드를 추가해줘"). 나쁜양파가 유료 채널 `(Korea)` 에서 **포워드**하는 카드라
+    # 봇은 릴레이 보증(#411)으로 받는다. 헤더(`A###### 수주 공시`)가 다른 문법과 겹치지
+    # 않고 월간 계열이 아니라 공시 **사건**이다(flow="order").
+    Source("kro", "한국 수주 공시", _kro.parse_kr_order,
+           _kro.open_kr_orders_db, _kro.ingest, _kro.regenerate,
+           "kr_orders.db", "kr_orders.html",
+           "📝 한국 수주 공시(종목별·나쁜양파)",
+           country="한국", basis="company", flow="order", grammars=("order",)),
 )
 
 
@@ -258,7 +269,7 @@ def sources_with_grammar(grammar: str) -> tuple[Source, ...]:
 # 옆이어야 하는데 손으로 끼워 넣어야 했다. 이제 축(country/basis/flow)만
 # 밝히면 자리는 자동이고, 축을 안 밝히면 dataclass 가 즉시 터진다.
 _BASIS_RANK = {"item": 0, "company": 1}
-_FLOW_RANK = {"export": 0, "import": 1, "index": 2, "revenue": 3}
+_FLOW_RANK = {"export": 0, "import": 1, "index": 2, "revenue": 3, "order": 4}
 
 # 레지스트리 **밖**에서 nav 에 실리는 대시보드 수. dashboard.py 의 고정 링크 표
 # (_FIXED_LINKS)에 jp.html(일본/비온)이 있는데, 나라별 개수 판정에 이게 빠지면
