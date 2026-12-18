@@ -32,6 +32,11 @@ _CAPS = {
     # 나라만 `미국`. 끝의 `#P` 는 그 회사의 상장 심볼이다(#441).
     "uss": "🇺🇸 8월 수출 미국\n\n▶️ Everpure, Inc. — FlashBlade 데이터 저장시스템\n\n"
            "26년08월: $489.9M  (+173.9% YoY)  (-7.0% MoM)\n#P\n🔗 맵핑에서 보기",
+    # 한국 수주 공시(2026-12-18 사용자 캡처 재구성) — (Korea) 채널 포워드.
+    "kro": "📝 산일전기 A062040 수주 공시(신규)\n\n계약금액 : 395억 (최근 매출의 7.9%)\n"
+           "내용 : BESS, 신재생용 변압기 공급\n상대 : -\n기간 : ~2032.03\n\n"
+           "추정 수주잔고 : 7,800억 → 8,189억 (+5.0%)\n* 26.3Q 공식 잔고 + 그 뒤 공시 수주 − 소진 추정\n\n"
+           "단일판매・공급계약체결\nBadOnion(나쁜양파)에서 확인하기 🧅",
     # 일본 종목별 — 헤더가 **한 줄**이고 볼드(`**`)가 붙어 온다(실측 원문).
     "jps": "**Kioxia (285A) 일본 수출 Update**\n**26년 6월**\n\n"
            "**Yokkaichi NAND 웨이퍼**\n\n수출액: YoY +95.1%\n"
@@ -67,7 +72,9 @@ class RegistryTests(unittest.TestCase):
              # 2026-09-10 대만 수출(종목별) — 파서가 없어 드랍되던 것(#83 다섯 번째).
              "tws",
              # 2026-09-10 대만 월매출(종목별) — 같은 날 여섯 번째(TSMC 월매출 카드).
-             "twr"])
+             "twr",
+             # 2026-12-18 한국 수주 공시 — (Korea) 채널 포워드, 헤더 `A###### 수주 공시`.
+             "kro"])
         # ⚠️ 위 목록은 **손으로 갱신하는 핀**이라, 규약 자체도 같이 못박는다
         # (핀만 있으면 "지금 순서를 그대로 적은" 테스트가 된다, 실수 #19).
         # 계약: 품목(HS) 기준 파서가 **전부** 종목(회사) 기준보다 앞.
@@ -418,9 +425,10 @@ class TestNavOrderRule20260820(unittest.TestCase):
             for basis in ("item", "company"):
                 flows = [s.flow for s in grp if s.basis == basis]
                 # 2026-09-10 `revenue`(월매출) 추가 — 수출·수입·지수 뒤(#222 계약 확장).
+                # 2026-12-18 `order`(수주 공시) — 매출 뒤.
                 self.assertEqual(
-                    flows, sorted(flows, key="export import index revenue".split().index),
-                    f"{c}/{basis}: 수출→수입→지수→매출 순이어야: {flows}")
+                    flows, sorted(flows, key="export import index revenue order".split().index),
+                    f"{c}/{basis}: 수출→수입→지수→매출→수주 순이어야: {flows}")
 
     def test_rule_is_computed_not_transcribed(self):
         """합성 레지스트리로 규약 자체를 태운다 — 하드코딩 튜플로 되돌리면
