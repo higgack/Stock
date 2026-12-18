@@ -195,26 +195,49 @@ def test_mention_events_top_bottom_and_prereg_phase(tmp_path, monkeypatch):
     assert info["cross_sections"] == 2
 
 
-def test_export_events_use_post_time_kst_and_yoy_bucket(tmp_path, monkeypatch):
-    con = sqlite3.connect(tmp_path / "kr_stock.db")
-    con.execute("CREATE TABLE kr_stock_exports (stock_code TEXT, month TEXT, export_yoy REAL, posted_at TEXT)")
-    con.executemany("INSERT INTO kr_stock_exports VALUES (?,?,?,?)", [
-        ("000001", "2026-10", 35.0, "2026-11-10T16:00:00+00:00"),   # KST 11-11 01:00 → 11-11
-        ("000002", "2026-10", -4.0, "2026-11-10T09:00:00+09:00"),
-        ("000003", "2026-10", None, "2026-11-10T09:00:00+09:00"),
-        ("000004", "2026-10", 5.0, ""),
-        ("NM:LS ELECTRIC CO., LTD.", "2026-10", 9.0, "2026-11-10T09:00:00+09:00")])
+def _customs_db(tmp_path, rows):
+    import json as _j
+    con = sqlite3.connect(tmp_path / "customs.db")
+    con.execute("CREATE TABLE mti_series (mti6 TEXT PRIMARY KEY, payload_json TEXT NOT NULL, import_json TEXT, updated_ts REAL)")
+    con.executemany("INSERT INTO mti_series VALUES (?,?,NULL,0)",
+                    [(k, _j.dumps({"name": n, "industry": "반도체", "months": m}, ensure_ascii=False)) for k, n, m in rows])
     con.commit(); con.close()
+
+
+def test_export_events_customs_item_yoy_to_curated_companies(tmp_path, monkeypatch):
+    """⑥(2026-12-18 교체): 사람이 올린 시각이 아니라 관세청 공표 규약일(익월 15일), 품목→상장사는 수출입
+    대시보드의 큐레이션. 한 회사가 같은 달 두 품목에 걸려도 묶음마다 한 번."""
+    from trade import mti_companies as mc
+    m = {"2025-09": 100, "2025-10": 100, "2026-09": 110, "2026-10": 150, "2026-11": 90, "2025-11": 100}
+    _customs_db(tmp_path, [("831110", "디램", m), ("831120", "낸드", {"2025-10": 100, "2026-10": 50}),
+                           ("999999", "아무품목", m)])
     monkeypatch.setenv("TRADE_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(ae, "root", lambda: tmp_path / "camp")
     monkeypatch.setattr(ae.am, "kr_suffix", lambda s: s)
+    monkeypatch.setattr(mc, "companies_for", lambda n: {"디램": ["삼성전자", "비상장사"], "낸드": ["삼성전자"]}.get(n, []))
+    monkeypatch.setattr(mc, "_krx_code", lambda n: {"삼성전자": "005930"}.get(n, ""))
+    real_now = ae.datetime.now
+    monkeypatch.setattr(ae, "datetime", type("DT", (ae.datetime,), {"now": staticmethod(lambda tz=None: real_now(tz).replace(2026, 12, 10))}))
     evs, info = ae._export_events()
     got = {(e["key"], e["date"], e["group"]) for e in evs}
-    assert ("KR:000001", date(2026, 11, 11), "수출 YoY ≥ +20%") in got
-    assert ("KR:000002", date(2026, 11, 10), "수출 YoY < 0") in got
-    assert ("KR:000003", date(2026, 11, 10), "전체 게시") in got
-    assert not any(k == "KR:000003" and g != "전체 게시" for k, _, g in got)
-    assert info == {"rows": 5, "no_yoy": 1, "no_date": 1, "not_code": 1}
-    assert not any("NM:" in e["yf"] for e in evs)
+    assert ("KR:005930", date(2026, 11, 15), "품목 수출 YoY ≥ +20%") in got      # 디램 10월 +50%
+    assert ("KR:005930", date(2026, 11, 15), "품목 수출 YoY < 0") in got         # 낸드 10월 −50%
+    assert ("KR:005930", date(2026, 11, 15), "가속(ΔYoY > 0)") in got            # 디램 +50 vs 9월 +10
+    assert ("KR:005930", date(2026, 10, 15), "품목 수출 YoY 0 ~ +20%") in got
+    assert sum(1 for e in evs if e["group"] == "전체 품목" and e["date"] == date(2026, 11, 15)) == 1  # 두 품목 → 한 번
+    assert not any(d == date(2026, 12, 15) for _, d, _ in got)               # 11월분은 공표 규약일 전
+    assert info["no_company"] == 1 and info["no_code"] == 1 and info["items"] == 3
+    # 장부: mti_series 가 다음 스캔에서 옛 달을 잃어도 사건이 남는다
+    con = sqlite3.connect(tmp_path / "customs.db"); con.execute("DELETE FROM mti_series"); con.commit(); con.close()
+    evs2, _ = ae._export_events()
+    assert {(e["key"], e["date"], e["group"]) for e in evs2} == got
+
+
+def test_export_events_without_customs_db_says_why(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRADE_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(ae, "root", lambda: tmp_path / "camp")
+    evs, info = ae._export_events()
+    assert evs == [] and "customs.db 없음" in info["missing"]
 
 
 def test_run_all_shares_bars_across_campaigns(tmp_path, monkeypatch):
@@ -237,6 +260,26 @@ def test_run_all_shares_bars_across_campaigns(tmp_path, monkeypatch):
     assert calls[1][1] < calls[0][1]                    # c3 은 더 이른 날부터 필요해 다시 묻는다
     assert all("시세 붙음 0" not in o for o in out), out
 
+
+
+def test_run_campaign_drops_rows_of_bundles_no_longer_produced(tmp_path, monkeypatch):
+    """원천·묶음이 바뀐 캠페인(⑥ 나쁜양파 → 관세청)의 옛 줄이 화면에 남으면 지금 재료의 결과처럼 읽힌다."""
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    cal = _cal(200)
+    bars = {"^KS11": _bars(cal, lambda i: 100.0), "A.KS": _bars(cal, lambda i: 100.0 + i)}
+    monkeypatch.setattr(ae.am, "fetch_open_bars", lambda syms, start, **kw: {s: bars[s] for s in syms if s in bars})
+    monkeypatch.setattr(ae, "CAMPAIGNS", {"c1": dict(title="1", question="q", events=lambda: (
+        [{"date": d, "key": "A", "yf": "A.KS", "group": "새 묶음"} for d in cal[20:60]], {}))})
+    (tmp_path / "c1").mkdir()
+    con = ae.am._db(tmp_path / "c1")
+    con.execute("INSERT INTO experiments (name, description, status, created_at, updated_at)"
+                " VALUES ('수출 YoY < 0__h5', 'd', 'done', 0, 0)")
+    con.commit(); con.close()
+    ae.run_campaign("c1")
+    con = sqlite3.connect(tmp_path / "c1" / "experiments.db")
+    names = {n for (n,) in con.execute("SELECT name FROM experiments")}
+    con.close()
+    assert names == {f"새 묶음__h{h}" for h in ae.HORIZONS}
 
 
 def test_summarize_judges_against_same_day_baseline_and_clips():

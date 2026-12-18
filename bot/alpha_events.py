@@ -29,7 +29,7 @@ from pathlib import Path
 
 from bot import alpha_mentions as am
 
-VERSION = "alpha_events v2 (2026-12-17 · 전체 대비 판정 · ±50% 자르기 · 겹침 보정 t)"
+VERSION = "alpha_events v3 (2026-12-18 · ⑥ 관세청 품목 수출 · 전체 대비 판정 · ±50% 자르기 · 겹침 보정 t)"
 KST = timezone(timedelta(hours=9))
 HORIZONS = (1, 5, 20)
 COST_RT = am.COST_RT
@@ -417,58 +417,122 @@ def _mention_market_events(*, market=None) -> tuple[list[dict], dict]:
     return evs, info
 
 
-def export_db_path() -> Path:
+def customs_db_path() -> Path:
     import os
     base = os.environ.get("TRADE_DATA_DIR") or Path.home() / ".trade"
-    return Path(base) / "kr_stock.db"
+    return Path(base) / "customs.db"
 
 
-def _kst_day(ts) -> date | None:
+CUSTOMS_PUB_DAY = 15          # 관세청 확정치 공표 = 익월 15일경(trade/customs.py) — 그날 '알게 됐다' 로 본다(추정 규약)
+
+
+def _next_month(ym: str) -> tuple[int, int]:
+    y, m = int(ym[:4]), int(ym[5:7])
+    return (y + 1, 1) if m == 12 else (y, m + 1)
+
+
+def _prev_ym(ym: str, k: int) -> str:
+    y, m = int(ym[:4]), int(ym[5:7]) - k
+    while m <= 0:
+        y, m = y - 1, m + 12
+    return f"{y:04d}-{m:02d}"
+
+
+def _customs_ledger(info: dict) -> dict:
+    """{mti6: {name, months:{YYYY-MM: 수출 USD}}} — 수출입 대시보드가 쓰는 관세청 확정치 하위품목 시계열
+    (`~/.trade/customs.db` mti_series, 읽기 전용)을 캠페인 폴더의 장부에 합쳐 둔다. mti_series 는 스캔마다
+    최근 16개월로 갈아 끼워지므로, 장부가 없으면 지난 달들의 사건이 매달 사라진다(표본이 안 쌓인다)."""
+    led_p = root() / "export_yoy" / "customs_mti_months.json"
     try:
-        t = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if t.tzinfo is None:                                       # 저장 규약이 tz 를 안 붙였으면 KST 로 읽는다
-        t = t.replace(tzinfo=am.KST)
-    return t.astimezone(am.KST).date()
+        led = json.loads(led_p.read_text(encoding="utf-8"))
+        led = led if isinstance(led, dict) else {}
+    except Exception:                                          # noqa: BLE001 — 없거나 깨졌으면 새로 쌓는다
+        led = {}
+    p = customs_db_path()
+    if not p.exists():
+        info["missing"] = f"{p.name} 없음"
+        return led
+    import sqlite3
+    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    try:
+        rows = con.execute("SELECT mti6, payload_json FROM mti_series").fetchall()
+    except sqlite3.Error as exc:
+        info["missing"] = f"mti_series 읽기 실패: {exc}"
+        rows = []
+    finally:
+        con.close()
+    for mti6, pj in rows:
+        try:
+            node = json.loads(pj)
+        except Exception:                                      # noqa: BLE001
+            continue
+        cur = led.setdefault(str(mti6), {"name": node.get("name") or str(mti6), "months": {}})
+        cur["name"] = node.get("name") or cur["name"]
+        for ym, v in (node.get("months") or {}).items():
+            if isinstance(v, (int, float)) and v > 0:
+                cur["months"][ym] = v                          # 같은 달은 최신 스캔 값(수정 반영)
+    if rows:
+        led_p.parent.mkdir(parents=True, exist_ok=True)
+        led_p.write_text(json.dumps(led, ensure_ascii=False), encoding="utf-8")
+    info["items"] = len(led)
+    return led
 
 
 def _export_events() -> tuple[list[dict], dict]:
-    """⑥ 수출 YoY → 주가(월간): 나쁜양파 종목별 수출(`~/.trade/kr_stock.db`, 읽기 전용)의 (종목, 월) 행.
-    사건일 = **게시 시각(KST)** — 그 달 수출을 시장이 처음 안 날이다(그 달 말일로 두면 미래를 본다).
-    묶음 = 수출 YoY ≥ +20% / 0~+20% / < 0 + 전체. 월 1건이라 표본이 느리게 쌓인다(FLAGGED 가 정상)."""
-    import sqlite3
-    p = export_db_path()
+    """⑥ 관세청 품목 수출 YoY → 관련 상장사(월간). 재료 = 수출입 대시보드의 관세청 확정치 하위품목(MTI)
+    월 수출과 그 화면의 품목→관련 상장사 큐레이션(`trade.mti_companies.companies_for`) — 둘 다 이미 운영 중.
+    사건일 = 그 달 다음 달 15일(관세청 확정 공표 규약 — 실제 공표 시각은 재지 않은 **추정**). 사람이 올린
+    시각(옛 나쁜양파 게시 시각)을 쓰지 않는다 — 지난 달 수치를 늦게 올리면 시장이 이미 안 정보로 산다.
+    묶음 = 품목 수출 YoY ≥ +20% / 0~+20% / < 0 · 가속(ΔYoY>0)/감속 + 전체. 회사 매출에서 그 품목 비중은 모른다."""
     from bot.krx_code import is_krx_code
-    info = {"rows": 0, "no_yoy": 0, "no_date": 0, "not_code": 0}
-    if not p.exists():
-        info["missing"] = f"{p.name} 없음"
-        return [], info
-    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
-    try:
-        rows = con.execute("SELECT stock_code, month, export_yoy, posted_at FROM kr_stock_exports").fetchall()
-    finally:
-        con.close()
-    evs = []
-    for code, month, yoy, posted in rows:
-        code = str(code or "").strip()
-        if not code:
+    from trade import mti_companies as mc
+    info = {"items": 0, "item_months": 0, "no_company": 0, "no_code": 0}
+    led = _customs_ledger(info)
+    today = datetime.now(KST).date()
+    seen: set = set()
+    evs: list[dict] = []
+    unresolved: set = set()
+    for mti6, node in sorted(led.items()):
+        cos = mc.companies_for(node.get("name") or "")
+        months = node.get("months") or {}
+        if not cos:
+            info["no_company"] += 1
             continue
-        info["rows"] += 1
-        if not is_krx_code(code):                              # 'NM:회사명' 처럼 코드를 못 찾은 행(2026-12-16 VM)
-            info["not_code"] += 1
+        codes = []
+        for c in mc.dedup_companies(cos):
+            code = mc._krx_code(mc.canon_company(c))
+            if code and is_krx_code(code):
+                codes.append(code)
+            else:
+                unresolved.add(c)
+        if not codes:
             continue
-        d = _kst_day(posted)
-        if d is None:
-            info["no_date"] += 1
-            continue
-        base = {"date": d, "key": f"KR:{code}", "yf": am.kr_suffix(f"{code}.KS")}
-        evs.append({**base, "group": "전체 게시"})
-        if yoy is None:
-            info["no_yoy"] += 1
-            continue
-        g = ("수출 YoY ≥ +20%" if yoy >= EXPORT_YOY_HI else "수출 YoY 0 ~ +20%" if yoy >= 0 else "수출 YoY < 0")
-        evs.append({**base, "group": g})
+        for ym in sorted(months):
+            cur, prev = months.get(ym), months.get(_prev_ym(ym, 12))
+            if not cur or not prev:
+                continue
+            yoy = (cur / prev - 1.0) * 100.0
+            p1, p13 = months.get(_prev_ym(ym, 1)), months.get(_prev_ym(ym, 13))
+            dyoy = yoy - (p1 / p13 - 1.0) * 100.0 if p1 and p13 else None
+            y, m = _next_month(ym)
+            d = date(y, m, CUSTOMS_PUB_DAY)
+            if d > today:
+                continue                                       # 공표 규약일 전 — 다음 실행이 넣는다
+            info["item_months"] += 1
+            gs = ["전체 품목", "품목 수출 YoY ≥ +20%" if yoy >= EXPORT_YOY_HI
+                  else "품목 수출 YoY 0 ~ +20%" if yoy >= 0 else "품목 수출 YoY < 0"]
+            if dyoy is not None:
+                gs.append("가속(ΔYoY > 0)" if dyoy > 0 else "감속(ΔYoY ≤ 0)")
+            for code in codes:
+                for g in gs:
+                    k = (g, code, d)
+                    if k in seen:                              # 한 회사가 같은 달 여러 품목에 걸리면 한 번만
+                        continue
+                    seen.add(k)
+                    evs.append({"date": d, "key": f"KR:{code}", "yf": am.kr_suffix(f"{code}.KS"), "group": g})
+    info["no_code"] = len(unresolved)
+    if unresolved:
+        info["no_code_sample"] = sorted(unresolved)[:5]
     return evs, info
 
 
@@ -568,8 +632,8 @@ CAMPAIGNS: dict[str, dict] = {
     "mention_contrarian": dict(title="⑤ 언급 역추세(사전등록 2026-12-15)",
                                question="언급 수준·신규 연결 단면 상위 10% 는 시장 대비 음(−), 하위 10% 는 양(+)의 초과수익을 내는가 — '확인(등록 후)' 묶음으로만 판정",
                                events=_mention_events),
-    "export_yoy": dict(title="⑥ 수출 YoY → 주가(월간)",
-                       question="종목별 수출 YoY 게시(나쁜양파) 다음 거래일 시가부터 시장 대비 초과수익이 YoY 묶음별로 갈리는가",
+    "export_yoy": dict(title="⑥ 관세청 품목 수출 YoY → 관련 상장사(월간)",
+                       question="관세청 확정치 품목 수출 YoY(공표 규약일 = 익월 15일) 다음 거래일 시가부터 그 품목 관련 상장사의 초과수익이 YoY·가속 묶음별로 갈리는가",
                        events=_export_events),
     "mention_market": dict(title="⑦ 언급 역추세 — 전 시장",
                            question="⑤ 와 같은 가설(언급 수준·신규 연결 단면 상위 10% 는 음, 하위 10% 는 양)이 내 유니버스 밖 상장사에서도 성립하는가 — '유니버스 밖' 묶음으로 판정",
@@ -700,6 +764,10 @@ def run_campaign(name: str, *, fetch=None, cache: dict | None = None) -> list[st
     viol = critic_checks(audit)
     con = am._db(ws)
     now = time.time()
+    keep = {f"{g}__h{h}" for (g, h) in results}
+    stale = [n for (n,) in con.execute("SELECT name FROM experiments").fetchall() if n not in keep]
+    if stale:                                                  # 원천·묶음이 바뀐 옛 줄이 화면에 남지 않게(⑥ 2026-12-18 교체)
+        con.executemany("DELETE FROM experiments WHERE name=?", [(n,) for n in stale])
     for (g, h), r in results.items():
         nm = f"{g}__h{h}"
         con.execute(
