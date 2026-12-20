@@ -29,7 +29,7 @@ from pathlib import Path
 
 from bot import alpha_mentions as am
 
-VERSION = "alpha_events v4 (2026-12-18 · ⑥ 관세청 품목 수출 + 백필 · 탐색/확인 · 전체 대비 판정 · ±50% 자르기 · 겹침 보정 t)"
+VERSION = "alpha_events v5 (2026-12-20 · ⑧ KIND IR 이후 + 대조군 · ⑥ 관세청 품목 수출 + 백필 · 전체 대비 판정 · ±50% 자르기 · 겹침 보정 t)"
 KST = timezone(timedelta(hours=9))
 HORIZONS = (1, 5, 20)
 COST_RT = am.COST_RT
@@ -799,6 +799,86 @@ def _kg_events() -> tuple[list[dict], dict]:
     return evs, info
 
 
+IR_CTRL_PER_DATE = 20   # ⑧ 대조군: 그날 고르는 'IR 없는 IR 기업' 수(고정값)
+IR_QUIET_DAYS = 30      # ⑧ 대조군 조건: 그 종목의 IR 이 그날 포함 직전 30일 안에 없음(과거만 본다 — E1)
+IR_SEASON_MONTHS = (2, 3, 5, 8, 11)   # ⑧ 실적 시즌(연간 2·3월 · 분기 5·8·11월, 고정값)
+
+
+def ir_events_path() -> Path:
+    return am.thesis_dir() / "ir_events.csv"
+
+
+def _ir_events() -> tuple[list[dict], dict]:
+    """⑧ IR 이후 주가(사용자 2026-12-20 "IR 한 이후에 주가흐름이 어떤지"): thesis 가 모은 KIND IR자료실 목록
+    (`~/Thesis/data/alpha/ir_events.csv` — 집 PC 가 받아 올린다. KIND 는 클라우드 IP 를 403 으로 막는다).
+    사건 = 그 IR 이 목록에 올라온 날(≈개최일 · IR 은 공시로 미리 알려진 행사라 그날 '알게 됐다' 고 본다).
+
+    판정 기준선이 '같은 날 이 캠페인 전체 사건 평균'이라 IR 사건만 넣으면 'IR 전체' 는 늘 0 이 된다 — 그래서
+    **대조군**을 같이 넣는다: 같은 날, 그날 포함 직전 IR_QUIET_DAYS 일에 IR 이 없고 그 전에 IR 을 한 적이 있는
+    (= 그날 이미 'IR 하는 회사'로 알려진) 종목 중 IR_CTRL_PER_DATE 곳(날짜+코드 해시로 고정 추첨). 같은 IR 기업
+    모집단이라 시총·업종 쏠림이 IR 묶음과 대조군에 똑같이 실린다.
+    ⚠️ 목록은 지금 상장된 회사만 시세가 붙는다(상장폐지 종목 빠짐 — 생존 편향). KIND 회사 id(5자) + '0' 을
+    상장코드로 쓴다(보통주) — 시세가 없으면 빠진다."""
+    import csv
+    import hashlib
+    p = ir_events_path()
+    info = {"rows": 0, "bad": 0, "ir_events": 0, "controls": 0}
+    if not p.exists():
+        info["missing"] = f"{p} 없음 — 집 PC 의 KIND 목록 백필 전"
+        return [], info
+    by_code: dict[str, list[date]] = {}
+    seen = set()
+    with open(p, encoding="utf-8", newline="") as f:
+        for r in csv.DictReader(f):
+            info["rows"] += 1
+            code = str(r.get("code") or "").strip()
+            try:
+                d = date.fromisoformat(str(r.get("date") or "")[:10])
+            except ValueError:
+                info["bad"] += 1
+                continue
+            if len(code) != 6 or (code, d) in seen:           # 첨부 여러 개·재게시 = 사건 하나
+                if len(code) != 6:
+                    info["bad"] += 1
+                continue
+            seen.add((code, d))
+            by_code.setdefault(code, []).append(d)
+    if not by_code:
+        return [], info
+    for v in by_code.values():
+        v.sort()
+    yf = {c: am.kr_suffix(f"{c}.KS") for c in by_code}
+    first_day = min(v[0] for v in by_code.values())
+    evs, by_date = [], {}
+    for c, ds in by_code.items():
+        for i, d in enumerate(ds):
+            by_date.setdefault(d, []).append(c)
+            mk = "코스닥" if yf[c].endswith(".KQ") else "코스피"
+            season = "실적 시즌" if d.month in IR_SEASON_MONTHS else "비시즌"
+            gs = ["IR 전체", f"IR · {mk}", f"IR · {season}"]
+            if d >= first_day + timedelta(days=365):            # 목록 첫 1년은 '처음' 인지 알 수 없다
+                prev = ds[i - 1] if i else None
+                gs.append("IR · 1년 만의 첫 IR" if prev is None or (d - prev).days > 365 else "IR · 1년 안에 또 한 IR")
+            for g in gs:
+                evs.append({"date": d, "key": f"KR:{c}", "yf": yf[c], "group": g})
+            info["ir_events"] += 1
+    for d in sorted(by_date):
+        lo = d - timedelta(days=IR_QUIET_DAYS)
+        cands = []
+        for c, ds in by_code.items():
+            j = bisect.bisect_right(ds, d)                      # d 까지(포함) 알려진 IR 만 본다
+            if j == 0 or ds[j - 1] > lo:
+                continue                                       # IR 기업이 아니었거나 최근 30일 안에 IR
+            cands.append(c)
+        cands.sort(key=lambda c: hashlib.sha1(f"{d.isoformat()}:{c}".encode()).hexdigest())
+        for c in cands[:IR_CTRL_PER_DATE]:
+            evs.append({"date": d, "key": f"KR:{c}", "yf": yf[c], "group": "대조: 같은 날 IR 없는 IR 기업"})
+            info["controls"] += 1
+    info["codes"] = len(by_code)
+    info["span"] = f"{first_day}~{max(by_date)}"
+    return evs, info
+
+
 CAMPAIGNS: dict[str, dict] = {
     "dart_events": dict(title="① DART 공시 이벤트 스터디",
                         question="공시 종류(🔥 호재/악재/판단, 분류)별로 다음 거래일 시가부터 시장 대비 초과수익이 나는가",
@@ -821,6 +901,9 @@ CAMPAIGNS: dict[str, dict] = {
     "mention_market": dict(title="⑦ 언급 역추세 — 전 시장",
                            question="⑤ 와 같은 가설(언급 수준·신규 연결 단면 상위 10% 는 음, 하위 10% 는 양)이 내 유니버스 밖 상장사에서도 성립하는가 — '유니버스 밖' 묶음으로 판정",
                            events=_mention_market_events),
+    "ir_events": dict(title="⑧ IR(기업설명회) 이후 주가",
+                      question="IR 을 한 종목이 다음 거래일 시가부터 같은 날 IR 이 없던 IR 기업(대조군)보다 더 오르는가 — 'IR 전체' 줄로 판정, 시장·실적 시즌·첫 IR 여부로 나눠 본다",
+                      events=_ir_events),
 }
 
 
