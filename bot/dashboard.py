@@ -18063,21 +18063,32 @@ def _render_market_card(title: str, items: list, yf: dict) -> str:
     """Render one market snapshot card."""
     from bot.market_holiday import row_badge, xcal_for_symbol
     rows: list[str] = []
+    missing: list[str] = []
     for label, tk in items:
         d = yf.get(tk)
         # 오늘 그 거래소가 평일 휴장이면 라벨 옆에 '휴장' — 값은 마지막 거래일 것이라 그대로
         # 두면 오늘 등락처럼 읽힌다(사용자 2026-11-23 일본 근로감사의 날, #43).
         lab = _html.escape(label) + row_badge(xcal_for_symbol(tk))
         if not d:
+            missing.append(label)
             rows.append(f'<tr><td>{lab}</td>'
                         f'<td>—</td><td class="neu">—</td></tr>')
             continue
+        if d.get("src"):
+            # 1순위(네이버 실시간)가 아닌 원천으로 채운 값 — 실시간이 아님을 밝힌다(#43).
+            lab += (f' <span style="font-size:10px;color:var(--muted)" '
+                    f'title="{_html.escape(str(d["src"]))}">(야후 일봉)</span>')
         val_str = _fmt_price(d.get("close"), label)
         rows.append(f'<tr><td>{lab}</td>'
                     f'<td>{val_str}</td>'
                     f'{_chg_cell(d.get("change"), d.get("pct"))}</tr>')
+    # 값을 못 받은 행 — '—' 만 있으면 고장인지 원천 공백인지 모른다(2026-12-21
+    # 미국 지수선물 4종). 이 ⚠️ 줄은 page_health 감사가 읽어 오래 가면 알린다(#462).
+    note = (f'<div class="sm-note">⚠️ 값을 못 받은 행 {len(missing)}개: '
+            f'{_html.escape(", ".join(missing))} — 원천(폴백 포함)에서 값을 받지 못했습니다</div>'
+            if missing else "")
     return (f'<div class="mcard"><div class="mcard-title">'
-            f'{_html.escape(title)}</div><table>{"".join(rows)}</table></div>')
+            f'{_html.escape(title)}</div><table>{"".join(rows)}</table>{note}</div>')
 
 
 def _render_fred_card(fred_data: list, dollar_idx: dict | None) -> str:
@@ -18645,6 +18656,11 @@ def _render_macro_card(ind: dict) -> str:
     # 가드는 가드가 아니다).
     _vsrc = _html.escape(str(ind.get("value_src") or ""))
     _vsrc_html = f' · {_vsrc}' if (_live and _vsrc) else ""
+    # 차트가 1순위 원천이 아니면 그 원천을 같이 밝힌다 — 값은 네이버인데 차트는
+    # 야후 일봉일 때(2026-12-21 네이버 이력 공백 폴백, #43·#34).
+    _ssrc = _html.escape(str(ind.get("spark_src") or ""))
+    if _ssrc:
+        _vsrc_html += f' · 차트 {_ssrc}'
     if _live and not asof:
         _why = _html.escape(str(ind.get("value_age_why") or ""))
         asof_html = ('<div class="masof" style="font-size:10px;color:var(--muted);'
@@ -19348,6 +19364,11 @@ def _render_macro_snapshot(macro: dict) -> str:
     _dn = str(macro.get("dropped_note") or "")
     if _dn:
         out.append(f'<div class="sm-note">⚠️ {_html.escape(_dn)}</div>')
+    # 값은 그렸지만 1개월 비교·차트가 빈 카드 — '—' 만 보이면 고장인지 원천 공백인지
+    # 모른다(2026-12-21 13장). 이 ⚠️ 줄은 page_health 감사가 읽어 오래 가면 알린다(#462).
+    _smn = str(macro.get("spark_missing_note") or "")
+    if _smn:
+        out.append(f'<div class="sm-note">⚠️ {_html.escape(_smn)}</div>')
 
     return "".join(out)
 
@@ -19901,9 +19922,12 @@ def _render_market_page(data: dict) -> str:
     # #43·#335). 다른 시장은 종전대로 내용 없으면 지운다(2026-06-13 '내용없으면 지워').
     try:
         from bot.market_overview import earnings_scan_note as _esn
+        from bot.market_overview import earnings_src_note as _essn
         _kr_why = "" if _earn_kr else _esn("kr")
+        # 행은 있지만 야후 대신 KIND IR 일정으로 받친 경우 — 그 사실을 말한다(#43·#34).
+        _kr_src = _essn("kr") if _earn_kr else ""
     except Exception:                                          # noqa: BLE001
-        _kr_why = ""
+        _kr_why = _kr_src = ""
     _etab_defs = [(k, lbl, rows) for k, lbl, rows in (
         ("kr", "한국", _earn_kr), ("us", "미국", _earn_us),
         ("jp", "일본", _earn_jp), ("hk", "홍콩", _earn_hk),
@@ -19914,6 +19938,9 @@ def _render_market_page(data: dict) -> str:
         if not rows and k == "kr":
             return (f'<div class="empty-msg">⚠️ 한국 실적 예정일을 표시할 수 없습니다 — '
                     f'{_html.escape(_kr_why)}</div>')
+        if k == "kr" and _kr_src:
+            return (f'<div class="sm-note">⚠️ {_html.escape(_kr_src)}</div>'
+                    + _render_earnings_table(rows))
         return _render_earnings_table(rows)
     if _etab_defs:
         _etab_btns = "".join(

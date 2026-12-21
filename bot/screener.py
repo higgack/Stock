@@ -2143,10 +2143,30 @@ REAL-TIME CONTEXTS:
 
 # ── Orchestrator ─────────────────────────────────────────────────────────
 
+# 지금 어느 단계를 돌고 있나 — 실행이 오래 걸리거나 멈추면 호출자가 사용자에게
+# "어디서" 를 말한다(2026-12-21 2시간 무응답 — 로그를 보기 전엔 아무도 몰랐다, #43·#82).
+PROGRESS: dict = {"stage": "", "at": 0.0}
+
+
+def _stage(name: str) -> None:
+    PROGRESS["stage"], PROGRESS["at"] = name, time.time()
+    log.info("screener stage: %s", name)
+
+
+def progress_text(now: float | None = None) -> str:
+    """'Phase 4·5 Pro 종합(12분째)' — 단계를 모르면 ''."""
+    st, at = PROGRESS.get("stage"), PROGRESS.get("at") or 0.0
+    if not st:
+        return ""
+    mins = int(max(0.0, (now if now is not None else time.time()) - at) // 60)
+    return f"{st}({mins}분째)"
+
+
 def _run_phase_alpha(api_key: str, theme: dict, started: float) -> Optional[ScreenerResult]:
     """Legacy single-Pro-call path. Kept as fallback when Phase β fails
     JSON parse or build_instrument_context is unavailable."""
     prompt = _build_prompt(theme)
+    _stage("Phase α Pro 호출")
     try:
         text, pt, ot = _call_pro(api_key, prompt)
     except Exception as exc:
@@ -2159,6 +2179,7 @@ def _run_phase_alpha(api_key: str, theme: dict, started: float) -> Optional[Scre
     cost_krw = cost_usd * _USD_TO_KRW
     _log_usage(pt, ot, cost_krw, theme["domain"])
     cands = _extract_candidate_tickers(text)
+    _stage("Phase α 티커 검증(yfinance)")
     validated, rejected = _validate_with_yfinance(cands)
     log.info("screener phase α: %d candidates → %d validated / %d rejected",
              len(cands), len(validated), len(rejected))
@@ -2179,6 +2200,7 @@ def _run_phase_beta(api_key: str, theme: dict, started: float) -> Optional[Scree
     Returns None to signal caller to fall back to Phase α."""
     # Phase 1·2: discover binding + candidates
     p12_prompt = _build_phase_12_prompt(theme)
+    _stage("Phase 1·2 Pro 후보 발굴")
     try:
         p12_text, p12_pt, p12_ot = _call_pro(api_key, p12_prompt)
     except Exception as exc:
@@ -2192,6 +2214,7 @@ def _run_phase_beta(api_key: str, theme: dict, started: float) -> Optional[Scree
 
     # Validate every ticker
     raw_tickers = {c["ticker"] for c in candidates}
+    _stage(f"티커 검증(yfinance {len(raw_tickers)}종목)")
     validated, rejected = _validate_with_yfinance(raw_tickers)
     log.info("screener phase β/yf-validate: %d/%d candidates passed",
              len(validated), len(raw_tickers))
@@ -2202,10 +2225,12 @@ def _run_phase_beta(api_key: str, theme: dict, started: float) -> Optional[Scree
 
     # Override Pro's tier classification with Python-computed tier based on
     # actual yfinance market cap (USD-converted). Reviewer 2026-05-29 fix #1.
+    _stage(f"시총 tier 보정(yfinance {len(candidates)}종목)")
     candidates = _override_tiers_from_mcap(candidates)
 
     # Phase 3: parallel context fetch (NOAH-equivalent forward-signal data)
     phase3_start = time.time()
+    _stage(f"Phase 3 종목 데이터 수집({len(validated)}종목)")
     contexts = _fetch_contexts_parallel(validated)
     log.info("screener phase β/3: %d/%d contexts fetched in %.1fs",
              sum(1 for v in contexts.values() if v), len(validated),
@@ -2213,6 +2238,7 @@ def _run_phase_beta(api_key: str, theme: dict, started: float) -> Optional[Scree
 
     # Phase 4·5: synthesize with real-data context injection
     p45_prompt = _build_phase_45_prompt(theme, binding, candidates, contexts)
+    _stage("Phase 4·5 Pro 종합")
     try:
         p45_text, p45_pt, p45_ot = _call_pro(api_key, p45_prompt)
     except Exception as exc:
@@ -2471,6 +2497,7 @@ def run_screener_with_theme(
         log.error("screener: GOOGLE_API_KEY missing")
         return None
     started = time.time()
+    _stage("시작")
 
     result: Optional[ScreenerResult] = None
     forced_alpha = os.environ.get("SCREENER_PHASE", "beta").strip().lower() == "alpha"

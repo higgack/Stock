@@ -10271,8 +10271,8 @@ class TestDartCardFormats:
         # 첫 줄 `시총: X` 로 간다. 남는 보장: 보강 줄은 muted 슬롯(df-mcap)이다(#385).
         assert 'df-detail-ln">= ' not in html
         assert '.df-detail-ln::before{content:"= "' in html
-        assert '<div class="df-detail-ln df-mcap">시총: 2조</div>' in html
-        assert "현재가: 1,000원" not in html
+        # 현재가는 시총 옆 같은 줄(사용자 2026-12-21 "현재가도 시총옆에").
+        assert '<div class="df-detail-ln df-mcap">시총: 2조 · 현재가: 1,000원</div>' in html
         assert "042700" in calls and "000100" not in calls  # 중복 방지
         # ── #385 카드(R3) — 카드 조각을 잘라내서 본다(#55: 페이지 전체 grep 은
         # 다른 카드가 대신 만족시킨다).
@@ -17910,7 +17910,8 @@ class TestNaverCommodityCharts:
         assert "fetch_naver_index_history" in src          # 지수 스파크 네이버(S&P/나스닥/VIX)
         assert "fetch_naver_crypto_history" in src          # 코인 스파크 네이버(BTC/ETH)
         assert "fetch_naver_fx_history" in src              # 환율 스파크 네이버(USD/KRW)
-        assert "if sid in nv_spark:" in src                # 루프 분기(com+idx+coin+fx)
+        # 2026-12-21: 빈 이력은 네이버 분기가 아니다 — 야후 일봉 폴백(#136)
+        assert "if nv_spark.get(sid):" in src              # 루프 분기(com+idx+coin+fx)
         assert '_NV_KINDS = ("com", "idx", "coin", "fx")' in src  # 야후 chart 배치서 전부 제외
         assert "_fetch_macro_naver_values(all_yf_sids)" in src   # 값은 전체 네이버
 
@@ -20693,6 +20694,8 @@ class TestGenaiFactoryVertexToggle:
             return object()
 
         fake_genai.Client = _Client
+        import google.genai.types as _real_types       # HttpOptions(요청 상한)는 진짜로
+        fake_genai.types = _real_types
         fake_google = sys.modules.get("google") or types.ModuleType("google")
         monkeypatch.setitem(sys.modules, "google", fake_google)
         monkeypatch.setitem(sys.modules, "google.genai", fake_genai)
@@ -20701,6 +20704,8 @@ class TestGenaiFactoryVertexToggle:
         # AI Studio mode: api_key passed through verbatim.
         monkeypatch.setenv("GOOGLE_API_KEY", "k-ais")
         gf.make_client("k-ais")
+        # 2026-12-21: 요청 상한(google-genai 기본 = 무한 대기)이 늘 같이 간다.
+        assert captured.pop("http_options").timeout == gf.GENAI_HTTP_TIMEOUT_MS
         assert captured == {"api_key": "k-ais"}
 
         # Vertex mode: vertexai=True + project/location; sentinel ignored.
@@ -20708,6 +20713,7 @@ class TestGenaiFactoryVertexToggle:
         monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "proj-x")
         monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "us-central1")
         gf.make_client(gf._VERTEX_SENTINEL)
+        assert captured.pop("http_options").timeout == gf.GENAI_HTTP_TIMEOUT_MS
         assert captured == {"vertexai": True, "project": "proj-x",
                             "location": "us-central1"}
         assert "api_key" not in captured

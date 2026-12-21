@@ -117,26 +117,64 @@ def fetch_naver_commodity_history(category: str, reuters_code: str,
     import requests
     _PS = 30                               # 네이버 캡 — 30씩 페이지(ps260 빈 응답)
     rows: list = []
+    why = ""
     for _pg in range(1, (count + _PS - 1) // _PS + 1):
         try:
             r = requests.get(f"{_COMHIST_BASE}/{category}/{reuters_code}/prices",
                              headers=_HDRS, params={"page": _pg, "pageSize": _PS},
                              timeout=10)
+            if r.status_code != 200:
+                why = f"HTTP {r.status_code}"
             batch = r.json() if r.status_code == 200 else []
         except Exception as exc:
             log.warning("naver comhist %s/%s p%s: %s", category, reuters_code, _pg, exc)
+            why = f"요청 실패 {type(exc).__name__}"
             break
         if not (isinstance(batch, list) and batch):
+            why = why or "빈 응답"
             break
         rows.extend(batch)
         if len(batch) < _PS:               # 마지막 페이지
             break
     series = _parse_history_closes(rows[:count] if count else rows)
+    return _hist_settle(f"com:{reuters_code}", ck, series, why)
+
+
+# 이력(차트) 조회가 왜 비었나 — `kind:code` → 사람 문장. 성공하면 지운다.
+# 2026-12-21 매크로 카드 13장(지수 4·선물 원자재 9)이 '1개월' 비교·차트 없이 값만
+# 떴는데, 이력 조회의 실패는 예외일 때만 로그가 남고 HTTP 4xx·빈 응답은 아무 흔적
+# 없이 [] 였다 — 화면도 결산도 "왜" 를 못 말했다(#43·#82).
+_HIST_WHY: dict[str, str] = {}
+
+
+def _hist_settle(tag: str, ck: str, series: list, why: str) -> list:
+    """방금 받은 이력을 굽거나(성공) 사유를 남기고 24시간 사본으로 물러선다."""
+    from bot.finviz_client import _cache_write, _cached
     if series:
+        _HIST_WHY.pop(tag, None)
         _cache_write(ck, series)
         return series
     s = _cached(ck, ttl=86400)
+    _HIST_WHY[tag] = (why or "빈 응답") + (" · 24시간 안 사본으로 대체" if s else "")
+    if not s:
+        log.warning("naver history %s: %s", tag, why or "빈 응답")
     return s if isinstance(s, list) else []
+
+
+def hist_why(tag: str) -> str:
+    """마지막 이력 조회 실패 사유(`com:GCcv1`·`idx:.INX`), 없으면 ""."""
+    return _HIST_WHY.get(tag, "")
+
+
+def commodity_hist_why(symbol_code: str) -> str:
+    """원자재 symbolCode(GC·CL…) 기준 이력 실패 사유 — 목록에 코드가 없으면 그것을,
+    있으면 그 reutersCode 의 마지막 조회 사유를 돌려준다."""
+    w = _HIST_WHY.get(f"sym:{symbol_code}")
+    if w:
+        return w
+    rec = (fetch_commodities() or {}).get(symbol_code) or {}
+    rc = rec.get("reutersCode") or ""
+    return _HIST_WHY.get(f"com:{rc}", "") if rc else ""
 
 
 def fetch_commodity_spark(symbol_code: str, count: int = 30) -> list[float]:
@@ -144,6 +182,10 @@ def fetch_commodity_spark(symbol_code: str, count: int = 30) -> list[float]:
     reutersCode·category 를 조회한 뒤 history fetch (symbolCode≠reutersCode 라 매핑
     필요). 전 원자재 universal — 코드 하드코딩 0. graceful []."""
     rec = (fetch_commodities() or {}).get(symbol_code) or {}
+    if not (rec.get("category") and rec.get("reutersCode")):
+        _HIST_WHY[f"sym:{symbol_code}"] = "원자재 목록에 이력 코드(reutersCode)가 없음"
+        return []
+    _HIST_WHY.pop(f"sym:{symbol_code}", None)
     return fetch_naver_commodity_history(rec.get("category", ""),
                                          rec.get("reutersCode", ""), count)
 
@@ -169,27 +211,28 @@ def fetch_naver_index_history(reuters_code: str, count: int = 30) -> list[float]
     import requests
     _PS = 30                               # 네이버 캡 — 30씩 페이지(원자재와 동일)
     rows: list = []
+    why = ""
     for _pg in range(1, (count + _PS - 1) // _PS + 1):
         try:
             r = requests.get(f"{_IDXHIST_BASE}/{reuters_code}/price",
                              headers=_HDRS, params={"page": _pg, "pageSize": _PS},
                              timeout=10)
+            if r.status_code != 200:
+                why = f"HTTP {r.status_code}"
             raw = r.json() if r.status_code == 200 else []
         except Exception as exc:
             log.warning("naver idxhist %s p%s: %s", reuters_code, _pg, exc)
+            why = f"요청 실패 {type(exc).__name__}"
             break
         batch = raw.get("datas") if isinstance(raw, dict) else raw
         if not (isinstance(batch, list) and batch):
+            why = why or "빈 응답"
             break
         rows.extend(batch)
         if len(batch) < _PS:
             break
     series = _parse_history_closes(rows[:count] if count else rows)
-    if series:
-        _cache_write(ck, series)
-        return series
-    s = _cached(ck, ttl=86400)
-    return s if isinstance(s, list) else []
+    return _hist_settle(f"idx:{reuters_code}", ck, series, why)
 
 
 _CRYPTO_HIST_URL = "https://m.stock.naver.com/front-api/chart/cryptoChartData"
@@ -706,8 +749,37 @@ def value_age_sec(kind: str, rec: dict | None = None) -> float | None:
     return cache_age_sec(name)
 
 
+def _hist_check() -> int:
+    """`--hist`: 매크로 카드가 쓰는 이력(1개월 차트) 경로를 지금 그대로 묻는다.
+
+    화면이 받는 것과 같은 함수를 부른다 — 그래서 1시간 캐시가 살아 있으면 원천에 다시
+    묻지 않고 캐시를 보고한다(그 경우 사유 칸은 비고 ✅). 비었으면 사유를 찍는다.
+    이상 없을 때의 출력: 모든 줄이 `✅ N점`, 마지막 줄 `결과: ✅ 전부 이력 수신`.
+    """
+    import sys
+    from bot.macro_snapshot import _MACRO_NAVER
+    bad = 0
+    print(f"naver_marketindex --hist v1 · 인터프리터 {sys.executable}")
+    for sid, (kind, code) in _MACRO_NAVER.items():
+        if kind == "com":
+            ser, why = fetch_commodity_spark(code, 30), commodity_hist_why(code)
+        elif kind == "idx":
+            ser, why = fetch_naver_index_history(code, 30), hist_why(f"idx:{code}")
+        else:
+            continue
+        ok = len(ser) >= 2
+        bad += 0 if ok else 1
+        print(f"  {'✅' if ok else '❌'} {sid:<8s} {kind}:{code:<6s} {len(ser)}점"
+              + (f" — {why}" if why else ""))
+    print(f"결과: ❌ {bad}건" if bad else "결과: ✅ 전부 이력 수신")
+    return 1 if bad else 0
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    import sys as _sys
+    if "--hist" in _sys.argv:            # cd ~/stock && .venv/bin/python -m bot.naver_marketindex --hist
+        raise SystemExit(_hist_check())
     print("국내지수:", fetch_domestic_indices(("KOSPI", "KOSDAQ")))
     print("선물:", fetch_world_futures(("EScv1", "YMcv1", "NQcv1", "RTYcv1")))
     _co = fetch_naver_coins()
