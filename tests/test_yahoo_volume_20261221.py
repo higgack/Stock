@@ -3,6 +3,9 @@
 `.earnings_dates`)이었다. 느리게 바뀌는 필드는 6시간 사본으로 — 가격은 그대로 5분."""
 from __future__ import annotations
 
+import json
+import time
+
 import bot.market_favorites as mf
 
 
@@ -78,3 +81,57 @@ def test_refresh_uses_the_copy(monkeypatch, tmp_path):
     mf._compute_favorites_with_prices()
     mf._compute_favorites_with_prices()
     assert calls.count("info") == 1 and calls.count("cal") == 1, calls
+
+
+# ── 해외 실적 스캔: 빈 결과를 기억한다(2026-12-21 yf_meter `_one@1463` 시간당 ~5,500건) ──
+def _intl_env(tmp_path, monkeypatch, cal):
+    import bot.market_overview as mo
+    monkeypatch.setattr(mo, "_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(mo, "_intl_earnings_universe",
+                        lambda m: [(f"{i}.T", f"N{i}") for i in range(10)])
+    import bot.finviz_client as fc
+    monkeypatch.setattr(fc, "yf_paused", lambda: False)
+    asked = []
+
+    class _T:
+        def __init__(self, tk):
+            asked.append(tk)
+
+        @property
+        def calendar(self):
+            return cal(asked[-1])
+    monkeypatch.setattr(mo.yf, "Ticker", _T)
+    return mo, asked
+
+
+def test_empty_answered_scan_is_not_repeated_within_6h(tmp_path, monkeypatch):
+    mo, asked = _intl_env(tmp_path, monkeypatch, lambda tk: {})
+    assert mo.fetch_earnings_calendar_intl("JP") == []
+    assert len(asked) == 10
+    assert mo.fetch_earnings_calendar_intl("JP") == []
+    assert len(asked) == 10                                     # 다시 묻지 않는다
+    left = mo._earn_empty_cooldown("JP")
+    assert 6 * 3600 - 60 < left <= 6 * 3600                     # 답은 왔다 → 6시간
+    assert mo._earn_empty_cooldown("JP", now=time.time() + 6 * 3600 + 1) == 0.0
+    assert mo._earn_empty_cooldown("TW") == 0.0                 # 시장마다 따로
+
+
+def test_error_heavy_empty_scan_retries_after_30min(tmp_path, monkeypatch):
+    def boom(tk):
+        raise RuntimeError("429")
+    mo, asked = _intl_env(tmp_path, monkeypatch, boom)
+    assert mo.fetch_earnings_calendar_intl("JP") == []
+    left = mo._earn_empty_cooldown("JP")
+    assert 30 * 60 - 60 < left <= 30 * 60                       # 야후 장애 → 30분
+
+
+def test_cooldown_returns_last_filled_cache(tmp_path, monkeypatch):
+    mo, asked = _intl_env(tmp_path, monkeypatch, lambda tk: {})
+    d = tmp_path / "finnhub"
+    d.mkdir()
+    (d / "earnings_JP_2026-12-20_x.json").write_text(
+        json.dumps([{"symbol": "1.T", "date": "2027-01-10"}]), encoding="utf-8")
+    assert mo.fetch_earnings_calendar_intl("JP")[0]["symbol"] == "1.T"   # 첫 스캔은 빔 → 이전 결과
+    n = len(asked)
+    assert mo.fetch_earnings_calendar_intl("JP")[0]["symbol"] == "1.T"   # 간격 안 — 묻지 않고 이전 결과
+    assert len(asked) == n

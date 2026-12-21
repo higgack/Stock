@@ -1201,11 +1201,12 @@ def _earn_note_path(key: str) -> Path:
     return _CACHE_DIR / "finnhub" / f"earnings_note_{key}.json"
 
 
-def _write_earn_note(key: str, scanned: int, tally: dict, window_days: int) -> None:
+def _write_earn_note(key: str, scanned: int, tally: dict, window_days: int,
+                     *, empty: bool = False) -> None:
     try:
         _earn_note_path(key).write_text(json.dumps(
             {"scanned": scanned, "tally": tally, "window_days": window_days,
-             "at": time.time()}, ensure_ascii=False))
+             "at": time.time(), "empty": bool(empty)}, ensure_ascii=False))
     except Exception:                                          # noqa: BLE001
         pass
 
@@ -1225,6 +1226,30 @@ def earnings_scan_note(key: str) -> str:
                                 timezone(timedelta(hours=9))).strftime("%m-%d %H:%M")
     return (f"yfinance 에서 {sc}종목을 조회했지만 앞으로 {n.get('window_days', 90)}일 안의 "
             f"실적 예정일이 없습니다({' · '.join(parts) or '응답 없음'} · {at} KST 조회)")
+
+
+# 결과가 빈 해외 실적 스캔을 다시 묻기까지의 간격(2026-12-21 yf_meter: `_one@1463` 이 밤낮
+# 없이 시간당 ~5,500건 — 빈 결과는 캐시에 안 남아 화면 갱신마다 4개 시장 전 종목을 다시
+# 물었다, #303·#161). 조회 실패가 절반 이상이면 야후 장애로 보고 30분, 답은 왔는데
+# 예정일이 없으면 6시간(채운 결과의 캐시 수명과 같다).
+_EARN_EMPTY_RETRY_ERR_SEC = 30 * 60
+_EARN_EMPTY_RETRY_OK_SEC = 6 * 3600
+
+
+def _earn_empty_cooldown(key: str, now: float | None = None) -> float:
+    """직전 스캔이 빈 결과였고 아직 다시 물을 때가 아니면 남은 초, 아니면 0."""
+    try:
+        n = json.loads(_earn_note_path(key).read_text())
+    except Exception:                                          # noqa: BLE001
+        return 0.0
+    if not n.get("empty"):
+        return 0.0
+    t = n.get("tally") or {}
+    sc = max(int(n.get("scanned") or 0), 1)
+    wait = (_EARN_EMPTY_RETRY_ERR_SEC if int(t.get("error") or 0) * 2 >= sc
+            else _EARN_EMPTY_RETRY_OK_SEC)
+    left = float(n.get("at") or 0) + wait - (time.time() if now is None else now)
+    return max(left, 0.0)
 
 
 _KR_EARN_PROBE = 48      # 야후 차단 판정 묶음 크기(12 워커 × 4)
@@ -1410,6 +1435,21 @@ def _intl_earnings_universe(market: str) -> list[tuple[str, str]]:
     return out
 
 
+def _intl_earn_prior(cache_dir, market: str, cache_file) -> list[dict]:
+    """가장 최근에 **채워진** 해외 실적 캐시(오늘 파일 제외) — 없으면 []."""
+    try:
+        for p in sorted(cache_dir.glob(f"earnings_{market}_*.json"),
+                        key=lambda q: q.stat().st_mtime, reverse=True):
+            if p == cache_file:
+                continue
+            prior = json.loads(p.read_text())
+            if prior:
+                return prior
+    except Exception:                                          # noqa: BLE001
+        pass
+    return []
+
+
 def fetch_earnings_calendar_intl(market: str, days_ahead: int = 90,
                                  cache_only: bool = False) -> list[dict]:
     """JP/TW/CN/HK 예정 실적일 (yfinance .calendar, 무료·무키). 6h 캐시.
@@ -1451,6 +1491,9 @@ def fetch_earnings_calendar_intl(market: str, days_ahead: int = 90,
         except Exception:
             pass
         return []
+    if _earn_empty_cooldown(market) > 0:
+        # 직전 스캔이 비었다 — 간격 안엔 다시 묻지 않고 마지막 채운 결과를 준다
+        return _intl_earn_prior(cache_dir, market, cache_file)
     universe = _intl_earnings_universe(market)
     if not universe:
         return []
@@ -1480,7 +1523,7 @@ def fetch_earnings_calendar_intl(market: str, days_ahead: int = 90,
             if r:
                 results.append(r)
     results.sort(key=lambda x: x.get("date", ""))
-    _write_earn_note(market, len(universe), tally, days_ahead)
+    _write_earn_note(market, len(universe), tally, days_ahead, empty=not results)
     # 한글 종목명 (사용자 2026-06-13 '일본부터 티커말고 번역 한국종목명') — peer
     # 맵엔 이름 없어 name==ticker. 확정 실적일 있는 결과(희소)만 yfinance
     # longName → chart_translate(Flash·영구캐시) 번역. 6h 캐시에 이름까지 저장.
@@ -1548,17 +1591,7 @@ def fetch_earnings_calendar_intl(market: str, days_ahead: int = 90,
     # 비어있지 않은 캐시로 폴백(사용자 2026-06-14 '다가오는 실적 미국만 나옴' —
     # intl 휘발 방지). 빈 결과는 캐시에 안 써 prior 를 가리지 않음.
     if not results:
-        try:
-            for p in sorted(cache_dir.glob(f"earnings_{market}_*.json"),
-                            key=lambda q: q.stat().st_mtime, reverse=True):
-                if p == cache_file:
-                    continue
-                prior = json.loads(p.read_text())
-                if prior:
-                    return prior
-        except Exception:
-            pass
-        return results
+        return _intl_earn_prior(cache_dir, market, cache_file)
     try:
         cache_file.write_text(json.dumps(results, ensure_ascii=False))
     except Exception:
