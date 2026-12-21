@@ -561,9 +561,62 @@ def check(series_id: str = "DGS10") -> int:
     return 0
 
 
+def meta_verdict(meta: Optional[dict], today: Optional[date] = None,
+                 start_by: str = "2019-01-01", stale_days: int = 150) -> tuple[str, str]:
+    """보드 후보 판정(순수) → (글리프, 사유). ✅ = 월간 · `start_by` 이전부터 · 최근
+    `stale_days` 안에 관측. 보드 창(2019-01~)과 YoY·3M 추세(16개월+)를 채우려면 셋 다
+    필요하다. 메타를 못 받으면 ❌ 가 아니라 ❓ — 없는 것과 못 물은 것은 다르다(#54·#143)."""
+    if not meta:
+        return "❓", "메타를 받지 못했습니다(키 없음·요청 실패·없는 ID 중 하나 — 위 로그)"
+    today = today or date.today()
+    freq = str(meta.get("frequency_short") or meta.get("frequency") or "")
+    o_start, o_end = str(meta.get("observation_start") or ""), str(meta.get("observation_end") or "")
+    why = []
+    if not freq.upper().startswith("M"):
+        why.append(f"월간 아님({freq or '?'})")
+    if not o_start or o_start > start_by:
+        why.append(f"시작 {o_start or '?'} > {start_by}")
+    try:
+        age = (today - date.fromisoformat(o_end)).days
+    except ValueError:
+        age = None
+    if age is None or age > stale_days:
+        why.append(f"마지막 관측 {o_end or '?'} — {stale_days}일 넘게 갱신 없음")
+    return ("❌", " · ".join(why)) if why else ("✅", f"{o_start} ~ {o_end}")
+
+
+def meta_report(ids: list[str]) -> int:
+    """`python -m bot.fred_client --meta ID …` — 보드 후보 시리즈를 원천 메타로 잰다.
+
+    읽기 전용: 캐시·실패 기억을 쓰지 않는다. 시리즈마다 원천 제목을 같이 찍어 ID 가
+    의도한 품목인지 사람이 대조하게 한다(이름이 그럴듯해도 다른 개념일 수 있다, #156).
+    이상 없을 때의 출력: 줄마다 `✅ <ID> <시작> ~ <끝> · <주기> · <제목>`, 끝에 `✅ n / ❌ m / ❓ k`
+    (rc 0 — 판정은 사람 몫이라 ❌ 가 있어도 rc 는 0, 키가 없을 때만 1)."""
+    import sys
+    from bot.env_keys import env_key as _ek, env_source
+    print(f"fred_client --meta · 인터프리터 {sys.executable} · 후보 {len(ids)}개")
+    if not _ek("FRED_API_KEY"):
+        print(f"  FRED_API_KEY 출처: {env_source('FRED_API_KEY')}")
+        print(f"❌ {failure_reason(no_key=True)}")
+        return 1
+    tally = {"✅": 0, "❌": 0, "❓": 0}
+    for sid in ids:
+        meta = fetch_series_meta(sid)
+        g, why = meta_verdict(meta)
+        tally[g] += 1
+        title = str((meta or {}).get("title") or "")[:90]
+        freq = str((meta or {}).get("frequency_short") or "")
+        sa = str((meta or {}).get("seasonal_adjustment_short") or "")
+        print(f"{g} {sid} {why}" + (f" · {freq}/{sa} · {title}" if meta else ""))
+    print(" / ".join(f"{k} {v}" for k, v in tally.items()))
+    return 0
+
+
 if __name__ == "__main__":   # cd ~/stock && .venv/bin/python -m bot.fred_client --check
     import sys as _sys
+    if "--meta" in _sys.argv[1:]:
+        raise SystemExit(meta_report([a for a in _sys.argv[1:] if not a.startswith("--")]))
     if "--check" in _sys.argv[1:]:
         _args = [a for a in _sys.argv[1:] if not a.startswith("--")]
         raise SystemExit(check(*_args[:1]))
-    print("usage: python -m bot.fred_client --check [SERIES_ID]")
+    print("usage: python -m bot.fred_client --check [SERIES_ID] | --meta ID [ID …]")
