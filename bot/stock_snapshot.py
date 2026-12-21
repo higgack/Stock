@@ -174,7 +174,19 @@ def _collect_stock_snapshot_uncached(ticker: str) -> dict | None:
         import yfinance as yf
         t = yf.Ticker(ticker)
         _t0 = time.time()
-        info = t.info or {}
+        # ⚠️ `.info` 는 **던질 수 있다** — 야후 요청 제한이면 yfinance 가 crumb
+        # 단계에서 YFRateLimitError(판에 따라 TypeError)를 낸다. 여기서 그대로
+        # 바깥 except 로 나가면 국내 종목의 네이버 폴백까지 못 가 상세가 통째로
+        # 빈다(2026-12-21 VM 실측 — 전 종목 '수집 중 예외'). 빈 응답과 같은
+        # 갈래로 보내되, 사유는 예외 이름을 대서 말한다(#82).
+        _info_exc = ""
+        try:
+            info = t.info or {}
+        except Exception as exc:                               # noqa: BLE001
+            info = {}
+            _info_exc = (f"{type(exc).__name__}: {str(exc)[:80]}"
+                         if str(exc) else type(exc).__name__)
+            log.warning("stock_snapshot: %s — yfinance .info 예외 %s", ticker, _info_exc)
         # ⚠️ `.info` 는 **직렬**이다 — 보조 6종 병렬 수집보다 앞이라 이게
         # 느리면 나머지를 아무리 떼어내도 첫 화면이 안 빨라진다.
         _TIMING.set(ticker, "yf.info", time.time() - _t0)
@@ -188,7 +200,9 @@ def _collect_stock_snapshot_uncached(ticker: str) -> dict | None:
             if _fb:
                 info = _fb
                 _ts = str(_fb.get("_naver_ts") or "")
-                _info_note = ("야후 종목 정보(.info)가 비어 와 이름·현재가·시총·"
+                _info_note = (("야후 종목 정보(.info) 요청이 실패해" if _info_exc
+                               else "야후 종목 정보(.info)가 비어 와")
+                              + " 이름·현재가·시총·"
                               "상장주식수는 네이버 시세로 채웠습니다"
                               + (f"(네이버 체결시각 {_ts})" if _ts else "")
                               + " · 업종·52주 범위·컨센서스는 야후 몫이라 비어 있습니다")
@@ -197,8 +211,13 @@ def _collect_stock_snapshot_uncached(ticker: str) -> dict | None:
             else:
                 # 야후 .info 차단/실패 → None. 호출부(render_lookup_detail)가 직전 분석
                 # 스냅샷으로 폴백(_load_stored_stock_info) — 야후 차단 중 상세 표시 유지.
-                _LAST_FAIL[ticker] = ("야후 종목 정보(.info)가 비어 왔습니다"
-                                      " — 야후 차단·요청 제한이거나 야후에 없는 심볼"
+                _why = ((f"야후 종목 정보(.info) 요청이 실패했습니다({_info_exc})"
+                         + (" — 야후 요청 제한(429)입니다" if "RateLimit" in _info_exc
+                            else ""))
+                        if _info_exc else
+                        ("야후 종목 정보(.info)가 비어 왔습니다"
+                         " — 야후 차단·요청 제한이거나 야후에 없는 심볼"))
+                _LAST_FAIL[ticker] = (_why
                                       + (" · 네이버 시세도 받지 못했습니다"
                                          if ticker.upper().endswith((".KS", ".KQ"))
                                          else ""))
@@ -578,8 +597,16 @@ def _collect_stock_snapshot_uncached(ticker: str) -> dict | None:
 
     except Exception as exc:
         _TIMING.set(ticker, "total", time.time() - _t_all)
-        log.warning("stock_snapshot: failed for %s: %s", ticker, exc)
-        _LAST_FAIL[ticker] = f"수집 중 예외({type(exc).__name__}: {str(exc)[:120]})"
+        log.warning("stock_snapshot: failed for %s: %s", ticker, exc, exc_info=True)
+        # 어디서 터졌는지 화면이 말하게 — 문장만 남기면 원인을 다시 재야 한다(#82).
+        _loc = ""
+        try:
+            import traceback as _tb
+            _fr = _tb.extract_tb(exc.__traceback__)[-1]
+            _loc = f" · 위치 {_fr.filename.rsplit('/', 1)[-1]}:{_fr.lineno}"
+        except Exception:                                      # noqa: BLE001
+            pass
+        _LAST_FAIL[ticker] = f"수집 중 예외({type(exc).__name__}: {str(exc)[:120]}{_loc})"
         return None
 
 
