@@ -30,8 +30,9 @@ def test_index_history_records_http_reason_and_clears_on_success(tmp_path, monke
     monkeypatch.setattr(fv, "_CACHE_DIR", tmp_path)
     monkeypatch.setattr(fv, "naver_paused", lambda: False)
     monkeypatch.setattr(requests, "get", lambda *a, **k: _R(404, {}))
+    monkeypatch.setattr(nm, "_maybe_discover_index_route", lambda: None)   # 배경 탐색 없이
     assert nm.fetch_naver_index_history(".INX", 30) == []
-    assert nm.hist_why("idx:.INX") == "HTTP 404"
+    assert nm.hist_why("idx:.INX").startswith("HTTP 404")
     rows = [{"closePrice": f"{100 + i}"} for i in range(5)]
     monkeypatch.setattr(requests, "get", lambda *a, **k: _R(200, rows))
     assert nm.fetch_naver_index_history(".INX", 30) == [104.0, 103.0, 102.0, 101.0, 100.0]
@@ -268,3 +269,99 @@ def test_screener_deadline_does_not_report_previous_runs_stage(monkeypatch):
         sent.append(t)
     asyncio.run(tb._run_screener_and_send(_send, theme={"domain": "x"}))
     assert sent and "옛 실행" not in sent[0] and "단계 미기록" in sent[0]
+
+
+# ── 5. 지수 이력 새 주소 탐색(사용자 "새 주소 탐색 추가") ─────────────────────
+def test_index_route_discovery_verifies_by_real_call(tmp_path, monkeypatch):
+    import bot.finviz_client as fv
+    import bot.naver_marketindex as nm
+    import bot.naver_spa_discover as sd
+    monkeypatch.setattr(fv, "_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sd, "discover", lambda page, **k: (
+        ["/api/news/${n}/chart", "/api/stockSecurity/worldstock/index/${e}/chart",
+         "/api/other/thing"], ""))
+    good = {"priceInfos": [{"localDate": f"2026-12-{d:02d}", "closePrice": f"{6000 + d}"}
+                           for d in range(1, 16)]}
+    asked: list = []
+
+    def _gj(url, params):
+        asked.append(url)
+        if url == "https://stock.naver.com/api/stockSecurity/worldstock/index/.INX/chart":
+            return good, ""
+        return None, "HTTP 404"
+    monkeypatch.setattr(nm, "_get_json", _gj)
+    memo = nm.discover_index_route(".INX")
+    assert memo["tmpl"] == "https://stock.naver.com/api/stockSecurity/worldstock/index/{rc}/chart"
+    assert all("news" not in u and "other/thing" not in u for u in asked)   # 지수 아닌 경로는 안 묻는다
+    # 메모가 생기면 이력 조회가 그 주소를 1순위로 쓴다(옛 404 주소는 안 친다)
+    monkeypatch.setattr(fv, "naver_paused", lambda: False)
+    ser = nm.fetch_naver_index_history(".INX", 30)
+    assert ser[0] == 6001.0 and ser[-1] == 6015.0 and len(ser) == 15
+    assert nm.hist_why("idx:.INX") == ""
+
+
+def test_index_route_failure_memo_says_why_and_cools_down(tmp_path, monkeypatch):
+    import time
+    import bot.finviz_client as fv
+    import bot.naver_marketindex as nm
+    import bot.naver_spa_discover as sd
+    monkeypatch.setattr(fv, "_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(sd, "discover", lambda page, **k: ([], "청크 0개"))
+    memo = nm.discover_index_route(".INX")
+    assert memo["tmpl"] == "" and "청크 0개" in memo["why"]
+    started = []
+    monkeypatch.setattr(fv, "naver_paused", lambda: False)
+    import threading
+
+    class _T:
+        def __init__(self, **k):
+            started.append(k)
+
+        def start(self):
+            pass
+    monkeypatch.setattr(threading, "Thread", _T)
+    nm._maybe_discover_index_route()
+    assert started == []                                        # 6시간 냉각 안 — 다시 안 판다
+    import json
+    p = tmp_path / nm._IDX_ROUTE_MEMO
+    d = json.loads(p.read_text()); d["at"] = time.time() - 7 * 3600
+    p.write_text(json.dumps(d))
+    nm._maybe_discover_index_route()
+    assert len(started) == 1
+
+
+def test_legacy_404_kicks_discovery_and_says_so(tmp_path, monkeypatch):
+    import requests
+    import bot.finviz_client as fv
+    import bot.naver_marketindex as nm
+    monkeypatch.setattr(fv, "_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(fv, "naver_paused", lambda: False)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: _R(404, {}))
+    kicked = []
+    monkeypatch.setattr(nm, "_maybe_discover_index_route", lambda: kicked.append(1))
+    assert nm.fetch_naver_index_history(".VIX", 30) == []
+    assert kicked == [1] and nm.hist_why("idx:.VIX").startswith("HTTP 404 · 새 주소 탐색 중")
+
+
+def test_dead_memo_route_does_not_rediscover_every_call(tmp_path, monkeypatch):
+    """찾아 둔 주소가 나중에 죽어도 탐색은 6시간에 한 번 — 조회마다 다시 파지 않는다."""
+    import json
+    import threading
+    import time
+    import bot.finviz_client as fv
+    import bot.naver_marketindex as nm
+    monkeypatch.setattr(fv, "_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(fv, "naver_paused", lambda: False)
+    (tmp_path / nm._IDX_ROUTE_MEMO).write_text(json.dumps(
+        {"tmpl": "https://x/{rc}", "at": time.time()}))
+    started = []
+
+    class _T:
+        def __init__(self, **k):
+            started.append(k)
+
+        def start(self):
+            pass
+    monkeypatch.setattr(threading, "Thread", _T)
+    nm._maybe_discover_index_route()
+    assert started == []

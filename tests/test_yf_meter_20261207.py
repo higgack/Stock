@@ -58,7 +58,8 @@ def test_caller_is_our_first_frame(home):
     code = compile("def _probe(f):\n    return f()\n", fc.__file__, "exec")
     ns: dict = {}
     exec(code, ns)
-    assert ns["_probe"](_inner) == "bot/finviz_client.py:_probe"
+    # 2026-12-21: 정의 줄이 붙는다 — 같은 이름의 함수 셋(`_one`)을 가른다.
+    assert ns["_probe"](_inner) == "bot/finviz_client.py:_probe@1"
 
 
 def test_flush_and_report_by_hour(home):
@@ -119,3 +120,11 @@ def test_report_counts_crumb_429_with_total():
     assert "429 5건(그중 인증 crumb 단계 3건)" in out
     line = next(l for l in out.splitlines() if l.startswith("2026-12-21 06시"))
     assert line.split()[3] == "5"          # 시간 줄의 429 칸도 crumb 를 센다
+
+
+def test_unknown_caller_names_its_process():
+    """호출 코드를 못 찾은 요청(yfinance 내부 스레드)은 프로세스라도 적는다."""
+    rows = [{"t": "2026-12-21 10:00", "proc": "bot/highlow_scan.py", "caller": "?",
+             "kind": "finance/chart", "result": "200", "n": 5}]
+    out = "\n".join(m.report_lines(rows))
+    assert "?(bot/highlow_scan.py) [finance/chart]" in out
