@@ -36,6 +36,7 @@ import logging
 import os
 import pkgutil
 import re
+import threading
 from pathlib import Path
 from typing import Optional
 
@@ -47,6 +48,9 @@ log = logging.getLogger("bot.screener_themes")
 _THEMES: dict[str, dict] = {}
 _ALIAS_TO_SLUG: dict[str, str] = {}
 _PY_DONE = False
+# 레지스트리 읽기·쓰기 잠금 — 채택 자동 생성(`refresh_generated`)이 작업 스레드에서
+# dict 를 바꾸는 동안 다른 스레드가 순회하면 RuntimeError 가 난다(독립 리뷰).
+_REG_LOCK = threading.RLock()
 # 채택한 GICS 후보가 자동 생성한 도메인(`bot/gics_build`, 사용자 2026-12-21).
 # 코드가 아니라 데이터(JSON)라 ~/.tradingagents 에 두고, 다른 프로세스
 # (대시보드 서버)가 쓴 파일도 다음 조회에서 보이게 디렉터리 서명을 대조한다.
@@ -184,6 +188,12 @@ def refresh_generated(*, force: bool = True) -> None:
     sig = _gen_signature()
     if sig is None or (not force and sig == _GEN_SIG):
         return
+    with _REG_LOCK:
+        _reload_generated(sig)
+
+
+def _reload_generated(sig: tuple) -> None:
+    global _GEN_SIG
     for slug in _GEN_SLUGS:
         _THEMES.pop(slug, None)
         for a in [a for a, s in _ALIAS_TO_SLUG.items() if s == slug]:
@@ -214,7 +224,8 @@ def refresh_generated(*, force: bool = True) -> None:
 def generated_slugs() -> set[str]:
     """채택 자동 생성으로 들어온 slug — 화면이 '자동 생성' 이라고 밝힐 때 쓴다."""
     _discover()
-    return set(_GEN_SLUGS)
+    with _REG_LOCK:
+        return set(_GEN_SLUGS)
 
 
 def resolve(name: str) -> Optional[dict]:
@@ -226,16 +237,17 @@ def resolve(name: str) -> Optional[dict]:
     if not name:
         name = "bottleneck"
     key = name.strip().lower()
-    slug = _ALIAS_TO_SLUG.get(key)
-    if slug:
-        return _THEMES.get(slug)
-    # Conservative substring fallback — only succeeds when exactly one
-    # alias/slug contains the query.
-    hits = [s for k, s in _ALIAS_TO_SLUG.items() if key in k]
-    uniq = set(hits)
-    if len(uniq) == 1:
-        return _THEMES.get(next(iter(uniq)))
-    return None
+    with _REG_LOCK:
+        slug = _ALIAS_TO_SLUG.get(key)
+        if slug:
+            return _THEMES.get(slug)
+        # Conservative substring fallback — only succeeds when exactly one
+        # alias/slug contains the query.
+        hits = [s for k, s in _ALIAS_TO_SLUG.items() if key in k]
+        uniq = set(hits)
+        if len(uniq) == 1:
+            return _THEMES.get(next(iter(uniq)))
+        return None
 
 
 def resolve_slug(name: str) -> Optional[str]:
@@ -247,10 +259,11 @@ def resolve_slug(name: str) -> Optional[str]:
     if not name:
         name = "bottleneck"
     key = name.strip().lower()
-    slug = _ALIAS_TO_SLUG.get(key)
-    if slug:
-        return slug
-    hits = [s for k, s in _ALIAS_TO_SLUG.items() if key in k]
+    with _REG_LOCK:
+        slug = _ALIAS_TO_SLUG.get(key)
+        if slug:
+            return slug
+        hits = [s for k, s in _ALIAS_TO_SLUG.items() if key in k]
     uniq = set(hits)
     if len(uniq) == 1:
         return next(iter(uniq))
@@ -264,8 +277,10 @@ def list_domains() -> list[dict]:
     with the registry without hand-editing."""
     _discover()
     out = []
-    for slug in sorted(_THEMES):
-        theme = _THEMES[slug]
+    with _REG_LOCK:
+        snapshot = dict(_THEMES)
+    for slug in sorted(snapshot):
+        theme = snapshot[slug]
         # 표시 라벨 = `영문 (한글)` 단일 규약(전 계층). 원본 THEME["domain"]
         # 은 프롬프트·아카이브가 쓰므로 건드리지 않는다.
         from bot.screener_domain_labels import display_domain

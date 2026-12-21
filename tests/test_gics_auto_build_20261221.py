@@ -215,7 +215,7 @@ class TestWiring:
         import inspect
         import bot.telegram_bot as tb
         src = inspect.getsource(tb._periodic_dashboard_requests)
-        assert 'kind == "gics_build"' in src and "_gics_build_and_report" in src
+        assert 'kind == "gics_build"' in src and "_spawn_gics_build" in src
         tree = ast.parse(inspect.getsource(tb))
         called = {n.func.id for n in ast.walk(tree)
                   if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
@@ -260,8 +260,11 @@ class TestDashboardRequestFailureIsSpoken:
         monkeypatch.setattr(dr, "write_result", lambda i, p: results.__setitem__(i, p))
         monkeypatch.setattr(tb, "CHANNEL_CHAT_IDS", {123})
 
+        from bot.env_keys import remember_secret
+        remember_secret("SECRETVAL_zz_123456")
+
         async def boom(send, q):
-            raise KeyError("theme_missing")
+            raise KeyError("theme_missing key=SECRETVAL_zz_123456")
         monkeypatch.setattr(tb, "_resolve_screener_target", boom)
         sleeps = []
 
@@ -282,3 +285,90 @@ class TestDashboardRequestFailureIsSpoken:
             asyncio.run(tb._periodic_dashboard_requests(_App()))
         assert "KeyError" in results[req["id"]]["lines"][0]
         assert any("대시보드 요청 실패" in t and "KeyError" in t for t in sent)
+        # 비밀값은 패널·채널 어디에도 실리지 않는다(독립 리뷰)
+        assert "SECRETVAL_zz_123456" not in results[req["id"]]["lines"][0]
+        assert not any("SECRETVAL_zz_123456" in t for t in sent)
+
+
+class TestReviewFixes:
+    def test_concurrent_build_is_skipped(self, env, monkeypatch):
+        gd.set_decision("zz_cultivated_meat", "adopt")
+        calls = _stub_freetext(monkeypatch, (_theme(), None, 60.0, False))
+        assert gb._BUILD_LOCK.acquire(blocking=False)
+        try:
+            assert gb.build_pending() == [] and gb.build_pending(only="zz_cultivated_meat") == []
+        finally:
+            gb._BUILD_LOCK.release()
+        assert calls == []
+
+    def test_fresh_building_is_not_rebuilt_stale_is(self, env, monkeypatch):
+        gd.set_decision("zz_cultivated_meat", "adopt")
+        gb._set_status("zz_cultivated_meat", {"state": "building"})
+        assert gb.pending() == [] and gb.build_pending(only="zz_cultivated_meat") == []
+        st_ = gb.load_status()
+        st_["zz_cultivated_meat"]["at"] = time.time() - 3600
+        gb._save_status(st_)
+        assert [s for s, _ in gb.pending()] == ["zz_cultivated_meat"]
+
+    def test_registry_reload_holds_lock(self, env):
+        seen = []
+        real = st._REG_LOCK
+
+        class _Rec:
+            def __enter__(self):
+                seen.append("in")
+                return real.__enter__()
+
+            def __exit__(self, *a):
+                return real.__exit__(*a)
+        (env / "gen").mkdir()
+        (env / "gen" / "zz_gen_l.json").write_text(json.dumps(_theme()), encoding="utf-8")
+        import unittest.mock as um
+        with um.patch.object(st, "_REG_LOCK", _Rec()):
+            reloads = []
+            orig = st._reload_generated
+            with um.patch.object(st, "_reload_generated",
+                                 lambda sig: reloads.append(len(seen)) or orig(sig)):
+                st.refresh_generated(force=True)
+        assert reloads and reloads[0] >= 1          # 잠금 안에서 다시 싣는다
+        assert "zz_gen_l" in {x["slug"] for x in st.list_domains()}
+
+    def test_phase0_cost_reaches_usage_ledger(self, monkeypatch):
+        import bot.screener as scr
+        import bot.screener_freetext as sf
+        monkeypatch.setattr(sf, "load_cached_theme", lambda t: None)
+        monkeypatch.setattr(sf, "fuzzy_match_existing", lambda t: None)
+        monkeypatch.setattr(sf, "_effective_key", lambda: "k")
+        monkeypatch.setattr(sf, "write_audit", lambda r: None)
+        monkeypatch.setattr(sf, "save_cached_theme", lambda t, th: None)
+        monkeypatch.setattr(scr, "_call_pro", lambda *a, **k: ("```json\n" + json.dumps(_theme()) + "\n```", 1000, 2000))
+        logged = []
+        monkeypatch.setattr(scr, "_log_usage", lambda pt, ot, krw, dom: logged.append((pt, ot, krw, dom)))
+        theme, err, cost, cached = sf.resolve_freetext("zz cultivated meat test")
+        assert theme is not None and logged and logged[0][:2] == (1000, 2000)
+        assert abs(logged[0][2] - cost) < 1e-9 and logged[0][3].startswith("phase0:")
+
+    def test_poller_does_not_wait_for_build(self, monkeypatch):
+        pytest.importorskip("telegram")
+        monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t" * 12)
+        import asyncio
+        import bot.dashboard_requests as dr
+        import bot.telegram_bot as tb
+        results = {}
+        monkeypatch.setattr(dr, "write_result", lambda i, p: results.__setitem__(i, p))
+        order = []
+
+        async def slow(bot, chat_id, only=None):
+            order.append("build-start")
+            await asyncio.sleep(0)
+            order.append("build-end")
+            return [(only, {"state": "built", "domain": "D", "cost_krw": 1})]
+        monkeypatch.setattr(tb, "_gics_build_and_report", slow)
+
+        async def main():
+            tb._spawn_gics_build(None, 1, "zz_x", "cd" * 8)
+            order.append("returned")
+            await asyncio.gather(*list(tb._GICS_BUILD_TASKS))
+        asyncio.run(main())
+        assert order[0] == "returned"                 # 폴러는 기다리지 않는다
+        assert "생성" in results["cd" * 8]["lines"][0]

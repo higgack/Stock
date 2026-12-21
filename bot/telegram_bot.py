@@ -3918,6 +3918,30 @@ async def _gics_build_and_report(bot, chat_id, only: str | None = None) -> list:
     return results
 
 
+_GICS_BUILD_TASKS: set = set()
+
+
+def _spawn_gics_build(bot, chat_id, slug: str, req_id: str) -> None:
+    """대시보드 채택 클릭의 반영을 백그라운드 작업으로 — 참조를 보관해 GC 로 사라지지
+    않게 하고, 끝나면 결과를 요청 스풀에 쓴다."""
+    async def _run() -> None:
+        from bot.dashboard_requests import write_result
+        from bot.gics_build import summary_line
+        try:
+            res = await _gics_build_and_report(bot, chat_id, only=slug)
+            lines = [summary_line(sl, r) for sl, r in res] or [
+                "반영할 채택 후보 없음(이미 반영됐거나 다른 반영 실행 중)"]
+            write_result(req_id, {"ok": True, "done": True, "lines": lines})
+        except Exception as exc:
+            log.exception("gics_build: 대시보드 요청 반영 실패 %s", slug)
+            from bot.env_keys import redact
+            write_result(req_id, {"ok": False, "done": True, "lines": [
+                f"⚠️ 반영 실패 — {redact(f'{exc.__class__.__name__}: {str(exc)[:200]}')}"]})
+    t = asyncio.create_task(_run())
+    _GICS_BUILD_TASKS.add(t)
+    t.add_done_callback(_GICS_BUILD_TASKS.discard)
+
+
 async def _periodic_gics_build(application) -> None:
     """채택 결정인데 아직 반영 안 된 후보를 시간마다 반영한다 — 대시보드 요청이
     유실되거나(봇 다운 30분 넘으면 스풀 폐기) 실패한 건(6시간 뒤 재시도)을 줍는다."""
@@ -4018,10 +4042,9 @@ async def _periodic_dashboard_requests(application) -> None:
                     _wr(req_id, {"ok": True, "done": True, "lines": [
                         "✅ 조건부 스크리너 완료 — 채널 게시 + 이 페이지 갱신(새로고침)"]})
                 elif kind == "gics_build":
-                    from bot.gics_build import summary_line as _gics_line
-                    res = await _gics_build_and_report(bot, chat_id, only=query)
-                    _wr(req_id, {"ok": True, "done": True, "lines": [
-                        _gics_line(sl, r) for sl, r in res] or ["반영할 채택 후보 없음"]})
+                    # Phase 0(Pro, 수십 초~수 분)를 폴러가 기다리면 그동안 다른 대시보드
+                    # 요청이 줄 선다(독립 리뷰) — 뒤에서 돌리고 결과는 그 작업이 쓴다.
+                    _spawn_gics_build(bot, chat_id, query, req_id)
                 elif kind == "command":
                     # 대시보드 명령 콘솔 — '/명령' 실행 후 텍스트 답변을 result
                     # 스풀에 기록(브라우저가 api/command_result 로 폴링).
@@ -4090,7 +4113,8 @@ async def _periodic_dashboard_requests(application) -> None:
                 # 패널이 '실행 시작' 을 이미 말한 뒤 조용히 죽으면 사용자는 몇 시간을
                 # 기다린다(2026-12-21 /screener_electrical_equipment 7초 만에 예외,
                 # 화면은 '~3-5분'). 무엇이 터졌는지 패널과 채널 둘 다 말한다(#43·#82).
-                _why = f"{exc.__class__.__name__}: {str(exc)[:200]}"
+                from bot.env_keys import redact as _redact
+                _why = _redact(f"{exc.__class__.__name__}: {str(exc)[:200]}")
                 try:
                     if req.get("id"):
                         from bot.dashboard_requests import write_result

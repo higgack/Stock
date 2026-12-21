@@ -114,6 +114,8 @@ def pending(now: float | None = None) -> list[tuple[str, str]]:
             continue
         if s.get("state") == "failed" and now - float(s.get("at") or 0) < RETRY_SEC:
             continue
+        if s.get("state") == "building" and now - float(s.get("at") or 0) < 1800:
+            continue  # 다른 프로세스·실행이 만드는 중
         out.append((slug, str(rec.get("name") or "")))
     return out
 
@@ -175,12 +177,36 @@ def build_one(slug: str, name: str = "") -> dict:
     return rec
 
 
+_BUILD_LOCK = threading.Lock()
+_BUILDING_FRESH_SEC = 1800  # 이보다 오래된 'building' 은 죽은 실행의 흔적으로 본다
+
+
+def _building_now(slug: str, now: float) -> bool:
+    s = load_status().get(slug) or {}
+    return s.get("state") == "building" and now - float(s.get("at") or 0) < _BUILDING_FRESH_SEC
+
+
 def build_pending(only: str | None = None, *, limit: int = MAX_PER_RUN) -> list[tuple[str, dict]]:
-    """대기 중인 채택 후보를 반영한다(only 가 있으면 그 slug 만 — 실패 간격 무시)."""
+    """대기 중인 채택 후보를 반영한다(only 가 있으면 그 slug 만 — 실패 간격 무시).
+
+    한 프로세스 안에서 한 번에 하나만 돈다 — 1시간 주기와 대시보드 클릭이 겹치면
+    같은 후보를 두 번 만들어 Pro 비용이 두 번 나간다(독립 리뷰). 다른 실행이
+    돌고 있으면 기다리지 않고 비워서 돌려준다(그 실행이 반영한다)."""
+    if not _BUILD_LOCK.acquire(blocking=False):
+        log.info("gics_build: 다른 반영 실행 중 — 건너뜀(only=%s)", only)
+        return []
+    try:
+        return _build_pending_locked(only, limit)
+    finally:
+        _BUILD_LOCK.release()
+
+
+def _build_pending_locked(only, limit):
     if only:
         from bot.gics_decisions import load as load_decisions
         rec = load_decisions().get(only) or {}
-        if rec.get("decision") != "adopt" or only in _registry_slugs():
+        if (rec.get("decision") != "adopt" or only in _registry_slugs()
+                or _building_now(only, time.time())):
             return []
         todo = [(only, str(rec.get("name") or ""))]
     else:
