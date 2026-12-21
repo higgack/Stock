@@ -523,6 +523,28 @@ def _naver_hist_why(sid: str) -> str:
     return ""
 
 
+# 네이버 이력·야후 일봉이 둘 다 빌 때의 마지막 예비 원천(사용자 2026-12-21). FRED 가
+# 같은 지수를 일별로 공식 제공하는 것만 — 필라델피아 반도체(SOX)는 FRED 에 없다.
+_FRED_DAILY_FALLBACK = {"^GSPC": "SP500", "^IXIC": "NASDAQCOM", "^VIX": "VIXCLS"}
+
+
+def _fred_daily_fallback(sid: str) -> list:
+    """[(date, value)] 오름차순 일별 — 매핑이 없거나 못 받으면 [].
+
+    `fred_client.fetch_history` 를 **기본 시작일 그대로** 부른다 — 그 캐시는 시리즈·날짜
+    단위라 유동성 보드(VIXCLS, 2018~)와 같은 파일을 쓴다. 짧은 시작일로 먼저 구우면
+    보드가 그날 잘린 이력을 받는다."""
+    fid = _FRED_DAILY_FALLBACK.get(sid)
+    if not fid:
+        return []
+    try:
+        from bot import fred_client
+        return list(fred_client.fetch_history(fid) or [])
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("macro: FRED %s 예비 이력 실패: %s", fid, exc)
+        return []
+
+
 def spark_missing_note(missing: list) -> str:
     """값은 그렸지만 1개월 차트·비교를 못 그린 카드 — 화면이 사유와 함께 말한다.
 
@@ -537,8 +559,12 @@ def spark_missing_note(missing: list) -> str:
         w = str(m.get("why") or "사유 미상")
         whys[w] = whys.get(w, 0) + 1
     why = " · ".join(f"{w}({n}장)" if len(whys) > 1 else w for w, n in whys.items())
+    n_fred = sum(1 for m in missing if m.get("fred"))
+    tail = ("야후 일봉·FRED 일별도 비어 있음" if n_fred == len(missing)
+            else "야후 일봉도 비어 있음" + (f"(FRED 예비가 있는 {n_fred}장은 FRED 도 비어 있음)"
+                                          if n_fred else ""))
     return (f"1개월 차트·비교를 못 그린 카드 {len(missing)}장: {names} — "
-            f"네이버 이력 {why}, 야후 일봉도 비어 있음")
+            f"네이버 이력 {why}, {tail}")
 
 
 def dropped_note(dropped: list) -> str:
@@ -1279,15 +1305,28 @@ def fetch_macro_snapshot() -> dict[str, Any]:
                     if sid in _nv_hist_why:
                         # 네이버 이력 → 야후 일봉 폴백. 값은 네이버(실시간)라 끝점을
                         # 값으로 맞춘다 — 네이버 경로와 같은 규칙(값·차트 끝 싱크).
+                        # 값이 없으면 카드가 빠지므로 FRED 를 묻지 않는다(쓸 데 없는 호출).
+                        _fred_d = ([] if (one_mo or value is None)
+                                   else _fred_daily_fallback(sid))
                         if one_mo and value is not None:
                             card_spark = list(one_mo)
                             card_spark[-1] = value
                             _spark_src = "야후 일봉(네이버 이력 못 받음)"
+                        elif len(_fred_d) >= 2 and value is not None:
+                            # 야후까지 비면 FRED 일별(공식·무료, 하루 늦게 올라온다) — 사용자
+                            # 2026-12-21 "FRED 예비 원천으로". 끝점은 현재값(네이버)이라 FRED
+                            # 의 지연은 끝 한 칸에만 남는다 — 그 사실을 라벨이 말한다.
+                            card_spark = [v for _d, v in _fred_d[-22:]]
+                            if card_spark[-1] != value:
+                                card_spark.append(value)
+                            _spark_src = (f"FRED {_FRED_DAILY_FALLBACK[sid]} 일별 ~{_fred_d[-1][0]}"
+                                          " + 현재값(네이버 이력·야후 일봉 못 받음)")
                         else:
                             card_spark = []
                             _spark_missing.append({
                                 "key": key, "label": label,
-                                "why": _nv_hist_why.get(sid) or "빈 응답"})
+                                "why": _nv_hist_why.get(sid) or "빈 응답",
+                                "fred": sid in _FRED_DAILY_FALLBACK})
                     spark_dir = _spark_dir(card_spark, 0)
                 # 일일 % 변화 — 한달단위(1개월) 카드는 절대값 대신 %로
                 # 표시(사용자 2026-06-10). 단 환율(USD/KRW)는 절대값. prev=value-change.
