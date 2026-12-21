@@ -143,3 +143,95 @@ def test_download_counted_under_our_caller(home, monkeypatch):
     rows = m.load(1, now=_dt.now(KST))
     assert sum(r["n"] for r in rows if r["kind"] == "download") == 2
     assert sum(r["n"] for r in rows if r["kind"] == "download 종목") == 5
+
+
+# ── 스레드 출처(2026-12-21 사용자 "텔레그램 차트 요청 출처도") ─────────────────
+def _fake_bot_fn(src: str, name: str):
+    """레포 `bot/` 아래 파일에서 정의된 것처럼 보이는 함수(프레임 출처 판정용)."""
+    import sys as _sys
+    from bot import yf_meter as ym
+    fn_path = str(ym._REPO / "bot" / "zz_fake_launcher.py")
+    ns = {"threading": __import__("threading"), "cf": __import__("concurrent.futures").futures,
+          "ym": ym, "sys": _sys}
+    exec(compile(src, fn_path, "exec"), ns)
+    return ns[name]
+
+
+_LAUNCH_SRC = """
+def launch_thread(probe):
+    t = threading.Thread(target=probe)
+    t.start(); t.join()
+
+def launch_pool(probe):
+    with cf.ThreadPoolExecutor(1) as p:
+        p.submit(probe).result()
+"""
+
+
+def _probe(box):
+    """우리 코드가 아닌 곳(tests/)의 호출 — yfinance 내부 스레드처럼 스택에 bot 프레임이 없다."""
+    import sys as _sys
+    import bot.yf_meter as ym
+    return lambda: box.append(ym.caller_of(_sys._getframe()))
+
+
+def test_thread_started_from_our_code_names_the_launcher():
+    import bot.yf_meter as ym
+    ym._patch_threads()
+    box: list = []
+    _fake_bot_fn(_LAUNCH_SRC, "launch_thread")(_probe(box))
+    assert box == ["bot/zz_fake_launcher.py:launch_thread@2 ⇢스레드"]
+
+
+def test_pool_submit_of_foreign_callable_names_the_submitter():
+    import bot.yf_meter as ym
+    ym._patch_threads()
+    box: list = []
+    _fake_bot_fn(_LAUNCH_SRC, "launch_pool")(_probe(box))
+    assert box == ["bot/zz_fake_launcher.py:launch_pool@6 ⇢스레드"]
+
+
+def test_unattributed_still_question_mark_and_origin_does_not_leak():
+    import concurrent.futures as cf
+    import sys as _sys
+    import bot.yf_meter as ym
+    ym._patch_threads()
+    with cf.ThreadPoolExecutor(1) as p:
+        got = p.submit(lambda: ym.caller_of(_sys._getframe())).result()
+    assert got == "?"                     # 띄운 자리도 우리 코드가 아니면 그대로 '?'
+    assert getattr(ym._TLS, "origin", None) is None
+
+
+def test_patch_is_idempotent():
+    import concurrent.futures as cf
+    import threading
+    import bot.yf_meter as ym
+    ym._patch_threads()
+    s1, t1 = cf.ThreadPoolExecutor.submit, threading.Thread.start
+    ym._patch_threads()
+    assert cf.ThreadPoolExecutor.submit is s1 and threading.Thread.start is t1
+
+
+def test_asyncio_to_thread_names_the_awaiting_coroutine():
+    """`await asyncio.to_thread(tk.history)` — 봇 코루틴이 남의 함수를 워커로 보내는 꼴."""
+    import asyncio
+    import bot.yf_meter as ym
+    ym._patch_threads()
+    src = "import asyncio\nasync def launch_async(probe):\n    await asyncio.to_thread(probe)\n"
+    box: list = []
+    asyncio.run(_fake_bot_fn(src, "launch_async")(_probe(box)))
+    assert box == ["bot/zz_fake_launcher.py:launch_async@2 ⇢스레드"]
+
+
+def test_reused_worker_takes_origin_from_each_submit_not_thread_creator():
+    """기본 실행기 워커는 한 번 뜨면 재사용된다 — 출처는 스레드를 **만든** 자리가 아니라
+    그 일을 **제출한** 자리여야 한다(아니면 처음 띄운 코드가 이후 모든 요청을 뒤집어쓴다)."""
+    import concurrent.futures as cf
+    import bot.yf_meter as ym
+    ym._patch_threads()
+    src = "def submit_from_bot(pool, probe):\n    pool.submit(probe).result()\n"
+    box: list = []
+    with cf.ThreadPoolExecutor(1) as pool:
+        pool.submit(lambda: None).result()          # 워커를 우리 코드 밖에서 먼저 띄운다
+        _fake_bot_fn(src, "submit_from_bot")(pool, _probe(box))
+    assert box == ["bot/zz_fake_launcher.py:submit_from_bot@1 ⇢스레드"]

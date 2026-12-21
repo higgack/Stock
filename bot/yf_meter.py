@@ -62,22 +62,92 @@ def kind_of(url: str) -> str:
     return "/".join(parts[:2]) or "?"
 
 
-def caller_of(frame) -> str:
-    """요청을 부른 **우리** 코드(bot/·trade/ 의 첫 프레임) — 'bot/x.py:func'."""
+_REL_CACHE: dict = {}
+
+
+def _rel_of(fn: str):
+    """파일 경로 → 레포 기준 상대경로(우리 코드가 아니면 None). 캐시 — 스레드 시작마다
+    프레임을 거슬러 오르므로 `resolve()` 를 매번 부르면 비싸다."""
+    if fn in _REL_CACHE:
+        return _REL_CACHE[fn]
+    try:
+        rel = Path(fn).resolve().relative_to(_REPO)
+        if not (rel.parts and rel.parts[0] in ("bot", "trade")) or rel.name == "yf_meter.py":
+            rel = None
+    except Exception:                                          # noqa: BLE001
+        rel = None
+    if len(_REL_CACHE) < 20000:
+        _REL_CACHE[fn] = rel
+    return rel
+
+
+def _frame_caller(frame) -> str:
     f = frame
     while f is not None:
-        fn = f.f_code.co_filename
-        try:
-            rel = Path(fn).resolve().relative_to(_REPO)
-        except Exception:                                      # noqa: BLE001
-            rel = None
-        if rel is not None and rel.parts and rel.parts[0] in ("bot", "trade") \
-                and rel.name != "yf_meter.py":
+        rel = _rel_of(f.f_code.co_filename)
+        if rel is not None:
             # 정의 줄을 붙인다 — 같은 파일에 같은 이름(`_one` 셋)이 있으면 이름만으론
             # 어느 것이 한도를 태우는지 못 가른다(2026-12-21 보고서 `market_overview.py:_one`).
             return f"{rel.as_posix()}:{f.f_code.co_name}@{f.f_code.co_firstlineno}"
         f = f.f_back
     return "?"
+
+
+# 스택에 우리 코드가 없는 요청의 출처 — 그 일을 **띄운** 우리 코드(2026-12-21 사용자 "텔레그램
+# 차트 요청 출처도"). 보고서 1위 `?(bot/telegram_bot.py) [finance/chart]` 하루 18만 건은
+# yfinance 가 자기 스레드(`yf.download`)나 `asyncio.to_thread(tk.history)` 처럼 우리 함수가
+# 아닌 호출을 워커에서 돌릴 때 생긴다 — 그 스레드의 스택엔 우리 프레임이 없다.
+_TLS = threading.local()
+
+
+def caller_of(frame) -> str:
+    """요청을 부른 **우리** 코드(bot/·trade/ 의 첫 프레임) — 'bot/x.py:func@줄'.
+    스택에 없으면 그 일을 띄운 우리 코드 + ' ⇢스레드'(띄운 자리 — 실행 자리가 아니다)."""
+    c = _frame_caller(frame)
+    if c != "?":
+        return c
+    origin = getattr(_TLS, "origin", None) or getattr(threading.current_thread(),
+                                                      "_yfm_origin", None)
+    return f"{origin} ⇢스레드" if origin else "?"
+
+
+def _patch_threads() -> None:
+    """`Thread.start`·`ThreadPoolExecutor.submit` 이 **띄운 자리**를 기록한다 — 한 번만.
+    실패해도 계측만 빠지고 동작은 그대로다(던지지 않는다)."""
+    import concurrent.futures as cf
+    th_start = threading.Thread.start
+    if not getattr(th_start, "_yf_meter", False):
+        def start(self, *a, **kw):
+            try:
+                if getattr(self, "_yfm_origin", None) is None:
+                    o = caller_of(sys._getframe(1))
+                    self._yfm_origin = o.replace(" ⇢스레드", "") if o != "?" else None
+            except Exception:                                  # noqa: BLE001
+                pass
+            return th_start(self, *a, **kw)
+        start._yf_meter = True
+        threading.Thread.start = start
+    submit = cf.ThreadPoolExecutor.submit
+    if not getattr(submit, "_yf_meter", False):
+        def submit_w(self, fn, /, *a, **kw):
+            try:
+                o = caller_of(sys._getframe(1))
+                o = o.replace(" ⇢스레드", "") if o != "?" else None
+            except Exception:                                  # noqa: BLE001
+                o = None
+            if o is None:
+                return submit(self, fn, *a, **kw)
+
+            def run(*a2, **kw2):
+                prev = getattr(_TLS, "origin", None)
+                _TLS.origin = o
+                try:
+                    return fn(*a2, **kw2)
+                finally:
+                    _TLS.origin = prev
+            return submit(self, run, *a, **kw)
+        submit_w._yf_meter = True
+        cf.ThreadPoolExecutor.submit = submit_w
 
 
 def record(kind: str, result: str, caller: str, *, now: datetime | None = None,
@@ -243,6 +313,7 @@ def install() -> None:
                     top.download = multi.download
         else:
             sys.meta_path.insert(0, _Finder())
+        _patch_threads()
         atexit.register(flush)
     except Exception:                                          # noqa: BLE001
         pass
