@@ -23,7 +23,7 @@ from datetime import date as _date, datetime, timedelta, timezone
 from dotenv import load_dotenv
 from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
-from telegram.error import RetryAfter
+from telegram.error import BadRequest, NetworkError, RetryAfter
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -3891,6 +3891,32 @@ def _dash_console_visible() -> tuple:
     return tuple(k for k in _static_command_registry() if k != "start")
 
 
+async def _channel_send_resilient(bot, chat_id, text: str, *, tries: int = 3) -> bool:
+    """대시보드 요청의 채널 진행 메시지 — 텔레그램 연결 오류 한 번이 요청 전체를 죽이지
+    않게 한다(2026-12-21 /screener_electrical_equipment: 시작 배너 send 가 httpcore
+    ConnectTimeout 으로 7초 만에 실패해 스크리너가 아예 안 돌았다). 연결 오류는 3초
+    간격으로 다시 보내고, 끝내 못 보내면 경고만 남기고 False — 스크리너는 계속 돌고
+    결과는 대시보드에 남는다. 연결 외 오류(HTML 400 등)는 호출부가 처리하게 던진다
+    (`_run_screener_and_send` 의 plain-text 재시도가 그걸 받는다)."""
+    for i in range(tries):
+        try:
+            await bot.send_message(chat_id=chat_id, text=text, parse_mode=ParseMode.HTML,
+                                   disable_web_page_preview=True)
+            return True
+        except RetryAfter as exc:
+            await asyncio.sleep(min(float(getattr(exc, "retry_after", 3) or 3), 30))
+        except BadRequest:
+            raise  # PTB 에선 BadRequest 도 NetworkError 하위 — 내용 오류는 호출부 몫
+        except NetworkError as exc:
+            if i == tries - 1:
+                log.warning("dashboard 채널 메시지 %d회 실패(%s) — 보내지 않고 계속: %.60s",
+                            tries, exc.__class__.__name__, text)
+                return False
+            await asyncio.sleep(3)
+    log.warning("dashboard 채널 메시지 재시도 소진 — 보내지 않고 계속: %.60s", text)
+    return False
+
+
 async def _gics_build_and_report(bot, chat_id, only: str | None = None) -> list:
     """채택한 GICS 후보를 스크리너 도메인으로 반영하고(`bot.gics_build`) 화면 두 장
     (GICS 후보·도메인 목록)을 다시 구운 뒤 채널에 한 줄씩 알린다(사용자 2026-12-21
@@ -4008,10 +4034,7 @@ async def _periodic_dashboard_requests(application) -> None:
                         f"✅ {raw} 분석 완료 — 채널 게시 + 아카이브 갱신(새로고침)"]})
                 elif kind == "screener":
                     async def _send(t: str) -> None:
-                        await bot.send_message(
-                            chat_id=chat_id, text=t, parse_mode=ParseMode.HTML,
-                            disable_web_page_preview=True,
-                        )
+                        await _channel_send_resilient(bot, chat_id, t)
                     await _send(
                         "🌐 대시보드 요청 — Bottleneck Screener"
                         + (f" <code>{_html.escape(query)}</code>" if query else " (기본)")
@@ -4031,10 +4054,7 @@ async def _periodic_dashboard_requests(application) -> None:
                         "✅ Screener 완료 — 채널 게시 + 이 페이지 갱신(새로고침)"]})
                 elif kind == "screen":
                     async def _send2(t: str) -> None:
-                        await bot.send_message(
-                            chat_id=chat_id, text=t, parse_mode=ParseMode.HTML,
-                            disable_web_page_preview=True,
-                        )
+                        await _channel_send_resilient(bot, chat_id, t)
                     await _send2(
                         f"🌐 대시보드 요청 — 조건부 스크리너 <code>{_html.escape(query)}</code>"
                     )
@@ -4076,9 +4096,7 @@ async def _periodic_dashboard_requests(application) -> None:
                         q = arg if word == "screener" else (
                             word[len("screener_"):] + " " + arg).strip()
                         async def _scc(t: str) -> None:
-                            await bot.send_message(
-                                chat_id=chat_id, text=t, parse_mode=ParseMode.HTML,
-                                disable_web_page_preview=True)
+                            await _channel_send_resilient(bot, chat_id, t)
                         write_result(req_id, {"ok": True, "done": True, "lines": [
                             "🌐 Bottleneck Screener 실행 시작"
                             + (f" — {q}" if q else " (기본 bottleneck)"),
@@ -4092,9 +4110,7 @@ async def _periodic_dashboard_requests(application) -> None:
                                 force_fresh=resolved.get("force_fresh", False))
                     elif word == "screen":
                         async def _scc2(t: str) -> None:
-                            await bot.send_message(
-                                chat_id=chat_id, text=t, parse_mode=ParseMode.HTML,
-                                disable_web_page_preview=True)
+                            await _channel_send_resilient(bot, chat_id, t)
                         write_result(req_id, {"ok": True, "done": True, "lines": [
                             f"🌐 조건부 스크리너 실행 — {arg or '(조건 없음)'}",
                             "결과는 텔레그램 채널에 게시됩니다.",
