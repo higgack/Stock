@@ -192,6 +192,9 @@ CARD_FUTURES = [
     ("중국컨테이너 운임 (CCFI)", "nv:CCFI"),
 ]
 
+# 네이버 지수선물 reutersCode → 야후 연속 선물 티커(폴백 전용, 2026-12-21).
+NVF_YF = {"EScv1": "ES=F", "YMcv1": "YM=F", "NQcv1": "NQ=F", "RTYcv1": "RTY=F"}
+
 CARD_EU = [
     ("EU 유로 스톡스 50", "nvi:.STOXX50E"),
     ("DE 독일 DAX", "nvi:.GDAXI"),
@@ -499,6 +502,21 @@ def _fetch_yf_batch() -> dict[str, dict]:
                                    "change": _rec["change"], "pct": _rec["pct"]}
         except Exception as exc:
             log.warning("market_overview: naver 선물 병합 실패: %s", exc)
+        # 네이버 선물이 빈 코드는 야후 일봉으로 받친다(2026-12-21 4종 전부 '—').
+        # 야후 지수선물은 차트(일봉) 경로라 crumb·quote 한도와 무관하다. 값은 마지막
+        # 일봉 종가라 실시간이 아니므로 그 사실을 레코드에 싣는다(#43).
+        _nvf_miss = [t for t in _nvf_codes if t not in result and t[4:] in NVF_YF]
+        if _nvf_miss:
+            try:
+                from bot.finviz_client import yf_paused
+                if not yf_paused():
+                    _yq = _yf_etf_quotes([NVF_YF[t[4:]] for t in _nvf_miss])
+                    for _tk in _nvf_miss:
+                        _rec = _yq.get(f"nve:{NVF_YF[_tk[4:]]}")
+                        if _rec:
+                            result[_tk] = dict(_rec, src="야후 일봉(네이버 선물 못 받음)")
+            except Exception as exc:
+                log.warning("market_overview: 선물 yfinance 폴백 실패: %s", exc)
     if _nvc_codes:                             # 코인 (업비트, fetch_naver_coins 전체 반환)
         try:
             from bot.naver_marketindex import fetch_naver_coins
@@ -1174,7 +1192,9 @@ def _earning_row_from_cal(cal, tk: str, name: str, today: date,
 # 시장별 실적 스캔 갈래 — 0건이 '원천에 일정이 없다' 인지 '못 받았다' 인지 화면이
 # 가르게 한다. 파일 하나(시장 키)에 마지막 스캔만 남긴다(가격 캐시와 별개).
 _EARN_TALLY_LABELS = (("ok", "채택"), ("past", "지난 날짜만"), ("beyond", "창 밖"),
-                      ("no_cal", "일정 없음"), ("bad", "형식 오류"), ("error", "조회 실패"))
+                      ("no_cal", "일정 없음"), ("bad", "형식 오류"), ("error", "조회 실패"),
+                      ("skipped", "야후 차단으로 조회 중단"),
+                      ("kind", "KIND IR 일정으로 대체"))
 
 
 def _earn_note_path(key: str) -> Path:
@@ -1205,6 +1225,67 @@ def earnings_scan_note(key: str) -> str:
                                 timezone(timedelta(hours=9))).strftime("%m-%d %H:%M")
     return (f"yfinance 에서 {sc}종목을 조회했지만 앞으로 {n.get('window_days', 90)}일 안의 "
             f"실적 예정일이 없습니다({' · '.join(parts) or '응답 없음'} · {at} KST 조회)")
+
+
+_KR_EARN_PROBE = 48      # 야후 차단 판정 묶음 크기(12 워커 × 4)
+
+
+def _earn_scan_blocked(tally: dict, done: int) -> bool:
+    """지금까지 조회한 `done` 종목 중 90% 이상이 '조회 실패' 면 참(야후 차단)."""
+    return done >= _KR_EARN_PROBE and tally.get("error", 0) >= 0.9 * done
+
+
+def _kr_earnings_kind_fallback(today: date, cutoff: date, have: set) -> list[dict]:
+    """KIND IR 일정(실적 캘린더 한국 화면과 같은 원천) → 위젯 행. 창 안·미래만.
+
+    ⚠️ IR 일정은 기업설명회 개최일이라 실적 발표일과 다를 수 있다 — 행에
+    `src="kind"` 를 싣고 화면이 그렇게 말한다(#34). 실패하면 [](graceful).
+    """
+    try:
+        from bot.earnings_calendar import kr_month
+    except Exception:                                          # noqa: BLE001
+        return []
+    out: list[dict] = []
+    seen: set = set()
+    y, m = today.year, today.month
+    while (y, m) <= (cutoff.year, cutoff.month):
+        try:
+            evs = kr_month(y, m, stale_ok=True)
+        except Exception as exc:                               # noqa: BLE001
+            log.warning("kr earnings: KIND 폴백 %04d-%02d 실패: %s", y, m, exc)
+            evs = []
+        for e in evs:
+            ds = str(e.get("date") or "")[:10]
+            sym = str(e.get("symbol") or "")
+            if not (sym[:6].isalnum() and sym.endswith(".KS")):
+                continue
+            try:
+                d = datetime.strptime(ds, "%Y-%m-%d").date()
+            except ValueError:
+                continue
+            if not (today <= d <= cutoff) or sym[:6] in have or (sym, ds) in seen:
+                continue
+            seen.add((sym, ds))
+            out.append({"symbol": sym, "name": e.get("name", ""), "date": ds,
+                        "hour": "", "eps_estimate": None, "revenue_estimate": None,
+                        "quarter": None, "year": None, "src": "kind"})
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def earnings_src_note(key: str) -> str:
+    """행은 있지만 1순위(yfinance)가 아닌 원천이 섞였을 때의 사람 문장(없으면 "")."""
+    try:
+        n = json.loads(_earn_note_path(key).read_text())
+    except Exception:                                          # noqa: BLE001
+        return ""
+    t = n.get("tally") or {}
+    if not t.get("kind"):
+        return ""
+    return (f"yfinance 조회 실패 {t.get('error', 0)}종목"
+            + (f"·중단 {t['skipped']}종목" if t.get("skipped") else "")
+            + f" — KIND IR 일정 {t['kind']}건으로 대체했습니다(IR 개최일이라 "
+              f"실적 발표일과 다를 수 있습니다)")
 
 
 def fetch_earnings_calendar_kr(days_ahead: int = 90) -> list[dict]:
@@ -1264,10 +1345,27 @@ def fetch_earnings_calendar_kr(days_ahead: int = 90) -> list[dict]:
             pass
         return []
     universe = _kr_earnings_universe()
+    # 첫 묶음이 거의 다 '조회 실패' 면 야후가 막힌 것이다 — 나머지 400여 종목을
+    # 더 두드려 봐야 같은 답이고, 그 호출이 야후 한도를 더 태워 다른 화면(종목
+    # 상세 .info)까지 막는다(2026-12-21 '조회 실패 349'). 묶음마다 재고 멈춘다.
+    done = 0
     with ThreadPoolExecutor(max_workers=12) as pool:
-        for r in pool.map(_one, universe):
-            if r:
-                results.append(r)
+        for i in range(0, len(universe), _KR_EARN_PROBE):
+            chunk = universe[i:i + _KR_EARN_PROBE]
+            for r in pool.map(_one, chunk):
+                if r:
+                    results.append(r)
+            done += len(chunk)
+            if _earn_scan_blocked(tally, done):
+                tally["skipped"] = len(universe) - done
+                break
+    # 야후가 대부분 실패했으면 KIND IR 일정(실적 캘린더 페이지와 같은 원천)으로 받친다.
+    if tally.get("error", 0) * 2 >= max(done, 1):
+        _have = {str(r.get("symbol", ""))[:6] for r in results}
+        _kind = _kr_earnings_kind_fallback(today, cutoff, _have)
+        if _kind:
+            results.extend(_kind)
+            tally["kind"] = len(_kind)
     results.sort(key=lambda x: x.get("date", ""))
     _write_earn_note("kr", len(universe), tally, days_ahead)
     if not results:

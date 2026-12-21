@@ -87,9 +87,27 @@ def make_client(api_key: Optional[str] = None):
     """
     from google import genai
 
+    kw = _http_kw()
     if use_vertex():
-        return genai.Client(vertexai=True, project=project(), location=location())
+        return genai.Client(vertexai=True, project=project(), location=location(), **kw)
 
     real = api_key if (api_key and api_key != _VERTEX_SENTINEL) else None
     key = real or (os.environ.get("GOOGLE_API_KEY") or "").strip()
-    return genai.Client(api_key=key)
+    return genai.Client(api_key=key, **kw)
+
+
+# 요청 하나의 상한(밀리초). google-genai 의 기본값은 **None = 무한 대기**다(2.34
+# `_api_client`: timeout 미지정이면 httpx 에 None). 2026-12-21 스크리너가 2시간 넘게
+# 결과를 안 냈는데, 응답이 끊긴 요청 하나가 영원히 기다리면 executor 스레드와 .busy
+# keepalive 가 함께 살아 있어 watchdog 도 재시작하지 않는다 — 사용자에겐 아무 말도
+# 없다. Pro + grounding + thinking 한 번이 몇 분이므로 10분이면 정상 호출은 안 자른다.
+GENAI_HTTP_TIMEOUT_MS = 600_000
+
+
+def _http_kw() -> dict:
+    """`genai.Client(http_options=...)` 인자 — SDK 가 HttpOptions 를 모르면 {}."""
+    try:
+        from google.genai import types as _t
+        return {"http_options": _t.HttpOptions(timeout=GENAI_HTTP_TIMEOUT_MS)}
+    except Exception:                                          # noqa: BLE001
+        return {}

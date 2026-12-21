@@ -5,10 +5,12 @@
 import bot.dart_feed as d
 
 
-def test_mcap_first_and_price_dropped():
+def test_mcap_first_with_price_beside_it():
+    """2026-12-21 다시 씀(#222): 첫 판은 참고 형식대로 현재가를 뺐다. 사용자가 "현재가도
+    시총옆에 넣어줘" 해서 같은 첫 줄 시총 옆에 둔다(한 줄 — 시총이 여전히 맨 위)."""
     out = d.card_display_lines(["계약: X", "시가총액: 1,329억원 / 현재가: 12,000원"], category="계약")
-    assert out[0] == "시총: 1,329억" and out[1] == "계약내용: X"
-    assert not any("현재가" in s for s in out)
+    assert out[0] == "시총: 1,329억 · 현재가: 12,000원" and out[1] == "계약내용: X"
+    assert sum("현재가" in s for s in out) == 1
 
 
 def test_price_only_enrichment_kept_on_top():
@@ -64,6 +66,6 @@ def test_render_wires_display_lines_and_mcap_ratio(monkeypatch):
             "date": "20261221", "url": "#", "detail": ["권면총액: 1,500억원", "전환가격: 17,370원"]}
     html = db._render_dart_feed_page({"2026-12-21": [item]})[0]
     seg = html[html.index('data-imp-id="R9"'):]
-    i_mc = seg.index('<div class="df-detail-ln df-mcap">시총: 8,768억</div>')
+    i_mc = seg.index('<div class="df-detail-ln df-mcap">시총: 8,768억 · 현재가: 1,000원</div>')
     i_amt = seg.index('<div class="df-detail-ln">권면총액: 1,500억 (시총대비 17.11%)</div>')
     assert i_mc < i_amt                                         # 시총이 맨 위

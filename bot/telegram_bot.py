@@ -2640,6 +2640,11 @@ async def _handle_paper(args, send, idem=None) -> None:
     await send(_paper_summary_text(paper_trading.summary()))
 
 
+# 스크리너 한 번의 대기 상한(초). Pro 호출 둘(각 10분 HTTP 상한 · grounding 실패 시
+# 재시도 1회) + Phase 3(120초 상한) + 검증을 넉넉히 덮는다.
+SCREENER_DEADLINE_SEC = 45 * 60
+
+
 async def _run_screener_and_send(send, *, domain: str | None = None,
                                   theme: dict | None = None,
                                   cache_key: str | None = None,
@@ -2675,7 +2680,24 @@ async def _run_screener_and_send(send, *, domain: str | None = None,
         else:
             fn = partial(run_screener, domain or "bottleneck",
                          force_fresh=force_fresh)
-        result = await loop.run_in_executor(None, fn)
+        # 직전 실행의 단계가 남아 있으면 이번 멈춤을 엉뚱한 단계로 보고한다 — 비우고 시작.
+        from bot.screener import PROGRESS as _scr_progress
+        _scr_progress.update(stage="", at=0.0)
+        # 전체 상한 — 요청 하나가 멈추면(google-genai 기본 timeout=무한) executor
+        # 스레드와 .busy keepalive 가 함께 살아 watchdog 도 안 건드리고 사용자는
+        # 아무 말도 못 듣는다(2026-12-21 2시간 무응답). 스레드는 못 죽이지만 대기는
+        # 끝내고, 어느 단계에서 멈췄는지 말한다(#43·#82).
+        result = await asyncio.wait_for(loop.run_in_executor(None, fn),
+                                        timeout=SCREENER_DEADLINE_SEC)
+    except asyncio.TimeoutError:
+        from bot.screener import progress_text as _scr_prog
+        _where = _scr_prog() or "단계 미기록"
+        log.error("screener: %d초 안에 끝나지 않음 — 마지막 단계 %s",
+                  SCREENER_DEADLINE_SEC, _where)
+        await send(f"⚠️ Screener 가 {SCREENER_DEADLINE_SEC // 60}분 안에 끝나지 않아 "
+                   f"기다림을 멈춥니다 — 마지막 단계: {_where}. 비용이 이미 들었을 수 "
+                   "있으니 바로 다시 실행하지 말고 로그를 확인하세요.")
+        return
     except Exception as exc:
         log.exception("screener: orchestrator threw: %s", exc)
         await send(f"⚠️ Screener 오류 — {exc.__class__.__name__}")

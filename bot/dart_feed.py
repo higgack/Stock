@@ -5946,18 +5946,20 @@ _MCAP_RATIO_LABELS = ("권면총액", "처분금액", "취득금액", "계약금
 
 
 def _card_mcap_text(lines) -> str | None:
-    """보강 줄 `시가총액: X / 현재가: Y원` → `시총: X`(현재가는 참고 형식대로 뺀다).
+    """보강 줄 `시가총액: X / 현재가: Y원` → `시총: X · 현재가: Y원`.
+    현재가는 시총 옆에 둔다(사용자 2026-12-21 "현재가도 시총옆에 넣어줘").
     시총이 없고 현재가만 있으면 그 줄을 그대로 둔다(빈칸보다 낫다). 순수."""
+    mc = px = None
     for ln in lines:
-        segs = [x.strip() for x in str(ln).split("/")]
-        for sg in segs:
-            if sg.startswith("시가총액:"):
+        for sg in (x.strip() for x in str(ln).split("/")):
+            if mc is None and sg.startswith("시가총액:"):
                 v = sg.split(":", 1)[1].strip()
-                return "시총: " + re.sub(r"(\d)(조|억|만)원\b", r"\1\2", v)
-    for ln in lines:
-        if str(ln).startswith("현재가:"):
-            return str(ln)
-    return None
+                mc = "시총: " + re.sub(r"(\d)(조|억|만)원\b", r"\1\2", v)
+            elif px is None and sg.startswith("현재가:"):
+                px = sg
+    if mc:
+        return f"{mc} · {px}" if px else mc
+    return px
 
 
 def card_display_lines(detail, *, category: str = "", market_cap: float | None = None,

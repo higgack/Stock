@@ -509,6 +509,38 @@ def drop_reason(src: str, sid: str, *, naver_mapped: bool, fred_why: str = "") -
             f"빠졌으면 배치 전체 실패, 이 카드만 빠졌으면 심볼 응답 문제입니다")
 
 
+def _naver_hist_why(sid: str) -> str:
+    """매크로 sid 의 네이버 이력이 왜 비었나(사람 문장, 모르면 "")."""
+    kind, code = _MACRO_NAVER.get(sid, ("", ""))
+    try:
+        from bot import naver_marketindex as _nm
+        if kind == "com":
+            return _nm.commodity_hist_why(code)
+        if kind == "idx":
+            return _nm.hist_why(f"idx:{code}")
+    except Exception:                                          # noqa: BLE001
+        return ""
+    return ""
+
+
+def spark_missing_note(missing: list) -> str:
+    """값은 그렸지만 1개월 차트·비교를 못 그린 카드 — 화면이 사유와 함께 말한다.
+
+    네이버 이력과 야후 일봉이 **둘 다** 빈 카드만 온다(하나라도 오면 그린다).
+    같은 사유는 묶는다(13장이 같은 HTTP 404 면 한 번만 적는다).
+    """
+    if not missing:
+        return ""
+    names = ", ".join(str(m.get("label") or m.get("key") or "?") for m in missing)
+    whys: dict[str, int] = {}
+    for m in missing:
+        w = str(m.get("why") or "사유 미상")
+        whys[w] = whys.get(w, 0) + 1
+    why = " · ".join(f"{w}({n}장)" if len(whys) > 1 else w for w, n in whys.items())
+    return (f"1개월 차트·비교를 못 그린 카드 {len(missing)}장: {names} — "
+            f"네이버 이력 {why}, 야후 일봉도 비어 있음")
+
+
 def dropped_note(dropped: list) -> str:
     """빠진 카드를 화면이 말할 한 줄(순수). 없으면 빈 문자열.
 
@@ -1133,6 +1165,16 @@ def fetch_macro_snapshot() -> dict[str, Any]:
                     nv_spark[_s] = _ser
         except Exception as _exc:
             log.warning("macro: naver chart spark batch failed: %s", _exc)
+    # 네이버 이력이 빈 카드는 **야후 일봉으로 내려간다**(2026-12-21 사용자 "며칠전부터
+    # 이런게 안나오는데" — 지수 4·선물 원자재 9장이 값만 있고 1개월 비교·차트가
+    # 없었다). 옛 판은 `sid in nv_spark` 만 봐서 빈 리스트도 '네이버 경로' 로 남아
+    # 폴백 사다리가 없었다(#136 조건은 '실패했나' 가 아니라 '요구를 충족했나').
+    _nv_hist_why: dict[str, str] = {}
+    for _s in _nv_sids:
+        if len(nv_spark.get(_s) or []) < 2:
+            nv_spark.pop(_s, None)
+            _nv_hist_why[_s] = _naver_hist_why(_s)
+            yf_tickers.append(_s)
     # 잔존 yf 차트(코인·fx)는 history(download) — fast_info 아님, rate-limit 무관.
     yf_monthly = _yf_monthly_batch(yf_tickers)
     yf_daily_1mo = _yf_daily_1mo_batch(yf_tickers)
@@ -1155,6 +1197,8 @@ def fetch_macro_snapshot() -> dict[str, Any]:
     # 값이 없어 빠진 카드 — 화면이 **말해야** 한다(#43). DOMESTIC·GLOBAL 두 번
     # 도는 `_build` 가 같은 리스트에 모은다(두 번 세면 갈라진다, #45).
     dropped: list[dict] = []
+    # 값은 있는데 1개월 차트·비교를 못 그린 카드(네이버 이력·야후 일봉 둘 다 빔).
+    _spark_missing: list[dict] = []
 
     def _build(defs: list) -> list[dict]:
         rows: list[dict] = []
@@ -1173,6 +1217,7 @@ def fetch_macro_snapshot() -> dict[str, Any]:
             # 정한다(같은 분기 안에서도 네이버 값/히스토리 폴백이 갈린다).
             _val_tag = ""
             _qtr = sid in _FRED_QUARTERLY   # 분기 계열 — 라벨·칩을 분기로(실수 #415)
+            _spark_src = ""                 # 차트가 1순위 원천이 아니면 그 원천
             if src == "yf":
                 # 현재값 = 네이버 우선(카드 안 사라짐). 네이버 매핑이 없거나
                 # 실패한 sid 는 아래에서 **일봉 1개월 배치 → 월간 꼬리** 순으로
@@ -1189,7 +1234,7 @@ def fetch_macro_snapshot() -> dict[str, Any]:
                 # 되돌림 — VIX 는 계속 네이버/yfinance 가 정확한 소스,
                 # bot/fear_greed_client.py 독스트링 참조. F&G 지수 자체는
                 # 아래 sentiment 섹션에서 이미 별도로 다룸.)
-                if sid in nv_spark:
+                if nv_spark.get(sid):
                     # 원자재·지수·코인·환율 — 네이버 history(yfinance 무티커/throttle
                     # 무관, 매크로 야후 차트 0). 카드=최근 1개월(뒤 22점). **라인 끝점을
                     # 현재값(macro_nv)으로 교체** → 값과 차트 끝점이 실시간 싱크(사용자
@@ -1231,6 +1276,18 @@ def fetch_macro_snapshot() -> dict[str, Any]:
                     elif value is None and chart_spark:
                         value = chart_spark[-1]
                         _val_tag = "yfm"       # yf 월간 배치(1h 캐시·실패 시 24h)
+                    if sid in _nv_hist_why:
+                        # 네이버 이력 → 야후 일봉 폴백. 값은 네이버(실시간)라 끝점을
+                        # 값으로 맞춘다 — 네이버 경로와 같은 규칙(값·차트 끝 싱크).
+                        if one_mo and value is not None:
+                            card_spark = list(one_mo)
+                            card_spark[-1] = value
+                            _spark_src = "야후 일봉(네이버 이력 못 받음)"
+                        else:
+                            card_spark = []
+                            _spark_missing.append({
+                                "key": key, "label": label,
+                                "why": _nv_hist_why.get(sid) or "빈 응답"})
                     spark_dir = _spark_dir(card_spark, 0)
                 # 일일 % 변화 — 한달단위(1개월) 카드는 절대값 대신 %로
                 # 표시(사용자 2026-06-10). 단 환율(USD/KRW)는 절대값. prev=value-change.
@@ -1412,6 +1469,7 @@ def fetch_macro_snapshot() -> dict[str, Any]:
                 # 원천 라벨 — 형제 카드끼리 수집 시각이 다른 이유를 화면이
                 # 스스로 말한다(규칙 10b · #34 · 실수 #367).
                 "value_src": value_src_label(_val_tag) if src == "yf" else "",
+                "spark_src": _spark_src,
                 "asof_lag": None if _is_daily_card else _asof_lag_months(asof_raw),
                 # 통상 공표 일정 대비 뒤처졌는지 — 경과 개월만으론 정상 지연과
                 # 갱신 중단을 구분 못 한다(사용자 2026-08-18).
@@ -1438,6 +1496,8 @@ def fetch_macro_snapshot() -> dict[str, Any]:
         # 정의엔 있는데 값이 없어 안 그린 카드 — 화면·진단이 같은 것을 읽는다(#35).
         "dropped": dropped,
         "dropped_note": dropped_note(dropped),
+        "spark_missing": _spark_missing,
+        "spark_missing_note": spark_missing_note(_spark_missing),
     }
     try:
         cache_file.write_text(json.dumps(result, ensure_ascii=False))
