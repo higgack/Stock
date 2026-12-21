@@ -532,6 +532,72 @@ _MARGIN_PAIRS = [
      "stocks": "KCC글라스·한글라스 / US: Corning / JP: AGC"},
     # inp = WPU139904(Industrial Sand) — 최초 후보 WPU13990101(Industrial
     # Glass Sand)은 2018-08 이후 갱신 없어 대체(리서치 에이전트 발견).
+    # ── 4차 확장 20쌍(사용자 2026-12-21 "최대한 유효한 이내에서 더") ──
+    # ID 는 전부 2026-12-21 VM `fred_client --meta` 로 실측(월간 · 2019 이전 시작 ·
+    # 최신 2026-11 · 원천 제목이 의도한 품목과 일치). 실측에서 빠진 것: 알루미늄 판
+    # (PCU331315331315, 2025-01 이후 갱신 없음) → 금속캔 원가는 비철금속 proxy ·
+    # 생닭(WPU0153, FRED 에 없음) → 육계 원가는 사료 옥수수 proxy · 자동차부품
+    # (PCU336300336300, FRED 에 없음) → 쌍 제외.
+    {"key": "flour", "label": "제분 (밀가루−밀)",
+     "out": "PCU311211311211", "inp": "WPU0121",
+     "stocks": "대한제분·CJ제일제당·사조동아원 / US: ADM"},
+    {"key": "feed", "label": "사료 (배합사료−옥수수)",
+     "out": "PCU311119311119", "inp": "WPU012202",
+     "stocks": "팜스코·이지바이오·CJ제일제당 / US: ADM"},
+    {"key": "poultry", "label": "육계 가공 (가공닭−옥수수 사료 proxy)",
+     "out": "PCU311615311615", "inp": "WPU012202",
+     "stocks": "하림·마니커·체리부로 / US: Tyson·Pilgrim's Pride"},
+    {"key": "film", "label": "플라스틱 필름·시트 (제품−수지)",
+     "out": "PCU326113326113", "inp": "PCU325211325211",
+     "stocks": "SKC·율촌화학 / US: Berry Global / JP: 도레이"},
+    {"key": "fiber", "label": "화학섬유 (섬유−석유화학 기초유분)",
+     "out": "PCU325220325220", "inp": "PCU325110325110",
+     "stocks": "효성티앤씨·태광산업 / JP: 도레이"},
+    {"key": "basechem", "label": "기초유분 (석유화학−원유)",
+     "out": "PCU325110325110", "inp": "WPU0561",
+     "stocks": "롯데케미칼·한화솔루션·대한유화 / US: LyondellBasell"},
+    {"key": "tire_rubber", "label": "타이어 (제품−합성고무)",
+     "out": "PCU326211326211", "inp": "PCU325212325212",
+     "stocks": "한국타이어·금호타이어·넥센타이어 / JP: 브리지스톤 / US: Goodyear"},
+    {"key": "shipping", "label": "해운 (원양 운임−선박연료)",
+     "out": "PCU483111483111", "inp": "WPU0574",
+     "stocks": "HMM·팬오션 / DK: Maersk / JP: 닛폰유센"},
+    {"key": "trucking", "label": "트럭 운송 (장거리 운임−경유)",
+     "out": "PCU484121484121", "inp": "WPU057303",
+     "stocks": "CJ대한통운 / US: Old Dominion·J.B. Hunt"},
+    {"key": "rail", "label": "철도 화물 (운임−경유)",
+     "out": "PCU482111482111", "inp": "WPU057303",
+     "stocks": "US: Union Pacific·CSX·Norfolk Southern"},
+    {"key": "can", "label": "금속캔 (캔−비철금속 proxy)",
+     "out": "PCU332431332431", "inp": "WPU102",
+     "stocks": "한일제관·삼화왕관 / US: Ball·Crown"},
+    {"key": "pipe", "label": "강관 (파이프−철강)",
+     "out": "PCU331210331210", "inp": "WPU101",
+     "stocks": "세아제강·휴스틸·하이스틸 / LU: Tenaris"},
+    {"key": "copper_mill", "label": "동 가공 (압연·신동−구리)",
+     "out": "PCU331420331420", "inp": "WPUSI019011",
+     "stocks": "풍산·이구산업 / US: Olin / JP: 미쓰비시머티리얼"},
+    {"key": "detergent", "label": "세제 (비누·세제−산업화학)",
+     "out": "PCU325611325611", "inp": "WPU061",
+     "stocks": "LG생활건강·애경산업 / US: P&G·Clorox / JP: 가오"},
+    {"key": "tissue", "label": "위생용지 (화장지−펄프)",
+     "out": "PCU322291322291", "inp": "WPU0911",
+     "stocks": "깨끗한나라·모나리자 / US: Kimberly-Clark"},
+    {"key": "lumber", "label": "제재목 (목재−원목)",
+     "out": "PCU321113321113", "inp": "WPU0851",
+     "stocks": "US: Weyerhaeuser·West Fraser"},
+    {"key": "asphalt", "label": "아스팔트 포장재 (혼합물−원유)",
+     "out": "PCU324121324121", "inp": "WPU0561",
+     "stocks": "한국석유 / US: Vulcan·Martin Marietta"},
+    {"key": "lube", "label": "윤활유 (제품−원유)",
+     "out": "PCU324191324191", "inp": "WPU0561",
+     "stocks": "SK이노베이션·S-Oil·GS / US: Valvoline"},
+    {"key": "remicon", "label": "레미콘 (레미콘−시멘트)",
+     "out": "PCU327320327320", "inp": "PCU327310327310",
+     "stocks": "유진기업·삼표시멘트 / US: Vulcan·Martin Marietta"},
+    {"key": "power_dist", "label": "전력 배전 (배전 요금−천연가스 연료)",
+     "out": "PCU221122221122", "inp": "WPU0531",
+     "stocks": "한국전력 / US: Duke·Southern"},
 ]
 
 
@@ -635,6 +701,25 @@ _CPI_PPI_PAIRS = [
     {"key": "gym", "label": "헬스·스포츠 (소비자 요금−센터 판가)",
      "out": "CUSR0000SERF01", "inp": "PCU713940713940",
      "stocks": "US: Planet Fitness·Life Time"},
+    # 2026-12-21 VM `fred_client --meta` 실측 추가. CPI 부품·용품 지수에서 타이어가 큰
+    # 몫이라 생산자가는 타이어 판가로 근사(자동차부품 PPI PCU336300336300 은 FRED 에 없음).
+    {"key": "autoparts", "label": "자동차 부품·용품 (소비자가−타이어 제조 판가, 근사)",
+     "out": "CUSR0000SETC", "inp": "PCU326211326211",
+     "stocks": "한국타이어·현대모비스 / US: AutoZone·O'Reilly·Goodyear"},
+    # 아래 4쌍은 양쪽 다 CPI·PPI 보드 카탈로그에 이미 실린(매 주기 수집되는) 시리즈의 짝 —
+    # 쓰레기 수거 PPI(PCU562111562111)만 2026-12-21 `--meta` 실측으로 새로 확인했다.
+    {"key": "utility_water", "label": "상하수도·쓰레기 (소비자 요금−쓰레기 수거 판가, 근사)",
+     "out": "CUSR0000SEHG", "inp": "PCU562111562111",
+     "stocks": "US: Waste Management·Republic Services·American Water Works"},
+    {"key": "fueloil", "label": "난방 연료유 (소비자가−경유 판가)",
+     "out": "CUSR0000SEHE", "inp": "WPU057303",
+     "stocks": "정유: S-Oil·SK이노베이션·GS / US: Valero·Suburban Propane"},
+    {"key": "liquor", "label": "주류 (소비자가−증류주 제조 판가, 근사)",
+     "out": "CUSR0000SAF116", "inp": "PCU312140312140P",
+     "stocks": "하이트진로·롯데칠성 / UK: Diageo / US: Brown-Forman"},
+    {"key": "telecom", "label": "통신 (소비자 요금−유선통신 판가)",
+     "out": "CUSR0000SAE2", "inp": "PCU517311517311",
+     "stocks": "KT·SK텔레콤·LG유플러스 / US: Comcast·AT&T"},
 ]
 
 

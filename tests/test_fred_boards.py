@@ -812,7 +812,9 @@ class MarginPpiLiqExpansion20260724Tests(unittest.TestCase):
 
     def test_margin_pairs_third_batch(self):
         from bot.fred_boards import _MARGIN_PAIRS
-        self.assertEqual(len(_MARGIN_PAIRS), 27)          # 17 + 3차 10쌍
+        # 17 + 3차 10쌍 = 27, 이후 확장(2026-12-21 4차 20쌍)은 아래 테스트가 따로 고정한다 —
+        # 정확한 개수를 박으면 확장마다 무관한 빨간불이다(#67).
+        self.assertGreaterEqual(len(_MARGIN_PAIRS), 27)
         keys = {p["key"] for p in _MARGIN_PAIRS}
         self.assertEqual(len(keys), len(_MARGIN_PAIRS))   # key 유일
         for want in ("semis", "aluminum", "aerospace", "gasutil", "cosmetics",
@@ -1226,3 +1228,40 @@ class FredPacing20261206Tests(unittest.TestCase):
                                     and getattr(prev.value.func, "id", "") == "_pace",
                                     f"line {st.lineno}: requests.get 앞에 _pace() 가 없다")
         self.assertGreaterEqual(gets, 7)
+
+
+class PairExpansion20261221Tests(unittest.TestCase):
+    """PPI 마진 4차 20쌍 + CPI↔PPI 5쌍(사용자 2026-12-21 "최대한 유효한 이내에서 더").
+    ID 는 VM `fred_client --meta` 실측분만 — 실측에서 빠진 ID 가 다시 들어오면 잡는다."""
+
+    _NEW_MARGIN = ("flour", "feed", "poultry", "film", "fiber", "basechem", "tire_rubber",
+                   "shipping", "trucking", "rail", "can", "pipe", "copper_mill", "detergent",
+                   "tissue", "lumber", "asphalt", "lube", "remicon", "power_dist")
+    _NEW_CPI = ("autoparts", "utility_water", "fueloil", "liquor", "telecom")
+    # 실측 ❌/❓ — 갱신 끊김(331315·339930) 또는 FRED 에 없음(400)
+    _REJECTED = {"PCU331315331315", "PCU339930339930", "WPU0153", "PCU336300336300",
+                 "CUUR0000SETC01", "CUSR0000SETE", "CUSR0000SEHJ", "PCU221310221310"}
+
+    def test_new_pairs_present_and_keys_unique(self):
+        mk = [p["key"] for p in fb._MARGIN_PAIRS]
+        ck = [p["key"] for p in fb._CPI_PPI_PAIRS]
+        self.assertEqual(len(mk), len(set(mk)))
+        self.assertEqual(len(ck), len(set(ck)))
+        for k in self._NEW_MARGIN:
+            self.assertIn(k, mk)
+        for k in self._NEW_CPI:
+            self.assertIn(k, ck)
+
+    def test_rejected_ids_not_wired(self):
+        ids = {p[s] for L in (fb._MARGIN_PAIRS, fb._CPI_PPI_PAIRS) for p in L for s in ("out", "inp")}
+        self.assertFalse(ids & self._REJECTED, ids & self._REJECTED)
+
+    def test_new_pairs_compute_through_board_math(self):
+        """새 쌍이 보드 계산(margin_spreads)을 실제로 통과한다 — 데이터가 있으면 행이 나온다."""
+        new = [p for p in fb._MARGIN_PAIRS if p["key"] in self._NEW_MARGIN]
+        H = {}
+        for p in new:
+            H[p["out"]] = _mk_hist([100 + i for i in range(30)], 2023)
+            H[p["inp"]] = _mk_hist([100 + 0.5 * i for i in range(30)], 2023)
+        out = fb.margin_spreads(H, new)
+        self.assertEqual({m["key"] for m in out}, set(self._NEW_MARGIN))
