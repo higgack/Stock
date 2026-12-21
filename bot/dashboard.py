@@ -16985,6 +16985,7 @@ _DART_FEED_CSS = """
 .df-cat{font-size:11px;padding:2px 8px;border-radius:4px;color:#fff;white-space:nowrap}
 .df-report{color:var(--muted,#6b7280);font-size:12px;line-height:1.4;overflow-wrap:anywhere}
 .df-detail-ln{color:var(--text,#1f2937);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.df-grid:not(.list-view) .df-detail-ln::before{content:"= ";color:var(--muted,#888)}
 .df-corp{overflow-wrap:anywhere}
 /* list view */
 .df-grid.list-view{display:flex;flex-direction:column;gap:4px}
@@ -17454,31 +17455,25 @@ def _render_dart_feed_page(by_date: dict[str, list[dict]], *,
                 stock_code = it.get("stock_code", "")
                 _imp_id = _html.escape(str(it.get("rcept_no") or f"{cn}|{rn}"))  # 중요마크 안정 id
 
+                # 카드 표시 형식(사용자 2026-12-21) — 시총 맨 위 `시총: X`, 라벨·단위 정리,
+                # 주주환원·자금조달 금액엔 시총 대비. 변환은 `card_display_lines` 한 곳(#38)이고
+                # 저장된 detail 은 그대로다(옛 카드도 렌더에서 따라온다, #270).
+                # ⚠️ 시총 줄 유무는 접두로 가른다 — `제목: 시가총액요건 미달…` 은 시총 줄이 아니다(2026-09-17).
+                _extra_mc = ([] if not is_krx_code(stock_code)
+                             or any(_dart_feed.is_market_cap_line(l) for l in detail_lines)
+                             else _mc_lines(stock_code))
+                _mcw = (_mcap_for(stock_code)
+                        if cat in _dart_feed._MCAP_RATIO_CATS else None)
                 detail_html = ""
-                for ln in detail_lines:
-                    s = str(ln)
-                    if s.startswith("주요사업:"):
-                        continue
-                    # 시총/현재가 줄은 df-mcap — 리스트 뷰에서 상세는 숨기고
-                    # 이 줄만 유지 (사용자 2026-06-11 '제목+시총/현재가만').
-                    # ⚠️ 부분문자열로 가르면 원문에서 뽑은 줄(`제목: 시가총액요건
-                    # 미달…`)이 그 muted 슬롯에 앉는다 — 접두로 가른다(2026-09-17).
+                for i_ln, s in enumerate(_dart_feed.card_display_lines(
+                        detail_lines, category=cat, market_cap=_mcw,
+                        extra_mcap_lines=_extra_mc)):
+                    # 시총 줄은 df-mcap — 리스트 뷰에서 상세는 숨기고 이 줄만 유지
+                    # (사용자 2026-06-11 '제목+시총/현재가만'). 첫 줄일 때만 시총 줄이다.
                     _cls = ("df-detail-ln df-mcap"
-                            if _dart_feed.is_enrichment_line(s)
+                            if i_ln == 0 and s.startswith(("시총:", "현재가:"))
                             else "df-detail-ln")
                     detail_html += f'<div class="{_cls}">{_html.escape(s)}</div>'
-                # 시총/현재가 — '모든' 상장사 공시 맨 아래(사용자 2026-06-11).
-                # 렌더 시점 부착: 제목만 카드 + 옛 카드 소급. 옛 enrich 가
-                # 이미 붙인 카드(detail 에 '시가총액' 존재)는 중복 방지.
-                # ⚠️ 중복 판정도 접두로 — 부분문자열이면 `제목: 시가총액요건
-                # 미달…` 카드가 '이미 붙었다'로 읽혀 시총/현재가가 그 카드에만
-                # 영영 안 붙는다(2026-09-17 주연테크·SHD 에서 같이 드러났다).
-                if (is_krx_code(stock_code)
-                        and not any(_dart_feed.is_market_cap_line(l)
-                                    for l in detail_lines)):
-                    for ln in _mc_lines(stock_code):
-                        detail_html += (f'<div class="df-detail-ln df-mcap">'
-                                        f'{_html.escape(str(ln))}</div>')
 
                 ticker_link = ""
                 if is_krx_code(stock_code):
