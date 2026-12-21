@@ -73,7 +73,9 @@ def caller_of(frame) -> str:
             rel = None
         if rel is not None and rel.parts and rel.parts[0] in ("bot", "trade") \
                 and rel.name != "yf_meter.py":
-            return f"{rel.as_posix()}:{f.f_code.co_name}"
+            # 정의 줄을 붙인다 — 같은 파일에 같은 이름(`_one` 셋)이 있으면 이름만으론
+            # 어느 것이 한도를 태우는지 못 가른다(2026-12-21 보고서 `market_overview.py:_one`).
+            return f"{rel.as_posix()}:{f.f_code.co_name}@{f.f_code.co_firstlineno}"
         f = f.f_back
     return "?"
 
@@ -241,7 +243,13 @@ def report_lines(rows: list[dict], top: int = 3) -> list[str]:
     for r in rows:
         h = str(r.get("t", ""))[:13]
         n = int(r.get("n") or 0)
-        key = f"{r.get('caller')} [{r.get('kind')}]"
+        cl = r.get("caller")
+        # 호출 코드를 못 찾은 요청(yfinance 내부 스레드 — `yf.download` 의 병렬 요청)은
+        # 그 프로세스라도 적는다. 2026-12-21 보고서의 1위 `? [finance/chart]` 30만 건이
+        # 어디서 왔는지 아무도 답할 수 없었다(#82).
+        if cl == "?":
+            cl = f"?({r.get('proc') or '?'})"
+        key = f"{cl} [{r.get('kind')}]"
         by_hour.setdefault(h, Counter())[key] += n
         tot[key] += n
         res = str(r.get("result") or "")

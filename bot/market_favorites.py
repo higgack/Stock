@@ -599,6 +599,59 @@ def reorder_favorite(ticker: str, direction: str) -> bool:
 
 _FAV_CACHE: "list | None" = None
 _FAV_CACHE_TS: float = 0.0
+# ── 느리게 바뀌는 야후 필드(EPS·주식수·실적일)의 6시간 사본 ─────────────────
+# 2026-12-21 yf_meter 실측: 관심종목 5분 갱신 하나가 **시간당 ~9,000건**의 야후 요청을
+# 냈다(quoteSummary 4,500 · quote 2,250 · fundamentals-timeseries · calendar/earnings ·
+# chart) — 139종목 × 12회/시간 × 종목당 `.info`·`.calendar`·`.earnings_dates`. 그 값은
+# 하루에 많아야 한 번 바뀐다. 가격(5분)은 그대로 두고 이것만 6시간 사본을 쓴다 — 시간당
+# 요청이 수십 건으로 준다. 실패는 30분만 기억한다(429 중엔 다시 두드리지 않되, 회복되면
+# 곧 다시 받는다, #161·#303). 메모리 사본이라 재시작 뒤 첫 갱신은 한 번 다 받는다.
+_SLOW_TTL = 6 * 3600
+_SLOW_FAIL_TTL = 30 * 60
+_SLOW: dict = {}
+
+
+def _slow_fields(sym: str, tk, *, fresh_info: dict | None = None,
+                 now: float | None = None) -> dict:
+    """{"info", "cal", "at", "ok"} — 6시간(실패면 30분) 안 사본, 없으면 받아 둔다.
+
+    `fresh_info` 는 가격 폴백이 방금 받은 `.info` — 있으면 다시 묻지 않고 그걸 쓴다."""
+    import time as _t
+    now = _t.time() if now is None else now
+    hit = _SLOW.get(sym)
+    if hit and now - hit["at"] < (_SLOW_TTL if hit.get("ok") else _SLOW_FAIL_TTL):
+        if fresh_info:                 # 방금 받은 게 더 새롭다 — 실적일 사본은 그대로
+            hit["info"], hit["ok"] = fresh_info, True
+        return hit
+    info = fresh_info
+    if info is None:
+        try:
+            info = tk.info or {}
+        except Exception:                                      # noqa: BLE001
+            info = {}
+    try:
+        cal = tk.calendar
+    except Exception:                                          # noqa: BLE001
+        cal = None
+    rec = {"info": info, "cal": cal, "at": now, "ok": bool(info)}
+    _SLOW[sym] = rec
+    return rec
+
+
+def _slow_earn_dates(sym: str, tk, slow: dict) -> list:
+    """`.earnings_dates` 의 날짜(문자열, 오름차순) — 같은 사본에 얹어 6시간 재사용."""
+    if "ed" not in slow:
+        out: list = []
+        try:
+            ed = tk.earnings_dates
+            if ed is not None and len(ed.index):
+                out = sorted(str(ix)[:10] for ix in ed.index)
+        except Exception:                                      # noqa: BLE001
+            out = []
+        slow["ed"] = out
+    return slow["ed"]
+
+
 _FAV_TTL = 180   # 관심종목 가격 캐시 3분 — 위젯 반복 로드(브라우저 /api/favorites)가
 #                  매번 fast_info 를 버스트해 회로차단을 재트립하던 것 차단 (사용자
 #                  2026-06-14 '야후 멈춤 너무 힘들어'). dashboard_server 단일 프로세스 캐시.
@@ -974,11 +1027,9 @@ def _compute_favorites_with_prices() -> list[dict]:
                     pass
             f["current_price"] = price
 
+            slow = _slow_fields(_sym, tk, fresh_info=info)
             if info is None:
-                try:
-                    info = tk.info or {}      # EPS/PER/주식수/실적일 — yfinance 유지
-                except Exception:
-                    info = {}
+                info = slow["info"]           # EPS/PER/주식수/실적일 — 6시간 사본
 
             # 시총: 네이버 우선 (KR=원 신뢰 / 해외=price×shares 단위 sanity 통과
             # 시만 — 네이버 해외 시총 단위 불확실, 원/달러 혼동 방지), 없으면
@@ -1031,7 +1082,7 @@ def _compute_favorites_with_prices() -> list[dict]:
                                  and f["eps_estimate"] < 0)
 
             try:
-                cal = tk.calendar
+                cal = slow["cal"]
                 if isinstance(cal, dict):
                     if cal.get("Earnings Average") is not None and fwd is None:
                         f["eps_estimate"] = cal["Earnings Average"]
@@ -1051,13 +1102,10 @@ def _compute_favorites_with_prices() -> list[dict]:
             # 추정 포함)로 폴백 — 하이닉스 2026-07-29 케이스(사용자 2026-06-11).
             if not f.get("next_earnings"):
                 try:
-                    ed = tk.earnings_dates
-                    if ed is not None and len(ed.index):
-                        today_s = datetime.now().strftime("%Y-%m-%d")
-                        fut = sorted(str(ix)[:10] for ix in ed.index
-                                     if str(ix)[:10] >= today_s)
-                        if fut:
-                            f["next_earnings"] = fut[0]
+                    today_s = datetime.now().strftime("%Y-%m-%d")
+                    fut = [d for d in _slow_earn_dates(_sym, tk, slow) if d >= today_s]
+                    if fut:
+                        f["next_earnings"] = fut[0]
                 except Exception:
                     pass
             # ⚠️ **맨 마지막**에 계산한다 — 위 calendar 블록이 eps_estimate 를

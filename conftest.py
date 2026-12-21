@@ -885,3 +885,14 @@ def _isolate_yf_info_cache():
             _os.environ.pop("TRADINGAGENTS_YF_INFO_CACHE_DIR", None)
         else:
             _os.environ["TRADINGAGENTS_YF_INFO_CACHE_DIR"] = prev
+
+
+@_pytest.fixture(autouse=True)
+def _isolate_favorites_slow_cache():
+    # 관심종목의 6시간 야후 사본(`market_favorites._SLOW`)은 모듈 전역이다 — 앞 테스트가
+    # 스텁으로 채운 값이 같은 티커를 쓰는 뒤 테스트에 새면 결과가 실행 순서에 달린다
+    # (#128·#130). 모듈을 import 하지 않는다(이미 올라온 경우만 비운다, #419).
+    _m = _sys.modules.get("bot.market_favorites")
+    if _m is not None and isinstance(getattr(_m, "_SLOW", None), dict):
+        _m._SLOW.clear()
+    yield

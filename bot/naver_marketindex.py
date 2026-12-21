@@ -208,6 +208,10 @@ def fetch_naver_index_history(reuters_code: str, count: int = 30) -> list[float]
     if naver_paused():
         s = _cached(ck, ttl=86400)
         return s if isinstance(s, list) else []
+    # 1순위 = 탐색이 실호출로 검증해 메모한 새 주소(옛 주소는 2026-12 부터 404).
+    ser_new, why_new = _fetch_idx_via_memo(reuters_code, count)
+    if len(ser_new) >= 2:
+        return _hist_settle(f"idx:{reuters_code}", ck, ser_new, "")
     import requests
     _PS = 30                               # 네이버 캡 — 30씩 페이지(원자재와 동일)
     rows: list = []
@@ -232,7 +236,218 @@ def fetch_naver_index_history(reuters_code: str, count: int = 30) -> list[float]
         if len(batch) < _PS:
             break
     series = _parse_history_closes(rows[:count] if count else rows)
+    if not series and why == "HTTP 404":
+        _maybe_discover_index_route()          # 주소가 옮겨졌다 — 원천에게 묻는다(배경)
+        m = _idx_route_memo()
+        if why_new:
+            why = f"{why} · 새 주소도 실패({why_new})"
+        elif m and not m.get("tmpl"):
+            why = f"{why} · 새 주소 자동 탐색에서도 못 찾음(6시간 뒤 다시)"
+        else:
+            why = f"{why} · 새 주소 탐색 중"
     return _hist_settle(f"idx:{reuters_code}", ck, series, why)
+
+
+# ── 지수 이력 새 주소 탐색(2026-12-21 사용자 "새 주소 탐색 추가") ─────────────────
+# VM `--hist` 실측: `securityService/index/{rc}/price` 가 4종 모두 **HTTP 404** — 주소가
+# 옮겨졌다(11월 업종 #460 과 같은 모양). 주소를 지어내지 않는다(#151·#345): 지수 화면의
+# Next.js 청크에서 API 경로 리터럴을 읽고(`naver_spa_discover`), **실호출해 종가가 10점 이상
+# 오는 것만** 메모한다. 메모가 있으면 그 주소를 1순위로 쓰고, 옛 주소는 그 뒤에 둔다.
+_IDX_ROUTE_MEMO = "naver_idxhist_route.json"
+_IDX_ROUTE_RETRY_SEC = 6 * 3600          # 못 찾았으면 6시간 뒤 다시 탐색(#178 식으면 다시)
+_IDX_PAGE_URLS = ("https://stock.naver.com/worldstock/index/{rc}/price",
+                  "https://m.stock.naver.com/worldstock/index/{rc}/total")
+_IDX_HOSTS = ("https://stock.naver.com", "https://m.stock.naver.com",
+              "https://api.stock.naver.com")
+_IDX_TRIES = 16
+_IDX_MIN_POINTS = 10
+_CLOSE_KEYS = ("closePrice", "closePriceRaw", "close", "lastPrice", "tradePrice", "clpr")
+_DATE_KEYS = ("localTradedAt", "localDate", "tradeDate", "bizdate", "date", "dt", "localDateTime")
+_IDX_DISCOVERING = False
+
+
+def closes_from_any(raw) -> list[float]:
+    """응답(모양 미상) → 종가 시계열(오래된→최신). 순수.
+
+    dict 면 흔한 목록 키(datas·items·result·data·prices·priceInfos)를, 그래도 없으면 값 중
+    **첫 dict 목록**을 본다. 행마다 종가 키 후보 중 첫 숫자를 읽고, 날짜 키가 있으면 그것으로
+    정렬한다(없으면 원천 관례대로 최신순이라 보고 뒤집는다 — 옛 경로와 같은 가정)."""
+    rows = raw
+    if isinstance(raw, dict):
+        rows = None
+        for k in ("datas", "items", "result", "data", "prices", "priceInfos", "list"):
+            v = raw.get(k)
+            if isinstance(v, list) and v and isinstance(v[0], dict):
+                rows = v
+                break
+            if isinstance(v, dict):
+                inner = closes_from_any(v)
+                if inner:
+                    return inner
+        if rows is None:
+            rows = next((v for v in raw.values()
+                         if isinstance(v, list) and v and isinstance(v[0], dict)), [])
+    if not isinstance(rows, list):
+        return []
+    pts: list = []
+    for it in rows:
+        if not isinstance(it, dict):
+            continue
+        v = next((_num(it[k]) for k in _CLOSE_KEYS if k in it and _num(it[k]) is not None), None)
+        if v is None:
+            continue
+        d = next((str(it[k]) for k in _DATE_KEYS if it.get(k)), "")
+        pts.append((d, v))
+    if not pts:
+        return []
+    if all(d for d, _ in pts):
+        return [v for _, v in sorted(pts, key=lambda x: x[0])]
+    return [v for _, v in reversed(pts)]
+
+
+def idx_hist_candidates(paths: list, rc: str) -> list[str]:
+    """청크에서 찾은 경로 → 시도할 주소 템플릿(`{rc}` 자리 포함, 순수).
+
+    지수를 말하는 경로만(`index`·`worldstock`). `${…}` 구멍은 첫 구멍을 `{rc}` 로, 나머지는
+    지운다. `/` 로 끝나는 접두 리터럴은 흔한 꼬리(`{rc}/price`·`{rc}/prices`·`{rc}`)를 붙여
+    본다 — 무엇이든 **실호출로 검증**하므로 넓혀도 틀린 주소가 메모되지는 않는다(#25).
+    가격·차트·이력을 말하는 경로를 앞에 둔다."""
+    import re as _re
+    out: list = []
+    for p in paths or []:
+        low = str(p).lower()
+        if "index" not in low and "worldstock" not in low:
+            continue
+        if "${" in p:
+            c = _re.sub(r"\$\{[^}]*\}", "{rc}", p, count=1)
+            out.append(_re.sub(r"\$\{[^}]*\}", "", c))
+        elif p.endswith("/"):
+            out += [p + "{rc}/price", p + "{rc}/prices", p + "{rc}"]
+        elif rc.lower() in low:
+            out.append(p.replace(rc, "{rc}"))
+    words = ("price", "chart", "histor", "daily", "day")
+    seen: set = set()
+    uniq = [c for c in out if not (c in seen or seen.add(c))]
+    uniq.sort(key=lambda c: 0 if any(w in c.lower() for w in words) else 1)
+    dead = f"{_IDXHIST_BASE}/{{rc}}/price"
+    return [c for c in uniq if not c.endswith("securityService/index/{rc}/price")
+            and c != dead]
+
+
+def _idx_route_memo() -> dict:
+    from bot.finviz_client import _cached
+    m = _cached(_IDX_ROUTE_MEMO, ttl=10 * 365 * 86400)
+    return m if isinstance(m, dict) else {}
+
+
+def _get_json(url: str, params: dict | None) -> tuple:
+    """(json|None, 사유) — 사유는 'HTTP 404' 같은 사람 문장."""
+    import requests
+    try:
+        r = requests.get(url, headers=_HDRS, params=params or None, timeout=10)
+        if r.status_code != 200:
+            return None, f"HTTP {r.status_code}"
+        return r.json(), ""
+    except Exception as exc:                                   # noqa: BLE001
+        return None, f"요청 실패 {type(exc).__name__}"
+
+
+def discover_index_route(rc: str = ".INX") -> dict:
+    """지수 화면 청크에서 이력 주소를 찾아 **실호출로 검증**한 것만 메모한다.
+
+    돌려주는 것 = 메모(dict). 못 찾아도 메모를 쓴다(시도 목록·사유 — 사람이 보고 판정한다,
+    #82). 읽기만 하는 진단과 달리 이 함수는 메모를 **쓴다**(운영 경로가 쓰는 그 메모)."""
+    import time as _t
+    from bot import naver_spa_discover as _disc
+    from bot.finviz_client import _cache_write
+
+    def _fetch(u: str) -> tuple:
+        import requests
+        try:
+            r = requests.get(u, headers=_HDRS | {"Accept": "*/*"}, timeout=8)
+            if r.status_code != 200:
+                return None, f"HTTP {r.status_code}"
+            return r.text, ""
+        except Exception as exc:                               # noqa: BLE001
+            return None, f"요청 실패 {type(exc).__name__}"
+
+    paths: list = []
+    whys: list = []
+    for page in _IDX_PAGE_URLS:
+        found, why = _disc.discover(page.format(rc=rc), must_contain="", fetch=_fetch,
+                                    prefer="page", chunk_cap=24, byte_cap=6_000_000)
+        paths += [p for p in found if p not in paths]
+        if why:
+            whys.append(f"{page.split('/')[2]}: {why}")
+    cands = idx_hist_candidates(paths, rc)
+    tried: list = []
+    hit = None
+    for tmpl in cands:
+        if len(tried) >= _IDX_TRIES:
+            break
+        for host in (_IDX_HOSTS if not tmpl.startswith("http") else ("",)):
+            url = (host + "/" + tmpl.lstrip("/")) if host else tmpl
+            u = url.format(rc=rc) if "{rc}" in url else url
+            for params in ({"page": 1, "pageSize": 30}, {}):
+                raw, why = _get_json(u, params)
+                n = len(closes_from_any(raw)) if raw is not None else 0
+                tried.append(f"{u} {params or ''} — {('✅ %d점' % n) if n >= _IDX_MIN_POINTS else (why or f'{n}점')}")
+                if n >= _IDX_MIN_POINTS:
+                    hit = {"tmpl": url, "params": params}
+                    break
+                if why == "HTTP 404":
+                    break
+            if hit or len(tried) >= _IDX_TRIES:
+                break
+        if hit:
+            break
+    memo = {"tmpl": (hit or {}).get("tmpl", ""), "params": (hit or {}).get("params"),
+            "at": _t.time(), "found": paths[:40], "tried": tried[:_IDX_TRIES * 2],
+            "why": " · ".join(whys) or ("" if hit else
+                                        f"후보 {len(cands)}개 중 종가 {_IDX_MIN_POINTS}점 이상 "
+                                        "주는 주소가 없음")}
+    _cache_write(_IDX_ROUTE_MEMO, memo)
+    log.warning("naver idxhist 탐색 — 검증됨=%s · 경로 %d · 후보 %d · %s",
+                memo["tmpl"] or "없음", len(paths), len(cands), memo["why"])
+    return memo
+
+
+def _maybe_discover_index_route() -> None:
+    """옛 주소가 404 일 때 배경에서 한 번 — 6시간 냉각·단일 실행·일시정지 중엔 안 함."""
+    global _IDX_DISCOVERING
+    import threading
+    import time as _t
+    from bot.finviz_client import naver_paused
+    if _IDX_DISCOVERING or naver_paused():
+        return
+    m = _idx_route_memo()
+    if m and not m.get("tmpl") and _t.time() - float(m.get("at") or 0) < _IDX_ROUTE_RETRY_SEC:
+        return
+    _IDX_DISCOVERING = True
+
+    def _run():
+        global _IDX_DISCOVERING
+        try:
+            discover_index_route()
+        except Exception as exc:                               # noqa: BLE001
+            log.warning("naver idxhist 탐색 실패: %s", exc)
+        finally:
+            _IDX_DISCOVERING = False
+    try:
+        threading.Thread(target=_run, daemon=True, name="idxhist-discover").start()
+    except Exception:                                          # noqa: BLE001
+        _IDX_DISCOVERING = False
+
+
+def _fetch_idx_via_memo(rc: str, count: int) -> tuple:
+    """메모된 새 주소로 이력 — (시계열, 사유). 메모가 없으면 ([], "")."""
+    m = _idx_route_memo()
+    tmpl = m.get("tmpl") or ""
+    if not tmpl:
+        return [], ""
+    raw, why = _get_json(tmpl.format(rc=rc), m.get("params"))
+    ser = closes_from_any(raw) if raw is not None else []
+    return ser[-count:] if count else ser, (why or ("" if ser else "빈 응답"))
 
 
 _CRYPTO_HIST_URL = "https://m.stock.naver.com/front-api/chart/cryptoChartData"
@@ -778,6 +993,18 @@ def _hist_check() -> int:
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     import sys as _sys
+    if "--discover" in _sys.argv:        # cd ~/stock && .venv/bin/python -m bot.naver_marketindex --discover
+        _m = discover_index_route()
+        print(f"검증된 새 주소: {_m['tmpl'] or '없음'}  params={_m.get('params')}")
+        print(f"청크에서 찾은 경로 {len(_m['found'])}개:")
+        for _p in _m["found"]:
+            print("   ", _p)
+        print("시도:")
+        for _t in _m["tried"]:
+            print("   ", _t)
+        if _m["why"]:
+            print("사유:", _m["why"])
+        raise SystemExit(0 if _m["tmpl"] else 1)
     if "--hist" in _sys.argv:            # cd ~/stock && .venv/bin/python -m bot.naver_marketindex --hist
         raise SystemExit(_hist_check())
     print("국내지수:", fetch_domestic_indices(("KOSPI", "KOSDAQ")))
