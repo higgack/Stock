@@ -80,14 +80,15 @@ def caller_of(frame) -> str:
     return "?"
 
 
-def record(kind: str, result: str, caller: str, *, now: datetime | None = None) -> None:
+def record(kind: str, result: str, caller: str, *, now: datetime | None = None,
+           n: int = 1) -> None:
     """한 요청을 센다(순수 카운터 + 주기 flush). 절대 던지지 않는다."""
     global _last_flush
     try:
         t = (now or datetime.now(_KST)).astimezone(_KST)
         bucket = t.strftime("%Y-%m-%d %H:") + f"{t.minute // 10}0"
         with _lock:
-            _counts[(bucket, _proc(), caller, kind, result)] += 1
+            _counts[(bucket, _proc(), caller, kind, result)] += n
             due = time.time() - _last_flush >= _FLUSH_SEC
         if due:
             flush()
@@ -165,6 +166,33 @@ def _wrap(orig):
     return _make_request
 
 
+def _wrap_download(orig):
+    """`yf.download` 호출을 **부른 우리 코드**로 센다 — 요청 자체는 yfinance 내부
+    스레드에서 나가 호출 코드가 `?` 로 찍힌다(2026-12-21 보고서 1위 `?(bot/telegram_bot.py)
+    [finance/chart]` 17.7만 건). 호출 횟수(`download`)와 종목 수(`download 종목`)를 따로 센다."""
+    def download(tickers=None, *a, **kw):
+        try:
+            caller = caller_of(sys._getframe(1))
+            t = tickers if tickers is not None else kw.get("tickers")
+            if isinstance(t, str):
+                nt = len([x for x in t.replace(",", " ").split() if x])
+            else:
+                nt = len(list(t or []))
+            record("download", "호출", caller)
+            record("download 종목", "호출", caller, n=max(nt, 1))
+        except Exception:                                      # noqa: BLE001
+            pass
+        return orig(tickers, *a, **kw)
+    download._yf_meter = True
+    return download
+
+
+def _patch_multi(mod) -> None:
+    fn = getattr(mod, "download", None)
+    if fn is not None and not getattr(fn, "_yf_meter", False):
+        mod.download = _wrap_download(fn)
+
+
 def _patch(mod) -> None:
     cls = getattr(mod, "YfData", None)
     fn = getattr(cls, "_make_request", None) if cls else None
@@ -177,7 +205,7 @@ class _Finder:
     """`yfinance.data` 가 처음 import 될 때 감싼다 — 야후를 안 쓰는 프로세스엔 비용 0."""
 
     def find_spec(self, name, path=None, target=None):
-        if name != "yfinance.data":
+        if name not in ("yfinance.data", "yfinance.multi"):
             return None
         import importlib.machinery as _m
         spec = _m.PathFinder.find_spec(name, path)
@@ -189,7 +217,7 @@ class _Finder:
         def exec_module(module):
             orig_exec(module)
             try:
-                _patch(module)
+                (_patch_multi if name == "yfinance.multi" else _patch)(module)
             except Exception:                                  # noqa: BLE001
                 pass
         loader.exec_module = exec_module
@@ -206,6 +234,13 @@ def install() -> None:
         mod = sys.modules.get("yfinance.data")
         if mod is not None:
             _patch(mod)
+            multi = sys.modules.get("yfinance.multi")
+            if multi is not None:
+                _patch_multi(multi)
+                top = sys.modules.get("yfinance")
+                if top is not None and not getattr(getattr(top, "download", None),
+                                                   "_yf_meter", False):
+                    top.download = multi.download
         else:
             sys.meta_path.insert(0, _Finder())
         atexit.register(flush)

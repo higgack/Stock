@@ -128,3 +128,18 @@ def test_unknown_caller_names_its_process():
              "kind": "finance/chart", "result": "200", "n": 5}]
     out = "\n".join(m.report_lines(rows))
     assert "?(bot/highlow_scan.py) [finance/chart]" in out
+
+
+def test_download_counted_under_our_caller(home, monkeypatch):
+    """`yf.download` 요청은 yfinance 내부 스레드라 `?` 로 찍힌다 — 부른 코드로 따로 센다."""
+    calls = []
+    wrapped = m._wrap_download(lambda tickers=None, *a, **k: calls.append(tickers) or "df")
+    assert wrapped(["AAA", "BBB", "CCC"], period="5d") == "df" and calls == [["AAA", "BBB", "CCC"]]
+    wrapped("AAA BBB")
+    m.flush()
+    from datetime import datetime as _dt
+    out = "\n".join(m.report_lines(m.load(1, now=_dt.now(KST))))
+    assert "[download]" in out and "[download 종목]" in out
+    rows = m.load(1, now=_dt.now(KST))
+    assert sum(r["n"] for r in rows if r["kind"] == "download") == 2
+    assert sum(r["n"] for r in rows if r["kind"] == "download 종목") == 5

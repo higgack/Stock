@@ -2916,29 +2916,49 @@ async def cmd_screener(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await _screener_dispatch(update, ctx, raw_domain)
 
 
+_TG_CMD_RE = re.compile(r"[a-z0-9_]{1,32}")
+
+
 def _register_dynamic_screener_handlers(app) -> None:
     """Register one CommandHandler per discovered screener domain so
     `/screener_<slug>` works as a single-tap command in Telegram (matches
     the /find_all / /papers_guide pattern the user referenced 2026-05-29).
     Re-runs at bot boot; new domains added between restarts won't show
     up until the next deploy cycle (~1 min via stock-bot-update.service)."""
+    # ⚠️ 텔레그램 명령 이름은 32자(a-z·0-9·_)가 한계다. 옛 판은 한 루프를 통째로 try 로
+    # 감싸, 알파벳 둘째인 `screener_aerospace_defense_commercial_aviation_oem`(48자)에서
+    # 예외가 나면 **그 뒤 338개가 전부 등록되지 않았다**(2026-12-21 VM 로그 — 2026-06 세부
+    # 도메인 생성 이후 줄곧). 이름이 안 되는 도메인만 건너뛰고(`/screener <slug>` 로는 된다)
+    # 몇 개를 왜 건너뛰었는지 로그에 남긴다(#43).
     try:
         from bot.screener_themes import list_domains
-        for d in list_domains():
-            slug = d["slug"]
-
-            # Bind slug into the closure via default argument — without
-            # this all handlers would capture the last-iterated slug.
-            async def _h(update, ctx, _slug=slug):
-                await _screener_dispatch(update, ctx, _slug)
-
-            app.add_handler(CommandHandler(f"screener_{slug}", _h))
-        log.info(
-            "screener: registered %d per-domain shortcut commands",
-            len(list_domains()),
-        )
+        domains = list_domains()
     except Exception as exc:
         log.warning("screener: dynamic handler registration failed: %s", exc)
+        return
+    ok, skipped = 0, []
+    for d in domains:
+        slug = d["slug"]
+        name = f"screener_{slug}"
+        if not _TG_CMD_RE.fullmatch(name):
+            skipped.append(slug)
+            continue
+
+        # Bind slug into the closure via default argument — without
+        # this all handlers would capture the last-iterated slug.
+        async def _h(update, ctx, _slug=slug):
+            await _screener_dispatch(update, ctx, _slug)
+
+        try:
+            app.add_handler(CommandHandler(name, _h))
+            ok += 1
+        except Exception as exc:                               # noqa: BLE001
+            skipped.append(slug)
+            log.warning("screener: /%s 등록 실패: %s", name, exc)
+    log.info("screener: registered %d per-domain shortcut commands", ok)
+    if skipped:
+        log.info("screener: 텔레그램 명령 이름 한도(32자) 밖이라 숏컷 없이 남긴 도메인 %d개 "
+                 "(/screener <slug> 로 실행) — 예: %s", len(skipped), ", ".join(skipped[:5]))
 
 
 async def cmd_compare_hint(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
