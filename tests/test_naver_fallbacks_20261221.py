@@ -341,3 +341,27 @@ def test_legacy_404_kicks_discovery_and_says_so(tmp_path, monkeypatch):
     monkeypatch.setattr(nm, "_maybe_discover_index_route", lambda: kicked.append(1))
     assert nm.fetch_naver_index_history(".VIX", 30) == []
     assert kicked == [1] and nm.hist_why("idx:.VIX").startswith("HTTP 404 · 새 주소 탐색 중")
+
+
+def test_dead_memo_route_does_not_rediscover_every_call(tmp_path, monkeypatch):
+    """찾아 둔 주소가 나중에 죽어도 탐색은 6시간에 한 번 — 조회마다 다시 파지 않는다."""
+    import json
+    import threading
+    import time
+    import bot.finviz_client as fv
+    import bot.naver_marketindex as nm
+    monkeypatch.setattr(fv, "_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(fv, "naver_paused", lambda: False)
+    (tmp_path / nm._IDX_ROUTE_MEMO).write_text(json.dumps(
+        {"tmpl": "https://x/{rc}", "at": time.time()}))
+    started = []
+
+    class _T:
+        def __init__(self, **k):
+            started.append(k)
+
+        def start(self):
+            pass
+    monkeypatch.setattr(threading, "Thread", _T)
+    nm._maybe_discover_index_route()
+    assert started == []

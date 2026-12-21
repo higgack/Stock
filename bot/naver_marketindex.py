@@ -420,8 +420,10 @@ def _maybe_discover_index_route() -> None:
     from bot.finviz_client import naver_paused
     if _IDX_DISCOVERING or naver_paused():
         return
+    # 냉각은 메모 결과와 무관하게 건다 — 찾아 둔 주소가 나중에 죽으면(메모엔 tmpl 이 있다)
+    # 조회마다(30초) 탐색이 다시 떠 네이버를 두드리게 된다(리뷰 지적).
     m = _idx_route_memo()
-    if m and not m.get("tmpl") and _t.time() - float(m.get("at") or 0) < _IDX_ROUTE_RETRY_SEC:
+    if m and _t.time() - float(m.get("at") or 0) < _IDX_ROUTE_RETRY_SEC:
         return
     _IDX_DISCOVERING = True
 
