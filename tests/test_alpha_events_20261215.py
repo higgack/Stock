@@ -517,7 +517,7 @@ def test_mention_market_events_split_inside_outside(tmp_path, monkeypatch):
     assert (keys[0], "언급 수준 하위 10% · 내 유니버스") in got
     assert (keys[1], "언급 수준 하위 10% · 유니버스 밖") in got
     assert info["mine"] == 2 and info["ambiguous"] == 1 and info["mapped_by"]["market"] == 19
-    assert "mention_market" in ae.CAMPAIGNS and list(ae.CAMPAIGNS)[-1] == "mention_market"
+    assert "mention_market" in ae.CAMPAIGNS and list(ae.CAMPAIGNS)[-2] == "mention_market"
 
 
 def test_cross_section_ties_included_whole_and_markets_split():
@@ -588,3 +588,35 @@ def test_playbook_star_line_carries_direction_t_and_dates(tmp_path, monkeypatch)
     ts = [abs(float(x.split("· t ")[1].split(" ")[0])) for x in star]
     assert ts == sorted(ts, reverse=True)
     assert any("▲" in x for x in star) and any("▼" in x for x in star)   # 두 방향이 실제로 갈리는 픽스처
+
+
+def test_ir_events_groups_and_point_in_time_controls(tmp_path, monkeypatch):
+    """⑧ — IR 사건 묶음 + 대조군(같은 날 · 직전 30일 IR 없음 · 그 전에 IR 한 적 있는 종목만, 과거만 본다)."""
+    monkeypatch.setattr(ae.am, "thesis_dir", lambda: tmp_path)
+    monkeypatch.setattr(ae.am, "kr_suffix", lambda s: s[:-3] + ".KQ" if s.startswith("2") else s)
+    rows = [("1", "005930", "2025-01-10"), ("2", "005930", "2026-05-10"), ("3", "005930", "2026-05-10"),
+            ("4", "278650", "2026-02-01"), ("5", "205100", "2026-05-20"), ("6", "000660", "2026-04-25"),
+            ("7", "bad", "2026-05-10"), ("8", "005380", "x")]
+    (tmp_path / "ir_events.csv").write_text(
+        "ir_seq,isur_cd,code,company,date,first_seen\n"
+        + "".join(f"{s},{c[:5]},{c},n,{d},2026-12-20\n" for s, c, d in rows), encoding="utf-8")
+    evs, info = ae._ir_events()
+    assert info["rows"] == 8 and info["bad"] == 2 and info["ir_events"] == 5   # 같은 날 재게시는 사건 하나
+    g = {(e["key"], e["date"].isoformat(), e["group"]) for e in evs}
+    assert ("KR:005930", "2026-05-10", "IR 전체") in g and ("KR:005930", "2026-05-10", "IR · 실적 시즌") in g
+    assert ("KR:005930", "2026-05-10", "IR · 1년 안에 또 한 IR") not in g      # 직전 IR 은 1년 넘게 전
+    assert ("KR:005930", "2026-05-10", "IR · 1년 만의 첫 IR") in g
+    assert ("KR:278650", "2026-02-01", "IR · 코스닥") in g
+    assert not any(e["date"] == date(2025, 1, 10) and "첫 IR" in e["group"] for e in evs)  # 목록 첫 1년은 모름
+    ctrl = {(e["key"], e["date"].isoformat()) for e in evs if e["group"].startswith("대조")}
+    # 05-20: 005930(05-10 IR, 10일 전)·000660(04-25, 25일 전)은 빠지고 278650(02-01)만 대조, 205100 은 그날 IR
+    assert {k for k, d in ctrl if d == "2026-05-20"} == {"KR:278650"}
+    # 2025-01-10: 그 전에 IR 한 종목이 없다 — 대조 없음(미래 IR 을 보고 고르지 않는다)
+    assert not any(d == "2025-01-10" for _, d in ctrl)
+    assert list(ae.CAMPAIGNS)[-1] == "ir_events"
+
+
+def test_ir_events_missing_file_says_why(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae.am, "thesis_dir", lambda: tmp_path)
+    evs, info = ae._ir_events()
+    assert evs == [] and "없음" in info["missing"]
