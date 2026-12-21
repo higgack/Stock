@@ -7001,7 +7001,8 @@ def _render_stock_info_html(rec: dict) -> str:
     _glitch_html = (f'<div style="grid-column:1/-1;font-size:11px;'
                     f'color:#f5a623">⚠️ {esc(_glitch)}</div>' if _glitch else "")
     # 야후 .info 대신 네이버로 채운 헤더 — 어느 원천인지 밝힌다(2026-11-23, #43)
-    _isrc = si.get("info_source_note") or ""
+    # `info_cache_note` = 야후 실패 중 저장분(+실시간 현재가)으로 채운 온전한 스냅샷(2026-12-21)
+    _isrc = si.get("info_source_note") or si.get("info_cache_note") or ""
     if _isrc:
         _glitch_html += (f'<div style="grid-column:1/-1;font-size:11px;'
                          f'color:var(--fg-soft)">ℹ️ {esc(_isrc)}</div>')

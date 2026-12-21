@@ -86,3 +86,36 @@ def test_old_files_are_pruned(home):
     m.record("finance/chart", "200", "?")
     m.flush()
     assert not (d / "2000-01-01.jsonl").exists()
+
+
+# ── 2026-12-21: 429 가 막힌 단계(crumb)를 가른다 ─────────────────────────────
+def _raise_from(fn_name: str, exc: BaseException):
+    """그 이름의 함수 안에서 던진 예외 — traceback 에 그 프레임이 실린다."""
+    ns: dict = {}
+    exec(f"def {fn_name}(e):\n    raise e\n", ns)
+    try:
+        ns[fn_name](exc)
+    except BaseException as caught:                            # noqa: BLE001
+        return caught
+    raise AssertionError("not raised")
+
+
+def test_failure_label_names_crumb_stage():
+    from bot import yf_meter as m
+    from yfinance.exceptions import YFRateLimitError
+    assert m.failure_label(_raise_from("_get_crumb_basic", YFRateLimitError())) == "429 crumb"
+    assert m.failure_label(_raise_from("fetch_quote", YFRateLimitError())) == "429"
+    assert m.failure_label(_raise_from("_get_cookie_basic", ValueError("x"))) == "예외 ValueError crumb"
+    assert m.failure_label(_raise_from("other", ValueError("x"))) == "예외 ValueError"
+
+
+def test_report_counts_crumb_429_with_total():
+    from bot import yf_meter as m
+    rows = [{"t": "2026-12-21 06:30", "caller": "bot/stock_snapshot.py:_c", "kind": "finance/quoteSummary",
+             "result": "429 crumb", "n": 3},
+            {"t": "2026-12-21 06:30", "caller": "bot/x.py:f", "kind": "finance/chart", "result": "429", "n": 2},
+            {"t": "2026-12-21 06:30", "caller": "bot/x.py:f", "kind": "finance/chart", "result": "200", "n": 5}]
+    out = "\n".join(m.report_lines(rows))
+    assert "429 5건(그중 인증 crumb 단계 3건)" in out
+    line = next(l for l in out.splitlines() if l.startswith("2026-12-21 06시"))
+    assert line.split()[3] == "5"          # 시간 줄의 429 칸도 crumb 를 센다

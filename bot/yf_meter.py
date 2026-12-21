@@ -9,7 +9,9 @@
 세고 1분마다 `~/.tradingagents/yf_meter/YYYY-MM-DD.jsonl` 에 덧붙인다(여러 프로세스가 같은
 파일에 한 줄씩 append — 줄이 짧아 섞이지 않는다). 14일 지난 파일은 지운다.
 
-⚠️ 못 보는 축(#274): 쿠키·crumb 요청(같은 함수 밖) · yfinance 가 아닌 경로로 야후를 치는 코드.
+⚠️ 못 보는 축(#274): **성공한** 쿠키·crumb 요청의 수(그 HTTP 호출은 이 함수 밖이다) ·
+yfinance 가 아닌 경로로 야후를 치는 코드. crumb 단계의 **실패**는 본 요청 안에서 올라오므로
+센다 — 결과 라벨이 `429 crumb` 이다(2026-12-21, `failure_label`).
 ⚠️ 계측은 절대 요청을 바꾸지 않는다 — 감싼 함수의 반환·예외를 그대로 넘기고, 기록 실패는 삼킨다.
 
 보기: `cd ~/stock && .venv/bin/python -m bot.yf_meter --report [--days 2]`
@@ -122,6 +124,27 @@ def flush() -> int:
     return n
 
 
+# yfinance 가 본 요청 **전에** 쿠키·crumb 를 받는 함수들 — 이 안에서 난 예외는 엔드포인트가
+# 아니라 인증 단계가 막힌 것이다(2026-12-21 VM 실측: quoteSummary 429 의 실제 자리는
+# `_get_crumb_basic`). 처방이 다르므로(본 요청을 줄여도 crumb 가 막히면 그대로) 갈라 센다.
+_AUTH_FRAMES = ("_get_cookie_and_crumb", "_get_crumb_basic", "_get_crumb_csrf",
+                "_get_cookie_basic", "_get_cookie_csrf", "_get_cookie_and_crumb_basic")
+
+
+def failure_label(exc: BaseException) -> str:
+    """요청 실패 → 결과 라벨(순수). 429 는 막힌 단계를 붙인다: `429 crumb` / `429`."""
+    name = type(exc).__name__
+    rate = "RateLimit" in name or "Too Many" in str(exc)
+    stage = ""
+    tb = exc.__traceback__
+    while tb is not None:
+        if tb.tb_frame.f_code.co_name in _AUTH_FRAMES:
+            stage = " crumb"
+            break
+        tb = tb.tb_next
+    return ("429" if rate else f"예외 {name}") + stage
+
+
 def _wrap(orig):
     def _make_request(self, url, *a, **kw):
         caller = "?"
@@ -132,9 +155,7 @@ def _wrap(orig):
         try:
             resp = orig(self, url, *a, **kw)
         except Exception as exc:
-            name = type(exc).__name__
-            record(kind_of(url), "429" if "RateLimit" in name or "Too Many" in str(exc)
-                   else f"예외 {name}", caller)
+            record(kind_of(url), failure_label(exc), caller)
             raise
         record(kind_of(url), str(getattr(resp, "status_code", "?")), caller)
         return resp
@@ -216,22 +237,27 @@ def report_lines(rows: list[dict], top: int = 3) -> list[str]:
     rl_hour: Counter = Counter()
     tot: Counter = Counter()
     rl_caller: Counter = Counter()
+    rl_crumb = 0
     for r in rows:
         h = str(r.get("t", ""))[:13]
         n = int(r.get("n") or 0)
         key = f"{r.get('caller')} [{r.get('kind')}]"
         by_hour.setdefault(h, Counter())[key] += n
         tot[key] += n
-        if r.get("result") == "429":
+        res = str(r.get("result") or "")
+        if res.startswith("429"):        # `429` · `429 crumb`(인증 단계) — 라벨이 자라도 센다(#200)
             rl_hour[h] += n
             rl_caller[key] += n
+            if res.endswith("crumb"):
+                rl_crumb += n
     out = ["시각(KST)       요청   429  상위 호출 코드"]
     for h in sorted(by_hour):
         c = by_hour[h]
         tops = " · ".join(f"{k} {v}" for k, v in c.most_common(top))
         out.append(f"{h}시  {sum(c.values()):>5}  {rl_hour.get(h, 0):>4}  {tops}")
     out.append("")
-    out.append(f"전체 요청 {sum(tot.values())}건 · 429 {sum(rl_hour.values())}건")
+    out.append(f"전체 요청 {sum(tot.values())}건 · 429 {sum(rl_hour.values())}건"
+               + (f"(그중 인증 crumb 단계 {rl_crumb}건)" if rl_crumb else ""))
     out.append("요청 많은 순:")
     out += [f"  {v:>6}  {k}" for k, v in tot.most_common(12)]
     if rl_caller:
