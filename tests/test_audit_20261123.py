@@ -220,13 +220,30 @@ def test_naver_fallback_failure_keeps_reason(monkeypatch):
 
 
 def test_non_kr_empty_info_does_not_ask_naver(monkeypatch):
+    """2026-12-21 다시 씀(#222): 옛 계약은 '해외는 네이버에 묻지 않는다' 였다. 사용자 "야후는
+    다른 방법이 없을까?" 로 해외도 실시간 원천(네이버 해외)에 묻는다 — 남는 보장은 둘:
+    해외 종목에 **국내** 시세를 묻지 않는다 · 해외 원천도 못 받으면 사유가 그 원천을 댄다."""
     calls = []
     ss = _stub_empty_yahoo(monkeypatch, {"price": 1.0})
     import bot.naver_quote as nq
+    import bot.world_quote as wq
     monkeypatch.setattr(nq, "fetch_kr_quote", lambda t: calls.append(t) or {"price": 1.0})
+    monkeypatch.setattr(wq, "fetch_world_quote", lambda t: None)
     assert ss.collect_stock_snapshot("BDX", use_cache=False) is None
     assert calls == []
-    assert "네이버" not in ss.last_failure("BDX")
+    assert "네이버 해외 시세도 받지 못했습니다" in ss.last_failure("BDX")
+
+
+def test_unknown_suffix_asks_no_live_source(monkeypatch):
+    """`.DE` 처럼 실시간 원천을 재 본 적 없는 접미사는 묻지 않는다 — 네이버 해외에 물으면
+    남의 종목이 올 수 있다(#46). 사유에도 원천을 대지 않는다."""
+    ss = _stub_empty_yahoo(monkeypatch, {"price": 1.0})
+    import bot.world_quote as wq
+    asked = []
+    monkeypatch.setattr(wq, "fetch_world_quote", lambda t: asked.append(t) or {"price": 9.0})
+    assert ss.collect_stock_snapshot("SIE.DE", use_cache=False) is None
+    assert asked == []
+    assert "받지 못했습니다" not in ss.last_failure("SIE.DE")
 
 
 def test_fallback_note_carries_trade_time(monkeypatch):
@@ -409,5 +426,189 @@ def test_info_exception_reason_names_rate_limit(monkeypatch):
     why = ss.last_failure("003650.KS")
     assert "YFRateLimitError" in why and "요청 제한" in why
     assert "네이버 시세도 받지 못했습니다" in why
+    import bot.world_quote as wq
+    monkeypatch.setattr(wq, "fetch_world_quote", lambda t: None)
     assert ss.collect_stock_snapshot("BDX", use_cache=False) is None
-    assert "네이버" not in ss.last_failure("BDX")
+    assert "YFRateLimitError" in ss.last_failure("BDX")
+
+
+# ── 2026-12-21 B: 해외도 실시간 원천 폴백 · A: .info 저장분 ─────────────────────────
+class _FullYfTicker(_EmptyYfTicker):
+    """야후가 정상 답하는 종목 — 첫 호출만 세고 값을 준다."""
+    calls = 0
+
+    def __init__(self, t):
+        self.ticker = t
+
+    @property
+    def info(self):
+        type(self).calls += 1
+        return {"quoteType": "EQUITY", "longName": "Apple Inc.", "sector": "Technology",
+                "currency": "USD", "currentPrice": 100.0, "marketCap": 1000.0,
+                "fiftyTwoWeekLow": 50.0, "fiftyTwoWeekHigh": 200.0}
+
+
+def _world(monkeypatch, q):
+    import bot.world_quote as wq
+    monkeypatch.setattr(wq, "fetch_world_quote", lambda t: q)
+
+
+def test_us_info_failure_falls_back_to_naver_world(monkeypatch):
+    ss = _stub_empty_yahoo(monkeypatch, None)
+    import yfinance
+    monkeypatch.setattr(yfinance, "Ticker", _RaisingYfTicker)
+    _world(monkeypatch, {"price": 123.0, "mcap": 5.0e9, "name": "애플", "pct": 1.0})
+    snap = ss.collect_stock_snapshot("AAPL", use_cache=False)
+    assert snap is not None
+    assert snap["current_price"] == 123.0 and snap["currency"] == "USD"
+    assert "네이버 해외 시세로 채웠습니다" in snap["info_source_note"]
+    assert "상장주식수" not in snap["info_source_note"]      # 해외는 주식수를 안 받는다 — 말하지 않는다
+
+
+def test_fresh_info_cache_skips_yahoo_and_takes_live_price(monkeypatch):
+    ss = _stub_empty_yahoo(monkeypatch, None)
+    import yfinance
+    _FullYfTicker.calls = 0
+    monkeypatch.setattr(yfinance, "Ticker", _FullYfTicker)
+    _world(monkeypatch, {"price": 110.0, "pct": 10.0})
+    first = ss.collect_stock_snapshot("AAPL", use_cache=False)     # 강제 → 야후에 묻고 저장
+    assert _FullYfTicker.calls == 1 and first["sector"] == "Technology"
+    ss._SNAP_CACHE.clear()
+    snap = ss.collect_stock_snapshot("AAPL")                        # 평소 → 저장분 + 실시간
+    assert _FullYfTicker.calls == 1, "신선한 저장분이 있는데 야후를 또 불렀다"
+    assert snap["sector"] == "Technology"
+    assert snap["current_price"] == 110.0
+    assert abs(snap["market_cap"] - 1100.0) < 1e-6                  # 저장분 시총 × 가격 비율(#256)
+    assert "info_source_note" not in snap                           # 정상 경로 — 배지 없음
+
+
+def test_force_refresh_always_asks_yahoo(monkeypatch):
+    ss = _stub_empty_yahoo(monkeypatch, None)
+    import yfinance
+    _FullYfTicker.calls = 0
+    monkeypatch.setattr(yfinance, "Ticker", _FullYfTicker)
+    _world(monkeypatch, {"price": 110.0})
+    ss.collect_stock_snapshot("AAPL", use_cache=False)
+    ss.collect_stock_snapshot("AAPL", use_cache=False)
+    assert _FullYfTicker.calls == 2
+
+
+def test_stale_cache_used_when_yahoo_fails_with_age_note(monkeypatch):
+    ss = _stub_empty_yahoo(monkeypatch, None)
+    import yfinance
+    monkeypatch.setattr(yfinance, "Ticker", _FullYfTicker)
+    _world(monkeypatch, {"price": 110.0})
+    ss.collect_stock_snapshot("AAPL", use_cache=False)              # 저장
+    import json
+    p = ss._info_cache_path("AAPL")
+    d = json.loads(p.read_text()); d["ts"] -= 2 * 86400; p.write_text(json.dumps(d))
+    monkeypatch.setattr(yfinance, "Ticker", _RaisingYfTicker)
+    snap = ss.collect_stock_snapshot("AAPL", use_cache=False)
+    assert snap["sector"] == "Technology" and snap["current_price"] == 110.0
+    assert "info_source_note" not in snap      # '얇은 폴백' 표식이 아니다 — 옛 아카이브에 밀리면 안 된다
+    note = snap["info_cache_note"]
+    assert "요청이 실패해" in note and "2.0일 전 야후 응답(저장분)" in note
+    assert "현재가는 네이버 해외 시세" in note and "현재가 비율로 옮긴 값" in note
+
+
+def test_cache_never_serves_stale_price_without_live_quote(monkeypatch):
+    """실시간 현재가를 못 받으면 저장분을 쓰지 않는다 — 옛 현재가를 '현재'로 내지 않는다(#163)."""
+    ss = _stub_empty_yahoo(monkeypatch, None)
+    import yfinance
+    monkeypatch.setattr(yfinance, "Ticker", _FullYfTicker)
+    _world(monkeypatch, {"price": 110.0})
+    ss.collect_stock_snapshot("AAPL", use_cache=False)
+    monkeypatch.setattr(yfinance, "Ticker", _RaisingYfTicker)
+    _world(monkeypatch, None)
+    assert ss.collect_stock_snapshot("AAPL", use_cache=False) is None
+    ss._SNAP_CACHE.clear()
+    _FullYfTicker.calls = 0
+    monkeypatch.setattr(yfinance, "Ticker", _FullYfTicker)
+    snap = ss.collect_stock_snapshot("AAPL")                         # 신선 저장분이 있어도
+    assert _FullYfTicker.calls == 1 and snap["current_price"] == 100.0   # 실시간 없으면 야후에 묻는다
+
+
+def test_info_cache_reader_survives_garbage(monkeypatch):
+    ss = _stub_empty_yahoo(monkeypatch, None)
+    p = ss._info_cache_path("AAPL")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    for junk in (b"\xff\xfe", b"[]", b'{"v": 1, "ts": "x", "info": {}}', b'{"v": 0}'):
+        p.write_bytes(junk)
+        assert ss._load_info_cache("AAPL") is None
+
+
+def test_overlay_drops_prev_close_without_pct():
+    import bot.stock_snapshot as ss
+    out = ss.overlay_live_price({"currentPrice": 10.0, "previousClose": 9.0, "marketCap": 100.0},
+                                {"price": 20.0})
+    assert "previousClose" not in out and out["marketCap"] == 200.0
+
+
+def test_overlay_moves_price_multiples_with_price():
+    """현재가만 바꾸면 PER 칸과 '현재가 ÷ EPS' 가 갈린다(#33) — 배수도 같은 비율로."""
+    import bot.stock_snapshot as ss
+    info = {"currentPrice": 100.0, "marketCap": 1000.0, "trailingPE": 20.0, "trailingEps": 5.0,
+            "forwardPE": 10.0, "priceToBook": 2.0, "priceToSalesTrailing12Months": 4.0,
+            "dividendYield": 2.0, "enterpriseValue": 1500.0, "enterpriseToEbitda": 15.0}
+    out = ss.overlay_live_price(info, {"price": 110.0})
+    assert abs(out["trailingPE"] - 110.0 / 5.0) < 1e-9          # 화면 현재가 ÷ 화면 EPS
+    assert abs(out["forwardPE"] - 11.0) < 1e-9 and abs(out["priceToBook"] - 2.2) < 1e-9
+    assert abs(out["priceToSalesTrailing12Months"] - 4.4) < 1e-9
+    assert abs(out["dividendYield"] - 2.0 / 1.1) < 1e-9
+    assert abs(out["enterpriseValue"] - 1600.0) < 1e-9          # 시총 +100 만큼
+    assert abs(out["enterpriseToEbitda"] - 16.0) < 1e-9
+    assert out["trailingEps"] == 5.0                              # 가격과 무관한 칸은 그대로
+
+
+def test_overlay_drops_multiples_without_old_price():
+    import bot.stock_snapshot as ss
+    out = ss.overlay_live_price({"trailingPE": 20.0, "dividendYield": 2.0, "enterpriseToEbitda": 9.0},
+                                {"price": 110.0})
+    assert not {"trailingPE", "dividendYield", "enterpriseToEbitda"} & set(out)
+
+
+def test_cache_snapshot_is_not_replaced_by_old_archive(monkeypatch):
+    """저장분 스냅샷은 칸이 다 있다 — 대시보드가 옛 분석 아카이브로 갈아 끼우면 안 되고,
+    헤더는 그 사유를 밝힌다(독립 리뷰 2026-12-21)."""
+    ss = _stub_empty_yahoo(monkeypatch, None)
+    import yfinance
+    import bot.dashboard as d
+    monkeypatch.setattr(yfinance, "Ticker", _FullYfTicker)
+    _world(monkeypatch, {"price": 110.0})
+    ss.collect_stock_snapshot("AAPL", use_cache=False)
+    monkeypatch.setattr(yfinance, "Ticker", _RaisingYfTicker)
+    snap = ss.collect_stock_snapshot("AAPL", use_cache=False)
+    monkeypatch.setattr(d, "_load_stored_stock_info", lambda t: {"long_name": "OLD ARCHIVE"})
+    assert d._prefer_stored_over_naver_fallback(snap, "AAPL") is snap
+    parts = d._render_stock_info_html({"ticker": "AAPL", "stock_info": snap})
+    assert "야후 응답(저장분)" in parts["header"]
+
+
+def test_live_quote_rejects_swr_stale_value(monkeypatch):
+    """원천 모듈의 SWR 이 몇 분 넘은 옛 성공값을 돌려주면 실시간으로 쓰지 않는다."""
+    import time
+    import bot.stock_snapshot as ss
+    _world(monkeypatch, {"price": 1.0, "_fetched_at": time.time() - 3600})
+    assert ss.live_quote("AAPL") is None
+    _world(monkeypatch, {"price": 1.0, "_fetched_at": time.time() - 10})
+    assert ss.live_quote("AAPL")["price"] == 1.0
+
+
+def test_world_quote_stamps_fresh_parse_and_swr_keeps_old_stamp(monkeypatch):
+    """스탬프는 **새로 받은** 값에만 찍힌다 — 실패 뒤 SWR 이 돌려준 값은 옛 스탬프 그대로."""
+    import bot.world_quote as wq
+    wq._cache.clear(); wq._rc_cache.clear()
+
+    class _R:
+        status_code = 200
+        def json(self):
+            return {"datas": [{"closePriceRaw": "10"}]}
+    import requests
+    monkeypatch.setattr(requests, "get", lambda *a, **k: _R())
+    q1 = wq.fetch_world_quote("ZZTEST")
+    assert isinstance(q1.get("_fetched_at"), float)
+    monkeypatch.setattr(requests, "get", lambda *a, **k: (_ for _ in ()).throw(OSError("down")))
+    wq._cache["ZZTEST"] = (0.0, q1)                     # TTL 만료 → 다시 묻고 실패
+    q2 = wq.fetch_world_quote("ZZTEST")
+    assert q2 is q1 and q2["_fetched_at"] == q1["_fetched_at"]
+    wq._cache.clear(); wq._rc_cache.clear()

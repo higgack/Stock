@@ -859,3 +859,29 @@ def pytest_sessionfinish(session, exitstatus):
         print(msg, file=_sys.stderr)
     if session.exitstatus == 0:
         session.exitstatus = _pytest.ExitCode.TESTS_FAILED
+
+
+# ── 야후 .info 디스크 캐시 격리 (2026-12-21) ─────────────────────────────────
+# `bot.stock_snapshot` 은 마지막 야후 `.info` 를 디스크에 두고 6시간 동안 다시 쓴다. 세션
+# 홈은 테스트끼리 공유라 한 테스트가 저장한 응답(예: 스텁 AAPL)을 다음 테스트가 '야후가
+# 답했다' 로 읽게 된다 — 테스트마다 다른 디렉터리를 준다. 경로만 정하고 만들지는 않는다
+# (쓰는 쪽이 필요할 때 만든다 — 8천 개 테스트에 디렉터리를 깔지 않게).
+_YF_INFO_BASE = _pathlib.Path(_os.environ.get("TMPDIR") or "/tmp") / f"noah-yfinfo-{_os.getpid()}"
+_YF_INFO_SEQ = [0]
+
+
+@_pytest.fixture(autouse=True)
+def _isolate_yf_info_cache():
+    # ⚠️ `monkeypatch` 를 받지 않는다 — autouse 가 그걸 요청하면 테스트의 monkeypatch 정리가
+    # 위 `sys.modules` 오염 검사보다 **늦게** 돌아, 정상 `setitem(sys.modules, …)` 이 오염으로
+    # 잡혔다(2026-12-21 실측 2건). 환경변수만 직접 넣고 되돌린다.
+    _YF_INFO_SEQ[0] += 1
+    prev = _os.environ.get("TRADINGAGENTS_YF_INFO_CACHE_DIR")
+    _os.environ["TRADINGAGENTS_YF_INFO_CACHE_DIR"] = str(_YF_INFO_BASE / str(_YF_INFO_SEQ[0]))
+    try:
+        yield
+    finally:
+        if prev is None:
+            _os.environ.pop("TRADINGAGENTS_YF_INFO_CACHE_DIR", None)
+        else:
+            _os.environ["TRADINGAGENTS_YF_INFO_CACHE_DIR"] = prev

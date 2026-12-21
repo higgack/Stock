@@ -11,11 +11,16 @@ DART 대표자, CEO, 결산월, 공시, 임원지분, 소액주주, K-IFRS 재�
 
 from __future__ import annotations
 
+import contextvars
 import copy
+import json
 import logging
+import os
+import re
 import threading
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 from bot.price_sanity import within_52w_range
 
@@ -62,32 +67,203 @@ def _kr_arbiter(ticker: str) -> dict | None:
         return None
 
 
-def naver_info_fallback(ticker: str) -> dict | None:
-    """야후 .info 가 빈 국내 종목의 대체 info — 네이버 실시간 시세 + 상장주식수.
+# ── 실시간 시세(시장별) — 야후 .info 가 막혔을 때의 현재가·시총 원천 ─────────────
+# 화면 라이브 오버레이(`dashboard.build_live_quote`)와 같은 원천을 쓴다(#38): KR=네이버
+# 국내 · TW=대만거래소 · US/JP/HK/CN_A=네이버 해외. 그 밖의 접미사(.DE 등)는 `detect_market`
+# 이 'US' 로 보지만 네이버 해외에 물으면 남의 종목이 올 수 있어 **묻지 않는다**(#46).
+_LIVE_SRC = {"KR": "네이버 시세", "TW": "대만거래소 시세", "US": "네이버 해외 시세",
+             "JP": "네이버 해외 시세", "HK": "네이버 해외 시세", "CN_A": "네이버 해외 시세"}
+_CCY = {"KR": "KRW", "TW": "TWD", "US": "USD", "JP": "JPY", "HK": "HKD", "CN_A": "CNY"}
+_KNOWN_SFX = (".KS", ".KQ", ".T", ".TW", ".TWO", ".SS", ".SZ", ".HK")
+_LIVE_MAX_AGE_SEC = 300
 
-    야후 .info 와 **같은 키**로 돌려줘 스냅샷 본 경로가 그대로 읽는다. 원천이
-    주지 않는 것은 지어내지 않는다 — quoteType 은 네이버가 안 주므로 ""(주식/
-    ETF 를 추측하지 않는다, #165). 시세를 못 받으면 None."""
-    q = _kr_arbiter(ticker)
+
+def _live_market(ticker: str) -> str:
+    """실시간 시세를 물을 수 있는 시장이면 그 코드, 아니면 ""(순수)."""
+    t = (ticker or "").strip().upper()
+    if "." in t and not t.endswith(_KNOWN_SFX):
+        return ""
+    if t.endswith(".BJ"):
+        return ""                 # 베이징 거래소는 네이버 해외 코드를 재 본 적이 없다(live_pct 와 같은 판단)
+    from bot.market import detect_market
+    return detect_market(t)
+
+
+def live_quote(ticker: str) -> dict | None:
+    """시장별 실시간 시세 {price, pct, mcap, name, ts, src}. 못 받으면 None(graceful)."""
+    mkt = _live_market(ticker)
+    if not mkt:
+        return None
+    try:
+        if mkt == "KR":
+            q = _kr_arbiter(ticker)
+        elif mkt == "TW":
+            from bot.tw_quote import fetch_tw_quote
+            q = fetch_tw_quote(ticker)
+        else:
+            from bot.world_quote import fetch_world_quote
+            q = fetch_world_quote(ticker)
+    except Exception as exc:                                   # noqa: BLE001
+        log.debug("live_quote %s: %s", ticker, exc)
+        return None
     if not q or not q.get("price"):
         return None
-    info: dict = {"quoteType": "", "currency": "KRW",
-                  "currentPrice": float(q["price"])}
+    # 원천 모듈은 SWR 이라 새 조회가 실패하면 **옛 성공값**을 그대로 돌려준다 — 그 값을
+    # '실시간 현재가' 로 저장분 위에 얹으면 몇 시간 전 가격이 현재가가 된다(#163). 받은
+    # 시각이 찍혀 있으면 나이를 재서 오래된 것은 버린다(스탬프가 없는 원천은 잴 수 없어 받는다).
+    fa = q.get("_fetched_at")
+    if isinstance(fa, (int, float)) and time.time() - fa > _LIVE_MAX_AGE_SEC:
+        log.info("live_quote %s: 원천이 %.0f초 전 값을 돌려줌 — 실시간으로 쓰지 않음",
+                 ticker, time.time() - fa)
+        return None
+    return dict(q, src=_LIVE_SRC[mkt], market=mkt)
+
+
+def naver_info_fallback(ticker: str) -> dict | None:
+    """야후 .info 가 비거나 실패한 종목의 대체 info — 시장별 실시간 시세(+KR 상장주식수).
+
+    야후 .info 와 **같은 키**로 돌려줘 스냅샷 본 경로가 그대로 읽는다. 원천이
+    주지 않는 것은 지어내지 않는다 — quoteType 은 원천이 안 주므로 ""(주식/
+    ETF 를 추측하지 않는다, #165). 시세를 못 받으면 None.
+    2026-12-21 해외까지 넓혔다(사용자 "야후는 다른 방법이 없을까? 자주 이런것 같아")."""
+    q = live_quote(ticker)
+    if not q:
+        return None
+    mkt = q["market"]
+    info: dict = {"quoteType": "", "currency": _CCY.get(mkt, ""),
+                  "currentPrice": float(q["price"]), "_live_src": q["src"]}
     if q.get("name"):
         info["longName"] = q["name"]
     if q.get("mcap"):
         info["marketCap"] = float(q["mcap"])
     if q.get("ts"):
         info["_naver_ts"] = str(q["ts"])
-    try:
-        from bot.naver_finance_client import get_naver_valuation
-        nv = get_naver_valuation(ticker) or {}
-    except Exception as exc:
-        log.debug("naver_info_fallback %s valuation: %s", ticker, exc)
-        nv = {}
-    if nv.get("shares"):
-        info["sharesOutstanding"] = int(nv["shares"])
+    if mkt == "KR":
+        try:
+            from bot.naver_finance_client import get_naver_valuation
+            nv = get_naver_valuation(ticker) or {}
+        except Exception as exc:
+            log.debug("naver_info_fallback %s valuation: %s", ticker, exc)
+            nv = {}
+        if nv.get("shares"):
+            info["sharesOutstanding"] = int(nv["shares"])
     return info
+
+
+# ── 야후 .info 디스크 캐시 (사용자 2026-12-21 — 야후 요청 제한이 잦다) ─────────────────
+# 업종·52주·컨센서스처럼 천천히 바뀌는 칸은 마지막으로 받은 야후 응답을 다시 쓰고, 현재가·
+# 시총만 실시간 원천으로 바꾼다. 신선(6시간 안)하면 야후를 아예 부르지 않는다 — 단 강제
+# 새로고침·아카이브 저장(`use_cache=False`)은 늘 야후에 묻는다. 야후가 실패하면 7일 안의
+# 저장분을 쓰고 몇 시간 전 것인지 헤더가 밝힌다(#43). 실시간 현재가를 못 받으면 저장분을
+# 쓰지 않는다 — 옛 현재가를 '현재'로 내보내지 않는다(#163).
+_INFO_CACHE_VER = 1
+# 저장분을 실시간 가격으로 옮길 때 같은 비율로 움직이는 배수(분자가 가격·시총)
+_PRICE_MULTIPLES = ("trailingPE", "forwardPE", "priceToBook", "priceToSalesTrailing12Months")
+_INFO_FRESH_SEC = 6 * 3600
+_INFO_STALE_MAX_SEC = 7 * 86400
+_FORCE_FRESH_INFO = contextvars.ContextVar("noah_force_fresh_info", default=False)
+
+
+def _info_cache_dir() -> Path:
+    """테스트는 `TRADINGAGENTS_YF_INFO_CACHE_DIR` 로 테스트마다 갈아 끼운다(루트 conftest) —
+    세션 홈은 테스트끼리 공유라 한 테스트의 야후 응답이 다음 테스트로 새면 안 된다."""
+    d = os.environ.get("TRADINGAGENTS_YF_INFO_CACHE_DIR")
+    return Path(d) if d else Path.home() / ".tradingagents" / "cache" / "yf_info"
+
+
+def _info_cache_path(ticker: str) -> Path:
+    return _info_cache_dir() / (re.sub(r"[^A-Z0-9._-]", "_", (ticker or "").upper()) + ".json")
+
+
+def _save_info_cache(ticker: str, info: dict) -> None:
+    try:
+        p = _info_cache_path(ticker)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"v": _INFO_CACHE_VER, "ts": time.time(), "info": info},
+                                  ensure_ascii=False, default=str), encoding="utf-8")
+        os.replace(tmp, p)                 # 읽는 쪽이 찢어진 JSON 을 보지 않게(#280)
+    except Exception as exc:                                   # noqa: BLE001
+        log.debug("stock_snapshot: info cache write %s: %s", ticker, exc)
+
+
+def _load_info_cache(ticker: str, now: float | None = None) -> tuple[dict, float] | None:
+    """(info, 나이 초) 또는 None. 어떤 바이트가 와도 던지지 않는다(#331)."""
+    try:
+        d = json.loads(_info_cache_path(ticker).read_text(encoding="utf-8"))
+        if not isinstance(d, dict) or d.get("v") != _INFO_CACHE_VER:
+            return None
+        info, ts = d.get("info"), float(d.get("ts"))
+        if not isinstance(info, dict) or not info.get("quoteType"):
+            return None
+        return info, max(0.0, (now if now is not None else time.time()) - ts)
+    except Exception:                                          # noqa: BLE001
+        return None
+
+
+def overlay_live_price(info: dict, q: dict) -> dict:
+    """저장된 야후 info + 실시간 시세 → 현재가·직전 종가·시총만 바꾼 사본(순수).
+
+    시총은 **저장분 시총 × 가격 비율** 로 옮긴다 — 같은 응답의 시총÷가격이 곧 그
+    모집단이라(#256 전 클래스) 원천을 섞지 않는다. 저장분에 시총이 없을 때만 실시간
+    원천 시총을 쓴다. 직전 종가는 실시간 등락률로 되짚고, 못 하면 지운다(옛 직전
+    종가가 글리치 가드에 남의 기준을 주지 않게)."""
+    out = dict(info)
+    p = float(q["price"])
+    old = info.get("currentPrice") or info.get("regularMarketPrice")
+    out["currentPrice"] = out["regularMarketPrice"] = p
+    try:
+        r = p / float(old) if old and float(old) > 0 else None
+    except (TypeError, ValueError):
+        r = None
+    try:
+        if info.get("marketCap") and r is not None:
+            out["marketCap"] = float(info["marketCap"]) * r
+        elif q.get("mcap"):
+            out["marketCap"] = float(q["mcap"])
+        else:
+            out.pop("marketCap", None)
+    except (TypeError, ValueError):
+        out.pop("marketCap", None)
+    # 가격으로 만든 배수도 **같은 비율로** 옮긴다 — 현재가만 바꾸면 화면의 '현재가 ÷ EPS' 와
+    # PER 칸이 갈린다(#33). 옛 가격을 모르면 옮길 수 없으니 비운다(틀린 값보다 빈칸, #29).
+    for k in _PRICE_MULTIPLES:
+        if k in out:
+            try:
+                if r is None:
+                    raise ValueError
+                out[k] = float(out[k]) * r
+            except (TypeError, ValueError):
+                out.pop(k, None)
+    if "dividendYield" in out:
+        try:
+            if r is None:
+                raise ValueError
+            out["dividendYield"] = float(out["dividendYield"]) / r
+        except (TypeError, ValueError, ZeroDivisionError):
+            out.pop("dividendYield", None)
+    try:                                   # EV = 시총 + 순부채 — 시총 변화분만큼 옮기고 EV 배수를 그 비율로
+        ev = float(info["enterpriseValue"])
+        dmc = float(out["marketCap"]) - float(info["marketCap"])
+        out["enterpriseValue"] = ev + dmc
+        for k in ("enterpriseToEbitda", "enterpriseToRevenue"):
+            if k in out:
+                out[k] = float(out[k]) * (ev + dmc) / ev
+    except (KeyError, TypeError, ValueError, ZeroDivisionError):
+        for k in ("enterpriseValue", "enterpriseToEbitda", "enterpriseToRevenue"):
+            out.pop(k, None)
+    pct = q.get("pct")
+    if isinstance(pct, (int, float)) and pct > -100:
+        out["previousClose"] = out["regularMarketPreviousClose"] = p / (1 + pct / 100)
+    else:
+        out.pop("previousClose", None)
+        out.pop("regularMarketPreviousClose", None)
+    return out
+
+
+def _age_label(sec: float) -> str:
+    return f"{int(sec // 60)}분" if sec < 3600 else (
+        f"{sec / 3600:.0f}시간" if sec < 86400 else f"{sec / 86400:.1f}일")
 
 
 def _consistent_mcap(price, shares, orig_price, orig_mcap):
@@ -122,7 +298,11 @@ def collect_stock_snapshot(ticker: str, *, use_cache: bool = True) -> dict | Non
             ent = _SNAP_CACHE.get(ticker)
             if ent and now - ent[0] < _SNAP_CACHE_TTL:
                 return copy.deepcopy(ent[1])      # 사본 — 호출부 in-place 변경 격리
-    snap = _collect_stock_snapshot_uncached(ticker)
+    _tok = _FORCE_FRESH_INFO.set(not use_cache)     # 강제 새로고침이면 .info 저장분도 안 쓴다
+    try:
+        snap = _collect_stock_snapshot_uncached(ticker)
+    finally:
+        _FORCE_FRESH_INFO.reset(_tok)
     # 쓰기는 항상(use_cache 무관) — force/archive 의 신선 결과도 캐시 갱신해 이후
     # 읽기가 stale 을 안 보게(리뷰 finding #1). 읽기만 use_cache 로 우회.
     if snap is not None:
@@ -180,17 +360,46 @@ def _collect_stock_snapshot_uncached(ticker: str) -> dict | None:
         # 빈다(2026-12-21 VM 실측 — 전 종목 '수집 중 예외'). 빈 응답과 같은
         # 갈래로 보내되, 사유는 예외 이름을 대서 말한다(#82).
         _info_exc = ""
-        try:
-            info = t.info or {}
-        except Exception as exc:                               # noqa: BLE001
-            info = {}
-            _info_exc = (f"{type(exc).__name__}: {str(exc)[:80]}"
-                         if str(exc) else type(exc).__name__)
-            log.warning("stock_snapshot: %s — yfinance .info 예외 %s", ticker, _info_exc)
+        _info_note = ""
+        _cache_note = ""
+        _cached = _load_info_cache(ticker)
+        _live = None
+        info = None
+        if _cached and _cached[1] < _INFO_FRESH_SEC and not _FORCE_FRESH_INFO.get():
+            # 신선한 저장분 — 야후를 부르지 않고 현재가·시총만 실시간으로(요청 제한 회피).
+            _live = live_quote(ticker)
+            if _live:
+                info = overlay_live_price(_cached[0], _live)
+        if info is None:
+            try:
+                info = t.info or {}
+            except Exception as exc:                           # noqa: BLE001
+                info = {}
+                _info_exc = (f"{type(exc).__name__}: {str(exc)[:80]}"
+                             if str(exc) else type(exc).__name__)
+                log.warning("stock_snapshot: %s — yfinance .info 예외 %s", ticker, _info_exc)
+            if info and info.get("quoteType") is not None:
+                _save_info_cache(ticker, info)
         # ⚠️ `.info` 는 **직렬**이다 — 보조 6종 병렬 수집보다 앞이라 이게
         # 느리면 나머지를 아무리 떼어내도 첫 화면이 안 빨라진다.
         _TIMING.set(ticker, "yf.info", time.time() - _t0)
-        _info_note = ""
+        if ((not info or info.get("quoteType") is None)
+                and _cached and _cached[1] < _INFO_STALE_MAX_SEC):
+            # 야후가 비거나 실패 — 저장분(7일 안) + 실시간 현재가. 저장분이 네이버
+            # 폴백보다 칸이 많다(업종·52주·컨센서스). 현재가를 못 받으면 쓰지 않는다.
+            _live = _live or live_quote(ticker)
+            if _live:
+                info = overlay_live_price(_cached[0], _live)
+                # ⚠️ `info_source_note` 가 아니라 `info_cache_note` — 대시보드는 앞의 것을
+                # '네이버로만 채운 얇은 스냅샷' 표식으로 읽어 옛 아카이브로 갈아 끼운다
+                # (`_prefer_stored_over_naver_fallback`). 이건 칸이 다 있는 스냅샷이다.
+                _cache_note = (("야후 종목 정보(.info) 요청이 실패해" if _info_exc
+                               else "야후 종목 정보(.info)가 비어 와")
+                              + f" 업종·52주 범위·컨센서스 등은 {_age_label(_cached[1])} 전"
+                              f" 야후 응답(저장분)이고, 현재가는 {_live['src']}이며"
+                              " 시총·배수는 그 현재가 비율로 옮긴 값입니다")
+                log.warning("stock_snapshot: %s — 야후 .info 실패 → 저장분(%s 전) + %s",
+                            ticker, _age_label(_cached[1]), _live["src"])
         if not info or info.get("quoteType") is None:
             # 국내 종목은 네이버가 이름·현재가·시총·상장주식수를 준다 — 야후가
             # 신규 상장(0162D0.KQ)·일시 빈 응답이어도 상세가 통째로 비지 않게
@@ -200,10 +409,12 @@ def _collect_stock_snapshot_uncached(ticker: str) -> dict | None:
             if _fb:
                 info = _fb
                 _ts = str(_fb.get("_naver_ts") or "")
+                _src = str(_fb.pop("_live_src", "") or "네이버 시세")
                 _info_note = (("야후 종목 정보(.info) 요청이 실패해" if _info_exc
                                else "야후 종목 정보(.info)가 비어 와")
-                              + " 이름·현재가·시총·"
-                              "상장주식수는 네이버 시세로 채웠습니다"
+                              + (" 이름·현재가·시총·상장주식수는" if _fb.get("sharesOutstanding")
+                                 else " 이름·현재가·시총은")
+                              + f" {_src}로 채웠습니다"
                               + (f"(네이버 체결시각 {_ts})" if _ts else "")
                               + " · 업종·52주 범위·컨센서스는 야후 몫이라 비어 있습니다")
                 log.warning("stock_snapshot: %s — yfinance .info 빈 응답 → 네이버 폴백",
@@ -218,9 +429,8 @@ def _collect_stock_snapshot_uncached(ticker: str) -> dict | None:
                         ("야후 종목 정보(.info)가 비어 왔습니다"
                          " — 야후 차단·요청 제한이거나 야후에 없는 심볼"))
                 _LAST_FAIL[ticker] = (_why
-                                      + (" · 네이버 시세도 받지 못했습니다"
-                                         if ticker.upper().endswith((".KS", ".KQ"))
-                                         else ""))
+                                      + (f" · {_LIVE_SRC[_live_market(ticker)]}도 받지 못했습니다"
+                                         if _live_market(ticker) else ""))
                 log.warning("stock_snapshot: %s — yfinance .info 빈 응답", ticker)
                 return None
 
@@ -231,6 +441,8 @@ def _collect_stock_snapshot_uncached(ticker: str) -> dict | None:
         snap: dict = {}
         if _info_note:
             snap["info_source_note"] = _info_note
+        if _cache_note:
+            snap["info_cache_note"] = _cache_note
 
         # ── identity ────────────────────────────────────────────────
         snap["long_name"] = _g("longName") or _g("shortName") or ""

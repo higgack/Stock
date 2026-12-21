@@ -179,6 +179,7 @@ def fetch_kr_quote(code: str) -> dict | None:
             it = datas[0] if datas and isinstance(datas[0], dict) else None
             parsed = _parse_quote(it) if it else None
             if parsed:
+                parsed["_fetched_at"] = now   # SWR 이 옛 값을 돌려줄 때 나이를 잴 수 있게
                 out = parsed
     except Exception as exc:
         log.debug("naver_quote %s failed: %s", code, exc)

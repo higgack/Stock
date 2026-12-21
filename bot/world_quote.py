@@ -68,6 +68,7 @@ def fetch_world_quote(ticker: str) -> dict | None:
                 parsed = _parse_quote(datas[0]) if datas else None
                 if parsed and parsed.get("price"):
                     parsed["source"] = "네이버 실시간"
+                    parsed["_fetched_at"] = now   # SWR 이 옛 값을 돌려줄 때 나이를 잴 수 있게
                     out = parsed
                     _rc_cache[t] = rc       # 다음부턴 이 reutersCode 로 1콜
                     break

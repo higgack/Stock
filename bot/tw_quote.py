@@ -80,6 +80,7 @@ def fetch_tw_quote(ticker: str) -> dict | None:
                 arr = (r.json().get("msgArray") or [])
                 parsed = _parse_tw(arr[0]) if arr else None
                 if parsed:
+                    parsed["_fetched_at"] = now   # SWR 이 옛 값을 돌려줄 때 나이를 잴 수 있게
                     out = parsed
                     break
             except Exception:
