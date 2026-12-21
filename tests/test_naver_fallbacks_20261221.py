@@ -365,3 +365,34 @@ def test_dead_memo_route_does_not_rediscover_every_call(tmp_path, monkeypatch):
     monkeypatch.setattr(threading, "Thread", _T)
     nm._maybe_discover_index_route()
     assert started == []
+
+
+def test_macro_card_falls_back_to_fred_when_naver_and_yahoo_empty(tmp_path, monkeypatch):
+    """사용자 2026-12-21 'FRED 예비 원천으로' — 네이버 이력(404)·야후 일봉이 다 비면
+    FRED 일별(SP500·NASDAQCOM·VIXCLS)로 1개월 차트를 그리고 그 사실을 라벨이 말한다."""
+    ms, _asked = _macro_env(tmp_path, monkeypatch, daily={})
+    import bot.fred_client as fc
+    called = []
+
+    def _hist(sid, *a, **k):
+        called.append((sid, a, k))
+        return [("2026-12-17", 150.0), ("2026-12-18", 160.0), ("2026-12-19", 180.0)] \
+            if sid == "NASDAQCOM" else []
+    monkeypatch.setattr(fc, "fetch_history", _hist)
+    out = ms.fetch_macro_snapshot()
+    card = next(c for c in out["global"] + out["domestic"]
+                if "NASDAQ" in c["label"] or "나스닥" in c["label"])
+    assert card["spark"] == [150.0, 160.0, 180.0, 200.0]       # FRED + 끝점 = 현재값
+    assert "FRED NASDAQCOM 일별 ~2026-12-19" in card["spark_src"]
+    assert ("NASDAQCOM", (), {}) in called                    # 기본 시작일 — 보드 캐시를 자르지 않는다
+    # S&P500·VIX 는 FRED 도 비어 사유와 함께 남는다 — 그 사실을 말한다
+    assert "S&P 500" in [m["label"] for m in out["spark_missing"]]
+    assert "FRED 예비가 있는 2장은 FRED 도 비어 있음" in out["spark_missing_note"]
+
+
+def test_spark_missing_note_says_fred_too():
+    import bot.macro_snapshot as ms
+    n = ms.spark_missing_note([{"label": "A", "why": "HTTP 404", "fred": True},
+                               {"label": "SOX", "why": "HTTP 404", "fred": False}])
+    assert "야후 일봉도 비어 있음(FRED 예비가 있는 1장은 FRED 도 비어 있음)" in n
+    assert ms._fred_daily_fallback("^SOX") == []               # FRED 에 없는 지수는 묻지 않는다
