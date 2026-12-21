@@ -85,7 +85,7 @@ class TestPage:
                 _run("2026-09-05T09:00", [_trend("zz_new_a")])]
         html = d._render_gics_candidates_page(runs)
         assert _stat(html, "⏳ 미결정 후보") == "2"
-        assert _stat(html, "🛠 채택 결정 · 모듈 대기") == "0"
+        assert _stat(html, "🛠 채택 · 반영 대기") == "0"
         assert html.count('data-slug="zz_new_a" data-dec="adopt"') == 2
         assert "api/gics_decision" in html
 
@@ -95,8 +95,11 @@ class TestPage:
         html = d._render_gics_candidates_page(
             [_run("2026-12-05T09:00", [_trend("zz_new_a"), _trend("zz_new_b")])])
         assert _stat(html, "⏳ 미결정 후보") == "0"
-        assert _stat(html, "🛠 채택 결정 · 모듈 대기") == "1"
-        assert "🛠 채택 결정 — 모듈 추가 대기" in html
+        assert _stat(html, "🛠 채택 · 반영 대기") == "1"
+        # 2026-12-21 계약 변경 — 채택은 이제 봇이 도메인을 자동 생성해 반영한다
+        # (사용자 "채택하면 반영되고 대시보드로 반영되었다고 바뀌게"). 그 전엔
+        # '모듈 추가 대기' 가 영영 남았다(9건). 대기 문구가 자동이라는 사실을 말한다.
+        assert "🛠 채택 — 도메인 자동 생성 대기" in html
         assert "❌ 거부</span>" in html
         # 현재 상태 버튼은 숨기고 되돌리기를 준다
         assert 'data-slug="zz_new_a" data-dec="adopt"' not in html

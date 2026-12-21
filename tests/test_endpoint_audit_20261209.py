@@ -56,5 +56,6 @@ def test_gics_fixed_explanation_is_static_region():
     from bot.dashboard import _render_gics_candidates_page
     from bot.page_health import visible_chunks
     html = _render_gics_candidates_page([])
-    assert "채택은 결정 기록이지" in html                       # 화면엔 그대로 보인다
-    assert not any("채택은 결정 기록이지" in c for c in visible_chunks(html))
+    # 2026-12-21 문구 교체(채택 = 자동 반영) — 고정 구역 계약은 그대로다.
+    assert "채택을 누르면 봇이" in html                       # 화면엔 그대로 보인다
+    assert not any("채택을 누르면 봇이" in c for c in visible_chunks(html))

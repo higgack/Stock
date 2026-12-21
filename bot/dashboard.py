@@ -16597,25 +16597,66 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
         decisions = {}
         _valid_slug = lambda s: False  # noqa: E731 — 버튼을 그리지 않는다
 
+    # 채택 자동 반영 상태(`bot/gics_build`, 사용자 2026-12-21) — 채택하면 봇이 도메인을
+    # 만들어 반영한다. 진행·실패·기존 도메인으로 반영을 화면이 그대로 말한다(#43).
+    try:
+        from bot.gics_build import load_status as _load_build, RETRY_SEC as _build_retry
+        build_st = _load_build()
+    except Exception as exc:
+        log.warning("dashboard: gics build status load failed: %s", exc)
+        build_st, _build_retry = {}, 6 * 3600
+    try:
+        from bot.screener_themes import generated_slugs as _gen_slugs
+        generated = _gen_slugs()
+    except Exception:
+        generated = set()
+    import time as _time_gb
+    _now_ts = _time_gb.time()
+
     def _state(slug: str) -> str:
-        """adopted(모듈 있음) / adopt / reject / hold / pending."""
+        """adopted(반영됨) / building / failed / adopt / reject / hold / pending."""
         s = _norm_slug(slug)
         if s and s in adopted_slugs:
             return "adopted"
-        return (decisions.get(s) or {}).get("decision") or "pending"
-
-    _BADGES = {
-        "adopted": ('<span style="color:#2ca44b;font-weight:600">'
-                    '✅ 채택됨(모듈 있음)</span>'),
-        "adopt": ('<span style="color:var(--accent);font-weight:600">'
-                  '🛠 채택 결정 — 모듈 추가 대기</span>'),
-        "reject": '<span style="color:var(--muted)">❌ 거부</span>',
-        "hold": '<span style="color:var(--pending)">⏸ 보류</span>',
-        "pending": '<span style="color:var(--fg-soft)">⏳ 미정</span>',
-    }
+        b = build_st.get(s) or {}
+        if b.get("state") == "redirect" and b.get("target") in adopted_slugs:
+            return "adopted"
+        dec = (decisions.get(s) or {}).get("decision") or "pending"
+        if dec == "adopt":
+            age = _now_ts - float(b.get("at") or 0)
+            if b.get("state") == "building" and age < 1800:
+                return "building"
+            if b.get("state") == "failed":
+                return "failed"
+        return dec
 
     def _status_badge(slug: str) -> str:
-        return _BADGES[_state(slug)]
+        st = _state(slug)
+        s = _norm_slug(slug)
+        b = build_st.get(s) or {}
+        if st == "adopted":
+            if b.get("state") == "redirect" and s not in adopted_slugs:
+                return ('<span style="color:#2ca44b;font-weight:600">✅ 채택됨 — 기존 도메인 '
+                        f'<code>{_html.escape(str(b.get("target")))}</code> 로 반영</span>')
+            how = "자동 생성" if s in generated else "모듈 있음"
+            return f'<span style="color:#2ca44b;font-weight:600">✅ 채택됨({how})</span>'
+        if st == "building":
+            return ('<span style="color:var(--accent);font-weight:600">'
+                    '⚙️ 채택 — 스크리너 도메인 생성 중</span>')
+        if st == "failed":
+            nxt = float(b.get("at") or 0) + _build_retry
+            nxt_txt = datetime.datetime.fromtimestamp(
+                nxt, datetime.timezone(datetime.timedelta(hours=9))).strftime("%m-%d %H:%M")
+            return ('<span style="color:var(--down,#d93025);font-weight:600">'
+                    f'⚠️ 채택 — 도메인 생성 실패: {_html.escape(str(b.get("reason") or "?"))}'
+                    f' · 다음 자동 시도 {nxt_txt} KST</span>')
+        return {
+            "adopt": ('<span style="color:var(--accent);font-weight:600">'
+                      '🛠 채택 — 도메인 자동 생성 대기(봇이 곧 반영)</span>'),
+            "reject": '<span style="color:var(--muted)">❌ 거부</span>',
+            "hold": '<span style="color:var(--pending)">⏸ 보류</span>',
+            "pending": '<span style="color:var(--fg-soft)">⏳ 미정</span>',
+        }[st]
 
     def _decision_buttons(it: dict) -> str:
         slug = _norm_slug(it.get("suggested_slug"))
@@ -16628,7 +16669,8 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
         btns = []
         for dec, lbl in (("adopt", "✅ 채택"), ("reject", "❌ 거부"),
                          ("hold", "⏸ 보류"), ("clear", "↺ 미정으로")):
-            if dec == st or (dec == "clear" and st == "pending"):
+            if dec == ("adopt" if st in ("building", "failed") else st) \
+                    or (dec == "clear" and st == "pending"):
                 continue
             btns.append(
                 f'<button type="button" class="gics-btn js-gics-dec" '
@@ -16658,6 +16700,8 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
             if it.get("already_covered"):
                 continue
             st = _state(it.get("suggested_slug") or "")
+            if st in ("building", "failed"):
+                st = "adopt"
             if st in _keys_by_state:
                 _k = (_norm_slug(it.get("suggested_slug"))
                       or f"{r.get('ts')}#{i}")
@@ -16681,11 +16725,13 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
     를 누르면 결정이 저장됩니다(같은 제안 slug 가 다음 분기에 다시 나와도 같은 결정).
   </p>
   <p class="sub">{_ph_static('''
-    ⚠️ 채택은 결정 기록이지 모듈 생성이 아닙니다 — 스크리너 도메인 모듈은 종목
-    큐레이션이 필요한 코드라, Claude Code 세션에 "GICS 채택 대기 모듈 추가해줘" 라고
-    요청하면 '🛠 채택 결정' 목록을 읽어 구현합니다. 모듈이 들어오면 그 후보는 이
-    목록에서 빠지고(분기마다 '반영된 후보' 한 줄로 남습니다) 스크리너 도메인 목록에
-    나타납니다.''')}
+    ✅ 채택을 누르면 봇이 자유어 스크리너와 같은 Phase 0(Pro, 건당 약 ₩50~80)으로
+    스크리너 도메인을 만들어 반영합니다 — 보통 1~2분, 늦어도 1시간 주기 안에
+    '✅ 채택됨(자동 생성)' 으로 바뀌고 텔레그램 채널에 결과가 옵니다. 이미 있는 도메인과
+    같다고 판정되면 새로 만들지 않고 그 도메인으로 반영했다고 이름을 적습니다.
+    생성에 실패하면 사유와 다음 자동 시도 시각(6시간 뒤)을 적습니다. 반영된 후보는
+    이 목록에서 빠지고(분기마다 '반영된 후보' 한 줄로 남습니다) 스크리너 도메인 목록에
+    나타나 <code>/screener &lt;slug&gt;</code> 로 실행할 수 있습니다.''')}
   </p>
   <style>
     .gics-btns{{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}}
@@ -16704,7 +16750,7 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
     <div class="stat"><div class="stat-v">{pending_count}</div>
       <div class="stat-l">⏳ 미결정 후보</div></div>
     <div class="stat"><div class="stat-v">{adopt_wait_count}</div>
-      <div class="stat-l">🛠 채택 결정 · 모듈 대기</div></div>
+      <div class="stat-l">🛠 채택 · 반영 대기</div></div>
   </div>
 """)
 

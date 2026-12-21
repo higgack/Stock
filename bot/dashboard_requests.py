@@ -36,7 +36,7 @@ log = logging.getLogger(__name__)
 SPOOL_DIR = Path.home() / ".tradingagents" / "dashboard_requests"
 RESULTS_DIR = Path.home() / ".tradingagents" / "dashboard_results"
 
-KINDS = ("analyze", "screener", "screen", "command")
+KINDS = ("analyze", "screener", "screen", "command", "gics_build")
 _STALE_SEC = 1800   # 30분 — 봇이 그보다 오래 다운이었다면 폐기 (비용 서프라이즈 방지)
 _RESULT_STALE_SEC = 3600   # 1시간 — 묵은 명령 결과 파일 청소
 _MAX_PENDING = 8    # 폭주 가드 — 대기 초과 시 submit 거부
@@ -53,7 +53,7 @@ def submit(kind: str, query: str) -> dict:
     query = " ".join((query or "").split())[:_MAX_QUERY_LEN]
     if kind not in KINDS:
         return {"ok": False, "error": f"unknown kind: {kind}"}
-    if kind in ("analyze", "screen", "command") and not query:
+    if kind in ("analyze", "screen", "command", "gics_build") and not query:
         return {"ok": False, "error": "빈 요청"}
     if kind == "command" and not query.startswith("/"):
         return {"ok": False, "error": "명령은 '/' 로 시작해야 합니다"}
