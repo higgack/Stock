@@ -1137,7 +1137,7 @@ _HELP_TEXT = """🧠 <b>주식분석 봇</b>
 
 ━━━━━━━━━
 <b>【진행 중 / 예정】</b>
- • Screener 67도메인+L4세분+자유어+24h캐시 · 분기GICS · 실거래 E1 KIS모의+자동신호+RiskGate · 예정: IBKR·실전(E2)
+ • Screener 67도메인+L4세분+자유어+24h캐시 · 분기GICS(채택→자동반영) · 실거래 E1 KIS모의+자동신호+RiskGate · 예정: IBKR·실전(E2)
 """
 
 
@@ -3891,6 +3891,70 @@ def _dash_console_visible() -> tuple:
     return tuple(k for k in _static_command_registry() if k != "start")
 
 
+async def _gics_build_and_report(bot, chat_id, only: str | None = None) -> list:
+    """채택한 GICS 후보를 스크리너 도메인으로 반영하고(`bot.gics_build`) 화면 두 장
+    (GICS 후보·도메인 목록)을 다시 구운 뒤 채널에 한 줄씩 알린다(사용자 2026-12-21
+    '채택하면 반영되고 대시보드로 반영되었다고 바뀌게'). 반영할 게 없으면 조용하다."""
+    from bot import gics_build
+    results = await asyncio.to_thread(gics_build.build_pending, only)
+    if not results:
+        return results
+    try:
+        from bot.dashboard import regenerate_gics_candidates_index, regenerate_screener_index
+        await asyncio.to_thread(regenerate_gics_candidates_index)
+        await asyncio.to_thread(regenerate_screener_index)
+    except Exception:
+        log.exception("gics_build: 페이지 재생성 실패")
+    if chat_id is not None:
+        lines = ["🧬 GICS 채택 후보 — 스크리너 도메인 반영"]
+        lines += [_html.escape(gics_build.summary_line(s, r)) for s, r in results]
+        lines.append("반영된 도메인은 <code>/screener &lt;slug&gt;</code> 로 실행 · "
+                     "대시보드 GICS 후보 페이지에서 '✅ 채택됨' 으로 바뀝니다.")
+        try:
+            await bot.send_message(chat_id=chat_id, text="\n".join(lines),
+                                   parse_mode=ParseMode.HTML)
+        except Exception:
+            log.exception("gics_build: 채널 알림 실패")
+    return results
+
+
+_GICS_BUILD_TASKS: set = set()
+
+
+def _spawn_gics_build(bot, chat_id, slug: str, req_id: str) -> None:
+    """대시보드 채택 클릭의 반영을 백그라운드 작업으로 — 참조를 보관해 GC 로 사라지지
+    않게 하고, 끝나면 결과를 요청 스풀에 쓴다."""
+    async def _run() -> None:
+        from bot.dashboard_requests import write_result
+        from bot.gics_build import summary_line
+        try:
+            res = await _gics_build_and_report(bot, chat_id, only=slug)
+            lines = [summary_line(sl, r) for sl, r in res] or [
+                "반영할 채택 후보 없음(이미 반영됐거나 다른 반영 실행 중)"]
+            write_result(req_id, {"ok": True, "done": True, "lines": lines})
+        except Exception as exc:
+            log.exception("gics_build: 대시보드 요청 반영 실패 %s", slug)
+            from bot.env_keys import redact
+            write_result(req_id, {"ok": False, "done": True, "lines": [
+                f"⚠️ 반영 실패 — {redact(f'{exc.__class__.__name__}: {str(exc)[:200]}')}"]})
+    t = asyncio.create_task(_run())
+    _GICS_BUILD_TASKS.add(t)
+    t.add_done_callback(_GICS_BUILD_TASKS.discard)
+
+
+async def _periodic_gics_build(application) -> None:
+    """채택 결정인데 아직 반영 안 된 후보를 시간마다 반영한다 — 대시보드 요청이
+    유실되거나(봇 다운 30분 넘으면 스풀 폐기) 실패한 건(6시간 뒤 재시도)을 줍는다."""
+    await asyncio.sleep(120)
+    while True:
+        try:
+            chat_id = next(iter(CHANNEL_CHAT_IDS)) if CHANNEL_CHAT_IDS else None
+            await _gics_build_and_report(application.bot, chat_id)
+        except Exception:
+            log.exception("gics_build: 주기 반영 실패")
+        await asyncio.sleep(3600)
+
+
 async def _periodic_dashboard_requests(application) -> None:
     """대시보드 '분석/실행' 버튼 요청 스풀 폴러 (5초 간격).
 
@@ -3977,6 +4041,10 @@ async def _periodic_dashboard_requests(application) -> None:
                     await _handle_screen(query.split(), _send2)
                     _wr(req_id, {"ok": True, "done": True, "lines": [
                         "✅ 조건부 스크리너 완료 — 채널 게시 + 이 페이지 갱신(새로고침)"]})
+                elif kind == "gics_build":
+                    # Phase 0(Pro, 수십 초~수 분)를 폴러가 기다리면 그동안 다른 대시보드
+                    # 요청이 줄 선다(독립 리뷰) — 뒤에서 돌리고 결과는 그 작업이 쓴다.
+                    _spawn_gics_build(bot, chat_id, query, req_id)
                 elif kind == "command":
                     # 대시보드 명령 콘솔 — '/명령' 실행 후 텍스트 답변을 result
                     # 스풀에 기록(브라우저가 api/command_result 로 폴링).
@@ -4040,15 +4108,26 @@ async def _periodic_dashboard_requests(application) -> None:
                             + " ".join("/" + c for c in _dash_console_visible())
                             + " · /screener_<도메인>",
                         ]})
-            except Exception:
+            except Exception as exc:
                 log.exception("dashboard request failed: %s", req)
+                # 패널이 '실행 시작' 을 이미 말한 뒤 조용히 죽으면 사용자는 몇 시간을
+                # 기다린다(2026-12-21 /screener_electrical_equipment 7초 만에 예외,
+                # 화면은 '~3-5분'). 무엇이 터졌는지 패널과 채널 둘 다 말한다(#43·#82).
+                from bot.env_keys import redact as _redact
+                _why = _redact(f"{exc.__class__.__name__}: {str(exc)[:200]}")
                 try:
                     if req.get("id"):
                         from bot.dashboard_requests import write_result
                         write_result(req["id"], {"ok": False, "done": True,
-                                                 "lines": ["⚠️ 처리 중 오류 — 텔레그램 채널/로그 확인"]})
+                                                 "lines": [f"⚠️ 처리 중 오류 — {_why}"]})
                 except Exception:
                     pass
+                try:
+                    await bot.send_message(
+                        chat_id=chat_id,
+                        text=f"⚠️ 대시보드 요청 실패 — {query or kind}\n{_why}")
+                except Exception:
+                    log.exception("dashboard request: 실패 알림도 못 보냄")
 
 
 # #19 소송/리스크 전 종목 채널 알림은 제거(사용자 2026-06-11 — 무차별 스팸
@@ -5133,6 +5212,9 @@ async def _on_startup(application) -> None:
     # 떨어뜨린 요청을 채널 명령과 동일 경로로 실행.
     application._dashboard_requests_task = asyncio.create_task(
         _periodic_dashboard_requests(application))
+    # 채택한 GICS 후보 → 스크리너 도메인 자동 반영 (1시간, 사용자 2026-12-21).
+    application._gics_build_task = asyncio.create_task(
+        _periodic_gics_build(application))
     # 카드 알람(메모 리마인더) 발송 루프 (60초, KST).
     application._reminders_task = asyncio.create_task(
         _periodic_reminders(application))

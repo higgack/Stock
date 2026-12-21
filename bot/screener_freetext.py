@@ -534,6 +534,14 @@ def resolve_freetext(text: str) -> tuple[Optional[dict], Optional[str], float, b
 
     cost_usd = (pt * _PRO_INPUT_USD_PER_M + ot * _PRO_OUTPUT_USD_PER_M) / 1e6
     cost_krw = cost_usd * _USD_TO_KRW
+    # 비용 원장(usage.jsonl · screener_usage.jsonl)에도 싣는다 — 옛 판은 freetext_audit
+    # 에만 적어 비용 카드·/usage 에 ₩0 으로 보였다. GICS 채택 자동 반영(2026-12-21)이
+    # 이 호출을 무인 주기 작업으로 만들어 숨은 지출이 됐다(독립 리뷰).
+    try:
+        from bot.screener import _log_usage
+        _log_usage(pt, ot, cost_krw, f"phase0:{text[:60]}")
+    except Exception as exc:
+        log.warning("freetext Phase 0 비용 기록 실패: %s", exc)
 
     theme, reject = _parse_phase0_response(raw_text)
     elapsed = time.time() - started

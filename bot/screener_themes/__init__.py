@@ -31,8 +31,13 @@ minutes into a Pro call.
 from __future__ import annotations
 
 import importlib
+import json
 import logging
+import os
 import pkgutil
+import re
+import threading
+from pathlib import Path
 from typing import Optional
 
 log = logging.getLogger("bot.screener_themes")
@@ -42,6 +47,16 @@ log = logging.getLogger("bot.screener_themes")
 # /screener input ('/screener EV' == '/screener ev' == '/screener 전기차').
 _THEMES: dict[str, dict] = {}
 _ALIAS_TO_SLUG: dict[str, str] = {}
+_PY_DONE = False
+# 레지스트리 읽기·쓰기 잠금 — 채택 자동 생성(`refresh_generated`)이 작업 스레드에서
+# dict 를 바꾸는 동안 다른 스레드가 순회하면 RuntimeError 가 난다(독립 리뷰).
+_REG_LOCK = threading.RLock()
+# 채택한 GICS 후보가 자동 생성한 도메인(`bot/gics_build`, 사용자 2026-12-21).
+# 코드가 아니라 데이터(JSON)라 ~/.tradingagents 에 두고, 다른 프로세스
+# (대시보드 서버)가 쓴 파일도 다음 조회에서 보이게 디렉터리 서명을 대조한다.
+_GEN_SLUGS: set[str] = set()
+_GEN_SIG: tuple | None = None
+_GEN_SLUG_RE = re.compile(r"^[a-z0-9_]{1,80}$")
 
 
 _REQUIRED_KEYS = (
@@ -110,8 +125,11 @@ def _discover() -> None:
     Idempotent — re-running on hot-reload is safe (dict overwrite).
     Submodules without a top-level THEME are skipped (the registry helpers
     themselves live alongside theme files)."""
-    if _THEMES:
+    global _PY_DONE
+    if _PY_DONE:
+        refresh_generated(force=False)
         return  # already discovered
+    _PY_DONE = True
     pkg = importlib.import_module(__name__)
     for finder, mod_name, is_pkg in pkgutil.iter_modules(pkg.__path__):
         if is_pkg or mod_name.startswith("_"):
@@ -139,6 +157,75 @@ def _discover() -> None:
                 _ALIAS_TO_SLUG[a] = slug
     log.info("screener_themes: discovered %d themes — %s",
              len(_THEMES), ", ".join(sorted(_THEMES)))
+    refresh_generated(force=True)
+
+
+def _gen_dir() -> Path:
+    return Path.home() / ".tradingagents" / "screener_themes_generated"
+
+
+def _gen_signature() -> tuple | None:
+    """생성 도메인 디렉터리의 (이름, mtime) — 바뀌었을 때만 다시 읽는다.
+    디렉터리가 없으면 () · 읽기 오류면 None(직전 상태 유지)."""
+    try:
+        with os.scandir(_gen_dir()) as it:
+            return tuple(sorted((e.name, e.stat().st_mtime_ns) for e in it
+                                if e.name.endswith(".json") and not e.name.startswith(".")))
+    except FileNotFoundError:
+        return ()
+    except OSError as exc:
+        log.warning("screener_themes: 생성 도메인 디렉터리 읽기 실패 — %s", exc)
+        return None
+
+
+def refresh_generated(*, force: bool = True) -> None:
+    """채택 자동 생성 도메인(JSON)을 레지스트리에 다시 싣는다. 코드 모듈과
+    slug 가 겹치면 코드가 이긴다 · 형식이 틀린 파일은 사유와 함께 건너뛴다."""
+    global _GEN_SIG
+    if not _PY_DONE:
+        _discover()  # 코드 모듈이 먼저 — 여기서 refresh_generated 가 다시 불린다
+        return
+    sig = _gen_signature()
+    if sig is None or (not force and sig == _GEN_SIG):
+        return
+    with _REG_LOCK:
+        _reload_generated(sig)
+
+
+def _reload_generated(sig: tuple) -> None:
+    global _GEN_SIG
+    for slug in _GEN_SLUGS:
+        _THEMES.pop(slug, None)
+        for a in [a for a, s in _ALIAS_TO_SLUG.items() if s == slug]:
+            _ALIAS_TO_SLUG.pop(a, None)
+    _GEN_SLUGS.clear()
+    for name, _mt in sig:
+        slug = name[:-5].lower()
+        if not _GEN_SLUG_RE.match(slug) or slug in _THEMES:
+            continue
+        try:
+            theme = json.loads((_gen_dir() / name).read_text(encoding="utf-8"))
+            if not isinstance(theme, dict):
+                raise ValueError("dict 아님")
+            _validate(slug, theme)
+        except Exception as exc:
+            log.error("screener_themes: 생성 도메인 '%s' 건너뜀: %s", slug, exc)
+            continue
+        _THEMES[slug] = theme
+        _GEN_SLUGS.add(slug)
+        _ALIAS_TO_SLUG.setdefault(slug, slug)
+        for alias in theme.get("aliases", []) or []:
+            a = str(alias).strip().lower()
+            if a and a not in _ALIAS_TO_SLUG:
+                _ALIAS_TO_SLUG[a] = slug
+    _GEN_SIG = sig
+
+
+def generated_slugs() -> set[str]:
+    """채택 자동 생성으로 들어온 slug — 화면이 '자동 생성' 이라고 밝힐 때 쓴다."""
+    _discover()
+    with _REG_LOCK:
+        return set(_GEN_SLUGS)
 
 
 def resolve(name: str) -> Optional[dict]:
@@ -150,16 +237,17 @@ def resolve(name: str) -> Optional[dict]:
     if not name:
         name = "bottleneck"
     key = name.strip().lower()
-    slug = _ALIAS_TO_SLUG.get(key)
-    if slug:
-        return _THEMES.get(slug)
-    # Conservative substring fallback — only succeeds when exactly one
-    # alias/slug contains the query.
-    hits = [s for k, s in _ALIAS_TO_SLUG.items() if key in k]
-    uniq = set(hits)
-    if len(uniq) == 1:
-        return _THEMES.get(next(iter(uniq)))
-    return None
+    with _REG_LOCK:
+        slug = _ALIAS_TO_SLUG.get(key)
+        if slug:
+            return _THEMES.get(slug)
+        # Conservative substring fallback — only succeeds when exactly one
+        # alias/slug contains the query.
+        hits = [s for k, s in _ALIAS_TO_SLUG.items() if key in k]
+        uniq = set(hits)
+        if len(uniq) == 1:
+            return _THEMES.get(next(iter(uniq)))
+        return None
 
 
 def resolve_slug(name: str) -> Optional[str]:
@@ -171,10 +259,11 @@ def resolve_slug(name: str) -> Optional[str]:
     if not name:
         name = "bottleneck"
     key = name.strip().lower()
-    slug = _ALIAS_TO_SLUG.get(key)
-    if slug:
-        return slug
-    hits = [s for k, s in _ALIAS_TO_SLUG.items() if key in k]
+    with _REG_LOCK:
+        slug = _ALIAS_TO_SLUG.get(key)
+        if slug:
+            return slug
+        hits = [s for k, s in _ALIAS_TO_SLUG.items() if key in k]
     uniq = set(hits)
     if len(uniq) == 1:
         return next(iter(uniq))
@@ -188,8 +277,10 @@ def list_domains() -> list[dict]:
     with the registry without hand-editing."""
     _discover()
     out = []
-    for slug in sorted(_THEMES):
-        theme = _THEMES[slug]
+    with _REG_LOCK:
+        snapshot = dict(_THEMES)
+    for slug in sorted(snapshot):
+        theme = snapshot[slug]
         # 표시 라벨 = `영문 (한글)` 단일 규약(전 계층). 원본 THEME["domain"]
         # 은 프롬프트·아카이브가 쓰므로 건드리지 않는다.
         from bot.screener_domain_labels import display_domain

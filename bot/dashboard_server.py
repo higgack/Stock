@@ -2464,6 +2464,13 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             from bot.gics_decisions import set_decision
             res = set_decision(payload.get("slug"), payload.get("decision"),
                                str(payload.get("name") or ""))
+            if res.get("decision") == "adopt":
+                # 채택 = 봇이 스크리너 도메인을 만들어 반영한다(사용자 2026-12-21).
+                # 요청이 유실돼도 봇의 1시간 주기 반영이 줍는다 — 그 사실을 응답에 싣는다.
+                from bot.dashboard_requests import submit
+                sub = submit("gics_build", res["slug"])
+                res = {**res, "build_queued": bool(sub.get("ok")),
+                       "build_note": sub.get("error") or sub.get("note") or ""}
             try:
                 from bot.dashboard import regenerate_gics_candidates_index
                 regen_ok = regenerate_gics_candidates_index()
