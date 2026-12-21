@@ -10107,7 +10107,7 @@ class TestDartCardFormats:
       3) 정정 헤더 — 정정전→정정후 (A→B %) / 금액 무변
       4) 실적 단위(천원/백만원) 감지 + 월 라벨 괄호 토큰 오인
       5) 시작일~종료일 쌍 regex 가 'N일' 의 trailing 일 미소비
-      6) 대시보드 '= ' prefix 제거 + 시총/현재가 렌더 부착(중복 방지)
+      6) 대시보드 시총 렌더 부착(중복 방지) — 2026-12-21 부터 `= ` 는 CSS, 시총은 첫 줄
     """
 
     def _load(self, tmp_path, monkeypatch):
@@ -10265,10 +10265,14 @@ class TestDartCardFormats:
                             lambda days_back=30: m.load_all_archives(2),
                             raising=False)
         html = db._render_dart_feed_page(m.load_all_archives(days_back=2))[0]
-        assert 'df-detail-ln">= ' not in html        # '= ' prefix 제거
-        # 보강 줄은 muted 슬롯(df-mcap) — 원문 줄과 갈린다(#385)
-        assert ('<div class="df-detail-ln df-mcap">시가총액: 2조원 / 현재가: 1,000원'
-                in html)
+        # 2026-12-21 다시 씀(#222): 옛 계약은 '= 텍스트 접두 없음 · 시총/현재가 줄은 맨 아래'
+        # 였다(2026-06-11 승인 양식). 사용자가 다른 앱 형식("= 라벨: 값", 시총 맨 위)을 원해
+        # `= ` 는 **CSS** 가 붙이고(텍스트엔 여전히 없다 — CSV 내보내기가 깨끗하다) 시총은
+        # 첫 줄 `시총: X` 로 간다. 남는 보장: 보강 줄은 muted 슬롯(df-mcap)이다(#385).
+        assert 'df-detail-ln">= ' not in html
+        assert '.df-detail-ln::before{content:"= "' in html
+        assert '<div class="df-detail-ln df-mcap">시총: 2조</div>' in html
+        assert "현재가: 1,000원" not in html
         assert "042700" in calls and "000100" not in calls  # 중복 방지
         # ── #385 카드(R3) — 카드 조각을 잘라내서 본다(#55: 페이지 전체 grep 은
         # 다른 카드가 대신 만족시킨다).

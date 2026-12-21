@@ -5934,6 +5934,68 @@ def is_enrichment_line(line) -> bool:
     return t.startswith("주요사업:") or is_market_cap_line(t)
 
 
+# ── 카드 표시 형식 (사용자 2026-12-21 "카드 안 코멘트 형식이 이게 더 보기 좋다") ─────────────
+# 저장된 detail·파서는 그대로 두고 **그릴 때만** 바꾼다 — 옛 카드도 바로 따라온다(#270).
+# 시총을 맨 위 `시총: X` 로 · 라벨은 무엇인지 드러나게 · 금액 단위 `억원`→`억` · 주주환원·
+# 자금조달 금액에 원문 비율이 없으면 `(시총대비 x%)`. 분류·🔥판정은 건드리지 않는다(고정 정책).
+_CARD_LABELS = {"계약": "계약내용"}
+_CARD_LABELS_BY_CAT = {"계약": {"기간": "계약기간"}}
+_MCAP_RATIO_CATS = ("주주환원", "자금조달")
+_MCAP_RATIO_LABELS = ("권면총액", "처분금액", "취득금액", "계약금액", "소각금액",
+                      "증자금액", "발행총액", "모집총액", "취득예정금액")
+
+
+def _card_mcap_text(lines) -> str | None:
+    """보강 줄 `시가총액: X / 현재가: Y원` → `시총: X`(현재가는 참고 형식대로 뺀다).
+    시총이 없고 현재가만 있으면 그 줄을 그대로 둔다(빈칸보다 낫다). 순수."""
+    for ln in lines:
+        segs = [x.strip() for x in str(ln).split("/")]
+        for sg in segs:
+            if sg.startswith("시가총액:"):
+                v = sg.split(":", 1)[1].strip()
+                return "시총: " + re.sub(r"(\d)(조|억|만)원\b", r"\1\2", v)
+    for ln in lines:
+        if str(ln).startswith("현재가:"):
+            return str(ln)
+    return None
+
+
+def card_display_lines(detail, *, category: str = "", market_cap: float | None = None,
+                       extra_mcap_lines=()) -> list[str]:
+    """카드에 그릴 줄(앞의 `= ` 는 CSS 가 붙인다). 순수.
+
+    `detail` 의 보강 줄(시총/현재가)과 `extra_mcap_lines`(렌더가 붙이는 FSC 시총) 중 하나로
+    첫 줄 `시총: X` 를 만들고, `주요사업:` 은 빼고, 나머지는 원래 순서대로 라벨·단위만 고친다.
+    `market_cap`(원)이 있으면 주주환원·자금조달 금액 줄에 시총 대비 비율을 붙인다 — 원문이 이미
+    비율을 밝힌 줄(`대비` 포함)은 건드리지 않는다(원천 값이 우선, #32)."""
+    detail = [str(x) for x in (detail or [])]
+    mc = _card_mcap_text([l for l in detail if is_market_cap_line(l)] or list(extra_mcap_lines))
+    out = [mc] if mc else []
+    ren = dict(_CARD_LABELS, **_CARD_LABELS_BY_CAT.get(category, {}))
+    for s in detail:
+        if is_enrichment_line(s):
+            continue
+        lab, sep, val = s.partition(":")
+        if sep and lab.strip() in ren:
+            lab = ren[lab.strip()]
+        ratio = ""
+        if (sep and market_cap and market_cap > 0 and category in _MCAP_RATIO_CATS
+                and lab.strip() in _MCAP_RATIO_LABELS and "대비" not in val):
+            v = _won_str_to_float(val)
+            if v:
+                ratio = f" (시총대비 {v / market_cap * 100:.2f}%)"
+        if sep:
+            val = re.sub(r"(\d)(조|억|만)원\b", r"\1\2", val)
+            s = f"{lab.strip()}:{val}"
+            if ratio:
+                m = re.search(r"\d[\d,.]*\s*(?:조|억|만)?", val)
+                if m:                    # 금액 바로 뒤에 — 꼬리 설명보다 앞
+                    i = len(lab.strip()) + 1 + m.end()
+                    s = s[:i] + ratio + s[i:]
+        out.append(s)
+    return out
+
+
 def meaningful_detail_lines(detail) -> list[str]:
     """보강 줄을 뺀 나머지 — 미파싱 판정의 **단일 출처**(대시보드 배지 ·
     커버리지 감사 · `--why` · 백필이 전부 이걸 쓴다, #38). 순수."""
