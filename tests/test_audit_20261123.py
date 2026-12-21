@@ -375,3 +375,39 @@ def test_dump_edgar_shows_filed_and_split_factor(monkeypatch):
     assert "2026-01-15 ×10" in out
     assert "2023-06-30  24.15  제출 2025-08-01  ÷10" in out
     assert "2024-06-30  2.03  제출 2026-08-01  ÷1" in out
+
+
+class _RaisingYfTicker(_EmptyYfTicker):
+    """야후 요청 제한 — `.info` 가 crumb 단계에서 던진다(2026-12-21 VM 실측)."""
+    def __init__(self, sym):
+        pass
+
+    @property
+    def info(self):
+        from yfinance.exceptions import YFRateLimitError
+        raise YFRateLimitError()
+
+
+def test_kr_info_exception_falls_back_to_naver(monkeypatch):
+    """`.info` 가 던져도 국내 종목은 네이버로 상세를 채운다 — 옛 판은 바깥
+    except 로 나가 전 종목 '수집 중 예외' 였다(2026-12-21 미창석유 003650)."""
+    ss = _stub_empty_yahoo(monkeypatch, {"price": 106900.0, "mcap": 1.86e11,
+                                         "name": "미창석유"})
+    import yfinance
+    monkeypatch.setattr(yfinance, "Ticker", _RaisingYfTicker)
+    snap = ss.collect_stock_snapshot("003650.KS", use_cache=False)
+    assert snap is not None
+    assert snap["long_name"] == "미창석유"
+    assert "요청이 실패해" in snap["info_source_note"]
+
+
+def test_info_exception_reason_names_rate_limit(monkeypatch):
+    ss = _stub_empty_yahoo(monkeypatch, None)
+    import yfinance
+    monkeypatch.setattr(yfinance, "Ticker", _RaisingYfTicker)
+    assert ss.collect_stock_snapshot("003650.KS", use_cache=False) is None
+    why = ss.last_failure("003650.KS")
+    assert "YFRateLimitError" in why and "요청 제한" in why
+    assert "네이버 시세도 받지 못했습니다" in why
+    assert ss.collect_stock_snapshot("BDX", use_cache=False) is None
+    assert "네이버" not in ss.last_failure("BDX")
