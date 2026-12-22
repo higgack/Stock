@@ -1195,6 +1195,20 @@ def _prune_cached(data, keys, cache_name):
 
 def _compute_highlow_from(universe: list, names: dict, cache_name: str,
                           source: str, tag: str) -> dict:
+    """`_compute_highlow_from_body` 를 yf_meter 시장 라벨(`#{tag}`) 안에서 부른다 — 같은 함수가
+    시장마다 불려 보고서가 줄 번호 하나로 뭉치던 것을 가른다(2026-12-22)."""
+    try:
+        from bot.yf_meter import scope as _yfm_scope
+    except Exception:                                          # noqa: BLE001
+        return _compute_highlow_from_body(universe, names, cache_name,
+                                          source, tag)
+    with _yfm_scope(tag):
+        return _compute_highlow_from_body(universe, names, cache_name,
+                                          source, tag)
+
+
+def _compute_highlow_from_body(universe: list, names: dict, cache_name: str,
+                          source: str, tag: str) -> dict:
     """1년 일봉 벌크로 **당일 52주 고저 갱신**(진짜 신고가/신저가) 산출 (universe 일반화).
 
     2026-06-10 VM surfaced: 단일 yf.download 통째 실패 시 빈 결과
@@ -1445,6 +1459,20 @@ def _compute_highlow_from(universe: list, names: dict, cache_name: str,
 
 
 def _compute_movers_from(universe: list, names: dict, cache_name: str,
+                         source: str, market: str, top_n: int = 30) -> dict:
+    """`_compute_movers_from_body` 를 yf_meter 시장 라벨(`#{market}`) 안에서 부른다 — 같은 함수가
+    시장마다 불려 보고서가 줄 번호 하나로 뭉치던 것을 가른다(2026-12-22)."""
+    try:
+        from bot.yf_meter import scope as _yfm_scope
+    except Exception:                                          # noqa: BLE001
+        return _compute_movers_from_body(universe, names, cache_name,
+                                         source, market, top_n)
+    with _yfm_scope(market):
+        return _compute_movers_from_body(universe, names, cache_name,
+                                         source, market, top_n)
+
+
+def _compute_movers_from_body(universe: list, names: dict, cache_name: str,
                          source: str, market: str, top_n: int = 30) -> dict:
     """급등/급락 TOP — 유니버스 일봉 당일 등락률 상·하위 top_n (HK 무제한 시장,
     사용자 2026-06-13 '홍콩도 미국처럼'). _compute_highlow_from 의 일봉/백필 패턴

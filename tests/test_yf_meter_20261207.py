@@ -63,17 +63,21 @@ def test_caller_is_our_first_frame(home):
 
 
 def test_flush_and_report_by_hour(home):
-    t = datetime(2026, 12, 7, 9, 23, tzinfo=KST)
+    # 날짜를 박지 말 것 — flush 가 실제 시계로 보관 기한(_KEEP_DAYS) 밖 파일을 지워서,
+    # 2026-12-07 고정 픽스처는 12-22 부터 방금 쓴 파일이 지워져 빨간불이었다(#425).
+    t = (datetime.now(KST) - timedelta(days=1)).replace(hour=9, minute=23,
+                                                        second=0, microsecond=0)
+    day = t.strftime("%Y-%m-%d")
     for _ in range(3):
         m.record("finance/quoteSummary", "429", "bot/stock_snapshot.py:_collect", now=t)
     m.record("finance/chart", "200", "bot/finviz_client.py:scan", now=t + timedelta(hours=1))
     assert m.flush() == 2
     rows = m.load(1, now=t)
     out = "\n".join(m.report_lines(rows))
-    assert "2026-12-07 09시      3     3" in out
-    assert "2026-12-07 10시      1     0" in out
+    assert f"{day} 09시      3     3" in out
+    assert f"{day} 10시      1     0" in out
     assert "429 받은 순:" in out and "bot/stock_snapshot.py:_collect [finance/quoteSummary]" in out
-    assert (home / ".tradingagents" / "yf_meter" / "2026-12-07.jsonl").exists()
+    assert (home / ".tradingagents" / "yf_meter" / f"{day}.jsonl").exists()
 
 
 def test_report_says_when_empty(home):
@@ -235,3 +239,40 @@ def test_reused_worker_takes_origin_from_each_submit_not_thread_creator():
         pool.submit(lambda: None).result()          # 워커를 우리 코드 밖에서 먼저 띄운다
         _fake_bot_fn(src, "submit_from_bot")(pool, _probe(box))
     assert box == ["bot/zz_fake_launcher.py:submit_from_bot@1 ⇢스레드"]
+
+
+def test_scope_labels_direct_and_thread_requests_and_does_not_leak():
+    """2026-12-22 보고서: `_compute_highlow_from@1196` 하루 31.7만 건이 시장 구분 없이 한 줄 —
+    `scope` 라벨이 직접 요청·그 자리에서 띄운 스레드(yf.download 워커) 양쪽에 붙어야 한다."""
+    import sys as _sys
+    import bot.yf_meter as ym
+    ym._patch_threads()
+    src = ("import bot.yf_meter as ym\n"
+           "def scan(probe, box, sys):\n"
+           "    with ym.scope('JP'):\n"
+           "        box.append(ym.caller_of(sys._getframe()))\n"
+           "        import threading\n"
+           "        t = threading.Thread(target=probe)\n"
+           "        t.start(); t.join()\n"
+           "    box.append(ym.caller_of(sys._getframe()))\n")
+    box: list = []
+    _fake_bot_fn(src, "scan")(_probe(box), box, _sys)
+    assert box == ["bot/zz_fake_launcher.py:scan@2 #JP",
+                   "bot/zz_fake_launcher.py:scan@2 #JP ⇢스레드",
+                   "bot/zz_fake_launcher.py:scan@2"]          # 블록을 나가면 라벨 없음
+    assert getattr(ym._TLS, "scope", None) is None
+
+
+def test_highlow_scan_passes_market_tag_to_meter_scope(monkeypatch):
+    """배선: `_compute_highlow_from`·`_compute_movers_from` 이 시장 인자로 scope 를 연다."""
+    import bot.finviz_client as fc
+    import bot.yf_meter as ym
+    seen: list = []
+    monkeypatch.setattr(fc, "_compute_highlow_from_body",
+                        lambda *a, **k: seen.append(getattr(ym._TLS, "scope", None)) or {})
+    monkeypatch.setattr(fc, "_compute_movers_from_body",
+                        lambda *a, **k: seen.append(getattr(ym._TLS, "scope", None)) or {})
+    fc._compute_highlow_from([], {}, "x.json", "s", "HK")
+    fc._compute_movers_from([], {}, "y.json", "s", "TW")
+    assert seen == ["HK", "TW"]
+    assert getattr(ym._TLS, "scope", None) is None
