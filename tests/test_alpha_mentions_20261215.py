@@ -271,7 +271,8 @@ def test_registered_as_daily_task():
     from pathlib import Path
     src = (Path(__file__).resolve().parents[1] / "bot" / "telegram_bot.py").read_text(encoding="utf-8")
     assert "async def _periodic_alpha_mentions" in src
-    assert "asyncio.create_task(_periodic_alpha_mentions())" in src
+    # 2026-12-23: ⭐ 변화 알림을 보내려고 application 을 넘긴다(계약은 '일일 작업으로 등록' 그대로, #222)
+    assert "asyncio.create_task(_periodic_alpha_mentions(application))" in src
 
 
 def test_bad_day_features_all_nan_even_with_full_window():
