@@ -486,7 +486,10 @@ MIN_LEGS = 5
 def run_market(features, bars_by_key, keys, days, feat, h, mk, audit):
     """한 시장의 확장창 walk-forward 표본 목록.
 
-    - 임계값(피처 상위 1/3)은 **그 시장·학습 구간** 피처로만 fit(C3) — 테스트 = 다음 달.
+    - 고르는 기준 = **그날 단면**의 상위 1/3(2026-12-23). 옛 판은 학습 구간 전체 값으로 문턱을 정했는데, thesis
+      수집량이 늘면 언급 수 자체가 커져 나중엔 거의 전 종목이 문턱을 넘었다(고른 종목 ≈ 유니버스 → 차이 0).
+      그날 값끼리의 순위는 수집량 변화와 무관하고 그날 이미 아는 값만 쓴다(C3 그대로). 학습 구간(MIN_TRAIN_DAYS,
+      학습 값 30개 이상)은 시작 시점·폴드 기록용으로 남긴다. 그날 값이 전부 같으면(경계 동률) 아무것도 안 고른다.
     - 표본: 평일 신호 d → 시장 달력의 다음 거래일 시가 진입, h 거래일 뒤 시가 청산. 직전 표본의 청산일
       전에는 새 표본을 열지 않는다(겹침·중복 진입 금지, Critic M7).
     - 그날 바스켓 = 진입·청산 봉이 **정확히 그 날** 있는 종목만(거래정지·상장 전 종목은 빠진다).
@@ -513,7 +516,6 @@ def run_market(features, bars_by_key, keys, days, feat, h, mk, audit):
         tv = [features[k][d][feat] for k in keys for d in train if not math.isnan(features[k][d][feat])]
         if len(tv) < 30 or not test:
             continue
-        thr = _quantile(tv, 2 / 3)
         info["folds"] += 1
         audit.append({"kind": "fold", "mk": mk, "fold": f"{y}-{m:02d}", "fit_max_date": max(train).isoformat(),
                       "fit_n": len(tv), "test_min_date": min(test).isoformat()})
@@ -537,6 +539,7 @@ def run_market(features, bars_by_key, keys, days, feat, h, mk, audit):
             audit.append({"kind": "sample", "mk": mk, "signal": d.isoformat(), "entry": e.isoformat(),
                           "exit": x.isoformat(), "next_bar": cal[bisect.bisect_right(cal, d)].isoformat()})
             uni = sum(r for *_, r in legs) / len(legs)
+            thr = _quantile([v for _, v, _ in legs], 2 / 3)        # 그날 단면의 상위 1/3 경계
             pick = [r for _, v, r in legs if v > thr]
             gross = (sum(pick) / len(pick) - uni) if pick else 0.0
             net = gross - (COST_RT[mk] if pick else 0.0)

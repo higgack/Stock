@@ -17006,6 +17006,7 @@ _DART_FEED_CSS = """
    **뒤**에 둬야 금색을 이긴다(위 #300 주석과 같은 이유). */
 .df-card.df-sig-bad{border-color:#e5484d;box-shadow:inset 0 0 0 1px #e5484d55}
 .df-card.df-sig-watch{border-color:#8e6fd8;box-shadow:inset 0 0 0 1px #8e6fd855}
+.df-alpha-note{font-size:11px;color:var(--muted,#888);line-height:1.5;margin:2px 0}
 .df-badge{display:inline-block;font-size:11px;font-weight:600;padding:2px 8px;border-radius:10px;align-self:flex-start;line-height:1.5}
 .df-badge-sig{background:#d4a01726;color:#b8860b;border:1px solid #d4a01766}
 .df-badge-sig-bad{background:#e5484d1f;color:#d4373c;border-color:#e5484d66}
@@ -17039,6 +17040,7 @@ _DART_FEED_CSS = """
 .df-grid.list-view .df-card-hd{flex-direction:row;align-items:center;min-width:160px}
 .df-grid.list-view .df-report{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .df-grid.list-view .df-detail-ln{display:none}
+.df-grid.list-view .df-alpha-note{display:none}
 .df-grid.list-view .df-detail-ln.df-mcap{display:block;margin-left:auto;flex-shrink:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px;color:var(--muted,#888)}
 .df-grid.list-view .df-meta{order:-1;min-width:80px}
 </style>
@@ -17161,6 +17163,11 @@ def _render_dart_feed_page(by_date: dict[str, list[dict]], *,
     import html as _html
     from datetime import datetime as _dt
 
+    try:     # Alpha-lab ① ⭐ 분류 통계(없으면 빈 dict — 카드는 그대로)
+        from bot.alpha_events import dart_category_notes as _dcn
+        _alpha_cat_notes = _dcn()
+    except Exception:                                          # noqa: BLE001
+        _alpha_cat_notes = {}
     total = sum(len(v) for v in by_date.values())
 
     # 백필 v4 상태 라벨은 제거 (사용자 2026-06-13 '이제 필요없잖아' —
@@ -17416,7 +17423,7 @@ def _render_dart_feed_page(by_date: dict[str, list[dict]], *,
 """)
     # 색상 범례 (사용자 2026-06-12) — 🔥 중요/⚠️ 미파싱 의미 안내. 해당
     # 카드가 하나라도 있을 때만 노출(노이즈 방지).
-    if _sig_total or _unp_total or _noparse_total:
+    if _sig_total or _unp_total or _noparse_total or _alpha_cat_notes:
         _lg, _lg_names = [], []   # 이름은 만드는 자리에서 같이(HTML 재파싱 금지, #398)
         for _t, (_em, _nm) in _dart_feed.SIG_TONES.items():
             if _tone_total.get(_t):
@@ -17432,6 +17439,12 @@ def _render_dart_feed_page(by_date: dict[str, list[dict]], *,
             _lg_names.append('미파싱제외')
             _lg.append('<span class="df-badge df-badge-noparse">미파싱제외</span> '
                        '회색 점선 — 설계상 구조화 대상 아님(자율공시·첨부정정, 제목이 곧 내용)')
+        if _alpha_cat_notes:
+            _lg_names.append('📊 과거 통계')
+            _lg.append('<span class="df-alpha-note">📊 과거 통계</span> Alpha-lab 이벤트 스터디 ① 에서 '
+                       '<b>유의(⭐)</b>로 판정된 분류에만 — 같은 날 다른 공시 평균 대비 h 거래일 뒤 초과수익 · '
+                       't(겹침 보정) · 날짜 수 · q(다중검정). 과거 평균이지 예측 보장이 아닙니다 '
+                       '(분류: ' + _html.escape(', '.join(sorted(_alpha_cat_notes))) + ')')
         # 접힘 기본(사용자 2026-10-14 '내용이 많아져서 설명, 접어져있게 해줘') —
         # 요약 줄은 지금 있는 배지 이름만, 펼치면 한 줄에 하나씩 기준을 적는다.
         # 범례는 배지의 뜻을 적는 고정 설명이다 — 화면 감사(page_health)가 '⚠️ 문구가
@@ -17561,6 +17574,12 @@ def _render_dart_feed_page(by_date: dict[str, list[dict]], *,
                                 'title="설계상 구조화 대상이 아닌 자율공시/첨부정정 — '
                                 '제목이 곧 내용(파서 갭 아님)">미파싱제외</span>')
                 _flag_attr = " ".join(_flags)
+                # Alpha-lab ① 의 ⭐(유의) 분류만 — 과거 이 분류 공시 뒤 주가 반응(사용자 2026-12-23 "연구를 결과물에").
+                # 판정·분류 정책은 바꾸지 않는 참고 줄이다(DART 분류·🔥 정책 고정).
+                _anote = _alpha_cat_notes.get(cat)
+                if _anote:
+                    _badges += (f'<div class="df-alpha-note" title="Alpha-lab 이벤트 스터디 ① — 같은 날 다른 '
+                                f'공시 평균 대비(비용은 양쪽이 같아 빠짐) · 과거 평균이지 예측 보장이 아닙니다">{_html.escape(_anote)}</div>')
 
                 _dst.append(f"""
           <div class="{_card_cls}" data-cat="{cat}" data-flag="{_flag_attr}" data-name="{cn}" data-report="{rn}" data-imp-id="{_imp_id}">

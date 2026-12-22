@@ -1,0 +1,276 @@
+"""Alpha-lab 결함 6건 + 추가분(사용자 2026-12-23 "Alpha lab 전부 결함 고치고 … 더 넣을 만한 것도 다 넣어줘").
+
+합성 데이터만 쓴다. 결함마다 옛 판이 틀리는 입력을 재현한다.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import sqlite3
+from datetime import date, timedelta
+
+import pytest
+
+from bot import alpha_events as ae
+from bot import alpha_mentions as am
+
+
+def _cal(n=400, start=date(2026, 1, 1)):
+    return [start + timedelta(days=i) for i in range(n) if (start + timedelta(days=i)).weekday() < 5]
+
+
+def _row(key, d, group, h, v, mk="KR", exit_=None):
+    return {"key": key, "entry": d, "mk": mk, "group": group, "ret": {h: v},
+            **({"exit": {h: exit_}} if exit_ else {})}
+
+
+# ── 결함 3: 기준선에 묶음 자신이 들어갔다 ──────────────────────────────────────────
+def test_baseline_excludes_the_bucket_itself_and_drops_days_without_others():
+    d0 = date(2026, 3, 2)
+    rows = []
+    for i in range(40):
+        d = d0 + timedelta(days=i)
+        rows.append(_row("A", d, "g", 1, 0.03))                 # 묶음 g: 늘 +3%
+        if i % 2 == 0:
+            rows.append(_row("B", d, "z", 1, 0.01))             # 다른 사건은 짝수 날에만 +1%
+    base = ae.baseline(rows, 1)
+    r = ae.summarize([x for x in rows if x["group"] == "g"], 1, base)
+    assert r["n_dates"] == 20 and r["n_dates_all"] == 40     # 다른 사건이 없는 날(차이 0)은 판정에서 빠진다
+    assert r["vs_base_bp"] == pytest.approx(200.0)            # +3% − (B 만의 +1%). 옛 판: (3−2)=+1% 로 쏠림
+
+
+def test_baseline_leave_out_uses_keys_shared_across_buckets():
+    """같은 사건이 두 묶음(톤·분류)에 함께 실리면 기준선에서 그 사건을 한 번만, 그리고 자기 묶음에선 뺀다."""
+    d = date(2026, 3, 2)
+    rows = [_row("A", d, "톤:호재", 1, 0.05), _row("A", d, "분류:X", 1, 0.05), _row("C", d, "분류:Y", 1, -0.01)]
+    base = ae.baseline(rows, 1)
+    assert base[d] == {"A": 0.05, "C": -0.01}
+    r = ae.summarize([x for x in rows if x["group"] == "톤:호재"], 1, base)
+    assert r["vs_base_bp"] == pytest.approx(600.0)            # 5% − (−1%) — A 자신은 기준선에서 빠진다
+
+
+# ── 결함 2: 20일 판정이 독립 표본 없이 유의로 나왔다 ────────────────────────────────
+def test_nonoverlap_gate_flags_h20_with_daily_dates_but_not_h1():
+    cal = _cal()
+    bars = {"^KS11": {d: 100.0 for d in cal}, "A.KS": {d: 100.0 * (1.002 ** i) for i, d in enumerate(cal)},
+            "B.KS": {d: 100.0 for d in cal}}
+    evs = [{"date": d, "key": k, "yf": f"{k}.KS", "group": g} for d in cal[:80] for k, g in (("A", "a"), ("B", "b"))]
+    rows = ae.event_returns(evs, bars)
+    base20, base1 = ae.baseline(rows, 20), ae.baseline(rows, 1)
+    a = [r for r in rows if r["group"] == "a"]
+    s20, s1 = ae.summarize(a, 20, base20), ae.summarize(a, 1, base1)
+    assert s20["n_dates"] >= 30 and s20["n_indep"] < 30        # 날짜는 넉넉해도 20일 독립 구간은 3~4개
+    assert s20["flagged"] and not s20["significant"] and "겹치지 않는 20일 구간" in s20["flag_reason"]
+    assert s1["n_indep"] == s1["n_dates"] and not s1["flagged"]   # h=1 은 겹치지 않는다
+
+
+def test_nonoverlap_count_greedy():
+    ds = [date(2026, 1, i) for i in (1, 2, 3, 10, 11, 25)]
+    ex = {d: d + timedelta(days=7) for d in ds}
+    assert ae.nonoverlap_count(ds, ex) == 3                     # 1 → (8일 이후) 10 → (17일 이후) 25
+
+
+# ── 결함 5: 검정 수·다중검정 ─────────────────────────────────────────────────────
+def test_bh_q_matches_reference_and_keeps_order():
+    ps = [0.01, 0.04, 0.03, 0.005, math.nan]
+    q = ae.bh_q(ps)
+    assert q[3] == pytest.approx(0.02) and q[0] == pytest.approx(0.02)
+    assert q[2] == pytest.approx(0.04) and q[1] == pytest.approx(0.04)
+    assert math.isnan(q[4])
+    q2 = ae.bh_q([0.01, 0.02, 0.021])                          # 단조 보정이 실제로 값을 바꾸는 입력
+    assert q2 == pytest.approx([0.021, 0.021, 0.021])          # 보정 없으면 [0.03, 0.03, 0.021]
+
+
+def test_mde_is_threshold_times_overlap_corrected_se():
+    d0 = date(2026, 1, 5)
+    rows = [_row("A", d0 + timedelta(days=i), "g", 1, 0.01 + 0.002 * (-1) ** i) for i in range(50)]
+    r = ae.summarize(rows, 1, {x["entry"]: 0.0 for x in rows})
+    assert r["mde_bp"] == pytest.approx(ae.SIG_T * abs(r["vs_base_bp"] / r["t_vs_base"]))
+
+
+def test_confirm_sample_only_after_registration_date():
+    d0 = ae.CONFIRM_FROM - timedelta(days=10)
+    rows = [_row("A", d0 + timedelta(days=i), "g", 1, (0.01 if d0 + timedelta(days=i) > ae.CONFIRM_FROM else 0.0))
+            for i in range(20)]
+    r = ae.summarize(rows, 1, {x["entry"]: 0.0 for x in rows}, confirm_from=ae.CONFIRM_FROM)
+    assert r["conf_n_dates"] == 9 and r["conf_vs_base_bp"] == pytest.approx(100.0)
+
+
+def _campaign(monkeypatch, tmp_path, evs_fn, bars):
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    monkeypatch.setitem(ae.CAMPAIGNS, "t", dict(title="t", question="q", events=evs_fn))
+    return lambda **kw: ae.run_campaign("t", fetch=lambda syms, start: {s: bars[s] for s in syms if s in bars}, **kw)
+
+
+def test_report_carries_tests_q_mde_confirm_and_paths(tmp_path, monkeypatch):
+    cal = _cal(300)
+    bars = {"^KS11": {d: 100.0 for d in cal}, "A.KS": {d: 100.0 * (1.01 ** i) for i, d in enumerate(cal)},
+            "B.KS": {d: 100.0 + (i % 2) for i, d in enumerate(cal)}}
+    run = _campaign(monkeypatch, tmp_path, lambda: (
+        [{"date": d, "key": k, "yf": f"{k}.KS", "group": g} for d in cal[:60] for k, g in (("A", "g"), ("B", "b"))],
+        {}), bars)
+    run()
+    ws = tmp_path / "t"
+    md = sorted((ws / "output").glob("04_milestone_*.md"))[-1].read_text()
+    assert "이 캠페인 검정 6개" in md and "우연히 나올 기대 개수" in md
+    assert "| q | 검출 한계(±bp) |" in md and "확인(등록 후)" in md
+    assert "## ⭐ 묶음의 반응 경로" in md
+    path_rows = [ln for ln in md.splitlines() if ln.startswith("| g | 1 | ") and ln.count("|") == len(ae.PATH_POINTS) + 3]
+    assert path_rows                                              # ⭐ 행의 1~20일 경로가 표에 실린다
+    res = {n: json.loads(j) for n, j in sqlite3.connect(ws / "experiments.db").execute(
+        "SELECT name, results_json FROM experiments")}
+    assert all("q_bh" in r for r in res.values() if r.get("status") == "ok")
+    pb = (ws / "playbook.md").read_text()
+    assert " · q " in next(x for x in pb.splitlines() if x.startswith("- ⭐"))
+
+
+def test_path_profile_is_cumulative_leave_out_excess():
+    cal = _cal(200)
+    bars = {"^KS11": {d: 100.0 for d in cal}, "A.KS": {d: 100.0 + i for i, d in enumerate(cal)},
+            "B.KS": {d: 100.0 for d in cal}}
+    rows = ae.event_returns([{"date": cal[5], "key": k, "yf": f"{k}.KS", "group": k} for k in "AB"], bars)
+    pp = ae.path_profile([r for r in rows if r["group"] == "A"], rows)
+    i = cal.index(cal[6])                                         # 진입 = 다음 거래일
+    assert pp[1] == pytest.approx(((100 + i + 1) / (100 + i) - 1) * 1e4)
+    assert pp[20] == pytest.approx(((100 + i + 20) / (100 + i) - 1) * 1e4)
+
+
+# ── 결함 4: 조정 기준이 다른 시세를 이어 붙였다 ──────────────────────────────────────
+def test_disk_bar_cache_replaces_wholesale_on_refetch(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    cal = _cal(120)
+    old = {"start": "2000-01-01", "fetched": "2000-01-01",
+           "bars": {"2000-01-03": 1.0, **{d.isoformat(): 50.0 for d in cal}}}   # 옛 조정 기준(분할 전)
+    ae._disk_save({"A.KS": old, "^KS11": {**old}})
+    new = {d: 100.0 for d in cal}
+    monkeypatch.setitem(ae.CAMPAIGNS, "t", dict(title="t", question="q", events=lambda: (
+        [{"date": cal[10], "key": "A", "yf": "A.KS", "group": "g"}], {})))
+    ae.run_campaign("t", fetch=lambda syms, start: {s: new for s in syms})
+    disk = ae._disk_load()
+    assert "2000-01-03" not in disk["A.KS"]["bars"]              # 이번 범위 밖 옛 봉은 버린다
+    assert set(disk["A.KS"]["bars"].values()) == {100.0}
+    assert disk["A.KS"]["start"] == (cal[10] - timedelta(days=10)).isoformat()
+
+
+# ── 추가: ⭐ 변화 알림 ──────────────────────────────────────────────────────────
+def test_sig_changes_seed_silently_then_report_added_and_removed(tmp_path, monkeypatch):
+    cal = _cal(300)
+    up = {d: 100.0 * (1.01 ** i) for i, d in enumerate(cal)}
+    flat = {d: 100.0 + (i % 2) for i, d in enumerate(cal)}
+    bars = {"^KS11": {d: 100.0 for d in cal}, "A.KS": up, "B.KS": flat}
+    evs = lambda: ([{"date": d, "key": k, "yf": f"{k}.KS", "group": g}         # noqa: E731
+                    for d in cal[:60] for k, g in (("A", "g"), ("B", "b"))], {})
+    run = _campaign(monkeypatch, tmp_path, evs, bars)
+    ch: list = []
+    run(changes=ch)
+    assert ch == []                                               # 첫 실행은 기록만(#9 seed)
+    run(changes=ch)
+    assert ch == []                                               # 그대로면 알림 없음
+    bars["A.KS"], bars["B.KS"] = flat, up                         # 방향이 뒤집힌다 → ⭐ 가 바뀐다
+    ae._disk_save({})
+    run(changes=ch)
+    assert ch and ch[0][0] == "t" and ch[0][1]["added"] and ch[0][1]["removed"]
+    txt = ae.changes_text(ch + [("<x>", {"added": ["- ⭐ a&b"], "removed": []})])
+    assert "Alpha-lab ⭐ 변화" in txt and "&lt;x&gt;" in txt and "a&amp;b" in txt
+    assert ae.changes_text([]) == ""
+    many = [(f"c{i}", {"added": [f"- ⭐ 분류:A&B h5 ▲ 전체 대비 +{i}bp · t +3.10"] * 5, "removed": []}) for i in range(80)]
+    long = ae.changes_text(many)
+    assert len(long) <= 3900 and "줄 생략" in long                # 줄 단위로 자른다(글자로 자르면 엔티티·태그가 깨진다)
+    assert long.count("<b>") == long.count("</b>") and not long.rstrip().endswith("&")
+    body = long.split("\n… 외")[0]
+    assert all(ln.endswith(("</b>", "+3.10")) or ln.startswith("🧪") or not ln for ln in body.splitlines())
+
+
+def test_report_non_ok_row_has_header_column_count(tmp_path, monkeypatch):
+    rs = {("g", 1): {"status": "no_samples", "reason": "없음"}}
+    md = ae._report("t", {"question": "q"}, rs, {}, 0, [], "—", tests={}, paths={})
+    hdr = next(ln for ln in md.splitlines() if ln.startswith("| 묶음 |"))
+    row = next(ln for ln in md.splitlines() if ln.startswith("| g | 1 |"))
+    assert row.count("|") == hdr.count("|") and row.rstrip(" |").endswith("no_samples: 없음")
+
+
+def test_event_returns_shares_one_path_per_event_across_bundles():
+    """톤·분류처럼 같은 사건이 여러 묶음에 실리면 경로를 한 벌만 만든다(행마다 20칸 dict 두 개 → 수백 MB)."""
+    cal = _cal(200)
+    bars = {"^KS11": {d: 100.0 for d in cal}, "A.KS": {d: 100.0 + i for i, d in enumerate(cal)}}
+    evs = [{"date": cal[5], "key": "A", "yf": "A.KS", "group": g} for g in ("톤:호재", "분류:X")]
+    audit: list = []
+    rows = ae.event_returns(evs, bars, audit)
+    assert len(rows) == 2 and rows[0]["path"] is rows[1]["path"] and len(audit) == 2
+    assert rows[0]["ret"] == rows[1]["ret"] and rows[0]["entry"] == rows[1]["entry"] == cal[6]
+    assert ae._exit_of(rows, cal[6], 20) == cal[6 + 20]
+
+
+def test_scheduler_runs_events_even_if_mentions_fail(monkeypatch):
+    pytest.importorskip("telegram")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "x:y")
+    import bot.telegram_bot as tb
+    called = []
+    monkeypatch.setattr(am, "cmd_run", lambda ws: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(ae, "run_all", lambda *, changes=None: called.append(1) or (changes.append(("t", {"added": ["- ⭐ x"], "removed": []})) or ["t: ok"]))
+    lines, changes = asyncio.run(tb._run_alpha_lab_once())
+    assert called == [1] and lines == ["t: ok"] and changes[0][0] == "t"
+
+
+# ── 결함 6: A 전략 문턱이 과거 수준에 고정됐다 ─────────────────────────────────────
+def test_mentions_strategy_picks_top_third_of_the_day_even_when_level_drifts():
+    """언급 수가 날마다 늘면(수집량 증가) 옛 판의 '과거 값 상위 1/3' 문턱은 검증 구간에서 전 종목이 넘는다 —
+    그러면 고른 종목 = 유니버스라 차이가 늘 0 이었다. 그날 순위면 진짜 신호가 보인다."""
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(260)]
+    wd = [d for d in days if d.weekday() < 5]
+    keys = [f"KR:{i}" for i in range(9)]
+    feats, bars = {}, {}
+    for j, k in enumerate(keys):
+        feats[k] = {d: {"surge": (n + 1) * 10.0 + j} for n, d in enumerate(days)}       # 수준이 계속 오른다
+        price, b = 100.0, {}
+        for d in wd:
+            b[d] = price
+            price *= 1.0 + (0.01 if j >= 6 else 0.0)                 # 순위 상위 1/3(j 6~8)만 오른다
+        bars[k] = b
+    s, info = am.run_market(feats, bars, keys, days, "surge", 1, "KR", [])
+    assert s and info["folds"] > 0
+    assert all(x["n"] == 3 for x in s)                               # 매일 9개 중 3개
+    assert sum(x["gross"] for x in s) / len(s) > 0.005               # 옛 판: 9개 전부 → gross 0
+
+
+# ── 추가: DART 카드 참고 통계 ────────────────────────────────────────────────────
+def test_category_notes_only_significant_and_best_t():
+    res = {"분류:자금조달__h20": {"significant": True, "t_vs_base": -6.0, "vs_base_bp": -325, "n_dates": 114},
+           "분류:자금조달__h5": {"significant": True, "t_vs_base": -3.5, "vs_base_bp": -100, "n_dates": 120},
+           "분류:주주환원__h5": {"significant": False, "t_vs_base": 9.0, "vs_base_bp": 50, "n_dates": 200},
+           "톤:호재__h5": {"significant": True, "t_vs_base": 4.0, "vs_base_bp": 80, "n_dates": 90}}
+    n = ae.category_notes(res)
+    assert set(n) == {"자금조달"} and n["자금조달"]["h"] == 20
+    assert ae.category_note_text(n["자금조달"]).startswith("📊 과거 통계 · 이 분류 공시 뒤 20거래일 전체 대비 -3.2% · t -6.0 · 날짜 114")
+
+
+def test_dart_card_shows_alpha_note_for_significant_category(tmp_path, monkeypatch):
+    import bot.dashboard as db
+    from bot import dart_feed as d
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    ae._CAT_NOTE_CACHE.clear()
+    ws = tmp_path / "dart_events"
+    ws.mkdir()
+    con = am._db(ws)
+    con.execute("INSERT INTO experiments (name, description, hypothesis, status, config_json, results_json,"
+                " created_at, updated_at, finished_at) VALUES (?,?,?,?,?,?,0,0,0)",
+                ("분류:자금조달__h20", "", "", "done", "{}", json.dumps(
+                    {"significant": True, "t_vs_base": -6.0, "vs_base_bp": -325.0, "n_dates": 114, "q_bh": 0.01})))
+    con.commit()
+    con.close()
+    monkeypatch.setattr(d, "_market_cap_won", lambda code: None)
+    monkeypatch.setattr(d, "_market_cap_price_lines", lambda code: [])
+    mk = lambda rid, cat: {"rcept_no": rid, "corp_name": "가", "stock_code": "183300", "corp_code": "C",   # noqa: E731
+                           "report_nm": "주요사항보고서", "category": cat, "date": "20261221", "url": "#", "detail": []}
+    html = db._render_dart_feed_page({"2026-12-21": [mk("R1", "자금조달"), mk("R2", "기타")]})[0]
+    def card(rid):                                               # 그 카드 하나만 잘라 본다(#55·#75)
+        import re
+        i = html.index(f'data-imp-id="{rid}"')
+        m = re.compile(r'<div class="df-card[ "]').search(html, i)
+        return html[i:m.start()] if m else html[i:i + 3000]
+    c1, c2 = card("R1"), card("R2")
+    assert 'class="df-alpha-note"' in c1 and "전체 대비 -3.2% · t -6.0 · 날짜 114 · q 0.01" in c1
+    assert 'class="df-alpha-note"' not in c2
+    assert ".df-alpha-note{" in html                              # CSS 정의(#201)
+    assert "📊 과거 통계</span> Alpha-lab" in html                 # 범례
