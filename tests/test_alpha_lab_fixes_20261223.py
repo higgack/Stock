@@ -274,3 +274,174 @@ def test_dart_card_shows_alpha_note_for_significant_category(tmp_path, monkeypat
     assert 'class="df-alpha-note"' not in c2
     assert ".df-alpha-note{" in html                              # CSS 정의(#201)
     assert "📊 과거 통계</span> Alpha-lab" in html                 # 범례
+
+
+# ── 추가 2차(2026-12-23 "이어서 구현해줘"): 규모 맞춤 · 상장폐지 보강 ─────────────────────
+from bot import alpha_krx as ak
+
+
+def test_size_buckets_quintiles_and_ties():
+    caps = {f"{i:06d}": float(i) for i in range(1, 11)}
+    caps["999999"] = 10.0                                       # 동률은 같은 분위
+    b = ak.size_buckets(caps)
+    assert b["000001"] == 1 and b["000010"] == 5 and b["999999"] == b["000010"]
+    assert set(b.values()) == {1, 2, 3, 4, 5}
+    assert ak.size_buckets({}) == {}
+
+
+def test_day_table_caches_budgets_and_never_caches_failure(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(ak, "_today", lambda: date(2026, 12, 23))
+
+    def fetch(d, kind, budget):
+        calls.append((d, kind))
+        return None if d == date(2026, 12, 1) else {"005930": 5}
+    bud = ak.Budget(2)
+    assert ak.day_table(tmp_path, date(2026, 12, 2), "size", bud, fetch=fetch) == {"005930": 5}
+    assert ak.day_table(tmp_path, date(2026, 12, 1), "size", bud, fetch=fetch) is None     # 실패
+    assert ak.day_table(tmp_path, date(2026, 12, 3), "size", bud, fetch=fetch) is None     # 예산 끝
+    assert bud.skipped == 1 and bud.failed == 1 and bud.calls == 2
+    assert ak.day_table(tmp_path, date(2026, 12, 23), "size", ak.Budget(), fetch=fetch) is None   # 오늘은 안 묻는다
+    assert (tmp_path / "_krx" / "size_20261202.json").exists()
+    assert not (tmp_path / "_krx" / "size_20261201.json").exists()           # 못 받은 날은 캐시하지 않는다
+    bud2 = ak.Budget(5)
+    assert ak.day_table(tmp_path, date(2026, 12, 2), "size", bud2, fetch=fetch) == {"005930": 5}
+    assert bud2.calls == 0 and len(calls) == 2                                # 디스크에서 — 다시 안 묻는다
+
+
+def test_day_table_stops_asking_when_source_unusable(tmp_path, monkeypatch):
+    monkeypatch.setattr(ak, "_today", lambda: date(2026, 12, 23))
+    n = []
+
+    def fetch(d, kind, budget):
+        n.append(d)
+        budget.reason = "KRX 로그인 정보 없음"
+        return None
+    bud = ak.Budget(10)
+    for k in range(1, 6):
+        ak.day_table(tmp_path, date(2026, 12, k), "ohlcv", bud, fetch=fetch)
+    assert len(n) == 1 and bud.reason                               # 로그인이 없으면 한 번만 묻고 멈춘다
+
+
+def test_stale_terminals_only_when_recently_fetched():
+    today = date(2026, 12, 22)
+    bars = {"A.KS": {date(2026, 11, 2): 10.0, date(2026, 11, 3): 9.0},
+            "B.KS": {date(2026, 11, 2): 10.0}, "^KS11": {date(2026, 11, 3): 1.0}}
+    t = ae.stale_terminals(bars, {"A.KS": today, "B.KS": date(2026, 11, 4), "^KS11": today})
+    assert t == {"A.KS": (date(2026, 11, 3), 9.0)}                   # B 는 그때 받은 옛 시세 — 끊긴 게 아니다
+
+
+def test_terminal_exit_uses_last_price_after_series_ends():
+    cal = _cal(200)
+    bench = {d: 100.0 for d in cal}
+    a = {d: 100.0 for d in cal[:10]}                                 # 10번째 거래일 뒤로 시세가 없다(상장폐지)
+    rows = ae.event_returns([{"date": cal[5], "key": "A", "yf": "A.KS", "group": "g"}],
+                            {"^KS11": bench, "A.KS": a}, terminal={"A.KS": (cal[9], 60.0)})
+    r = rows[0]
+    assert r["terminal"] is True and r["ret"][1] == 0.0                # 끊기기 전은 실제 시세
+    assert r["ret"][20] == pytest.approx(-0.4)                         # 끊긴 뒤는 마지막 가격 60 으로 청산
+    plain = ae.event_returns([{"date": cal[5], "key": "A", "yf": "A.KS", "group": "g"}], {"^KS11": bench, "A.KS": a})
+    assert 20 not in plain[0]["ret"] and plain[0]["terminal"] is False   # 옛 판: 그 사건의 20일이 빠졌다
+
+
+def test_krx_fill_adds_missing_kr_symbol_and_terminal(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    monkeypatch.setattr(ak, "_today", lambda: date(2027, 6, 1))
+    cal = _cal(120)
+    stop = cal[14]
+
+    def fetch(d, kind, budget):
+        base = {"005930": [100.0, 101.0]}
+        if d <= stop:
+            base["000001"] = [50.0, 40.0 if d == stop else 50.0]
+        return base
+    monkeypatch.setattr(ak, "_pykrx_fetch", fetch)
+    bars = {"^KS11": {d: 100.0 for d in cal}}
+    evs = [{"date": cal[5], "key": "KR:000001", "yf": "000001.KS", "group": "g"}]
+    filled, term = ae._krx_fill(evs, bars, ak.Budget())
+    assert filled == {"000001.KS"} and bars["000001.KS"][cal[6]] == 50.0
+    assert term == {"000001.KS": (stop, 40.0)}                         # 마지막 '종가'
+    assert ae._krx_fill([{**evs[0], "yf": "AAPL"}], {"^GSPC": {}}, ak.Budget()) == (set(), {})   # 미국은 대상 아님
+
+
+def test_size_matched_removes_size_effect():
+    d0 = date(2026, 3, 2)
+    rows = []
+    for i in range(40):
+        d = d0 + timedelta(days=i)
+        rows += [{**_row("S1", d, "g", 1, 0.02), "size": 1}, {**_row("S2", d, "z", 1, 0.02), "size": 1},
+                 {**_row("B1", d, "z", 1, 0.0 + 0.001 * (-1) ** i), "size": 5}]
+    g = [r for r in rows if r["group"] == "g"]
+    r = ae.summarize(g, 1, ae.baseline(rows, 1), size_base=ae.size_baseline(rows, 1))
+    assert r["vs_base_bp"] > 90                                         # 전체 대비는 소형주 쏠림이 남는다
+    assert r["vs_size_bp"] == pytest.approx(0.0) and r["n_dates_size"] == 40   # 같은 분위끼리면 차이 0
+
+
+def test_run_campaign_wires_krx_size_and_delisting_into_report(tmp_path, monkeypatch):
+    monkeypatch.setattr(ak, "_today", lambda: date(2027, 6, 1))
+    cal = _cal(300)
+    bars = {"^KS11": {d: 100.0 for d in cal}, "000002.KS": {d: 100.0 * (1.01 ** i) for i, d in enumerate(cal)}}
+    seen = []
+
+    def fetch(d, kind, budget):
+        seen.append(kind)
+        if kind == "size":
+            return {"000001": 1, "000002": 1, "000003": 5}
+        return {"000001": [10.0, 10.0]} if d <= cal[3] else {"000005": [1.0, 1.0]}
+    monkeypatch.setattr(ak, "_pykrx_fetch", fetch)
+    evs = [{"date": d, "key": f"KR:{c}", "yf": f"{c}.KS", "group": g}
+           for d in cal[:60] for c, g in (("000002", "up"), ("000001", "gone"))]
+    run = _campaign(monkeypatch, tmp_path, lambda: (evs, {}), bars)
+    run()
+    md = sorted((tmp_path / "t" / "output").glob("04_milestone_*.md"))[-1].read_text()
+    assert "| 규모 맞춤(bp · t · 날짜) |" in md and '"KRX로 채운 종목": 1' in md
+    assert '"마지막 거래가로 청산한 사건": ' in md and '"마지막 거래가로 청산한 사건": 0' not in md
+    assert '"규모 구간 붙은 국내 사건": "' in md and "size" in seen and "ohlcv" in seen
+    res = {n: json.loads(j) for n, j in sqlite3.connect(tmp_path / "t" / "experiments.db").execute(
+        "SELECT name, results_json FROM experiments")}
+    assert any(r.get("n_dates_size") for r in res.values())
+    hdr = next(ln for ln in md.splitlines() if ln.startswith("| 묶음 |"))
+    assert all(ln.count("|") == hdr.count("|") for ln in md.splitlines()
+               if ln.startswith(("| up |", "| gone |")))
+
+
+def test_size_uses_signal_day_table_not_next_day(tmp_path, monkeypatch):
+    """E1: 사건일 다음 날(진입일) 시총은 그때 아직 모른다 — 사건일 이전 마지막 거래일 표만."""
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    monkeypatch.setattr(ak, "_today", lambda: date(2027, 6, 1))
+    cal = _cal(60)
+    monkeypatch.setattr(ak, "_pykrx_fetch", lambda d, kind, b: {"000001": (1 if d == cal[5] else 5)})
+    bars = {"^KS11": {d: 100.0 for d in cal}, "000001.KS": {d: 100.0 for d in cal}}
+    rows = ae.event_returns([{"date": cal[5], "key": "K", "yf": "000001.KS", "group": "g"}], bars)
+    ae._assign_sizes(rows, ak.Budget())
+    assert rows[0]["size"] == 1
+
+
+def test_krx_fill_halted_then_resumed_is_not_terminal(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    monkeypatch.setattr(ak, "_today", lambda: date(2027, 6, 1))
+    cal = _cal(120)
+    halt = set(cal[8:12])
+    monkeypatch.setattr(ak, "_pykrx_fetch",
+                        lambda d, kind, b: ({"000001": [50.0, 50.0]} if d not in halt else {"005930": [1.0, 1.0]}))
+    bars = {"^KS11": {d: 100.0 for d in cal}}
+    filled, term = ae._krx_fill([{"date": cal[5], "key": "K", "yf": "000001.KS", "group": "g"}], bars, ak.Budget())
+    assert filled == {"000001.KS"} and term == {}                      # 정지 뒤 다시 거래 → 끊긴 게 아니다
+
+
+def test_size_matched_excludes_the_bucket_itself():
+    d0 = date(2026, 3, 2)
+    rows = []
+    for i in range(10):
+        d = d0 + timedelta(days=i)
+        rows += [{**_row("S1", d, "g", 1, 0.03), "size": 1}, {**_row("S2", d, "z", 1, 0.01), "size": 1}]
+    r = ae.summarize([x for x in rows if x["group"] == "g"], 1, ae.baseline(rows, 1),
+                     size_base=ae.size_baseline(rows, 1))
+    assert r["vs_size_bp"] == pytest.approx(200.0)                     # 자기를 넣으면 +100bp 로 쏠린다
+
+
+def test_day_table_empty_response_is_not_cached(tmp_path, monkeypatch):
+    monkeypatch.setattr(ak, "_today", lambda: date(2026, 12, 23))
+    bud = ak.Budget(3)
+    assert ak.day_table(tmp_path, date(2026, 12, 2), "ohlcv", bud, fetch=lambda d, k, b: {}) is None
+    assert not (tmp_path / "_krx" / "ohlcv_20261202.json").exists() and bud.failed == 1

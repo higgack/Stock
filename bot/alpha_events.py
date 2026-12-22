@@ -29,9 +29,11 @@ import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from bot import alpha_krx
 from bot import alpha_mentions as am
 
-VERSION = ("alpha_events v6 (2026-12-23 · 겹치지 않는 구간 게이트 · 자기 제외 기준선 · BH q · 검출 한계 · 확인 표본 · 1~20일 경로 · 시세 캐시 통째 교체)")
+VERSION = ("alpha_events v7 (2026-12-23 · 규모 맞춤(KRX 시총 5분위) · 상장폐지 보강(KRX 시세·마지막 거래가) · "
+           "겹치지 않는 구간 게이트 · 자기 제외 기준선 · BH q · 검출 한계 · 확인 표본 · 1~20일 경로)")
 KST = timezone(timedelta(hours=9))
 HORIZONS = (1, 5, 20)
 PATH_H = 20                 # 1~PATH_H 거래일 누적 경로(⭐ 묶음의 반응이 언제 끝나나 — 2026-12-23)
@@ -62,9 +64,15 @@ def bench_of(yf_sym: str) -> tuple[str, str]:
 
 
 # ── 수익률 ─────────────────────────────────────────────────────────────────────
-def event_returns(events: list[dict], bars: dict[str, dict[date, float]], audit: list | None = None) -> list[dict]:
+def event_returns(events: list[dict], bars: dict[str, dict[date, float]], audit: list | None = None,
+                  terminal: dict | None = None) -> list[dict]:
     """사건마다 horizon 별 초과수익(종목 시가→시가 − 벤치마크 시가→시가).
-    진입 = 벤치마크 달력에서 사건일 **다음** 거래일. 종목 봉이 그 날·청산 날에 정확히 있어야 한다."""
+    진입 = 벤치마크 달력에서 사건일 **다음** 거래일. 종목 봉이 그 날·청산 날에 정확히 있어야 한다.
+
+    `terminal` = {심볼: (마지막 거래일, 마지막 가격)} — 시세가 그날 뒤로 끊긴(상장폐지·장기 정지) 종목은 그 뒤 청산일을
+    마지막 가격으로 친다(2026-12-23). 옛 판은 그 사건을 빼서 악재 묶음이 덜 나빠 보였다(생존 편향). 그 가격은 실제 정리
+    가격이 아니라 **마지막 거래가**다 — 정리매매·상폐 뒤 가치가 더 낮을 수 있어 여전히 낙관 쪽이다. 쓴 행은 `terminal`."""
+    terminal = terminal or {}
     out = []
     cals = {}
     shared: dict = {}      # (심볼, 사건일) → (경로 리스트, 진입일, 달력 위치) — 톤·분류처럼 같은 사건이 여러 묶음에
@@ -73,7 +81,7 @@ def event_returns(events: list[dict], bars: dict[str, dict[date, float]], audit:
         mk, bench = bench_of(ev["yf"])
         hit = shared.get((ev["yf"], ev["date"]))
         if hit is not None:
-            path, e, i, cal = hit
+            path, e, i, cal, term = hit
             if path is None:
                 continue
             if audit is not None:
@@ -81,7 +89,7 @@ def event_returns(events: list[dict], bars: dict[str, dict[date, float]], audit:
                               "bench": bench})
             out.append({**ev, "mk": mk, "entry": e, "ret": {h: path[h - 1] for h in HORIZONS
                                                             if h <= len(path) and path[h - 1] is not None},
-                        "path": path, "_cal": cal, "_i": i})
+                        "path": path, "_cal": cal, "_i": i, "terminal": term})
             continue
         b = bars.get(bench) or {}
         s = bars.get(ev["yf"]) or {}
@@ -93,20 +101,25 @@ def event_returns(events: list[dict], bars: dict[str, dict[date, float]], audit:
         if e not in s or s[e] <= 0:
             continue
         path = []                                   # path[h-1] = h 거래일 초과수익(시세 없으면 None)
+        tm = terminal.get(ev["yf"])
+        term = False
         for h in range(1, max(PATH_H, *HORIZONS) + 1):
             if i + h >= len(cal):
                 break
             x = cal[i + h]
-            path.append(max(-CLIP, min(CLIP, (s[x] / s[e] - 1.0) - (b[x] / b[e] - 1.0))) if x in s else None)
+            px = s.get(x)
+            if px is None and tm and x > tm[0] and tm[1] > 0:
+                px, term = tm[1], True
+            path.append(max(-CLIP, min(CLIP, (px / s[e] - 1.0) - (b[x] / b[e] - 1.0))) if px else None)
         rets = {h: path[h - 1] for h in HORIZONS if h <= len(path) and path[h - 1] is not None}
         if not rets:
-            shared[(ev["yf"], ev["date"])] = (None, e, i, cal)
+            shared[(ev["yf"], ev["date"])] = (None, e, i, cal, False)
             continue
-        shared[(ev["yf"], ev["date"])] = (path, e, i, cal)
+        shared[(ev["yf"], ev["date"])] = (path, e, i, cal, term)
         if audit is not None:
             audit.append({"signal": ev["date"].isoformat(), "entry": e.isoformat(), "next_bar": e.isoformat(),
                           "bench": bench})
-        out.append({**ev, "mk": mk, "entry": e, "ret": rets, "path": path, "_cal": cal, "_i": i})
+        out.append({**ev, "mk": mk, "entry": e, "ret": rets, "path": path, "_cal": cal, "_i": i, "terminal": term})
     return out
 
 
@@ -205,7 +218,8 @@ def bh_q(ps: list[float]) -> list[float]:
     return q
 
 
-def summarize(rows: list[dict], h: int, base: dict | None = None, *, confirm_from: date | None = None) -> dict:
+def summarize(rows: list[dict], h: int, base: dict | None = None, *, confirm_from: date | None = None,
+              size_base: dict | None = None) -> dict:
     """한 묶음·한 horizon. 날짜별 평균 → 날짜 단위 t(E2). 순·총 모두 날짜 가중(서로 비교되게).
     `base`(= `baseline()`)가 있으면 날짜마다 (묶음 평균 − **그 묶음 종목을 뺀** 같은 날 사건 평균) 을 재고 그 값으로
     판정한다. 나머지 사건이 없는 날은 판정에서 빠진다(차이 0 을 표본으로 세지 않는다).
@@ -273,12 +287,41 @@ def summarize(rows: list[dict], h: int, base: dict | None = None, *, confirm_fro
         "significant": bool(not flagged and consistent and t_rel == t_rel and abs(t_rel) >= SIG_T),
         "sample_from": ds[0].isoformat(), "sample_to": ds[-1].isoformat(),
     }
+    if size_base is not None:
+        out.update(_size_matched(rs_d, h, size_base))
     if confirm_from is not None:
         cr = [x for d, x in zip(rel_ds, rel) if d > confirm_from]
         out.update({"confirm_from": confirm_from.isoformat(), "conf_n_dates": len(cr),
                     "conf_vs_base_bp": sum(cr) / len(cr) * 1e4 if cr else math.nan,
                     "conf_t": _tstat_nw(cr, h - 1) if len(cr) >= 2 else math.nan})
     return out
+
+
+def _size_matched(rs_d: dict[date, list], h: int, size_base: dict) -> dict:
+    """규모 맞춤 '전체 대비'(2026-12-23): 날짜마다 시총 분위별로 (내 묶음 평균 − 같은 날·같은 분위 **다른** 사건 평균)
+    을 내 묶음 사건 수로 가중 평균. 분위가 없거나 비교 상대가 없는 날은 뺀다. 판정 조건은 아니다(참고 열) —
+    국내만 분위가 붙고, '전체 대비' 와 방향이 같으면 규모 쏠림으로는 설명되지 않는다는 뜻이다."""
+    ds, xs = [], []
+    for d in sorted(rs_d):
+        by_b: dict[int, dict] = {}
+        for r in rs_d[d]:
+            v = _rh(r, h)
+            if v is not None and r.get("size"):
+                by_b.setdefault(r["size"], {}).setdefault(r["key"], v)
+        num = wsum = 0.0
+        for b, mine in by_b.items():
+            rest = [v for k, v in ((size_base.get(d) or {}).get(b) or {}).items() if k not in mine]
+            if not rest:
+                continue
+            w = len(mine)
+            num += w * (sum(mine.values()) / w - sum(rest) / len(rest))
+            wsum += w
+        if wsum:
+            ds.append(d)
+            xs.append(num / wsum)
+    n = len(xs)
+    return {"n_dates_size": n, "vs_size_bp": sum(xs) / n * 1e4 if n else math.nan,
+            "t_vs_size": _tstat_nw(xs, h - 1) if n >= 2 else math.nan}
 
 
 def path_profile(rows: list[dict], all_rows: list[dict], points=PATH_POINTS) -> dict[int, float]:
@@ -1077,18 +1120,24 @@ def _report(name, spec, results, info, n_events, viol, span, *, tests=None, path
          f"'유의 아님' 이어도 없다는 뜻이 아니라 아직 모른다는 뜻입니다.",
          f"- **확인(등록 후)** = {CONFIRM_FROM} 뒤에 진입한 사건만의 '전체 대비'(bp · t · 날짜) — 이날까지의 결과로 "
          f"가설을 세웠으니 이 열이 표본 밖 검증입니다.",
-         "", "| 묶음 | h | 사건 | 날짜(판정/전체) | 독립 구간 | 시장 대비(bp, 순/총) | 전체 대비(bp) | t(전체 대비, 겹침 보정 · 보정 전) | q | 검출 한계(±bp) | 적중 | 전반/후반(전체 대비) | 확인(등록 후) | 잘림 | 판정 |",
-         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+         f"- **규모 맞춤** = 같은 날·같은 **시총 5분위**(사건일 이전 마지막 거래일의 KRX 전 종목 시총) 다른 사건 대비 — 국내만. "
+         f"'전체 대비' 와 방향이 같으면 소형주 쏠림으로 설명되지 않습니다(판정 조건은 아님).",
+         f"- **상장폐지·끊긴 시세**: 야후에 없는 국내 종목은 KRX 일별 시세로 채우고, 시세가 끊긴 종목은 마지막 거래가로 "
+         f"청산합니다(정리 가치가 더 낮을 수 있어 여전히 낙관 쪽). 건수는 위 원천의 '보강' 칸.",
+         "", "| 묶음 | h | 사건 | 날짜(판정/전체) | 독립 구간 | 시장 대비(bp, 순/총) | 전체 대비(bp) | t(전체 대비, 겹침 보정 · 보정 전) | q | 검출 한계(±bp) | 규모 맞춤(bp · t · 날짜) | 적중 | 전반/후반(전체 대비) | 확인(등록 후) | 잘림 | 판정 |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for (g, h), r in sorted(results.items()):
         if r.get("status") != "ok":
-            L.append(f"| {g} | {h} | " + "— | " * 12 + f"{r.get('status')}: {r.get('reason', '')} |")
+            L.append(f"| {g} | {h} | " + "— | " * 13 + f"{r.get('status')}: {r.get('reason', '')} |")
             continue
+        size = (f"{am._fmt(r.get('vs_size_bp'), '{:.1f}')} · t {am._fmt(r.get('t_vs_size'))} · {r.get('n_dates_size')}일"
+                if r.get("n_dates_size") else "—")
         conf = (f"{am._fmt(r.get('conf_vs_base_bp'), '{:.1f}')} · t {am._fmt(r.get('conf_t'))} · {r.get('conf_n_dates', 0)}일"
                 if r.get("conf_n_dates") else "아직 없음")
         L.append(f"| {g} | {h} | {r['n_events']} | {r['n_dates']}/{r.get('n_dates_all', r['n_dates'])} | "
                  f"{r.get('n_indep', '—')} | {r['mean_excess_net_bp']:.1f}/{r['mean_excess_gross_bp']:.1f} | "
                  f"{am._fmt(r['vs_base_bp'], '{:.1f}')} | {am._fmt(r['t_vs_base'])} ({am._fmt(r.get('t_vs_base_naive'))}) | "
-                 f"{am._fmt(r.get('q_bh'))} | {am._fmt(r.get('mde_bp'), '{:.0f}')} | "
+                 f"{am._fmt(r.get('q_bh'))} | {am._fmt(r.get('mde_bp'), '{:.0f}')} | {size} | "
                  f"{am._fmt(r['hit_rate'], '{:.0%}')} | {am._fmt(r['first_half_bp'], '{:.1f}')}/"
                  f"{am._fmt(r['second_half_bp'], '{:.1f}')} | {conf} | {r['clipped']} | {_verdict(r)} |")
     if paths:
@@ -1099,8 +1148,8 @@ def _report(name, spec, results, info, n_events, viol, span, *, tests=None, path
             L.append(f"| {g} | {h} | " + " | ".join(f"{pp[k]:.0f}" if k in pp else "—" for k in PATH_POINTS) + " |")
     L += ["", "## Critic 재검사", "✅ E1 위반 없음" if not viol else "❌ " + "; ".join(viol), "",
           "## 한계", f"- 묶음을 여럿 동시에 잰다 — 위 '다중검정' 줄의 기대 개수만큼은 우연 ⭐ 가 나올 수 있다.",
-          "- 상장폐지·거래정지 종목은 시세가 없어 빠진다(생존 편향 — 악재 묶음이 덜 나쁘게 보일 수 있다).",
-          "- 비교 기준이 시총·업종을 맞추지 않는다(과거 시점 시총이 없다) — '전체 대비' 가 같은 날 사건끼리의 차이로 대신한다."]
+          "- 규모 맞춤은 국내만(미국은 과거 시점 시총 원천이 없다) · 업종은 맞추지 않는다.",
+          "- 미국 상장폐지 종목은 여전히 빠진다(시세 원천 없음)."]
     return "\n".join(L) + "\n"
 
 
@@ -1132,7 +1181,98 @@ def _progress(done: int, total: int, got: int, attempt: int) -> None:
     print(f"  [시세{' 재시도' if attempt else ''} {done}/{total} · 받음 {got}]", file=sys.stderr, flush=True)
 
 
-def run_campaign(name: str, *, fetch=None, cache: dict | None = None, changes: list | None = None) -> list[str]:
+_FETCHED = "__fetched__"     # run_all 공유 cache 안의 '시세 받은 날' 칸(심볼 키와 겹치지 않는 이름)
+STALE_DAYS = 7               # 받은 날보다 이만큼 앞에서 시세가 끝나면 '끊긴 시세'(상장폐지·장기 정지)로 본다
+
+
+def stale_terminals(bars: dict, fetched_of: dict) -> dict:
+    """{심볼: (마지막 거래일, 마지막 시가)} — 시세를 **최근에 받았는데도** 받은 날보다 STALE_DAYS 넘게 앞에서 끝난
+    종목. 옛 디스크 시세(예산 밖)는 받은 날 자체가 옛날이라 걸리지 않는다. 지수(^)는 제외. 순수."""
+    out = {}
+    for sym, b in bars.items():
+        if sym.startswith("^") or not b:
+            continue
+        f = fetched_of.get(sym)
+        last = max(b)
+        if f and (f - last).days > STALE_DAYS:
+            out[sym] = (last, b[last])
+    return out
+
+
+def _krx_fill(evs: list[dict], bars: dict, krx) -> tuple[set, dict]:
+    """야후 시세가 **아예 없는** 국내 종목을 KRX 일별 전 종목 시세로 채운다(그날 상장돼 있던 종목 전부 — 상장폐지
+    종목도 그때 값이 있다). 묻는 날짜 = 그 사건들의 진입~PATH_H 거래일(벤치 달력). 그 창 안에서 시세가 끊기면
+    (마지막 거래일 뒤 받은 표에 그 종목이 없으면) 마지막 **종가**로 끝나는 terminal 을 돌려준다.
+    ⚠️ KRX 시세는 수정주가가 아니다 — 창(최대 21거래일) 안의 분할은 ±50% 자르기에 걸린다."""
+    want: dict[date, set] = {}
+    syms: dict[str, str] = {}
+    cals: dict = {}
+    for ev in evs:
+        code = alpha_krx.kr_code(ev["yf"])
+        if not code or bars.get(ev["yf"]):
+            continue
+        bench = bench_of(ev["yf"])[1]
+        cal = cals.setdefault(bench, sorted(bars.get(bench) or {}))
+        i = bisect.bisect_right(cal, ev["date"])
+        for d in cal[i:i + PATH_H + 1]:
+            want.setdefault(d, set()).add(code)
+        syms[code] = ev["yf"]
+    if not want:
+        return set(), {}
+    series: dict[str, dict] = {}
+    absent_after: dict[str, date] = {}
+    for d in sorted(want):
+        tbl = alpha_krx.day_table(root(), d, "ohlcv", krx)
+        if not tbl:
+            continue
+        for code in want[d]:
+            v = tbl.get(code)
+            if v:
+                series.setdefault(code, {})[d] = v
+            else:
+                absent_after[code] = max(absent_after.get(code, d), d)
+    filled, term = set(), {}
+    for code, ser in series.items():
+        sym = syms[code]
+        bars[sym] = {d: v[0] for d, v in ser.items()}
+        filled.add(sym)
+        last = max(ser)
+        if absent_after.get(code) and absent_after[code] > last:
+            term[sym] = (last, ser[last][1])
+    return filled, term
+
+
+def _assign_sizes(rows: list[dict], krx) -> set:
+    """국내 행에 r['size'] = 사건일(그날 포함) 이전 마지막 거래일의 전 종목 시총 5분위. 붙인 (종목, 진입일) 집합."""
+    done = set()
+    for r in rows:
+        code = alpha_krx.kr_code(r.get("yf") or "")
+        cal = r.get("_cal")
+        if not code or not cal:
+            continue
+        j = bisect.bisect_right(cal, r["date"]) - 1
+        if j < 0:
+            continue
+        tbl = alpha_krx.day_table(root(), cal[j], "size", krx)
+        b = (tbl or {}).get(code)
+        if b:
+            r["size"] = int(b)
+            done.add((r["key"], r["entry"]))
+    return done
+
+
+def size_baseline(rows: list[dict], h: int) -> dict[date, dict]:
+    """{날짜: {분위: {종목: 초과수익}}} — 규모 맞춤 기준선(같은 날·같은 시총 분위의 사건). 분위가 없는 행은 뺀다."""
+    out: dict[date, dict] = {}
+    for r in rows:
+        v = _rh(r, h)
+        if v is not None and r.get("size"):
+            out.setdefault(r["entry"], {}).setdefault(r["size"], {}).setdefault(r["key"], v)
+    return out
+
+
+def run_campaign(name: str, *, fetch=None, cache: dict | None = None, changes: list | None = None,
+                 krx=None) -> list[str]:
     """`cache` = {심볼: (시작일, 봉)} — run_all 이 캠페인끼리 넘긴다. 시작일이 이번 요구보다 이르거나 같으면
     다시 묻지 않는다(같은 국내 종목을 ①~⑥ 이 각자 받느라 수십 분이 걸렸다)."""
     spec = CAMPAIGNS[name]
@@ -1146,8 +1286,11 @@ def run_campaign(name: str, *, fetch=None, cache: dict | None = None, changes: l
     start = min(e["date"] for e in evs) - timedelta(days=10)
     syms = sorted({e["yf"] for e in evs} | {bench_of(e["yf"])[1] for e in evs})
     cache = {} if cache is None else cache
+    fetched_of = cache.setdefault(_FETCHED, {})                # 심볼 → 시세를 받은 날(끊긴 시세 판정용)
+    today_d = datetime.now(KST).date()
     for s, b in pre.items():
         cache[s] = (start, b)
+        fetched_of[s] = today_d
     need = [s for s in syms if not (s in cache and cache[s][0] <= start)]
     print(f"{name}: 사건 {len(evs)} · 종목 {len(syms)}(공유 시세 재사용 {len(syms) - len(need)} · 새로 받음 {len(need)})",
           file=sys.stderr, flush=True)
@@ -1174,13 +1317,32 @@ def run_campaign(name: str, *, fetch=None, cache: dict | None = None, changes: l
         for s in need:                                         # 못 받은 심볼도 기록 — 다음 캠페인이 또 묻지 않게
             b = (disk.get(s) or {}).get("bars") or {}
             cache[s] = (start, {date.fromisoformat(d): v for d, v in b.items()})
+            try:
+                fetched_of[s] = date.fromisoformat((disk.get(s) or {}).get("fetched") or "")
+            except ValueError:
+                pass
     bars = {s: cache[s][1] for s in syms if cache.get(s) and cache[s][1]}
+    krx = krx or alpha_krx.Budget()
+    filled, term = _krx_fill(evs, bars, krx)                  # 야후에 없는 국내 종목(대개 상장폐지)을 KRX 시세로
+    term.update(stale_terminals({s: b for s, b in bars.items() if s not in filled}, fetched_of))
+    rows_terminal_syms = set(term)
     audit: list = []
-    rows = event_returns(evs, bars, audit)
+    rows = event_returns(evs, bars, audit, terminal=term)
+    sized = _assign_sizes(rows, krx)
     groups = sorted({e["group"] for e in evs})
     bases = {h: baseline(rows, h) for h in HORIZONS}
-    results = {(g, h): summarize([r for r in rows if r["group"] == g], h, bases[h], confirm_from=CONFIRM_FROM)
+    sbases = {h: size_baseline(rows, h) for h in HORIZONS}
+    results = {(g, h): summarize([r for r in rows if r["group"] == g], h, bases[h], confirm_from=CONFIRM_FROM,
+                                 size_base=sbases[h])
                for g in groups for h in HORIZONS}
+    kr_rows = {(r["key"], r["entry"]) for r in rows if alpha_krx.kr_code(r["yf"])}
+    info = {**info, "보강": {
+        "KRX로 채운 종목": len(filled),
+        "마지막 거래가로 청산한 사건": len({(r["key"], r["entry"]) for r in rows if r.get("terminal")}),
+        "끊긴 시세 종목": len(rows_terminal_syms),
+        "규모 구간 붙은 국내 사건": f"{len(sized)}/{len(kr_rows)}",
+        "KRX 조회": krx.calls, "KRX 실패": krx.failed, "KRX 예산 밖": krx.skipped,
+        **({"KRX 사유": krx.reason} if krx.reason else {})}}
     ok = [k for k, r in results.items() if r.get("status") == "ok"]
     for k, q in zip(ok, bh_q([results[k]["p_vs_base"] for k in ok])):   # 다중검정(BH) — 캠페인 안의 모든 검정
         results[k]["q_bh"] = q
@@ -1343,10 +1505,10 @@ def dart_category_notes() -> dict[str, str]:
 
 
 def run_all(*, changes: list | None = None) -> list[str]:
-    out, cache = [], {}
+    out, cache, krx = [], {}, alpha_krx.Budget()               # KRX 예산·표는 캠페인끼리 나눠 쓴다
     for name in CAMPAIGNS:
         try:
-            out += run_campaign(name, cache=cache, changes=changes)
+            out += run_campaign(name, cache=cache, changes=changes, krx=krx)
         except Exception as exc:                               # noqa: BLE001
             out.append(f"{name}: ❌ {type(exc).__name__}: {exc}")
     return out
