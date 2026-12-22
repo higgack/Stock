@@ -100,12 +100,32 @@ def _frame_caller(frame) -> str:
 _TLS = threading.local()
 
 
+class scope:
+    """`with yf_meter.scope("JP"):` — 이 스레드(와 여기서 띄운 스레드)의 요청 출처에
+    ' #JP' 를 붙인다. 한 함수가 시장마다 불리면 줄 번호만으론 어느 시장이 한도를
+    태우는지 못 가른다(2026-12-22 보고서 `_compute_highlow_from@1196` 하루 31.7만 건)."""
+
+    def __init__(self, label):
+        self.label = str(label or "").strip() or None
+
+    def __enter__(self):
+        self._prev = getattr(_TLS, "scope", None)
+        _TLS.scope = self.label
+        return self
+
+    def __exit__(self, *exc):
+        _TLS.scope = self._prev
+        return False
+
+
 def caller_of(frame) -> str:
     """요청을 부른 **우리** 코드(bot/·trade/ 의 첫 프레임) — 'bot/x.py:func@줄'.
-    스택에 없으면 그 일을 띄운 우리 코드 + ' ⇢스레드'(띄운 자리 — 실행 자리가 아니다)."""
+    스택에 없으면 그 일을 띄운 우리 코드 + ' ⇢스레드'(띄운 자리 — 실행 자리가 아니다).
+    `scope` 안이면 ' #라벨' 을 붙인다(띄운 스레드는 띄운 자리의 라벨을 물려받는다)."""
     c = _frame_caller(frame)
     if c != "?":
-        return c
+        sc = getattr(_TLS, "scope", None)
+        return f"{c} #{sc}" if sc else c
     origin = getattr(_TLS, "origin", None) or getattr(threading.current_thread(),
                                                       "_yfm_origin", None)
     return f"{origin} ⇢스레드" if origin else "?"
