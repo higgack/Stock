@@ -84,8 +84,9 @@ def test_generate_end_to_end(monkeypatch, tmp_path):
     monkeypatch.setattr(sc, "today_kst", lambda: T)
     seen = {}
 
-    def fake(key, prompt, enable_grounding=False):
+    def fake(key, prompt, enable_grounding=False, thinking_budget=None):
         seen["p"] = prompt
+        seen["tb"] = thinking_budget
         return _raw(), 1000, 2000
     monkeypatch.setattr(scr, "_call_pro", fake)
     text, cost = sc.generate()
@@ -94,7 +95,8 @@ def test_generate_end_to_end(monkeypatch, tmp_path):
     rec = json.loads(next((tmp_path / "arch").rglob("*_supply_chain.json")).read_text())
     assert rec["kind"] == "supply_chain" and rec["new"] == 2
     sc.generate()
-    assert "2026-12-20 ~ 2026-12-23" in seen["p"] and "BIS Entity List" in seen["p"]   # 다음부턴 3일 + 중복 목록
+    assert "2026-12-20 ~ 2026-12-23" in seen["p"] and "BIS Entity List" in seen["p"]
+    assert seen["tb"] == sc.THINKING_BUDGET                     # 사고 토큰 상한(비용 절감)   # 다음부턴 3일 + 중복 목록
 
 
 def test_weekly_kr_ignores_supply_chain(monkeypatch, tmp_path):
@@ -133,3 +135,10 @@ def test_home_has_three_cards_supply_chain_in_middle(monkeypatch, tmp_path):
     kr, mid, us = html.index("한국 Daily Byte"), html.index("공급망·정책 트래커"), html.index("미국 Daily Byte")
     assert kr < mid < us
     assert "새 기록 2건(오늘)" in html and "D-9" in html and 'href="supply_chain.html"' in html
+
+
+def test_known_list_only_near_window():
+    store = {"events": [{"date": "2026-11-01", "title": "오래된 기사", "bucket": "bio"},
+                        {"date": "2026-12-15", "title": "최근 기사", "bucket": "bio"}], "cliffs": [], "watching": ""}
+    p, _ = sc.build_prompt(store, T)
+    assert "최근 기사" in p and "오래된 기사" not in p
