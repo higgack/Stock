@@ -57,6 +57,9 @@
 실행:
     cd ~/stock && .venv/bin/python -m bot.scripts.kr_board_probe
 
+  ⑦ **새 주소 탐색**(2026-12-23) — 옛 주소가 404(주소 없음)·400 이면 옛 급등·거래량 화면의 SPA 청크에서
+     종목 랭킹 주소를 읽고 실호출로 행이 오는지 잰다. 찾아도 배선은 사람이 본 뒤에 한다.
+
 ⚠️ 반드시 `cd ~/stock` + `.venv/bin/python` — 홈에서 돌리면 `python -m` 이
 패키지를 못 찾고(#278), 시스템 python3 은 의존성이 없다.
 """
@@ -65,7 +68,7 @@ from __future__ import annotations
 import json
 import sys
 
-_PROBE_VER = 5
+_PROBE_VER = 6       # 6 = ⑦ 주소가 404 면 SPA 청크에서 새 종목 목록 주소를 찾아 실호출(2026-12-23)
 
 _H = {"User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
                      "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -685,6 +688,89 @@ def _section_venue_params() -> None:
               "적은 후보 밖의 이름일 수 있으니 ④ 의 전 키 덤프를 같이 볼 것(#24).")
 
 
+# ── ⑦ 주소가 옮겨 갔을 때(2026-12-23 VM 로그 `Route GET:/front-api/domestic/stock/list … not found`) ──
+# 404 는 '막혔다' 가 아니라 '그 주소가 없다' 는 원천의 답이다(업종 #460 과 같은 날의 모양). 새 주소를
+# **지어내지 않고**(#151·#338) 옛 화면(급등·거래량 페이지)이 지금 부르는 주소를 그 화면의 SPA 청크에서
+# 읽고, 종목 행이 실제로 오는지 **실호출로** 잰다. 배선은 이 출력을 보고 한다(#25·#345 '찾음' ≠ '동작함').
+_DISCOVER_PAGES = (
+    "https://finance.naver.com/sise/sise_rise.naver",       # 옛 급등 화면(업종 sise_group 이 SPA 가 된 자리의 형제)
+    "https://finance.naver.com/sise/sise_quant.naver",      # 옛 거래량 상위 화면
+    "https://m.stock.naver.com/",
+)
+_STOCK_WORDS = ("rank", "stock", "rise", "fall", "quant", "trad", "volume", "up", "down", "top")
+_TRY_CAP = 24          # 실호출 상한(읽기 전용 프로브라도 원천을 두드리는 수는 유계로, #116)
+_TRY_PARAMS = ({"sortType": _SUBJECT_SORT, "page": 1, "pageSize": 5}, {"size": 5}, {})
+
+
+def stock_route_candidates(paths) -> list:
+    """청크에서 읽은 API 경로 → 종목 랭킹 후보(순수). 국내만 · 템플릿 조각(`{`·`$`) 제외 ·
+    옛 주소 제외. 이름 열거로 자르지 않고 낱말 후보로 거른다(#24) — 무엇이든 실호출로 재므로
+    넓혀도 틀린 주소가 채택되지는 않는다."""
+    out = []
+    for p in paths or []:
+        q = str(p)
+        low = q.lower()
+        if "{" in q or "$" in q or "domestic" not in low or "front-api/domestic/stock/list" in low:
+            continue
+        if any(w in low for w in _STOCK_WORDS) and q not in out:
+            out.append(q)
+    return out
+
+
+def route_verdict(tried: list) -> str:
+    """[(주소, 행수, 사유)] → 한 줄(순수). 한 건도 못 쟀으면 판정 불가(#54)."""
+    if not tried:
+        return "❓ 시험한 후보가 없습니다 — 청크에서 종목 랭킹으로 보이는 경로를 못 찾았습니다(위 원문 경로를 봐 주세요)"
+    ok = [u for u, n, _w in tried if n]
+    if ok:
+        return "✅ 종목 행을 주는 주소: " + ", ".join(ok[:3]) + " — 이 출력을 붙여 주시면 그 주소로 배선합니다"
+    return (f"❌ 후보 {len(tried)}개 전부 행이 없습니다 — 사유 원문(특히 400 이 적어 보낸 허용값)을 "
+            "보고 다음 후보를 정합니다")
+
+
+def _section_discover() -> None:
+    from bot import naver_diag as nd
+    from bot import naver_spa_discover as disc
+    import requests
+    print("\n⑦ 새 주소 탐색 — 옛 화면의 SPA 청크에서 종목 랭킹 주소를 읽고 실호출")
+
+    def _fetch(u: str) -> tuple:
+        try:
+            r = requests.get(u, headers={**_H, "Accept": "*/*"}, timeout=8)
+            if r.status_code != 200:
+                return None, nd.http_reason(r.status_code, len(r.content or b""))
+            return r.text, ""
+        except Exception as exc:                            # noqa: BLE001
+            return None, nd.http_reason(None, exc=exc)
+
+    tried: list = []
+    for page in _DISCOVER_PAGES:
+        host = "/".join(page.split("/")[:3])
+        paths, why = disc.discover(page, must_contain="", fetch=_fetch, prefer="page",
+                                   chunk_cap=40, byte_cap=9_000_000)
+        cands = stock_route_candidates(paths)
+        print(f"   {page}: 경로 {len(paths)}개 · 후보 {len(cands)}개" + (f" · {why}" if why else ""))
+        dom = [p for p in paths if "domestic" in str(p).lower()]
+        if dom:
+            print("      국내 경로 원문: " + ", ".join(map(str, dom[:20])))
+        for c in cands:
+            if len(tried) >= _TRY_CAP:
+                break
+            url = disc.absolute(c, host=host)
+            if any(u == url for u, _n, _w in tried):
+                continue
+            n, last = 0, ""
+            for params in _TRY_PARAMS:
+                d, w = _get(url, **params)
+                n = len(_rows(d))
+                last = w or ("" if n else nd.body_sample(d, 160))
+                if n or nd.status_from(w or "") == 404:
+                    break
+            tried.append((url, n, last))
+            print(f"      {'✅' if n else '❌'} {url} → {n}행" + (f" · {nd.mask_secrets(last)}" if last else ""))
+    print("   " + route_verdict(tried))
+
+
 def main() -> int:
     if not _banner():
         return 2
@@ -718,6 +804,9 @@ def main() -> int:
         # 아닌 것을 말하지 말 것). 건너뛴 사실을 그 자리에 적는다.
         print("\n③ 후보 정렬 키 실호출 — ⏭ 건너뜀(② 가 허용값을 못 읽어 "
               "시험할 후보가 없습니다)")
+    if not _PAUSED and _SUBJECT_OK is not True:
+        # 옛 주소가 시험 대상을 못 주면(400·404) 새 주소를 찾는다 — 살아 있으면 두드리지 않는다
+        _section_discover()
     _section_venue()
     _section_nxt_universe()
     _section_venue_params()

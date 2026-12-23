@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import bisect
 import json
+import logging
 import math
 import sys
 import time
@@ -31,6 +32,8 @@ from pathlib import Path
 
 from bot import alpha_krx
 from bot import alpha_mentions as am
+
+log = logging.getLogger("bot.alpha_events")
 
 VERSION = ("alpha_events v7 (2026-12-23 · 규모 맞춤(KRX 시총 5분위) · 상장폐지 보강(KRX 시세·마지막 거래가) · "
            "겹치지 않는 구간 게이트 · 자기 제외 기준선 · BH q · 검출 한계 · 확인 표본 · 1~20일 경로)")
@@ -1505,12 +1508,24 @@ def dart_category_notes() -> dict[str, str]:
 
 
 def run_all(*, changes: list | None = None) -> list[str]:
+    """캠페인을 차례로 돈다. 캠페인 하나가 끝날 때마다 진행 한 줄을 로그에 남긴다(2026-12-23 — 한 시간 넘게 도는데
+    끝에 요약 한 줄뿐이라 '도는 중' 과 '멈춤' · '실패' 를 가를 수 없었다, #103). 그 줄 = 순번/전체 · 결과 · 걸린 시간 ·
+    KRX 누적 조회."""
     out, cache, krx = [], {}, alpha_krx.Budget()               # KRX 예산·표는 캠페인끼리 나눠 쓴다
-    for name in CAMPAIGNS:
+    names = list(CAMPAIGNS)
+    t0 = time.monotonic()
+    log.info("alpha_events: 시작 — 캠페인 %d개 (%s)", len(names), VERSION.split(" (")[0])
+    for i, name in enumerate(names, 1):
+        t1 = time.monotonic()
         try:
-            out += run_campaign(name, cache=cache, changes=changes, krx=krx)
+            got = run_campaign(name, cache=cache, changes=changes, krx=krx)
         except Exception as exc:                               # noqa: BLE001
-            out.append(f"{name}: ❌ {type(exc).__name__}: {exc}")
+            got = [f"{name}: ❌ {type(exc).__name__}: {exc}"]
+            log.exception("alpha_events: %s 실패", name)
+        out += got
+        log.info("alpha_events: 진행 %d/%d · %s · %.0f초 (누적 %.0f분) · KRX 조회 %d",
+                 i, len(names), " / ".join(got) or name, time.monotonic() - t1,
+                 (time.monotonic() - t0) / 60, krx.calls)
     return out
 
 

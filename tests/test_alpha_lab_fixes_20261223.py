@@ -445,3 +445,24 @@ def test_day_table_empty_response_is_not_cached(tmp_path, monkeypatch):
     bud = ak.Budget(3)
     assert ak.day_table(tmp_path, date(2026, 12, 2), "ohlcv", bud, fetch=lambda d, k, b: {}) is None
     assert not (tmp_path / "_krx" / "ohlcv_20261202.json").exists() and bud.failed == 1
+
+
+def test_run_all_logs_each_campaign_progress(monkeypatch, caplog):
+    import logging
+    calls = []
+
+    def fake(name, **kw):
+        calls.append(name)
+        if name == "research_targets":
+            raise ValueError("boom")
+        return [f"{name}: ok"]
+    monkeypatch.setattr(ae, "run_campaign", fake)
+    with caplog.at_level(logging.INFO, logger="bot.alpha_events"):
+        out = ae.run_all()
+    n = len(ae.CAMPAIGNS)
+    prog = [r.getMessage() for r in caplog.records if "진행" in r.getMessage()]
+    assert len(prog) == n and calls == list(ae.CAMPAIGNS)                 # 캠페인마다 한 줄 — 실패해도 이어 간다
+    assert prog[0].startswith(f"alpha_events: 진행 1/{n}") and f"{n}/{n}" in prog[-1]
+    assert any("research_targets: ❌ ValueError: boom" in m for m in prog)
+    assert "research_targets: ❌ ValueError: boom" in out
+    assert any("시작" in r.getMessage() for r in caplog.records)
