@@ -30,6 +30,11 @@ SEED_DAYS = 30          # 처음(저장분 없음)은 최근 30일을 한 번에
 DAILY_DAYS = 3          # 그 뒤로는 최근 3일(주말·휴일·늦은 보도까지)
 MAX_NEW = 40            # 한 번에 받는 새 기록 상한
 KEEP_DAYS = 365         # 이보다 오래된 기록은 저장에서 뺀다
+# 비용 절감(사용자 2026-12-23 "품질에 영향 없는 선에서"): Pro 의 내부 사고(thinking) 토큰은 출력 요금으로 청구되는데
+# 이 작업은 검색 결과를 정해진 JSON 으로 옮겨 적는 일이라 긴 추론이 필요 없다 — 상한을 건다. 답 자체(JSON)의 길이는
+# 건드리지 않는다. 중복 방지 목록도 검색 창 근처(최근 14일)만 넘긴다 — 3일 창 밖 기사와는 겹칠 수 없다.
+THINKING_BUDGET = 4096
+KNOWN_DAYS = 14
 
 TYPES = ("뉴스·보도", "사업·투자", "정책·규제")
 BUCKETS: list[dict] = [
@@ -221,7 +226,9 @@ def build_prompt(store: dict, today: _date) -> tuple[str, _date]:
     first = not store["events"]
     days = SEED_DAYS if first else DAILY_DAYS
     oldest = today - timedelta(days=days)
-    known = "\n".join(f"- {e['date']} {e['title']}" for e in store["events"][:80]) or "(없음)"
+    near = (today - timedelta(days=days + KNOWN_DAYS)).isoformat()
+    known = "\n".join([f"- {e['date']} {e['title']}" for e in store["events"]
+                       if e.get("date", "") >= near][:80]) or "(없음)"
     buckets = "\n".join(
         f"[{b['key']}] {b['name']}\n  국문: {', '.join(b['ko'])}\n  영문: {', '.join(b['en'])}\n"
         f"  법안·규정: {', '.join(b['codes'])}\n  감시 기관·기업: {', '.join(b['watch'])}" for b in BUCKETS)
@@ -504,7 +511,7 @@ def generate(*, archive: bool = True) -> tuple[str, float] | None:
     prompt, oldest = build_prompt(store, today)
     from bot.screener import _call_pro, _USD_TO_KRW
     try:
-        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True)
+        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True, thinking_budget=THINKING_BUDGET)
     except Exception as exc:                                    # noqa: BLE001
         log.exception("supply_chain: Pro call failed: %s", exc)
         return None
