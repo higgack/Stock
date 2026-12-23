@@ -1,4 +1,4 @@
-"""전략 공급망·정책 통제 트래커 — Daily Byte 의 한 갈래(매일 08:00 KST, 사용자 2026-12-23).
+"""전략 공급망·정책 통제 트래커 — Daily Byte 의 한 갈래(매일 08:30 KST, 사용자 2026-12-23).
 
 사용자가 첨부한 「전략 공급망·정책 통제 트래커」 형식: 5개 버킷(핵심광물·영구자석 / 반도체 소재·장비 통제 /
 방산·조선·드론 / 에너지·전력 / 의약품·바이오시큐어) · 다가오는 정책 절벽(D-N) · 버킷별 주별 추이 · 일별·주별
@@ -391,7 +391,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None) 
     span = f"{min(e['date'] for e in evs)} ~ {max(e['date'] for e in evs)}" if evs else "—"
     P = ['<div class="sc-head"><div><h1 style="margin:0">전략 공급망·정책 통제 트래커</h1>'
          f'<div class="sc-sub">기준 {today.isoformat()}(KST) · 수록 기간 {_e(span)} · 5개 버킷</div>'
-         '<div class="sc-sub">AI(Gemini)가 웹 검색으로 찾은 실제 보도·공시·정부 발표를 매일 08:00 에 누적합니다 — '
+         '<div class="sc-sub">AI(Gemini)가 웹 검색으로 찾은 실제 보도·공시·정부 발표를 매일 08:30 에 누적합니다 — '
          '사실 여부는 각 기록의 원문 링크로 확인하십시오.</div></div>'
          f'<div class="sc-total">{total}건<small>누적</small></div></div>']
     P.append('<div class="sc-pills"><div class="sc-pill sc-pill-all">전체<b>' + str(total) + '건</b></div>' + "".join(
@@ -478,7 +478,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None) 
             '<div class="sc-chips">' + "".join(f'<span class="sc-chip">{_e(t)}</span>' for t in e.get("tags") or []) + '</div>'
             f'<div class="sc-src">{src}</div></div>')
     P.append(f'<div class="sc-card"><h2>기록 목록 {total}건</h2>'
-             + ("".join(items) or '<div class="sc-sub">아직 기록이 없습니다 — 매일 08:00 KST 에 수집합니다.</div>') + '</div>')
+             + ("".join(items) or '<div class="sc-sub">아직 기록이 없습니다 — 매일 08:30 KST 에 수집합니다.</div>') + '</div>')
     P.append('<div class="sc-foot">수집: Gemini 2.5 Pro + Google 검색(웹 검색 근거). 날짜는 각국 관보·보도 기준이며 연장·유예 여부는 '
              '수시로 바뀔 수 있습니다. 투자 권유가 아닙니다.</div>')
     head = _SCREENER_CSS.replace("<title>Screener — Archive</title>", "<title>공급망·정책 통제 트래커</title>", 1)
