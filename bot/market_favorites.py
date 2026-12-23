@@ -12,9 +12,12 @@ import logging
 import os
 import threading as _threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta as _fav_td, timezone as _fav_tz
+
 from pathlib import Path
 from typing import Optional
+
+_FAV_KST = _fav_tz(_fav_td(hours=9))
 
 log = logging.getLogger("bot.market_favorites")
 
@@ -24,7 +27,7 @@ _FAVORITES_FILE = Path.home() / ".tradingagents" / "market_favorites.json"
 def _future_or_none(d_str):
     """다음 실적일이 오늘 이전(stale)이면 None — 빈칸 표시용."""
     try:
-        if d_str and str(d_str)[:10] >= datetime.now().strftime("%Y-%m-%d"):
+        if d_str and str(d_str)[:10] >= datetime.now(_FAV_KST).strftime("%Y-%m-%d"):
             return str(d_str)[:10]
     except Exception:
         pass
@@ -394,7 +397,7 @@ def add_favorite(ticker: str) -> Optional[dict]:
 
     price = info.get("regularMarketPrice") or info.get("currentPrice")
     currency = info.get("currency", "USD")
-    now = datetime.now()
+    now = datetime.now(_FAV_KST)          # 저장일 = KST(규칙 10a — VM 로컬은 UTC)
 
     _en_name = info.get("longName") or info.get("shortName") or ticker
     entry = {
@@ -1102,7 +1105,7 @@ def _compute_favorites_with_prices() -> list[dict]:
             # 추정 포함)로 폴백 — 하이닉스 2026-07-29 케이스(사용자 2026-06-11).
             if not f.get("next_earnings"):
                 try:
-                    today_s = datetime.now().strftime("%Y-%m-%d")
+                    today_s = datetime.now(_FAV_KST).strftime("%Y-%m-%d")
                     fut = [d for d in _slow_earn_dates(_sym, tk, slow) if d >= today_s]
                     if fut:
                         f["next_earnings"] = fut[0]

@@ -483,6 +483,12 @@ def log_analysis(ticker: str, elapsed_sec: float, cache_hit: bool) -> None:
 # a separate timer process and must NOT be attributed to the ticker.
 _ANALYSIS_COST_SUBSYSTEMS = (None, "", "chart_translate")
 
+# 종목분석 밖의 보조 AI 호출 — 종목조회 화면의 지배구조·기술지표·화면 번역과 자산 종목 매칭.
+# 옛 판의 비용 카드·/usage 는 모르는 subsystem 을 전부 '분석' 에 접어, 이 몫이 종목분석
+# 비용처럼 보였다(#45 한 칸이 두 모집단을 센다). 두 화면이 이 한 목록을 쓴다(#38).
+AUX_COST_SUBSYSTEMS = ("gov", "technical", "dashboard_translate", "portfolio")
+AUX_COST_LABEL = "보조(지배구조·기술지표·번역·자산매칭)"
+
 
 def sum_analysis_cost_krw(since_ts: float, until_ts: float | None = None) -> int:
     """KRW cost of one analysis run, summed from the usage log over
