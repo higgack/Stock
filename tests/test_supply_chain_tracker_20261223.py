@@ -1,0 +1,119 @@
+"""전략 공급망·정책 통제 트래커(Daily Byte 갈래, 매일 08:00 — 사용자 2026-12-23)."""
+import json
+from datetime import date
+
+from bot import supply_chain_tracker as sc
+
+T = date(2026, 12, 23)
+
+
+def _raw(**kw):
+    base = {"events": [
+        {"date": "2026-12-22", "bucket": "semis", "type": "정책·규제", "title": "BIS Entity List 47곳 추가",
+         "source": "InsideTrade", "region": "미국", "summary": "요약", "tags": ["BIS"], "url": "https://x.example/a?utm=1"},
+        {"date": "2026-12-25", "bucket": "semis", "type": "뉴스·보도", "title": "미래 기사", "url": "https://x/b"},
+        {"date": "2026-12-21", "bucket": "모르는버킷", "type": "뉴스·보도", "title": "버킷 없음"},
+        {"date": "2026-12-20", "bucket": "핵심광물·영구자석", "type": "이상한유형", "title": "LS전선 영구자석 공장",
+         "url": "javascript:alert(1)"}],
+        "cliffs": [{"date": "2027-01-01", "title": "DFARS 확대", "body": "b", "source": "DFARS", "url": "https://d"},
+                   {"date": "2026-12-01", "title": "지난 일정"}],
+        "watching": "BIOSECURE 명단"}
+    base.update(kw)
+    return "```json\n" + json.dumps(base, ensure_ascii=False) + "\n```"
+
+
+def test_parse_filters_future_unknown_and_unsafe_urls():
+    got = sc.parse_ai(_raw(), T, oldest=date(2026, 12, 1))
+    titles = [e["title"] for e in got["events"]]
+    assert titles == ["BIS Entity List 47곳 추가", "LS전선 영구자석 공장"]     # 미래·모르는 버킷 제외
+    ls = got["events"][1]
+    assert ls["bucket"] == "minerals" and ls["type"] == "뉴스·보도" and ls["url"] == ""   # 이름→키, javascript: 차단
+    assert [c["title"] for c in got["cliffs"]] == ["DFARS 확대"]                       # 지난 절벽 제외
+    assert sc.parse_ai("그냥 글", T, oldest=T) is None
+
+
+def test_parse_drops_events_older_than_window():
+    got = sc.parse_ai(_raw(), T, oldest=date(2026, 12, 21))
+    assert [e["title"] for e in got["events"]] == ["BIS Entity List 47곳 추가"]
+
+
+def test_merge_dedups_by_url_and_title_and_keeps_cliffs_when_answer_empty():
+    store = {"events": [], "cliffs": [], "watching": ""}
+    got = sc.parse_ai(_raw(), T, oldest=date(2026, 12, 1))
+    assert len(sc.merge(store, got, T)) == 2
+    again = sc.parse_ai(_raw(), T, oldest=date(2026, 12, 1))
+    again["events"][0]["url"] = "https://x.example/a"          # 쿼리만 다른 같은 기사
+    assert sc.merge(store, again, T) == []
+    assert len(store["events"]) == 2
+    sc.merge(store, {"events": [], "cliffs": []}, date(2026, 12, 24))
+    assert [c["title"] for c in store["cliffs"]] == ["DFARS 확대"]                    # 답이 비면 남은 일정 유지
+    sc.merge(store, {"events": [], "cliffs": []}, date(2027, 1, 2))
+    assert store["cliffs"] == []                                                       # 지나면 빠진다
+
+
+def test_store_read_failure_refuses_overwrite(tmp_path):
+    p = tmp_path / "events.json"
+    p.write_text("{깨짐", encoding="utf-8")
+    st = sc.load_store(p)
+    assert st.get("_read_failed")
+    sc.save_store(st, p)
+    assert p.read_text(encoding="utf-8") == "{깨짐"
+
+
+def test_render_and_telegram(monkeypatch):
+    store = {"events": [], "cliffs": [], "watching": "w"}
+    added = sc.merge(store, sc.parse_ai(_raw(), T, oldest=date(2026, 12, 1)), T)
+    html = sc.render_page(store, T, new_keys={sc.event_key(added[0])})
+    assert "D-9" in html and "BIS Entity List 47곳 추가" in html and "NEW" in html and "지켜보는 중" in html
+    assert "반도체 소재·장비 통제" in html and "<svg" in html
+    txt = sc.telegram_text(store, added, T)
+    assert "새 기록 2건" in txt and "D-9" in txt and "supply_chain.html" in txt
+
+
+def test_generate_end_to_end(monkeypatch, tmp_path):
+    import bot.daily_kr_flow as k
+    import bot.screener as scr
+    import bot.us_market_daily as u
+    from bot import dashboard as dash
+    monkeypatch.setattr(sc, "STORE", tmp_path / "events.json")
+    monkeypatch.setattr(dash, "ARCHIVE_ROOT", tmp_path)
+    monkeypatch.setattr(u, "_ARCHIVE_DIR", str(tmp_path / "arch"))
+    monkeypatch.setattr(u, "_log_usage", lambda *a: None)
+    monkeypatch.setattr(k, "_effective_key", lambda: "x")
+    monkeypatch.setattr(dash, "regenerate_daily_byte_index", lambda: None)
+    monkeypatch.setattr(sc, "today_kst", lambda: T)
+    seen = {}
+
+    def fake(key, prompt, enable_grounding=False):
+        seen["p"] = prompt
+        return _raw(), 1000, 2000
+    monkeypatch.setattr(scr, "_call_pro", fake)
+    text, cost = sc.generate()
+    assert "2026-11-23 ~ 2026-12-23" in seen["p"]                 # 첫 실행 = 30일
+    assert (tmp_path / "supply_chain.html").exists() and "새 기록 2건" in text
+    rec = json.loads(next((tmp_path / "arch").rglob("*_supply_chain.json")).read_text())
+    assert rec["kind"] == "supply_chain" and rec["new"] == 2
+    sc.generate()
+    assert "2026-12-20 ~ 2026-12-23" in seen["p"] and "BIS Entity List" in seen["p"]   # 다음부턴 3일 + 중복 목록
+
+
+def test_weekly_kr_ignores_supply_chain(monkeypatch, tmp_path):
+    from bot import daily_kr_weekly as w
+    d = tmp_path / "2026-12-22"
+    d.mkdir()
+    (d / "080000_supply_chain.json").write_text(json.dumps({"kind": "supply_chain", "body": "SC"}))
+    (d / "190000_daily_byte.json").write_text(json.dumps({"kind": "daily", "body": "KR"}))
+    monkeypatch.setattr(w, "_DAILY_BYTE_ARCHIVE_DIR", str(tmp_path))
+    monkeypatch.setattr(w, "_week_dates", lambda: ["2026-12-22"])
+    assert [r["body"] for r in w._load_week_briefs()] == ["KR"]
+
+
+def test_cliffs_are_unioned_and_new_badge_survives_rerender():
+    store = {"events": [], "cliffs": [], "watching": ""}
+    sc.merge(store, sc.parse_ai(_raw(), T, oldest=date(2026, 12, 1)), T)
+    other = {"events": [], "cliffs": [{"date": "2027-01-09", "title": "USTR 301 제외 만료", "body": "", "source": "", "url": ""}]}
+    sc.merge(store, other, date(2026, 12, 24))
+    assert [c["title"] for c in store["cliffs"]] == ["DFARS 확대", "USTR 301 제외 만료"]
+    html = sc.render_page(store, T)                    # new_keys 없이(자정·목록 재생성)
+    assert html.count('class="sc-new"') == 2
+    assert 'class="sc-new"' not in sc.render_page(store, date(2026, 12, 24))

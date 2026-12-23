@@ -2275,6 +2275,7 @@ def _render_index(records: list[dict]) -> tuple[str, dict[str, str]]:
         ' · <a href="valuechain.html">🔗 밸류체인</a>'
         f' · <a href="trade/">🌏 수출입</a>'
         ' · <a href="daily_byte.html">📰 Daily Byte</a>'
+        ' · <a href="supply_chain.html">🧭 공급망 트래커</a>'
         ' · <a href="daily_inst.html">🏦 Daily 기관매수</a>'
         ' · <a href="sentiment_map.html">🗺️ 국가별 심리지도</a>'
         ' · <a href="sector_mix.html">🌐 국가별 섹터혼합</a>'
@@ -13216,7 +13217,8 @@ def _render_daily_byte_page(runs: list[dict]) -> str:
     # 최신이야?' 에 답을 못 한다 — 실측: KR 이 08-27 에 멈춘 동안 이 칸은
     # 미국 09-04 를 띄우고 있었다(#52 조용한 것과 죽은 것 · #43).
     _db_kr = _feed_latest_ts([r for r in runs
-                              if not _daily_byte_is_us(r.get("kind"))])
+                              if not _daily_byte_is_us(r.get("kind"))
+                              and r.get("kind") != "supply_chain"])   # 공급망 트래커는 따로(2026-12-23)
     _db_us = _feed_latest_ts([r for r in runs
                               if _daily_byte_is_us(r.get("kind"))])
 
@@ -13229,7 +13231,7 @@ def _render_daily_byte_page(runs: list[dict]) -> str:
     · <a href="daily_inst.html">🏦 Daily 기관매수</a>
   </div>
   <h1>📰 Daily Byte — Archive</h1>
-  <p class="sub">장 마감 후 시장 브리프 · 🇰🇷 19:00 / 🇺🇸 08:00 / 📅 Weekly 22:00 (KST) · 수급·시황 관찰(교육·정보), 투자 권유 아님</p>
+  <p class="sub">장 마감 후 시장 시황판 · 🇰🇷 19:00 / 🇺🇸 08:00 / 🧭 <a href="supply_chain.html">공급망·정책 트래커</a> 매일 08:00 / 📅 Weekly 22:00 (KST) · 수급·시황 관찰(교육·정보), 투자 권유 아님</p>
 
   <div class="stats">
     <div class="stat"><div class="stat-v">{total_runs}</div><div class="stat-l">총 브리프</div></div>
@@ -13307,7 +13309,8 @@ def _render_daily_byte_page(runs: list[dict]) -> str:
                 kind = r.get("kind", "daily")
                 is_weekly = kind == "weekly"
                 is_us = kind == "us_daily"
-                kind_badge = ("📅 한국 Weekly" if is_weekly
+                kind_badge = ("🧭 공급망·정책 트래커" if kind == "supply_chain"
+                              else "📅 한국 Weekly" if is_weekly
                               else "📅 미국 Weekly" if kind == "us_weekly"
                               else "🇺🇸 미국 Daily" if is_us
                               else "🇰🇷 한국 Daily")
@@ -13361,6 +13364,10 @@ def _render_daily_byte_page(runs: list[dict]) -> str:
 
                 # 시황판(사용자 2026-12-23) — 레코드에 데이터가 있으면 전체 화면으로 가는 링크.
                 _bd = r.get("board") if isinstance(r.get("board"), dict) else None
+                if kind == "supply_chain":
+                    img_html = ('<a href="supply_chain.html" style="display:inline-block;margin:6px 0 12px;'
+                                'padding:8px 14px;border-radius:8px;background:var(--accent);color:#fff;'
+                                'font-weight:600;text-decoration:none">🧭 트래커 전체 보기 →</a>') + img_html
                 if _bd:
                     from bot.daily_byte_board import board_rel as _db_rel
                     img_html = (f'<a href="{_html.escape(_db_rel(_bd.get("market", "kr"), _bd.get("session_date", "")))}" '
@@ -13406,6 +13413,11 @@ def regenerate_daily_byte_index() -> None:
         except Exception as exc:                                # noqa: BLE001
             nb = 0
             log.warning("dashboard: daily_byte board render failed: %s", exc)
+        try:   # 공급망 트래커 — 자정 재생성에서 D-N 이 하루씩 줄어들게(저장분만 읽는다)
+            from bot.supply_chain_tracker import regenerate_page as _sc_regen
+            _sc_regen()
+        except Exception as exc:                                # noqa: BLE001
+            log.warning("dashboard: supply_chain page render failed: %s", exc)
         log.info("dashboard: daily_byte.html regenerated (%d runs, 시황판 %d개 갱신)", len(runs), nb)
     except Exception as exc:
         log.warning("dashboard: daily_byte regen failed: %s", exc)
@@ -19925,6 +19937,7 @@ def _render_market_page(data: dict) -> str:
     &middot; <a href="econ_calendar.html">📅 경제캘린더</a>
     &middot; <a href="daily_inst.html">🏦 Daily 기관매수</a>
     &middot; <a href="daily_byte.html">📰 Daily Byte</a>
+    &middot; <a href="supply_chain.html">🧭 공급망 트래커</a>
     &middot; <a href="reddit_insider.html">📨 레딧</a>
     &middot; <a href="blog.html">📝 블로그</a>
     &middot; <a href="trade/">🌏 수출입</a>

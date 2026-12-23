@@ -1,0 +1,14 @@
+[Unit]
+Description=전략 공급망·정책 통제 트래커 — Daily Byte 갈래, 웹 검색 수집·누적·텔레그램 푸시 (매일 08:00 KST)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=higgack
+WorkingDirectory=/home/higgack/stock
+EnvironmentFile=/home/higgack/stock/.env
+ExecStart=/home/higgack/stock/.venv/bin/python -m bot.supply_chain_tracker
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=900
