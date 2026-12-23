@@ -23,9 +23,12 @@ env 설정 시 자동 활성. US 종목은 E0 유지. KIS 미설정 시 전체 E
 """
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import math
+import shutil
+import threading
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -65,23 +68,97 @@ def _new_account() -> dict:
     }
 
 
+# 장부 보호(사용자 2026-12-23 '추가 기능'): ① 읽기-고치기-쓰기를 한 프로세스 안에서 잠근다 —
+# 텔레그램 명령(이벤트 루프)과 분석 스레드의 자동 주문(paper_signals)이 동시에 장부를 고치면
+# 한쪽 변경이 사라졌다(#344 락은 전원이 참여할 때만). ② 장부 파일이 깨졌을 때 **새 장부를
+# 돌려주면 다음 저장이 옛 장부를 영영 지웠다** — 깨진 파일은 옆에 보관하고 직전 백업(.bak)에서
+# 되살린다. 읽기 자체가 실패(권한 등)하면 그 계정으로는 저장을 거부한다(빈 장부로 덮어쓰기 금지).
+_LEDGER_LOCK = threading.RLock()
+
+
+def _bak() -> Path:
+    return _ACCOUNT.with_suffix(".json.bak")   # _ACCOUNT 를 갈아 끼운 테스트도 따라간다
+
+
+def _ledger_locked(fn):
+    @functools.wraps(fn)
+    def wrapper(*a, **kw):
+        with _LEDGER_LOCK:
+            return fn(*a, **kw)
+    return wrapper
+
+
+def _with_defaults(acct: dict) -> dict:
+    for k, v in _new_account().items():     # 누락 필드 보정(스키마 진화 안전)
+        acct.setdefault(k, v)
+    return acct
+
+
+def _quarantine(path: Path, why: str) -> Path | None:
+    dst = path.with_name(f"{path.stem}.corrupt-{datetime.now(_KST):%Y%m%d-%H%M%S-%f}{path.suffix}")
+    try:
+        shutil.copy2(path, dst)
+        log.error("paper: 장부 파일을 읽지 못해 %s 로 보관했습니다(%s)", dst.name, why)
+        return dst
+    except OSError as exc:
+        log.error("paper: 깨진 장부 보관 실패(%s) — %s", why, exc)
+        return None
+
+
 def get_account() -> dict:
     try:
         acct = json.loads(_ACCOUNT.read_text(encoding="utf-8"))
-        # 누락 필드 보정(스키마 진화 안전).
-        base = _new_account()
-        for k, v in base.items():
-            acct.setdefault(k, v)
-        return acct
-    except (FileNotFoundError, json.JSONDecodeError, OSError):
+        if not isinstance(acct, dict):
+            raise ValueError("장부가 dict 가 아님")
+        return _with_defaults(acct)
+    except FileNotFoundError:
         return _new_account()
+    except (json.JSONDecodeError, ValueError, UnicodeDecodeError) as exc:
+        if _quarantine(_ACCOUNT, type(exc).__name__) is None:
+            # 보관 실패 — 깨진 원본이 유일한 사본이니 덮지 않는다(이 계정으로는 저장 거부)
+            acct = _new_account()
+            acct["_read_failed"] = f"깨진 장부 보관 실패({type(exc).__name__})"
+            return acct
+        try:
+            acct = json.loads(_bak().read_text(encoding="utf-8"))
+            if not isinstance(acct, dict):
+                raise ValueError("백업이 dict 가 아님")
+            log.error("paper: 직전 백업(%s)에서 장부를 되살렸습니다 — 마지막 저장 1회분이 빠졌을 수 있습니다",
+                      _bak().name)
+        except (OSError, ValueError) as exc2:
+            log.error("paper: 백업에서도 되살리지 못해 새 장부로 시작합니다(%s) — 옛 장부는 corrupt 파일에 있습니다",
+                      type(exc2).__name__)
+            acct = _new_account()
+        # 되살린 장부를 곧바로 제자리에 쓴다 — 안 쓰면 읽을 때마다 깨진 파일을 또 보관한다(독립 리뷰).
+        try:
+            tmp = _ACCOUNT.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(acct, ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(_ACCOUNT)
+        except OSError as exc3:
+            log.error("paper: 되살린 장부를 쓰지 못했습니다: %s", exc3)
+        return _with_defaults(acct)
+    except OSError as exc:
+        log.error("paper: 장부를 읽지 못했습니다(%s) — 이 상태로는 저장하지 않습니다", exc)
+        acct = _new_account()
+        acct["_read_failed"] = str(exc)
+        return acct
 
 
 def _save_account(acct: dict) -> None:
+    if acct.get("_read_failed"):
+        log.error("paper: 장부 읽기가 실패한 상태라 저장을 거부합니다(빈 장부로 덮어쓰지 않는다): %s",
+                  acct["_read_failed"])
+        return
     try:
         _HOME.mkdir(parents=True, exist_ok=True)
         tmp = _ACCOUNT.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(acct, ensure_ascii=False, indent=2), encoding="utf-8")
+        if _ACCOUNT.exists():
+            try:                              # 직전 판 1개 보관 — 다음에 깨지면 여기서 되살린다
+                json.loads(_ACCOUNT.read_text(encoding="utf-8"))
+                shutil.copy2(_ACCOUNT, _bak())
+            except (OSError, ValueError):
+                pass                          # 지금 파일이 깨져 있으면 좋은 백업을 덮지 않는다
         tmp.replace(_ACCOUNT)
     except OSError as exc:
         log.warning("paper: account save failed: %s", exc)
@@ -362,6 +439,7 @@ def _apply_fill_direct(acct: dict, ticker: str, qty: float, fill_native: float,
 
 
 # ─── public order API (I/O wrappers) ─────────────────────────────────────────
+@_ledger_locked
 def _order(ticker: str, qty: float, side: str, idem: Optional[str],
            limit: Optional[float] = None):
     ticker = (ticker or "").strip().upper()
@@ -444,6 +522,7 @@ def list_pending() -> list:
     return get_account().get("pending", [])
 
 
+@_ledger_locked
 def cancel_pending(token: str) -> tuple:
     """지정가 대기 주문 취소 — id 또는 ticker 또는 'all'. (ok, 메시지)."""
     acct = get_account()
@@ -463,6 +542,7 @@ def cancel_pending(token: str) -> tuple:
     return False, f"취소할 대기 주문 없음: {token}"
 
 
+@_ledger_locked
 def fill_pending() -> list:
     """가격 도달한 지정가 대기 주문을 시장가로 체결. 체결 메시지 리스트 반환.
     periodic 태스크가 호출. 각 체결은 _order(Risk Gate 포함)를 거친다.
@@ -509,6 +589,7 @@ def close_position(ticker: str, idem: Optional[str] = None):
     return _order(ticker, pos["qty"], "sell", idem)
 
 
+@_ledger_locked
 def reset():
     """계좌 초기화(페이퍼). 되돌릴 수 없음 — 호출부가 확인 책임.
 
@@ -532,6 +613,7 @@ def reset():
                   "(포지션·체결·대기·곡선·결정이력 삭제, 자동매매 설정 유지)")
 
 
+@_ledger_locked
 def purge_ticker(ticker: str) -> tuple:
     """개별 종목 리셋 — 그 종목 흔적 전부 삭제(테스트 정리용). 오픈 포지션은
     **원가를 현금에 환원**(매수 취소처럼, 매도 아님 → 실현손익 안 만듦) + 대기
@@ -580,6 +662,7 @@ def purge_ticker(ticker: str) -> tuple:
                   "(오픈 포지션 원가는 현금 환원, 매도 아님)")
 
 
+@_ledger_locked
 def snapshot_equity(equity_krw: Optional[float] = None) -> None:
     """오늘(KST) 자산 포인트를 equity_history 에 기록(같은 날이면 갱신 = 일별
     1점). `equity_krw` 미지정 시 summary 로 산출. 365점 cap. E0.5d 자산 추이
@@ -607,6 +690,7 @@ def auto_enabled() -> bool:
     return bool(get_account().get("auto_enabled"))
 
 
+@_ledger_locked
 def set_auto(on: bool) -> None:
     acct = get_account()
     acct["auto_enabled"] = bool(on)
@@ -629,6 +713,7 @@ def auto_size_pct() -> float:
         return DEFAULT_AUTO_SIZE_PCT
 
 
+@_ledger_locked
 def set_auto_size(pct: float) -> float:
     """자동매수 사이징 설정(1~50% clamp). 반영된 비율 반환."""
     pct = max(0.01, min(0.50, float(pct)))
@@ -676,6 +761,7 @@ def buy_value(ticker: str, krw_target: float, idem: Optional[str] = None,
     return ok, msg
 
 
+@_ledger_locked
 def _set_horizon(ticker: str, market: str, days: int) -> None:
     """auto 매수 포지션에 자동 청산일(진입+거래일 days) 기록. 휴장일 캘린더
     부재 시 캘린더-일 근사로 폴백."""

@@ -1525,7 +1525,10 @@ def _sig_diff(ws: Path, now: dict[str, str]) -> dict | None:
     except OSError:
         return None
     if prev is None:
-        return None
+        # 처음 도는 캠페인(⑨ 처럼 새로 붙은 것)의 첫 ⭐ 는 **알린다**(2026-12-23 — '첫 유의 판정 알림'). 옛 판은
+        # 처음이면 무조건 침묵해 새 캠페인이 첫 실행에서 낸 ⭐ 를 영영 안 알렸다. 기존 캠페인은 상태 파일이 이미
+        # 있어 이 갈래를 안 탄다(재알림 폭주 없음) — 그리고 ⭐ 가 없으면 여전히 조용히 기록만.
+        return {"added": [now[k] for k in sorted(now)], "removed": [], "first": True} if now else None
     added = [now[k] for k in sorted(now) if k not in prev]
     removed = [prev[k] for k in sorted(prev) if k not in now]
     return {"added": added, "removed": removed} if added or removed else None
@@ -1538,7 +1541,7 @@ def changes_text(changes: list) -> str:
         return ""
     lines = []
     for name, d in changes:
-        lines.append(f"\n<b>{_h.escape(name)}</b>")
+        lines.append(f"\n<b>{_h.escape(name)}</b>" + (" — 첫 판정" if d.get("first") else ""))
         lines += ["＋ " + _h.escape(x[2:]) for x in d.get("added", [])]
         lines += ["－ (사라짐) " + _h.escape(x[2:]) for x in d.get("removed", [])]
     out = ["🧪 <b>Alpha-lab ⭐ 변화</b> — insights.md 기록 후보입니다(판정 규칙은 마일스톤 참고)."]

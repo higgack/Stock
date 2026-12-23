@@ -1126,7 +1126,7 @@ _HELP_TEXT = """🧠 <b>주식분석 봇</b>
 
 ━━━━━━━━━
 <b>【채널 알림】</b>
-🚀 배포 · ⚠️ hang · ❌ 실패 · 📋 관심종목 DART공시(/dart_alert) · ⏰ 카드 알람 · 📰 Daily Byte 시황판(한 평일19:00·미 08:00·주간 한·미 일22:00) · 🎟️ 청약(평일10·14시) · 🏠 부동산(금09:00·1일) · 📝 블로그(30분) · 📣 DAJU 실적예정(실시간) · 📨 레딧(1분) · 🔍 대시보드 감사(매일08:00·이상 있을 때만)
+🚀 배포 · ⚠️ hang · ❌ 실패 · 📋 관심종목 DART공시(/dart_alert) · ⏰ 카드 알람 · 📰 Daily Byte(한 평일19:00·미 08:00·주간 한·미 일22:00) · 🎟️ 청약(평일10·14시) · 🏠 부동산(금09:00·1일) · 📝 블로그(30분) · 📣 DAJU 실적예정(실시간) · 📨 레딧(1분) · 🔍 대시보드 감사(매일08:00·이상 있을 때만) · 💸비용급증
 
 ━━━━━━━━━
 <b>【분석 &amp; 비용】</b> ~3분 · ₩100~150/회 (/compare ₩200~300)
@@ -4448,6 +4448,40 @@ async def _periodic_audit_sweep(application) -> None:
             log.exception("audit sweep failed")
 
 
+async def _periodic_cost_alert(application) -> None:
+    """AI 비용 급증 알림(사용자 2026-12-23 '추가 기능') — 1시간마다 오늘(KST) 비용을 최근 7일 평균과 비교해
+    `usage_tracker.COST_ALERT_RATIO` 배를 넘으면 **하루 한 번** 알린다. 보낸 날은 디스크에 적어 재시작해도
+    같은 날 다시 안 보낸다. 수신자는 다른 운영 알림과 같은 DART 공시알림 chat_id(별도 등록 절차를 만들지 않는다)."""
+    from bot import usage_tracker as _ut
+    while True:
+        try:
+            await asyncio.sleep(3600)
+            a = await asyncio.to_thread(_ut.cost_anomaly)
+            if not a:
+                continue
+            try:
+                sent = json.loads(_ut.COST_ALERT_STATE.read_text(encoding="utf-8")).get("date")
+            except (OSError, ValueError, AttributeError):
+                sent = None
+            if sent == a["date"]:
+                continue
+            from bot.dart_fav_alerts import status as _dfa_status
+            chat_id = (_dfa_status() or {}).get("chat_id")
+            if not chat_id:
+                log.info("cost alert: 오늘 ₩%s(평균의 %.1f배) — 수신 chat_id 없음, 발송 생략",
+                         f"{a['today_krw']:,}", a["ratio"])
+                continue
+            await application.bot.send_message(chat_id=chat_id, text=_ut.cost_anomaly_text(a),
+                                               parse_mode=ParseMode.HTML)
+            # 전달이 끝난 뒤에 기록한다 — 보내다 실패한 날을 '보냄' 으로 묻지 않는다(#410).
+            _ut.COST_ALERT_STATE.parent.mkdir(parents=True, exist_ok=True)
+            _ut.COST_ALERT_STATE.write_text(json.dumps({"date": a["date"]}), encoding="utf-8")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("cost alert failed")
+
+
 # 보드 재생성 주기. 사용자 2026-08-20 "6시간기준을 3시간으로 바꿔져.
 # 이거 시스템에 부하가 될까?" — 실측 근거로 답하면 **부담되지 않는다**:
 #   · FRED: 재생성 1회당 ~280콜(PPI 134 + CPI 74 + 유동성 53 + 전가 스프레드 쌍에만 쓰는 약 10종,
@@ -5271,6 +5305,7 @@ async def _on_startup(application) -> None:
     application._alpha_mentions_task = asyncio.create_task(_periodic_alpha_mentions(application))
     application._audit_sweep_task = asyncio.create_task(
         _periodic_audit_sweep(application))
+    application._cost_alert_task = asyncio.create_task(_periodic_cost_alert(application))
     application._paper_pending_task = asyncio.create_task(_periodic_paper_pending(application))
     application._market_refresh_task = asyncio.create_task(_periodic_market_refresh())
     application._fav_refresh_task = asyncio.create_task(

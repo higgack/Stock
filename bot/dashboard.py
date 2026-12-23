@@ -20926,6 +20926,19 @@ def _render_asia_page(data: dict) -> str:
 # (2026-06-11 트리거 확장, 실수기록 #11: '배포 완료 ≠ 서버 프로세스에 로드됨').
 
 
+def _write_text_if_changed(path: Path, body: str) -> bool:
+    """내용이 다를 때만 원자적으로 쓴다(임시 파일 + replace). 쓴 경우 True. 지금 파일을 못 읽으면 쓴다."""
+    try:
+        if path.exists() and path.read_text(encoding="utf-8") == body:
+            return False
+    except (OSError, UnicodeDecodeError):
+        pass
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(body, encoding="utf-8")
+    tmp.replace(path)
+    return True
+
+
 def regenerate_market_index() -> None:
     """Fetch market data and write market.html under ARCHIVE_ROOT."""
     try:
@@ -20937,20 +20950,19 @@ def regenerate_market_index() -> None:
         ARCHIVE_ROOT.mkdir(parents=True, exist_ok=True)
         # 원자 쓰기 — 1분 주기로 빨라지며 half-write 읽힘 창 차단
         # (SV C-B 클래스, temp + os.replace).
-        target = ARCHIVE_ROOT / "market.html"
-        tmp = target.with_suffix(".html.tmp")
-        tmp.write_text(html, encoding="utf-8")
-        tmp.replace(target)
+        # 내용이 같으면 쓰지 않는다(2026-12-23 부하 절감) — 30초마다 같은 60KB 를 다시 쓰면 디스크 쓰기만 늘고,
+        # 파일 시각이 바뀌어 업데이트 배너(HEAD 폴링)가 '새 내용' 으로 오판한다(#271·#442). 실측: 같은 데이터면
+        # 렌더 결과가 1분 간격에도 바이트 단위로 같다(렌더 시각을 찍지 않는다).
+        wrote = [nm for nm, body in (("market.html", html),) if _write_text_if_changed(ARCHIVE_ROOT / nm, body)]
         # ASIA 별도 대시보드도 같은 data 로 함께 렌더(추가 fetch 0, 사용자
         # 2026-06-15 — 홈에서 일·중·홍·대 분리). 실패해도 market.html 은 유지.
         try:
-            atmp = (ARCHIVE_ROOT / "asia.html").with_suffix(".html.tmp")
-            atmp.write_text(_inject_update_banner(_render_asia_page(data)),
-                            encoding="utf-8")
-            atmp.replace(ARCHIVE_ROOT / "asia.html")
+            if _write_text_if_changed(ARCHIVE_ROOT / "asia.html",
+                                      _inject_update_banner(_render_asia_page(data))):
+                wrote.append("asia.html")
         except Exception as aexc:
             log.warning("dashboard: asia.html regen failed: %s", aexc)
-        log.info("dashboard: market.html + asia.html regenerated")
+        log.debug("dashboard: market/asia regenerated — 바뀌어 쓴 파일 %s", wrote or "없음")
     except Exception as exc:
         log.warning("dashboard: market.html regen failed: %s", exc)
 
