@@ -4259,7 +4259,7 @@ async def _periodic_research_archive() -> None:
 
 
 async def _periodic_alpha_mentions(application=None) -> None:
-    """Alpha-lab '언급 급증' 캠페인(bot.alpha_mentions) + 이벤트 스터디 ①~⑧(bot.alpha_events) — 하루 한 번
+    """Alpha-lab '언급 급증' 캠페인(bot.alpha_mentions) + 이벤트 스터디 ①~⑨(bot.alpha_events) — 하루 한 번
     (KST 07:00 이후 첫 깨어남).
 
     thesis 봇의 ~/Thesis/data/alpha/*.csv 를 읽기만 하고 결과는 ~/alpha_mentions 에 쓴다(사용자

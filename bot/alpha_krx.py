@@ -26,6 +26,7 @@ log = logging.getLogger(__name__)
 KST = timezone(timedelta(hours=9))
 CALL_BUDGET = 300          # 한 실행(run_all)이 KRX 에 새로 묻는 날짜 수 상한
 SIZE_BUCKETS = 5
+NET_INVESTOR = {"fnet": "외국인", "inet": "기관합계"}   # kind → pykrx 투자자 이름(daily_inst 가 쓰는 '기관합계' 와 같은 표기)
 PAUSE_SEC = 0.5            # 실호출 사이 간격(테스트는 _pykrx_fetch 를 갈아 끼워 안 탄다)
 
 
@@ -50,7 +51,8 @@ def _today() -> date:
 
 
 def _pykrx_fetch(d: date, kind: str, budget: Budget) -> dict | None:
-    """kind='size' → {코드: 분위(1~5)} · 'ohlcv' → {코드: [시가, 종가]}. 못 받으면 None(캐시하지 않는다)."""
+    """kind='size' → {코드: 분위(1~5)} · 'cap' → {코드: 시총(원)} · 'ohlcv' → {코드: [시가, 종가]} ·
+    'fnet'/'inet' → {티커(.KS/.KQ): 외국인/기관 순매수대금(원)}. 못 받으면 None(캐시하지 않는다)."""
     try:
         from bot.pykrx_client import krx_login_ready
         if not krx_login_ready():
@@ -58,11 +60,15 @@ def _pykrx_fetch(d: date, kind: str, budget: Budget) -> dict | None:
             return None
         from pykrx import stock
 
+        from bot.daily_inst import _ensure_krx_timeout
         from bot.kr_bulk_rank import _frame
     except Exception as exc:                                   # noqa: BLE001
         budget.reason = f"pykrx 사용 불가({type(exc).__name__})"
         return None
     ds = d.strftime("%Y%m%d")
+    # pykrx 요청엔 기본 timeout 이 없다 — KRX 가 응답 없이 멈추면 정기 실행 스레드가 영영 안 돌아온다(독립 리뷰 2026-12-23,
+    # daily_inst 가 같은 이유로 붙이는 어댑터). 재로그인이 세션을 바꿀 수 있어 조회마다(순매수는 시장마다) 다시 붙인다.
+    _ensure_krx_timeout()
     if budget.calls > 1:
         import time
         time.sleep(PAUSE_SEC)                     # 하루 최대 CALL_BUDGET 번 — 연달아 두드리지 않는다
@@ -79,6 +85,42 @@ def _pykrx_fetch(d: date, kind: str, budget: Budget) -> dict | None:
             if v > 0:
                 caps[str(i).zfill(6)] = v
         return size_buckets(caps) or None
+    if kind == "cap":
+        df, note = _frame(stock, "get_market_cap_by_ticker", ds, market="ALL")
+        if df is None or "시가총액" not in df.columns:
+            return None
+        caps = {}
+        for i in df.index:
+            try:
+                v = float(df.loc[i, "시가총액"])
+            except (TypeError, ValueError):
+                continue
+            if v > 0:
+                caps[str(i).zfill(6)] = v
+        return caps or None
+    if kind in NET_INVESTOR:
+        # 외국인·기관 순매수대금(원) — KOSPI·KOSDAQ 각 1콜(Daily 기관매수 `daily_inst.fetch_nets` 와 같은 호출, #38).
+        # 한 시장이라도 비거나 전 종목 0 이면 **통째로** 못 받은 것이다(#280 반쪽을 완전본으로 굽지 않는다).
+        out = {}
+        for mkt, sfx in (("KOSPI", ".KS"), ("KOSDAQ", ".KQ")):
+            _ensure_krx_timeout()
+            df, note = _frame(stock, "get_market_net_purchases_of_equities", ds, ds, mkt, NET_INVESTOR[kind])
+            col = next((c for c in (df.columns if df is not None else [])
+                        if "순매수" in str(c) and "대금" in str(c)), None)
+            if df is None or col is None:
+                return None
+            nonzero = 0
+            for i in df.index:
+                try:
+                    v = float(df.loc[i, col])
+                except (TypeError, ValueError):
+                    continue
+                if v == v:
+                    out[f"{str(i).zfill(6)}{sfx}"] = v
+                    nonzero += bool(v)
+            if not nonzero:
+                return None
+        return out or None
     df, note = _frame(stock, "get_market_ohlcv_by_ticker", ds, market="ALL")
     if df is None or "시가" not in df.columns or "종가" not in df.columns:
         return None

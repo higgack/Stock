@@ -517,7 +517,9 @@ def test_mention_market_events_split_inside_outside(tmp_path, monkeypatch):
     assert (keys[0], "언급 수준 하위 10% · 내 유니버스") in got
     assert (keys[1], "언급 수준 하위 10% · 유니버스 밖") in got
     assert info["mine"] == 2 and info["ambiguous"] == 1 and info["mapped_by"]["market"] == 19
-    assert "mention_market" in ae.CAMPAIGNS and list(ae.CAMPAIGNS)[-2] == "mention_market"
+    # 2026-12-23 ⑨ 추가로 끝 위치 리터럴이 깨졌다(#67·#85 위치는 규약이 아니라 결과) — 순서 관계만 본다
+    names = list(ae.CAMPAIGNS)
+    assert "mention_market" in names and names.index("mention_market") == names.index("ir_events") - 1
 
 
 def test_cross_section_ties_included_whole_and_markets_split():
@@ -613,7 +615,8 @@ def test_ir_events_groups_and_point_in_time_controls(tmp_path, monkeypatch):
     assert {k for k, d in ctrl if d == "2026-05-20"} == {"KR:278650"}
     # 2025-01-10: 그 전에 IR 한 종목이 없다 — 대조 없음(미래 IR 을 보고 고르지 않는다)
     assert not any(d == "2025-01-10" for _, d in ctrl)
-    assert list(ae.CAMPAIGNS)[-1] == "ir_events"
+    names = list(ae.CAMPAIGNS)
+    assert names.index("ir_events") > names.index("mention_market")     # 위치 리터럴 대신 순서(#67·#85)
 
 
 def test_ir_events_missing_file_says_why(tmp_path, monkeypatch):
