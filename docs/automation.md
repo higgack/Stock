@@ -52,7 +52,7 @@
 | `realestate-byte-monthly.timer` | 매월 1일 09:00 KST | `bot.realestate_monthly` | 부동산 월간 |
 | `screener-gics-check.timer` | 분기(3/6/9/12월 5일 09:00) | `bot.screener_gics_check` | GICS 분류 정합성 점검 |
 | `blog-watch.timer` | 30분 | `bot.blog_watch` | 감시 블로그 신규글 수집 |
-| `reddit-insider-watch.timer` | 1분 | `bot.reddit_insider_watch` | 레딧 인사이더 감시 |
+| `reddit-insider-watch.timer` | 1분 | `bot.reddit_insider_watch` | 레딧 인사이더 감시 · `tg-poll-listener` 가 돌면 건너뜀(폴백) |
 | `portfolio-watch.timer` | 2분 | `bot.portfolio_watch` | 업로드 포트폴리오 변동 감시 · 같은 'Noah의 RAG' 채널의 **글**을 🗞️ 보유종목 News 수신함(`~/.tradingagents/holdings_news/tg_inbox.jsonl`, 14일)에 남긴다 — 이미 받은 메시지만 쓰므로 텔레그램 요청 추가 0(처음 한 번만 최근 사흘 치를 거슬러 담는다) |
 | `watchlist-check.timer` | 30분 | `bot.watchlist` | 조건 알림(rsi/price/sma/52w/earnings) 체크 |
 | `stock-bot-update.timer` | 1분 | `deploy/auto-update.sh` | git 폴링 → 코드 변경 시 재배포(base 브랜치만 감시, **squash merge = 배포**) · 봇은 가져온 변경마다 재시작 · 대시보드·DAJU 리스너는 그 프로세스가 import 하는 코드(`bot/*.py` · `bot/scripts/`·`bot/screener_themes/` · `trade/*.py` · `trade/data/` · `TradingAgents/tradingagents/**`)가 바뀐 배포에서 재시작(#423 — 옛 조건은 대시보드 `bot/*.py` 뿐 · DAJU 는 **돌고 있을 때만**: 미설치·세션 미인증·중지 상태를 되살리지 않는다 · 재시작 뒤 3초에 살아 있는지 보고 아니면 알린다 · 실패 알림은 권한 부재/재시작 실패를 가른다(sudo 는 `LC_ALL=C` — 권한 문구가 번역되면 갈래가 틀어진다) · `deploy/` 가 바뀐 배포는 install.sh 를 부르고 출력은 `STOCK_INSTALL_LOG`(기본 `/tmp/stock-bot-install.log`)에 남긴다 · 재시작 사이의 알림은 백필이 없어 놓칠 수 있다 · 최근 30일 142배포 실측: 대시보드 114→136회 · DAJU 0→136회) · ⚠️ 이 스크립트를 바꾼 배포는 옛 판이 끝까지 처리한다(`trade-bot-update` 행과 같은 이유 — 유닛이 레포 안의 이 파일을 직접 실행하고 `git reset --hard` 가 파일을 새 inode 로 바꾼다). 새 판정은 그다음 배포부터다 |
@@ -104,6 +104,7 @@
 | 서비스 | 소스 | 하는 일 | Kill-switch |
 |---|---|---|---|
 | `daju-listener.service` | `bot.daju_watch` | DAJU(다주) 실적 예정 알림 실시간 포워드 → 블로그 대시보드 아카이브 · 배포: `deploy/auto-update.sh` 가 상시 코드 변경 시 **돌고 있을 때만** 재시작하고 3초 뒤 살아 있는지 본다(#423 — 옛 판은 배포가 한 번도 재시작하지 않아 파서·블로그 렌더러가 옛 코드였다) | 세션 미인증(exit 78) → RestartPreventExitStatus 로 hot-loop 방지 |
+| `tg-poll-listener.service` | `bot.tg_poll_listener` | 레딧(1분)·자산(2분) 수집을 **한 번 접속한 채로** 같은 연결로 돈다(2026-12-23 — 옛 oneshot 이 매번 접속·인증하던 것 대체). `reddit-insider-watch`·`portfolio-watch` 타이머는 유지: 유닛 `ExecCondition` 이 리스너가 active 면 건너뛰고 멈추면 이어받는다. 15분간 수집 성공이 없으면 exit 1 → 재시작. 배포: 돌고 있을 때만 재시작 | 세션 미인증·키 없음(exit 78) → RestartPreventExitStatus, 타이머가 이어받음 |
 | `trade-bot-beon-listener.service` | `trade.scripts.listen_beon` | BeOn_BeClear(대만·중국·일본 수출통계) 실시간 forward | 위와 동일 패턴 + 세션 형식 불일치도 알리고 exit 78(#404) |
 | `trade-bot-beon-sync.timer`(2h) | `trade.scripts.backfill_beon` | 리스너 다운타임 안전망(--lookback-days 2 기본) | 없음(idempotent 재스캔) · 세션 형식 불일치는 생성 전에 멈추고 알린다(#404) · 실행 예산(`TRADE_SYNC_DEADLINE_S`) 안에서 알림과 함께 끝낸다 — 넘길 FloodWait 은 기다리지 않고, 훑기·포워드 모두 글·유닛마다 예산을 다시 보며, telethon 자동 대기 상한도 남은 예산에 맞춘다(#432) |
 | `trade-bot-badonion-listener.service` | `trade.scripts.listen_badonion` | 나쁜양파(태국·말련·필리핀·멕시코 등) 실시간 forward — 재게시 글은 큐에 넣기 **전에** 원래 출처를 보증(#411 · 못 쓰면 큐에 안 넣고 알림 — 같은 사유는 **전달이 확인되면** 프로세스당 한 번, 못 간 알림은 10분 뒤 같은 사유가 다시 나면 다시 — → 주기 sync 가 회수) | 세션 미인증·세션 형식 불일치(exit 78, #404) |

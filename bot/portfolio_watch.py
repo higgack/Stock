@@ -129,7 +129,8 @@ def _push_confirm(text: str) -> bool:
     return ok
 
 
-async def _run_async() -> int:
+async def _run_async(client=None) -> int:
+    """`client` 를 주면(상시 리스너, 2026-12-23) 그 연결로 한 번 훑고 끊지 않는다 — 안 주면 옛 oneshot 그대로."""
     try:
         from telethon import TelegramClient
         from telethon.errors import SessionPasswordNeededError, FloodWaitError
@@ -163,16 +164,18 @@ async def _run_async() -> int:
     last_msg_id = int(state.get("last_msg_id") or 0)
     initialized = bool(state.get("initialized"))
 
-    client = TelegramClient(session_path, api_id_int, api_hash)
-    try:
-        await client.start()
-    except SessionPasswordNeededError:
-        log.error("2단계 인증 비밀번호 필요 — 첫 실행 시 직접 prompt 응답")
-        return 2
-    except Exception as exc:
-        # 세션 lock(reddit watcher 와 동시 실행) 등 → 다음 폴링 재시도.
-        log.warning("Telethon 시작 실패(다음 폴링 재시도): %s", exc)
-        return 0
+    own = client is None
+    if own:
+        client = TelegramClient(session_path, api_id_int, api_hash)
+        try:
+            await client.start()
+        except SessionPasswordNeededError:
+            log.error("2단계 인증 비밀번호 필요 — 첫 실행 시 직접 prompt 응답")
+            return 2
+        except Exception as exc:
+            # 세션 lock(reddit watcher 와 동시 실행) 등 → 다음 폴링 재시도.
+            log.warning("Telethon 시작 실패(다음 폴링 재시도): %s", exc)
+            return 0
 
     processed = 0
     n_txt = 0
@@ -285,7 +288,8 @@ async def _run_async() -> int:
         state.update({"initialized": True, "ids": sorted(seen_ids), "last_msg_id": last_msg_id})
         _save_seen(state)
     finally:
-        await client.disconnect()
+        if own:
+            await client.disconnect()
 
     log.info("portfolio_watch: 처리 %d건 · 글 %d건 → 보유종목 News 수신함", processed, n_txt)
     return 0

@@ -142,3 +142,16 @@ def test_known_list_only_near_window():
                         {"date": "2026-12-15", "title": "최근 기사", "bucket": "bio"}], "cliffs": [], "watching": ""}
     p, _ = sc.build_prompt(store, T)
     assert "최근 기사" in p and "오래된 기사" not in p
+
+
+def test_tracker_and_board_pages_share_the_daily_byte_nav():
+    """공급망 트래커·시황판 페이지의 nav 는 Daily Byte 목록과 같은 줄(홈·종목분석·기관매수) + Daily Byte(사용자 2026-12-23)."""
+    import re
+    from bot import dashboard, daily_byte_board as b
+    from datetime import date
+    page = sc.render_page({"events": [], "cliffs": []}, date(2026, 12, 23))
+    board = b._page("t", "<p>x</p>")
+    for html, pre in ((page, ""), (board, "../")):
+        nav = re.search(r'<div class="nav">(.*?)</div>', html).group(1)
+        for href in ("market.html", "index.html", "daily_inst.html", "daily_byte.html"):
+            assert f'href="{pre}{href}"' in nav, (href, nav)

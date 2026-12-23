@@ -282,8 +282,11 @@ async def _download_photo(client, m) -> bytes | None:
         return None
 
 
-async def _run_async() -> int:
-    """Telethon 으로 채널 폴링 → 필터 → forward + archive."""
+async def _run_async(client=None) -> int:
+    """Telethon 으로 채널 폴링 → 필터 → forward + archive.
+
+    `client` 를 주면(상시 리스너 `bot.tg_poll_listener`, 2026-12-23) 이미 연결된 그 클라이언트로 한 번 훑고
+    **끊지 않는다** — 매 분 접속·인증을 되풀이하지 않게. 안 주면 옛 oneshot 그대로(접속 → 훑기 → 끊기)."""
     try:
         from telethon import TelegramClient
         from telethon.errors import (
@@ -315,15 +318,17 @@ async def _run_async() -> int:
     last_msg_id = int(state.get("last_msg_id") or 0)
     initialized = bool(state.get("initialized"))
 
-    client = TelegramClient(session_path, api_id_int, api_hash)
-    try:
-        await client.start()  # 첫 실행 시 인증 코드 prompt (CLI)
-    except SessionPasswordNeededError:
-        log.error("2단계 인증 비밀번호 필요 — 첫 실행 시 직접 prompt 응답")
-        return 2
-    except Exception as exc:
-        log.error("Telethon 클라이언트 시작 실패: %s", exc)
-        return 2
+    own = client is None
+    if own:
+        client = TelegramClient(session_path, api_id_int, api_hash)
+        try:
+            await client.start()  # 첫 실행 시 인증 코드 prompt (CLI)
+        except SessionPasswordNeededError:
+            log.error("2단계 인증 비밀번호 필요 — 첫 실행 시 직접 prompt 응답")
+            return 2
+        except Exception as exc:
+            log.error("Telethon 클라이언트 시작 실패: %s", exc)
+            return 2
 
     new_pushed = 0
     new_archived = 0
@@ -392,7 +397,8 @@ async def _run_async() -> int:
         })
         _save_seen(state)
     finally:
-        await client.disconnect()
+        if own:
+            await client.disconnect()
 
     log.info("reddit_insider: 신규 push %d / archive %d",
              new_pushed, new_archived)

@@ -482,7 +482,9 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None) 
     P.append('<div class="sc-foot">수집: Gemini 2.5 Pro + Google 검색(웹 검색 근거). 날짜는 각국 관보·보도 기준이며 연장·유예 여부는 '
              '수시로 바뀔 수 있습니다. 투자 권유가 아닙니다.</div>')
     head = _SCREENER_CSS.replace("<title>Screener — Archive</title>", "<title>공급망·정책 통제 트래커</title>", 1)
-    nav = '<div class="nav"><a href="market.html">🌍 홈</a> · <a href="daily_byte.html">📰 Daily Byte</a></div>'
+    # Daily Byte 목록과 같은 nav(사용자 2026-12-23 "Daily bite 와 같게") + 돌아갈 Daily Byte 링크
+    nav = ('<div class="nav"><a href="market.html">🌍 홈</a> · <a href="index.html">🦉 종목분석</a> · '
+           '<a href="daily_byte.html">📰 Daily Byte</a> · <a href="daily_inst.html">🏦 Daily 기관매수</a></div>')
     return head + CSS + f'<div class="sc-wrap">{nav}{"".join(P)}</div></body></html>'
 
 

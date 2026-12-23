@@ -132,6 +132,38 @@ restart_daju_listener() {
     fi
 }
 
+# 레딧·자산 상시 리스너(tg-poll-listener.service, 2026-12-23) — DAJU 리스너와 같은 규칙: **돌고 있을 때만**
+# 재시작하고(미설치·세션 미인증 exit 78·운영자 중지를 배포가 되살리지 않는다) 재시작 뒤 살아 있는지 본다.
+# 재시작 틈(리스너가 active 가 아닌 몇 초)에 reddit-insider-watch·portfolio-watch 타이머가 ExecCondition 을
+# 통과해 oneshot 을 띄울 수 있다 — 새 리스너는 그 oneshot 이 끝난 뒤 접속한다(`_wait_for_fallback`). 둘이
+# 동시에 같은 seen 을 읽으면 같은 글을 두 번 보낼 수 있어서다(seen 은 프로세스 사이 잠금이 없다).
+restart_tg_listener() {
+    if ! systemctl is-active --quiet tg-poll-listener 2>/dev/null; then
+        echo "stock-bot-update: tg-poll-listener 비활성(미설치·미인증·중지) — 재시작 생략, 새 코드는 다음 기동 때 로드"
+        return 0
+    fi
+    local err
+    if err=$(LC_ALL=C sudo -n /bin/systemctl restart tg-poll-listener 2>&1); then
+        sleep 3
+        if systemctl is-active --quiet tg-poll-listener 2>/dev/null; then
+            echo "stock-bot-update: also restarted tg-poll-listener"
+        else
+            echo "stock-bot-update: tg-poll-listener 재시작 뒤 active 아님"
+            notify "⚠️ <b>레딧·자산 리스너 재시작 후 active 아님</b> — 새 코드가 기동에서 실패했을 수 있습니다. 확인: <code>journalctl -u tg-poll-listener -n 30</code>"
+        fi
+    elif grep -q 'password is required' <<<"$err"; then
+        echo "stock-bot-update: tg-poll-listener restart 권한 없음 — install.sh 가 sudoers 를 설치해야 한다"
+        notify "⚠️ <b>레딧·자산 리스너 재시작 실패</b>: restart NOPASSWD 권한 부재 — 다음 deploy/ 변경 때 install.sh 가 설치한다(즉시: <code>sudo /home/higgack/stock/deploy/install.sh</code>)"
+    else
+        # parse_mode=HTML 이라 `<`·`>`·`&` 를 이스케이프한다(실수 #7). `${err//</&lt;}` 는 쓰지
+        # 않는다 — bash 5.2 의 patsub_replacement 가 치환 문자열의 `&` 를 일치한 글자로 바꿔
+        # `<lt;` 를 만든다(실측). sed 의 `\&` 는 판에 상관없이 글자 그대로다.
+        err=$(printf '%s' "${err:0:200}" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
+        echo "stock-bot-update: tg-poll-listener restart 실패: ${err}"
+        notify "⚠️ <b>레딧·자산 리스너 재시작 실패</b>: <code>${err}</code> — 확인: <code>journalctl -u tg-poll-listener -n 30</code>"
+    fi
+}
+
 git fetch --quiet origin "$BRANCH"
 
 LOCAL=$(git rev-parse HEAD)
@@ -175,6 +207,7 @@ if [ "$LOCAL" = "$REMOTE" ]; then
                 # 서버-레이어 변경(예: Cache-Control)도 확실히 반영.
                 restart_dashboard
                 restart_daju_listener
+                restart_tg_listener
             else
                 notify "❌ <b>배포 실패</b>: 재시작 후 active 아님 (${HEAD_SHORT})"
             fi
@@ -287,6 +320,7 @@ if systemctl is-active --quiet stock-bot; then
         echo "stock-bot-update: long-running code changed — restarting dashboard + daju-listener"
         restart_dashboard
         restart_daju_listener
+        restart_tg_listener
     fi
 else
     notify "❌ <b>배포 실패</b>: stock-bot 서비스가 재시작 후 active 상태가 아님 (${REMOTE_SHORT})"
