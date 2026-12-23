@@ -466,3 +466,113 @@ def test_run_all_logs_each_campaign_progress(monkeypatch, caplog):
     assert any("research_targets: ❌ ValueError: boom" in m for m in prog)
     assert "research_targets: ❌ ValueError: boom" in out
     assert any("시작" in r.getMessage() for r in caplog.records)
+
+
+# ── v8: 규모 판정 · KRX 최근 날짜부터 · ⑨ 외국인·기관 순매수 ──────────────────────────────
+
+def _sz(bp, sb, st, n):
+    return {"vs_base_bp": bp, "vs_size_bp": sb, "t_vs_size": st, "n_dates_size": n}
+
+
+def test_size_note_branches():
+    assert ae.size_note({}) == ""
+    assert ae.size_note(_sz(-47, -40, -1.0, 12)).endswith("판정 보류(날짜 30 미만)")
+    assert ae.size_note(_sz(-47, -40, -2.5, 40)).endswith("규모로 설명되지 않음")
+    assert ae.size_note(_sz(-47, 10, -2.5, 40)).endswith("규모 쏠림 의심")          # 방향이 뒤집힘
+    assert ae.size_note(_sz(-47, -5, -0.5, 40)).endswith("규모 쏠림 의심")          # 사라짐
+    assert ae.size_note(_sz(-47, -30, -1.5, 40)).endswith("규모 맞춤에선 약해짐")
+    assert ae.size_note(_sz(-47, -30, -2.0, 30)).endswith("규모로 설명되지 않음")    # 경계 포함
+
+
+def test_playbook_puts_size_line_under_the_star_only():
+    res = {("a", 1): {"significant": True, "vs_base_bp": -47.0, "t_vs_base": -3.2, "n_dates": 136, "n_events": 9,
+                      "q_bh": 0.01, **_sz(-47, -40, -2.5, 40)},
+           ("b", 1): {"significant": True, "vs_base_bp": 57.0, "t_vs_base": 3.9, "n_dates": 136, "n_events": 9,
+                      "q_bh": 0.0},
+           ("c", 1): {"significant": False, **_sz(10, 10, 3, 40)}}
+    lines = ae.playbook_lines(res)
+    assert lines[0].startswith("- ⭐ b h1") and lines[0].endswith("q 0.00")
+    assert lines[1].startswith("- ⭐ a h1") and lines[1].endswith("q 0.01")         # ⭐ 줄 꼬리는 그대로
+    assert lines[2] == "  ↳ 규모 맞춤 -40bp · t -2.50 · 40일 → 규모로 설명되지 않음"
+    assert len(lines) == 3
+
+
+def test_sizes_are_fetched_newest_first_under_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    monkeypatch.setattr(ak, "_today", lambda: date(2027, 1, 1))
+    cal = _cal(100)
+    asked = []
+    monkeypatch.setattr(ak, "_pykrx_fetch", lambda d, k, b: (asked.append(d), {"005930": 5})[1])
+    rows = [{"yf": "005930.KS", "date": cal[i], "_cal": cal, "key": f"K{i}", "entry": cal[i + 1]} for i in (5, 30, 50)]
+    done = ae._assign_sizes(rows, ak.Budget(1))
+    assert asked == [cal[50]] and done == {("K50", cal[51])}
+
+
+def test_krx_fill_asks_newest_dates_first(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    monkeypatch.setattr(ak, "_today", lambda: date(2027, 1, 1))
+    cal = _cal(80)
+    asked = []
+    monkeypatch.setattr(ak, "_pykrx_fetch", lambda d, k, b: (asked.append(d), {"111111": [10.0, 11.0]})[1])
+    evs = [{"yf": "111111.KS", "date": cal[5]}, {"yf": "111111.KS", "date": cal[50]}]
+    ae._krx_fill(evs, {"^KS11": {d: 1.0 for d in cal}}, ak.Budget(3))
+    assert asked == sorted(asked, reverse=True) and asked[0] > cal[50]
+
+
+def test_flow_events_build_top_and_control_per_tier(tmp_path, monkeypatch):
+    from bot import daily_inst as di
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    monkeypatch.setattr(di, "settled_session", lambda now=None: "2026-12-22")
+    monkeypatch.setattr(di, "recent_sessions", lambda end, n: ["2026-12-21", "2026-12-22"])
+    monkeypatch.setattr(di, "TIERS", (("big", "1조 이상", 1e12, None), ("small", "1조 미만", 0, 1e12)))
+    monkeypatch.setattr(di, "TOP_N", 1)
+    tables = {"cap": {"000001": 2e12, "000002": 3e12, "000003": 5e11, "000004": 4e11},
+              "fnet": {"000001.KS": 4e10, "000002.KS": 5e10, "000003.KQ": -1e9, "000004.KQ": -8e9},
+              "inet": {"000001.KS": -1e9, "000002.KS": 1e9, "000003.KQ": 0.0, "000004.KQ": 4e9}}
+    seen = []
+
+    def fake(root, d, kind, bud, **kw):
+        seen.append((d, kind))
+        if d == date(2026, 12, 22) or kind == "cap":
+            return tables[kind]                                      # 12-21 은 시총만 있고 순매수는 못 받음
+        return None
+    monkeypatch.setattr(ak, "day_table", fake)
+    evs, info = ae._flow_events()
+    g = {(e["group"], e["yf"]) for e in evs}
+    assert ("외국인 순매수 강도 TOP 10 · 1조 이상", "000001.KS") in g          # 4e10/2e12 > 3e10/3e12
+    assert ("외국인 순매수 강도 TOP 10 · 1조 이상", "000002.KS") not in g        # TOP_N=1 · 금액 아닌 강도로 줄 세움
+    assert ("기관 순매수 강도 TOP 10 · 1조 이상", "000004.KQ") not in g          # 구간 밖 종목은 그 구간에 안 든다
+    assert ("대조군 외국인 순매도 강도 하위 10 · 1조 미만", "000004.KQ") in g     # -8e9/4e11 가 가장 음
+    assert ("외국인 순매수 강도 TOP 10 · 전체 구간", "000001.KS") in g
+    assert ("기관 순매수 강도 TOP 10 · 1조 미만", "000004.KQ") in g
+    assert not any(e["yf"] == "000003.KQ" and e["group"].startswith("기관") for e in evs)   # 0 은 어느 쪽도 아님
+    assert all(e["date"] == date(2026, 12, 22) for e in evs)
+    assert seen[0] == (date(2026, 12, 22), "cap")                                 # 최근 날짜부터
+    assert info["days"] == 1 and info["missing_cap"] == 0 and info["missing_fnet"] == 1 and info["sessions"] == 2
+
+
+def test_flow_campaign_registered():
+    assert "foreign_flow" in ae.CAMPAIGNS and ae.CAMPAIGNS["foreign_flow"]["events"] is ae._flow_events
+
+
+def test_net_tables_need_both_markets(monkeypatch):
+    import sys
+    import types
+
+    import pandas as pd
+    from bot import kr_bulk_rank, pykrx_client
+    monkeypatch.setattr(pykrx_client, "krx_login_ready", lambda: True)
+    monkeypatch.setitem(sys.modules, "pykrx", types.SimpleNamespace(stock=object()))
+    frames = {"KOSPI": pd.DataFrame({"순매수거래대금": [5.0, -2.0]}, index=["005930", "000660"]),
+              "KOSDAQ": pd.DataFrame({"순매수거래대금": [0.0]}, index=["247540"])}
+    asked = []
+
+    def frame(stock, name, *a, **kw):
+        asked.append(a)
+        return frames[a[2]], ""
+    monkeypatch.setattr(kr_bulk_rank, "_frame", frame)
+    assert ak._pykrx_fetch(date(2026, 12, 22), "fnet", ak.Budget()) is None        # 코스닥 전 종목 0 = 못 받음
+    assert asked[0][3] == "외국인"
+    frames["KOSDAQ"] = pd.DataFrame({"순매수거래대금": [3.0]}, index=["247540"])
+    out = ak._pykrx_fetch(date(2026, 12, 22), "inet", ak.Budget())
+    assert out == {"005930.KS": 5.0, "000660.KS": -2.0, "247540.KQ": 3.0} and asked[-1][3] == "기관합계"

@@ -35,7 +35,7 @@ from bot import alpha_mentions as am
 
 log = logging.getLogger("bot.alpha_events")
 
-VERSION = ("alpha_events v7 (2026-12-23 · 규모 맞춤(KRX 시총 5분위) · 상장폐지 보강(KRX 시세·마지막 거래가) · "
+VERSION = ("alpha_events v8 (2026-12-23 · ⑨ 외국인·기관 순매수(KRX 1년) · 규모 판정 · KRX 최근 날짜부터 · 규모 맞춤(KRX 시총 5분위) · 상장폐지 보강(KRX 시세·마지막 거래가) · "
            "겹치지 않는 구간 게이트 · 자기 제외 기준선 · BH q · 검출 한계 · 확인 표본 · 1~20일 경로)")
 KST = timezone(timedelta(hours=9))
 HORIZONS = (1, 5, 20)
@@ -468,6 +468,63 @@ def _inst_events() -> tuple[list[dict], dict]:
             for _, t in sorted(neg)[:di.TOP_N]:
                 evs.append({"date": d, "key": f"KR:{t.split('.')[0]}", "yf": t,
                             "group": f"대조군 순매도 강도 하위 10 · {label}"})
+    return evs, info
+
+
+FLOW_DAYS = 250              # ⑨ 최근 이만큼의 거래일(약 1년)
+FLOW_BUDGET = 150            # ⑨ 한 실행이 새로 묻는 KRX 표 수(날짜당 시총·외국인·기관 = 3) — 나머지는 다음 실행이 잇는다
+FLOW_ACTORS = (("fnet", "외국인"), ("inet", "기관"))
+
+
+def _flow_events() -> tuple[list[dict], dict]:
+    """⑨ 외국인·기관 순매수 강도(KRX 이력, 사용자 2026-12-23 "덤으로 생긴 것도 해 주고").
+
+    ④ 는 Daily 기관매수 **기록**(봇이 그날그날 쌓은 것 · 최근 몇 달)만 읽는다. 여기는 같은 KRX 원천
+    (`get_market_net_purchases_of_equities` · `daily_inst.fetch_nets` 와 같은 호출)을 **과거 날짜로 직접** 물어 약 1년을
+    채우고, 외국인도 같은 모양으로 본다. 값 = 그날 순매수대금 ÷ 그날 시가총액, 구간 = ④ 와 같은 시총 3구간.
+    묶음 = 순매수 강도 TOP 10 · 대조군 = 순매도 강도 하위 10(같은 날·같은 구간). 집계가 끝난 거래일만 묻고
+    (`daily_inst.settled_session`), 다음 거래일 시가 진입이라 그날 값을 미리 보는 일은 없다.
+    ⚠️ 네이버 새 목록의 `foreignPureBuy`·`organizationPureBuy` 는 **오늘 한 장**만 주고 과거가 없어 이벤트 스터디에
+    못 쓴다 — 그래서 과거를 주는 KRX 로 했다(#141 원천이 완제품을 주는지 먼저 · 이력이 있어야 통계가 선다)."""
+    from bot import daily_inst as di
+    info: dict = {"sessions": 0, "days": 0, "missing_cap": 0, "missing_fnet": 0, "missing_inet": 0}
+    end = di.settled_session()
+    ss = di.recent_sessions(end, FLOW_DAYS) if end else None
+    if not ss:
+        info["reason"] = "거래일 달력을 못 읽었습니다"
+        return [], info
+    info["sessions"] = len(ss)
+    bud = alpha_krx.Budget(FLOW_BUDGET)
+    evs: list[dict] = []
+    for s in reversed(ss):                                      # 최근 날짜부터
+        d = date.fromisoformat(s)
+        cap = alpha_krx.day_table(root(), d, "cap", bud)
+        if not cap:
+            info["missing_cap"] += 1
+            continue
+        got = False
+        for kind, actor in FLOW_ACTORS:
+            nets = alpha_krx.day_table(root(), d, kind, bud)
+            if not nets:
+                info[f"missing_{kind}"] += 1
+                continue
+            got = True
+            for _key, label, lo, hi in di.TIERS:
+                pos, neg = [], []
+                for t, v in nets.items():
+                    c = cap.get(t.split(".")[0])
+                    if not c or c < lo or (hi is not None and c >= hi) or not v:
+                        continue
+                    (pos if v > 0 else neg).append((v / c, t))
+                for grp, picked in ((f"{actor} 순매수 강도 TOP 10", sorted(pos, reverse=True)[:di.TOP_N]),
+                                    (f"대조군 {actor} 순매도 강도 하위 10", sorted(neg)[:di.TOP_N])):
+                    for _, t in picked:
+                        base = {"date": d, "key": f"KR:{t.split('.')[0]}", "yf": t}
+                        evs.append({**base, "group": f"{grp} · {label}"})
+                        evs.append({**base, "group": f"{grp} · 전체 구간"})
+        info["days"] += got
+    info.update({"KRX 조회": bud.calls, "KRX 실패": bud.failed, "KRX 예산 밖": bud.skipped,
+                 **({"KRX 사유": bud.reason} if bud.reason else {})})
     return evs, info
 
 
@@ -1078,6 +1135,9 @@ CAMPAIGNS: dict[str, dict] = {
     "ir_events": dict(title="⑧ IR(기업설명회) 이후 주가",
                       question="IR 을 한 종목이 다음 거래일 시가부터 같은 날 IR 이 없던 IR 기업(대조군)보다 더 오르는가 — 'IR 전체' 줄로 판정, 시장·실적 시즌·첫 IR 여부로 나눠 본다",
                       events=_ir_events),
+    "foreign_flow": dict(title="⑨ 외국인·기관 순매수 강도(KRX 1년)",
+                         question="외국인·기관 순매수 강도(순매수대금 ÷ 시총) TOP 10 종목이 다음 거래일 시가부터 같은 날 다른 사건보다 더 오르는가(대조군: 순매도 강도 하위 10, 시총 3구간)",
+                         events=_flow_events),
 }
 
 
@@ -1134,6 +1194,7 @@ def _report(name, spec, results, info, n_events, viol, span, *, tests=None, path
             L.append(f"| {g} | {h} | " + "— | " * 13 + f"{r.get('status')}: {r.get('reason', '')} |")
             continue
         size = (f"{am._fmt(r.get('vs_size_bp'), '{:.1f}')} · t {am._fmt(r.get('t_vs_size'))} · {r.get('n_dates_size')}일"
+                + (f" · {size_note(r).split('→ ')[-1]}" if size_note(r) else "")
                 if r.get("n_dates_size") else "—")
         conf = (f"{am._fmt(r.get('conf_vs_base_bp'), '{:.1f}')} · t {am._fmt(r.get('conf_t'))} · {r.get('conf_n_dates', 0)}일"
                 if r.get("conf_n_dates") else "아직 없음")
@@ -1224,7 +1285,7 @@ def _krx_fill(evs: list[dict], bars: dict, krx) -> tuple[set, dict]:
         return set(), {}
     series: dict[str, dict] = {}
     absent_after: dict[str, date] = {}
-    for d in sorted(want):
+    for d in sorted(want, reverse=True):          # 최근 날짜부터 — 예산이 모자라면 오래된 사건이 다음 실행으로 밀린다
         tbl = alpha_krx.day_table(root(), d, "ohlcv", krx)
         if not tbl:
             continue
@@ -1248,7 +1309,9 @@ def _krx_fill(evs: list[dict], bars: dict, krx) -> tuple[set, dict]:
 def _assign_sizes(rows: list[dict], krx) -> set:
     """국내 행에 r['size'] = 사건일(그날 포함) 이전 마지막 거래일의 전 종목 시총 5분위. 붙인 (종목, 진입일) 집합."""
     done = set()
-    for r in rows:
+    # 최근 사건부터(2026-12-23 사용자 — 오래된 날짜부터 받아 정작 판정에 쓰는 최근 사건에 값이 가장 늦게 붙었다).
+    # 하루 예산(CALL_BUDGET)이 모자라면 오래된 날짜가 다음 실행으로 밀리고, 받은 날은 영구 캐시라 며칠이면 다 찬다.
+    for r in sorted(rows, key=lambda x: x["date"], reverse=True):
         code = alpha_krx.kr_code(r.get("yf") or "")
         cal = r.get("_cal")
         if not code or not cal:
@@ -1378,9 +1441,7 @@ def run_campaign(name: str, *, fetch=None, cache: dict | None = None, changes: l
     am._milestone_path(ws, ms_end).write_text(_report(name, spec, results, info, n_rows, viol, span,
                                                        tests=tests, paths=paths), encoding="utf-8")
     sig = [f"{g} h{h}" for (g, h), r in results.items() if r.get("significant")]
-    sig_lines = [_sig_line(g, h, r) for (g, h), r in
-                 sorted(results.items(), key=lambda kv: -abs(kv[1].get("t_vs_base") or 0))
-                 if r.get("significant")]
+    sig_lines = playbook_lines(results)
     (ws / "playbook.md").write_text(
         f"# Playbook — {name}\n_{VERSION}_\n\n## 질문\n{spec['question']}\n\n## 현재 판정\n"
         + ("\n".join(sig_lines) if sig_lines else "- 유의한 묶음 없음(|t|≥3·날짜≥30·기간 일관)") + "\n",
@@ -1402,6 +1463,47 @@ def _sig_line(g: str, h: int, r: dict) -> str:
     q = r.get("q_bh")
     return (f"- ⭐ {g} h{h} {arrow} 전체 대비 {bp:+.0f}bp · t {t:+.2f} · 날짜 {r.get('n_dates')}"
             f" · 사건 {r.get('n_events')}" + (f" · q {q:.2f}" if q == q and q is not None else ""))
+
+
+SIZE_MIN_DATES = 30          # 규모 맞춤 판정에 필요한 날짜 수(판정 게이트와 같은 문턱)
+
+
+def size_note(r: dict) -> str:
+    """규모 맞춤이 '전체 대비' 결과를 어떻게 바꾸나 — 한 줄 판정(2026-12-23 사용자 "3번도 해주고"). 순수.
+
+    규모 맞춤 = 같은 날·같은 시총 5분위 다른 사건 대비. 판정은 숫자가 말하는 만큼만 한다:
+      · 날짜 < 30            → 판정 보류(값만 보인다)
+      · 같은 방향 · |t| ≥ 2  → 규모로 설명되지 않음(소형주 쏠림 때문이 아니다)
+      · 반대 방향 또는 |t|<1 → 규모 쏠림 의심(같은 규모끼리 비교하면 차이가 사라지거나 뒤집힌다)
+      · 그 사이              → 규모 맞춤에선 약해짐
+    국내 사건에만 값이 있다 — 값이 없으면 빈 문자열."""
+    n = r.get("n_dates_size") or 0
+    sb, st, bp = r.get("vs_size_bp"), r.get("t_vs_size"), r.get("vs_base_bp")
+    if not n or sb is None or sb != sb:
+        return ""
+    t = st if st is not None and st == st else 0.0
+    head = f"규모 맞춤 {sb:+.0f}bp · t {t:+.2f} · {n}일"
+    if n < SIZE_MIN_DATES:
+        return f"{head} → 판정 보류(날짜 {SIZE_MIN_DATES} 미만)"
+    same = (bp or 0) * sb > 0
+    if same and abs(t) >= 2:
+        return f"{head} → 규모로 설명되지 않음"
+    if not same or abs(t) < 1:
+        return f"{head} → 규모 쏠림 의심"
+    return f"{head} → 규모 맞춤에선 약해짐"
+
+
+def playbook_lines(results: dict) -> list[str]:
+    """playbook '현재 판정' 줄들(순수) — ⭐ 를 |t| 큰 순으로, 국내 값이 있으면 그 아래 `↳ 규모 맞춤 …` 한 줄.
+    ⭐ 줄 자체는 바꾸지 않는다(thesis 가 그 줄 끝의 ` · q` 를 읽는다)."""
+    out: list[str] = []
+    for (g, h), r in sorted(results.items(), key=lambda kv: -abs(kv[1].get("t_vs_base") or 0)):
+        if r.get("significant"):
+            out.append(_sig_line(g, h, r))
+            note = size_note(r)
+            if note:
+                out.append(f"  ↳ {note}")
+    return out
 
 
 def _sig_key(g: str, h: int, r: dict) -> str:
