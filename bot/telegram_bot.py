@@ -4269,17 +4269,29 @@ async def _periodic_alpha_mentions(application=None) -> None:
     두 갈래는 **서로 따로** 돈다(2026-12-23) — 옛 판은 언급 캠페인이 던지면 바깥 except 로 빠져 이벤트 스터디가
     그날 통째로 안 돌았다(주석은 반대 방향만 막는다고 적었다). ⭐ 묶음이 생기거나 사라지면 DART 공시알림
     수신자에게 알린다(insights.md 기록 후보 — 사용자 2026-12-23)."""
-    done_day = None
+    # '오늘 돌았음' 은 **디스크**(alpha_events.RUN_STATE)에 둔다(2026-12-23) — 메모리에만 두면 배포로 봇이 재시작될 때마다
+    # 그날 한 시간짜리 실행이 처음부터 다시 돌고, 다음 배포가 그걸 중간에 끊었다. 판정은 should_run_today 한 곳에서.
+    from bot import alpha_events as _ae
     while True:
         try:
             await asyncio.sleep(3600)
             now = datetime.now(_KST)
-            if now.hour < 7 or done_day == now.date():
+            if now.hour < 7:
                 continue
-            done_day = now.date()      # 실패해도 그날은 다시 안 돈다(입력이 깨졌으면 매시간 Yahoo 를 두드리지 않게)
+            today = now.date().isoformat()
+            st = _ae.load_run_state()
+            go, why = _ae.should_run_today(st, today)
+            if not go:
+                continue
+            log.info("alpha_lab: 정기 실행 시작 — %s", why)
+            # 시작 기록을 **먼저** 남긴다 — 실행 중에 죽어도 다음 재시작이 '끊김' 으로 알고, 시도 수가 상한을 지킨다
+            _ae.save_run_state({"date": today, "status": "started", "version": _ae.VERSION,
+                                "attempts": (int(st.get("attempts") or 0) if st.get("date") == today else 0) + 1})
         except asyncio.CancelledError:
             raise
         lines, changes = await _run_alpha_lab_once()
+        _st = _ae.load_run_state()
+        _ae.save_run_state({**_st, "status": "done", "version": _ae.VERSION})
         if changes and application is not None:
             try:
                 from bot.alpha_events import changes_text

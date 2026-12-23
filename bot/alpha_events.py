@@ -1609,6 +1609,57 @@ def dart_category_notes() -> dict[str, str]:
     return notes
 
 
+RUN_STATE = "_run_state.json"
+RUN_MAX_ATTEMPTS = 3         # 같은 날 다시 시작하는 상한(재시작이 반복돼도 하루 한 시간짜리 실행이 무한히 겹치지 않게)
+
+
+def run_state_path() -> Path:
+    return root() / RUN_STATE
+
+
+def load_run_state() -> dict:
+    """정기 실행 기록 {date, status(started|done), version, attempts}. 못 읽으면 빈 dict(안 던진다)."""
+    try:
+        d = json.loads(run_state_path().read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:                                          # noqa: BLE001
+        return {}
+
+
+def save_run_state(state: dict) -> None:
+    try:
+        p = run_state_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(p)
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("alpha_events: 실행 기록 저장 실패 — %s (재시작 시 같은 날 다시 돌 수 있음)", exc)
+
+
+def should_run_today(state: dict, today: str, version: str = VERSION,
+                     max_attempts: int = RUN_MAX_ATTEMPTS) -> tuple[bool, str]:
+    """오늘 정기 실행을 (다시) 시작할까 — (할지, 사유). 순수.
+
+    2026-12-23 실측: '오늘 돌았음' 이 메모리에만 있어 배포로 봇이 재시작될 때마다 그날 실행이 처음부터 다시
+    돌았고(11:12 v7 재실행), 다음 배포가 그걸 중간에 끊었다. 그래서 기록을 디스크에 둔다:
+      · 오늘 기록 없음                      → 실행
+      · 오늘 끝남(done) · 같은 엔진 판       → 건너뜀
+      · 오늘 끝남 · 엔진 판이 바뀜(배포)     → 다시 실행(새 판 결과를 그날 보게) — 시도 상한 안에서
+      · 시작만 하고 안 끝남(재시작에 끊김)   → 다시 실행 — 시도 상한 안에서
+    상한을 넘으면 건너뛴다(예외로 매번 죽는 실행이 재시작마다 야후·KRX 를 두드리지 않게)."""
+    if state.get("date") != today:
+        return True, "오늘 첫 실행"
+    n = int(state.get("attempts") or 0)
+    if state.get("status") == "done" and state.get("version") == version:
+        return False, "오늘 이미 끝남"
+    if n >= max_attempts:
+        return False, f"오늘 {n}번 시작해 상한({max_attempts}) — 내일 다시"
+    if state.get("status") == "done":
+        return True, "엔진 판이 바뀌어 다시 실행"
+    return True, "지난 실행이 끝나지 않음(재시작에 끊김) — 다시 실행"
+
+
 def run_all(*, changes: list | None = None) -> list[str]:
     """캠페인을 차례로 돈다. 캠페인 하나가 끝날 때마다 진행 한 줄을 로그에 남긴다(2026-12-23 — 한 시간 넘게 도는데
     끝에 요약 한 줄뿐이라 '도는 중' 과 '멈춤' · '실패' 를 가를 수 없었다, #103). 그 줄 = 순번/전체 · 결과 · 걸린 시간 ·
