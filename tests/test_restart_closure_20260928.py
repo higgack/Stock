@@ -221,6 +221,7 @@ _POLICY: dict[str, tuple[str, tuple[Path, str | None], dict[tuple[str, str], str
     "stock-bot": ("bot", (_NOAH_SH, None), {}),
     "stock-bot-dashboard": ("server", (_NOAH_SH, "CODE_CHANGED"), {}),
     "daju-listener": ("listener", (_NOAH_SH, "CODE_CHANGED"), {}),
+    "tg-poll-listener": ("listener", (_NOAH_SH, "CODE_CHANGED"), {}),
     "trade-bot": ("bot", (_TRADE_SH, None), {}),
     "trade-bot-dashboard": ("server", (_TRADE_SH, "DASHBOARD_RELEVANT"), {}),
     "trade-bot-beon-listener": ("listener", (_TRADE_SH, "BEON_LISTENER_RELEVANT"), {
@@ -251,6 +252,8 @@ _MUST_REACH = {
                             "TradingAgents/tradingagents/agents/utils/agent_utils.py"},
     # #423 — 메시지마다 도는 파서 · 블로그 재생성
     "daju-listener": {"bot/daju_parse.py", "bot/dashboard.py"},
+    # 2026-12-23 — 리스너가 같은 연결로 부르는 두 수집기
+    "tg-poll-listener": {"bot/reddit_insider_watch.py", "bot/portfolio_watch.py"},
 }
 _MIN_FILES = {"trade-bot-badonion-listener": 20}     # #411 — 레지스트리 파서들까지 따라간다
 # 데이터 탐지가 눈멀지 않았다 — 운영자 승인 보강 목록(`mti_companies`·`kg_candidates`) · HS 이름표(`hs_names`)
@@ -300,6 +303,15 @@ _BROAD: dict[str, dict[str, str]] = {
         r"^trade/[^/]+\.py$|^trade/data/|^TradingAgents/tradingagents/.+\.py$":
             "NOAH 대시보드와 한 조건 변수(`CODE_CHANGED`)를 쓴다 — 가르려면 변수가 하나 더 필요하다(재시작 "
             "사이 온 알림은 놓칠 수 있다 — auto-update.sh `restart_daju_listener` 주석이 그 저울질을 적는다)",
+    },
+    "tg-poll-listener": {
+        r"^bot/[^/]+\.py$": "폐포 안 동적 import(`highlow_render` 의 `importlib.import_module` 셋 · `audit_sweep`·"
+                            "`daily_kr_flow` 의 `__import__`)가 정적 폐포로는 못 재는 bot 모듈을 부른다",
+        r"^bot/(scripts|screener_themes)/[^/]+\.py$": "폐포 안 `bot/screener_themes/__init__.py` 레지스트리가 "
+                                                      "`pkgutil` 로 테마 모듈 전부를 로드한다",
+        r"^trade/[^/]+\.py$|^trade/data/|^TradingAgents/tradingagents/.+\.py$":
+            "NOAH 대시보드와 한 조건 변수(`CODE_CHANGED`)를 쓴다 — 가르려면 변수가 하나 더 필요하다(재시작 "
+            "사이 온 알림은 놓칠 수 있다 — auto-update.sh `restart_tg_listener` 주석이 그 저울질을 적는다)",
     },
 }
 

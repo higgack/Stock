@@ -1,0 +1,21 @@
+[Unit]
+Description=레딧·자산 상시 Telethon 리스너 — 한 번 접속한 채로 레딧 1분·자산 2분 수집(타이머 oneshot 대체, 타이머는 폴백)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=higgack
+WorkingDirectory=/home/higgack/stock
+EnvironmentFile=-/home/higgack/stock/.env
+ExecStart=/home/higgack/stock/.venv/bin/python -m bot.tg_poll_listener
+Restart=on-failure
+RestartSec=30
+# 세션 미인증·키 없음(exit 78)은 다시 띄우지 않는다 — 그동안 reddit-insider-watch·portfolio-watch 타이머가
+# ExecCondition 으로 이어받는다(이 리스너가 active 가 아니면 돈다).
+RestartPreventExitStatus=78
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

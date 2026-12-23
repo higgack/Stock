@@ -60,6 +60,7 @@ for unit in \
     cheongyak-byte.service          cheongyak-byte.timer \
     reddit-insider-watch.service    reddit-insider-watch.timer \
     portfolio-watch.service         portfolio-watch.timer \
+    tg-poll-listener.service \
     watchlist-check.service         watchlist-check.timer \
     dart-feed.service               dart-feed.timer \
     dart-feed-backlog.service       dart-feed-backlog.timer \
@@ -94,6 +95,7 @@ cat > "$SUDOERS_TMP" <<'SUDOERS'
 higgack ALL=(root) NOPASSWD: /bin/systemctl restart stock-bot
 higgack ALL=(root) NOPASSWD: /bin/systemctl restart stock-bot-dashboard
 higgack ALL=(root) NOPASSWD: /bin/systemctl restart daju-listener
+higgack ALL=(root) NOPASSWD: /bin/systemctl restart tg-poll-listener
 SUDOERS
 if visudo -cf "$SUDOERS_TMP" >/dev/null 2>&1; then
     if ! cmp -s "$SUDOERS_TMP" "$SUDOERS_DROPIN" 2>/dev/null; then
@@ -191,6 +193,11 @@ if [ -f "$DEPLOY_DIR/reddit-insider-watch.timer" ]; then
 fi
 if [ -f "$DEPLOY_DIR/portfolio-watch.timer" ]; then
     systemctl enable --now portfolio-watch.timer
+fi
+# 레딧·자산 상시 리스너(2026-12-23) — 위 두 타이머는 끄지 않는다: 유닛의 ExecCondition 이 리스너가 active 면
+# 건너뛰고, 리스너가 멈추면(세션 미인증 exit 78 포함) 다음 주기부터 타이머가 이어받는다.
+if [ -f "$DEPLOY_DIR/tg-poll-listener.service" ]; then
+    systemctl enable --now tg-poll-listener.service || echo "  tg-poll-listener 기동 실패 — 타이머가 이어받는다"
 fi
 if [ -f "$DEPLOY_DIR/watchlist-check.timer" ]; then
     systemctl enable --now watchlist-check.timer
