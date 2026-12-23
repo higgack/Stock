@@ -60,11 +60,15 @@ def _pykrx_fetch(d: date, kind: str, budget: Budget) -> dict | None:
             return None
         from pykrx import stock
 
+        from bot.daily_inst import _ensure_krx_timeout
         from bot.kr_bulk_rank import _frame
     except Exception as exc:                                   # noqa: BLE001
         budget.reason = f"pykrx 사용 불가({type(exc).__name__})"
         return None
     ds = d.strftime("%Y%m%d")
+    # pykrx 요청엔 기본 timeout 이 없다 — KRX 가 응답 없이 멈추면 정기 실행 스레드가 영영 안 돌아온다(독립 리뷰 2026-12-23,
+    # daily_inst 가 같은 이유로 붙이는 어댑터). 재로그인이 세션을 바꿀 수 있어 조회마다(순매수는 시장마다) 다시 붙인다.
+    _ensure_krx_timeout()
     if budget.calls > 1:
         import time
         time.sleep(PAUSE_SEC)                     # 하루 최대 CALL_BUDGET 번 — 연달아 두드리지 않는다
@@ -99,6 +103,7 @@ def _pykrx_fetch(d: date, kind: str, budget: Budget) -> dict | None:
         # 한 시장이라도 비거나 전 종목 0 이면 **통째로** 못 받은 것이다(#280 반쪽을 완전본으로 굽지 않는다).
         out = {}
         for mkt, sfx in (("KOSPI", ".KS"), ("KOSDAQ", ".KQ")):
+            _ensure_krx_timeout()
             df, note = _frame(stock, "get_market_net_purchases_of_equities", ds, ds, mkt, NET_INVESTOR[kind])
             col = next((c for c in (df.columns if df is not None else [])
                         if "순매수" in str(c) and "대금" in str(c)), None)

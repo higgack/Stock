@@ -576,3 +576,21 @@ def test_net_tables_need_both_markets(monkeypatch):
     frames["KOSDAQ"] = pd.DataFrame({"순매수거래대금": [3.0]}, index=["247540"])
     out = ak._pykrx_fetch(date(2026, 12, 22), "inet", ak.Budget())
     assert out == {"005930.KS": 5.0, "000660.KS": -2.0, "247540.KQ": 3.0} and asked[-1][3] == "기관합계"
+
+
+def test_every_krx_query_gets_a_timeout(monkeypatch):
+    """pykrx 는 기본 timeout 이 없다 — 조회마다(순매수는 시장마다) 세션에 timeout 을 붙인다(독립 리뷰 2026-12-23)."""
+    import sys
+    import types
+
+    import pandas as pd
+    from bot import daily_inst, kr_bulk_rank, pykrx_client
+    calls = []
+    monkeypatch.setattr(pykrx_client, "krx_login_ready", lambda: True)
+    monkeypatch.setitem(sys.modules, "pykrx", types.SimpleNamespace(stock=object()))
+    monkeypatch.setattr(daily_inst, "_ensure_krx_timeout", lambda: calls.append("t"))
+    monkeypatch.setattr(kr_bulk_rank, "_frame", lambda st, name, *a, **kw: (
+        calls.append(name), (pd.DataFrame({"순매수거래대금": [1.0]}, index=["005930"]), ""))[1])
+    ak._pykrx_fetch(date(2026, 12, 22), "fnet", ak.Budget())
+    assert calls[0] == "t" and calls.count("t") == 3                          # 앞 1 + 시장마다 1
+    assert all(calls[i - 1] == "t" for i, c in enumerate(calls) if c != "t")  # 모든 조회 직전에 붙인다
