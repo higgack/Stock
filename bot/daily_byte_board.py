@@ -863,8 +863,8 @@ def _calendar_html(rows: list) -> str:
 def _page(title: str, body: str) -> str:
     from bot.dashboard import _SCREENER_CSS
     head = _SCREENER_CSS.replace("<title>Screener — Archive</title>", f"<title>{_e(title)}</title>", 1)
-    nav = ('<div class="nav"><a href="../market.html">🌍 홈</a> · '
-           '<a href="../daily_byte.html">📰 Daily Byte 목록</a></div>')
+    nav = ('<div class="nav"><a href="../market.html">🌍 홈</a> · <a href="../index.html">🦉 종목분석</a> · '
+           '<a href="../daily_byte.html">📰 Daily Byte</a> · <a href="../daily_inst.html">🏦 Daily 기관매수</a></div>')
     return head + BOARD_CSS + f'<div class="db-wrap">{nav}{body}</div></body></html>'
 
 
