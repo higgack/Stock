@@ -113,16 +113,16 @@ def endpoint_verdict(ok: bool, detail: str) -> str:
     이다(#352 `REQUEST_SHAPE_4XX` 단일 출처).
     """
     if ok:
-        return f"✅ 원천 `domestic/stock/list`: {detail}"
+        return f"✅ 원천 `국내 종목 목록`: {detail}"
     from bot import naver_diag as nd
     if nd.status_from(detail or "") in nd.REQUEST_SHAPE_4XX:
-        return (f"⚠️ 원천 `domestic/stock/list`: {detail} — 네이버가 우리 요청 "
-                "모양을 거절합니다. 새 모양은 `python -m bot.scripts."
-                "kr_board_probe` 의 ①-b 가 잽니다")
+        return (f"⚠️ 원천 `국내 종목 목록`: {detail} — 네이버가 우리 요청 "
+                "모양을 거절합니다. 새 모양·새 주소는 `python -m bot.scripts."
+                "kr_board_probe` 의 ①-b·⑦ 이 잽니다")
     if nd.PAUSED in (detail or ""):
-        return (f"⏸ 원천 `domestic/stock/list`: {detail} — 네이버 호출을 "
+        return (f"⏸ 원천 `국내 종목 목록`: {detail} — 네이버 호출을 "
                 "**우리가 꺼 뒀습니다**(결함 아님)")
-    return (f"⚠️ 원천 `domestic/stock/list`: {detail} — **닿지 못했습니다**"
+    return (f"⚠️ 원천 `국내 종목 목록`: {detail} — **닿지 못했습니다**"
             "(요청 모양 문제인지는 이 결과로 알 수 없습니다). 네트워크·프록시·"
             "차단을 먼저 볼 것")
 
