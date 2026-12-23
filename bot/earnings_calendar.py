@@ -496,8 +496,6 @@ def render_page(year: int, month: int, market: str = "kr") -> str:
             + _html.escape(f"이 달에 일정이 없습니다 — {_why}" if _why
                            else "이 달에 일정이 없습니다.")
             + '</div>')
-    today = date.today()
-    cur = date(year, month, 1)
 
     # Month navigation: ±2 months
     nav_months: list[date] = []

@@ -476,7 +476,7 @@ def _compute_stats(records: list[dict]) -> dict:
     # — Standard View 폐기 #148 + 소스 삭제.)
     _sub_keys = {"분석": 0.0, "실적분석": 0.0, "Screener": 0.0, "Daily Byte": 0.0,
                  "부동산": 0.0, "블로그": 0.0, "보유종목 News": 0.0, "관계후보": 0.0,
-                 "수출입": 0.0}
+                 "수출입": 0.0, "보조": 0.0}
     today_cost_by_sub_usd: dict[str, float] = dict(_sub_keys)
     month_cost_by_sub_usd: dict[str, float] = dict(_sub_keys)
     for r in usage:
@@ -498,7 +498,9 @@ def _compute_stats(records: list[dict]) -> dict:
                 # 분리집계(사용자 2026-08-16 '종목분석처럼 보고루트 따라서').
                 "quarterly_infographic": "실적분석",
                 # 보유종목 News Pros/Cons(사용자 2026-10-12) — 종목분석에 접히지 않게.
-                "holdings_news": "보유종목 News"}.get(_subsys, "분석"))
+                "holdings_news": "보유종목 News",
+                # 종목분석 밖의 보조 호출 — '분석' 에 접히면 그 몫이 종목분석 비용처럼 보인다.
+                **{s: "보조" for s in _ut.AUX_COST_SUBSYSTEMS}}.get(_subsys, "분석"))
         if rec_day.startswith(month_prefix):
             month_cost_usd += cost
             m = r.get("model") or "unknown"
@@ -757,7 +759,8 @@ def _render_stats_panel(stats: dict) -> str:
                        ("Screener", "screener"), ("Daily Byte", "Daily Byte"),
                        ("부동산", "부동산"), ("블로그", "블로그"),
                        ("보유종목 News", "보유종목 News"),
-                       ("관계후보", "관계후보"), ("수출입", "수출입")]:
+                       ("관계후보", "관계후보"), ("수출입", "수출입"),
+                       ("보조", _ut.AUX_COST_LABEL)]:
         m_usd = stats["month_cost_by_sub_usd"].get(key, 0) or 0
         if m_usd > 0:
             sub_parts.append(f"{label} {_krw(m_usd)}")
@@ -14903,6 +14906,10 @@ def regenerate_watchlist_index() -> None:
 # bot/paper_trading.py 의 모의 계좌(포지션·P&L)를 읽어 렌더. 명령(/paper*) 시
 # + startup + 자정 regen. 실거래 실행 골격의 read-only surface (docs/execution_
 # architecture.md E0). _SCREENER_CSS 페이지-opener + _PF_CSS 재사용.
+# 모의투자 화면의 체결·감사 시각 — 서버 로컬(VM=UTC)이 아니라 KST 명시(규칙 10a).
+_PF_KST = datetime.timezone(datetime.timedelta(hours=9))
+
+
 def _paper_nav(active: str = "paper") -> str:
     def _a(href, label, key):
         return f"<b>{label}</b>" if key == active else f'<a href="{href}">{label}</a>'
@@ -15052,7 +15059,7 @@ def _render_paper_page(summ: dict, watches: list[dict] | None = None, alerts: li
     import datetime as _dt
     for t in reversed(trades[-50:]):
         ts = t.get("ts")
-        when = (_dt.datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M") if ts else "")
+        when = (_dt.datetime.fromtimestamp(ts, _PF_KST).strftime("%Y-%m-%d %H:%M") if ts else "")
         side = "매수" if t.get("side") == "buy" else "매도"
         scol = "#16a34a" if t.get("side") == "buy" else "#dc2626"
         realized = t.get("realized_krw")
@@ -15145,7 +15152,7 @@ def _render_paper_page(summ: dict, watches: list[dict] | None = None, alerts: li
                 except Exception:
                     continue
                 c = r.get("chain") or {}
-                when = (_dt.datetime.fromtimestamp(r["ts"]).strftime("%m-%d %H:%M")
+                when = (_dt.datetime.fromtimestamp(r["ts"], _PF_KST).strftime("%m-%d %H:%M")
                         if r.get("ts") else "")
                 maj = {"buy": "매수", "sell": "매도", "hold": "보유"}.get(
                     c.get("majority"), c.get("majority") or "")
@@ -15181,7 +15188,7 @@ def _render_paper_page(summ: dict, watches: list[dict] | None = None, alerts: li
             for t in closed:
                 pm = trade_thesis.postmortem_text(t)
                 col = "#16a34a" if (t.get("realized_pct") or 0) > 0 else "#dc2626"
-                when = (_dt.datetime.fromtimestamp(t["exit_ts"]).strftime("%m-%d %H:%M")
+                when = (_dt.datetime.fromtimestamp(t["exit_ts"], _PF_KST).strftime("%m-%d %H:%M")
                         if t.get("exit_ts") else "")
                 trows += (
                     f'<tr><td class="muted">{_html.escape(when)}</td>'

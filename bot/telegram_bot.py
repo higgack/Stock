@@ -705,8 +705,8 @@ async def on_channel_post(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
                     text=f"🔎 {result['name']} → <code>{raw}</code>",
                     parse_mode=ParseMode.HTML,
                 )
-            except Exception:
-                pass
+            except Exception as _send_exc:
+                log.warning("채널 알림 전송 실패(조용히 버리지 않는다, 규칙 12): %s", _send_exc)
         elif status == "multiple":
             lines = [
                 f"• {c['name']} → <code>/{c['ticker']}</code>"
@@ -1525,14 +1525,21 @@ def _build_usage_report() -> str:
     # '보유종목 News' 버킷과 동시갱신(CLAUDE.md 비용합산 규칙).
     month_cost_holdings_news = sum(
         r.get("cost_usd", 0) for r in calls if r.get("subsystem") == "holdings_news")
+    # 종목분석 밖의 보조 호출(지배구조·기술지표·화면 번역·자산 매칭) — 대시보드 비용카드의 '보조'
+    # 버킷과 같은 목록(usage_tracker.AUX_COST_SUBSYSTEMS, #38). 옛 판은 '분석' 에 접었다.
+    month_cost_aux = sum(
+        r.get("cost_usd", 0) for r in calls
+        if r.get("subsystem") in usage_tracker.AUX_COST_SUBSYSTEMS)
     today_cost_analysis = (today_cost - today_cost_screener - today_cost_daily_byte
                            - sum(r.get("cost_usd", 0) for r in today_calls
                                  if r.get("subsystem") in ("cheongyak", "realestate",
                                                            "blog", "quarterly_infographic",
-                                                           "holdings_news")))
+                                                           "holdings_news",
+                                                           *usage_tracker.AUX_COST_SUBSYSTEMS)))
     month_cost_analysis = (month_cost - month_cost_screener - month_cost_daily_byte
                            - month_cost_realestate - month_cost_blog
-                           - month_cost_quarterly - month_cost_holdings_news)
+                           - month_cost_quarterly - month_cost_holdings_news
+                           - month_cost_aux)
 
     # Standard View 비용 reader 제거 (2026-06-12) — SV 폐기(#148, 타이머
     # 전부 disable)로 신규 비용 0. 6월 초 trailing 분은 총합에서 제외
@@ -1628,6 +1635,7 @@ def _build_usage_report() -> str:
         f"  • 부동산:            {krw(month_cost_realestate)}  ← /realestate_cost",
         f"  • 블로그:            {krw(month_cost_blog)}",
         f"  • 보유종목 News:     {krw(month_cost_holdings_news)}",
+        f"  • {usage_tracker.AUX_COST_LABEL}: {krw(month_cost_aux)}",
         f"  • 관계후보(kg):      {krw(kg_month_usd)}",
         f"  • 한국 수출입:       {krw(tr_month_usd)}",
         "",
@@ -3183,6 +3191,9 @@ async def _periodic_paper_pending(application=None) -> None:
         await asyncio.sleep(1800)   # 30분
         try:
             from bot import paper_trading
+            # ⚠️ 장부를 고치는 호출(체결·청산·씨시스·equity 스냅샷)은 이벤트 루프에 둔다 — `/paper` 명령도 루프에서
+            # 같은 장부를 읽고-고쳐-쓰는데 잠금이 없어, 스레드로 옮기면 기록이 유실된다(#344). 읽기 전용인 KIS
+            # 대조만 스레드로 뺀다.
             filled = paper_trading.fill_pending()
             if filled:
                 try:
@@ -3196,11 +3207,11 @@ async def _periodic_paper_pending(application=None) -> None:
                             try:
                                 await application.bot.send_message(
                                     chat_id=_cid, text="⏳→✅ 지정가 체결: " + _m)
-                            except Exception:
-                                pass
+                            except Exception as _send_exc:
+                                log.warning("채널 알림 전송 실패(조용히 버리지 않는다, 규칙 12): %s", _send_exc)
             # E1 reconcile: KIS 잔고 ↔ ledger 비교 (30분마다, 비용 0)
             try:
-                drift = paper_trading.run_reconcile()
+                drift = await asyncio.to_thread(paper_trading.run_reconcile)
                 if drift and drift.get("position_drifts") and application and CHANNEL_CHAT_IDS:
                     drifts = drift["position_drifts"]
                     lines = ["⚠️ <b>KIS↔ledger 포지션 불일치 감지</b>"]
@@ -3211,8 +3222,8 @@ async def _periodic_paper_pending(application=None) -> None:
                             await application.bot.send_message(
                                 chat_id=_cid, text="\n".join(lines),
                                 parse_mode=ParseMode.HTML)
-                        except Exception:
-                            pass
+                        except Exception as _send_exc:
+                            log.warning("채널 알림 전송 실패(조용히 버리지 않는다, 규칙 12): %s", _send_exc)
             except Exception:
                 log.debug("paper reconcile skipped")
             # 트레이드 씨시스(2026-07-26) — MFE/MAE 30분 샘플 + 청산 감지·
@@ -3234,8 +3245,8 @@ async def _periodic_paper_pending(application=None) -> None:
                                     await application.bot.send_message(
                                         chat_id=_cid,
                                         text=f"📔 씨시스 청산 {t['ticker']}: {pm}")
-                                except Exception:
-                                    pass
+                                except Exception as _send_exc:
+                                    log.warning("채널 알림 전송 실패(조용히 버리지 않는다, 규칙 12): %s", _send_exc)
             except Exception:
                 log.debug("trade_thesis sync skipped")
         except Exception:
@@ -4656,16 +4667,20 @@ async def _periodic_dashboard_refresh(application=None) -> None:
                                        regenerate_market_index,
                                        regenerate_dart_feed_index,
                                        regenerate_valuechain_index)
-            regenerate_index()
-            regenerate_daily_byte_index()
-            regenerate_realestate_index()
-            regenerate_gics_candidates_index()
-            regenerate_reddit_insider_index()
-            regenerate_blog_index()
-            regenerate_watchlist_index()
-            regenerate_market_index()
-            regenerate_dart_feed_index()
-            regenerate_valuechain_index()
+            # ⚠️ 동기 재생성은 이벤트 루프 밖(to_thread)에서 — 루프에서 돌리면 그동안 getUpdates 가
+            # 멈춰 watchdog 이 매일 00:01 에 hang 으로 볼 수 있다(실수 #2 · startup 이 같은 이유로
+            # 이미 스레드로 옮긴 세트 — 09:07·09:11 hang 실측). 한 페이지가 던져도 나머지는 돈다.
+            def _midnight_static_regen() -> None:
+                for _fn in (regenerate_index, regenerate_daily_byte_index,
+                            regenerate_realestate_index, regenerate_gics_candidates_index,
+                            regenerate_reddit_insider_index, regenerate_blog_index,
+                            regenerate_watchlist_index, regenerate_market_index,
+                            regenerate_dart_feed_index, regenerate_valuechain_index):
+                    try:
+                        _fn()
+                    except Exception:
+                        log.exception("midnight regen: %s failed", _fn.__name__)
+            await asyncio.to_thread(_midnight_static_regen)
             # FRED 보드(PPI·유동성) — 일 1회면 충분(월간/주간 시리즈, 캐시 12h).
             # ⚠️ ~90 네트워크콜 = to_thread 필수(이벤트루프 차단 시 getUpdates
             # 침묵 → watchdog 오탐 재시작, 실수 #2 — 리뷰 finding).
@@ -4678,7 +4693,7 @@ async def _periodic_dashboard_refresh(application=None) -> None:
             # E0.5c: 청산 시 채널 알림(설정된 채널 있을 때) — 조용히 닫히지 않게.
             try:
                 from bot import paper_trading
-                _closed = paper_trading.close_due_positions()
+                _closed = paper_trading.close_due_positions()   # 장부 쓰기 — 루프에 둔다(위 paper 루프 주석)
                 if _closed:
                     log.info("paper: %d horizon auto-close(s)", len(_closed))
                     if application is not None and CHANNEL_CHAT_IDS:
@@ -4688,8 +4703,8 @@ async def _periodic_dashboard_refresh(application=None) -> None:
                                     await application.bot.send_message(
                                         chat_id=_cid,
                                         text="🤖 자동청산(5거래일 만기): " + _m)
-                                except Exception:
-                                    pass
+                                except Exception as _send_exc:
+                                    log.warning("채널 알림 전송 실패(조용히 버리지 않는다, 규칙 12): %s", _send_exc)
             except Exception:
                 log.exception("paper horizon close failed")
             # 트레이드 씨시스 주간 다이제스트(2026-07-26) — 월요일 자정에만
@@ -4703,11 +4718,11 @@ async def _periodic_dashboard_refresh(application=None) -> None:
                             try:
                                 await application.bot.send_message(
                                     chat_id=_cid, text=digest)
-                            except Exception:
-                                pass
+                            except Exception as _send_exc:
+                                log.warning("채널 알림 전송 실패(조용히 버리지 않는다, 규칙 12): %s", _send_exc)
                 except Exception:
                     log.exception("weekly trade thesis digest failed")
-            regenerate_paper_index()
+            regenerate_paper_index()   # equity 스냅샷이 장부를 쓴다 — 루프에 둔다
             log.info("midnight dashboard regen: ok")
         except Exception:
             log.exception("midnight dashboard regen failed")

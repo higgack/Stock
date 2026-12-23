@@ -2076,7 +2076,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 if not (1 <= month <= 12 and 2000 <= year <= 2099):
                     raise ValueError("invalid month")
             else:
-                today = _date.today()
+                # 기본 달 = KST 오늘의 달 — 서버 로컬(UTC)이면 매달 1일 00~09시에 지난달이 열린다(규칙 10a).
+                from datetime import datetime as _dtk, timezone as _tzk, timedelta as _tdk
+                today = _dtk.now(_tzk(_tdk(hours=9))).date()
                 year, month = today.year, today.month
             market = (qs.get("market", [""])[0] or "kr").strip().lower()
             if market not in ("kr", "us", "jp", "tw", "cn", "hk"):  # +intl(2026-06-13)
