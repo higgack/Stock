@@ -11,7 +11,8 @@
 |---|---|---|---|---|
 | 지정가 체결 확인 + 씨시스 sync | 30분 | `_periodic_paper_pending` | E0.5d 지정가 도달 시 체결(RiskGate 통과 필요) + KIS 잔고 reconcile + 트레이드 씨시스 MFE/MAE·청산 감지 | `risk_gate.halt_active()`(TRADING_HALT 파일) — 매수만 차단, 매도/청산은 항상 허용 |
 | 메모리 pending 항목 정산 | 12시간 | `_periodic_auto_resolve` | 분석 판정의 5거래일 결과 자동 채점(재분석 없이도 정확도 통계 누적) | 없음(읽기 전용 채점) |
-| market.html 재생성 | 30초 | `_periodic_market_refresh` | 홈 대시보드 실시간 신선도 | 없음 |
+| market.html 재생성 | 30초 | `_periodic_market_refresh` | 홈 대시보드 실시간 신선도 — 2026-12-23 부터 market·asia.html 은 **내용이 바뀔 때만** 쓴다(디스크 쓰기 절감 · 업데이트 배너 오판 방지) | 없음 |
+| AI 비용 급증 알림 | 1시간(깨어 확인) | `_periodic_cost_alert` → `usage_tracker.cost_anomaly` | 오늘(KST) LLM 비용이 직전 7일 평균의 3배 이상이고 ₩3,000 이상이면 DART 공시알림 수신자에게 하루 한 번 알림(상위 subsystem 포함 · NOAH usage.jsonl 기준) | 직전 7일 기록이 없으면 판정 안 함 · 보낸 날은 `cost_alert_state.json` |
 | 신고저/급등락/상한가 pre-warm | 매일 07:30·16:30 KST | `_periodic_highlow_prewarm` | 첫 방문자 대기 0 위해 캐시 미리 채움 | `/yfpause` `/naverpause` 로 소스별 일시정지 |
 | 신고저 슬롯 스캔(in-process 폴백) | 15분 슬롯 | `_periodic_highlow_scan` | `highlow-scan.timer`(별도 프로세스)가 활성이면 자동 skip(이중스캔 방지) | 위와 동일 + 타이머 활성 감지 가드 |
 | 경량 동적 보드 워머 | 180초(`LIGHT_BOARD_WARM_SEC`) | `_periodic_light_board_warm` | 무버·KR52주·장전후·NXT·테마 페이지 렌더 호출(방문 시뮬)로 파일캐시 채움 | 장시간+pause 게이트, `_LIGHT_WARM_RUNNING` 재진입 가드 |

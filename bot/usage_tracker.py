@@ -547,6 +547,78 @@ def sum_subsystem_cost_krw(subsystems, since_ts: float,
     return int(round(total_usd * KRW_PER_USD))
 
 
+COST_ALERT_RATIO = 3.0          # 오늘 비용이 최근 7일 평균의 이 배수 이상이면 알린다(사용자 2026-12-23)
+COST_ALERT_MIN_KRW = 3000       # 평균이 거의 0 인 날의 소액 급증은 알리지 않는다(늘 뜨는 경보 금지, #260)
+COST_ALERT_STATE = Path.home() / ".tradingagents" / "cost_alert_state.json"
+
+
+def daily_cost_krw(days: int = 8, *, now: float | None = None) -> dict:
+    """KST 날짜별 LLM 비용(원) — {"YYYY-MM-DD": {"total": 원, "by_sub": {subsystem: 원}}}. 읽기 전용(로테이션 안 함).
+
+    `load_records` 는 읽으면서 원장을 다시 쓰므로(로테이션) 주기 점검이 쓰기엔 무겁다 — 한 줄씩 훑기만 한다."""
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    kst = _tz(_td(hours=9))
+    now = time.time() if now is None else now
+    since = now - days * 86400
+    out: dict = {}
+    if not USAGE_LOG.exists():
+        return out
+    try:
+        with open(USAGE_LOG, encoding="utf-8") as f:
+            for raw in f:
+                try:
+                    rec = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(rec, dict) or rec.get("type") != "llm_call":
+                    continue
+                ts = _num(rec.get("ts"))
+                if ts < since or ts > now:
+                    continue
+                d = _dt.fromtimestamp(ts, kst).date().isoformat()
+                krw = _num(rec.get("cost_usd")) * KRW_PER_USD
+                b = out.setdefault(d, {"total": 0.0, "by_sub": {}})
+                b["total"] += krw
+                sub = str(rec.get("subsystem") or "analysis")
+                b["by_sub"][sub] = b["by_sub"].get(sub, 0.0) + krw
+    except OSError as exc:
+        log.warning("usage_tracker: daily_cost_krw read failed: %s", exc)
+    return out
+
+
+def cost_anomaly(*, now: float | None = None, ratio: float = COST_ALERT_RATIO,
+                 min_krw: float = COST_ALERT_MIN_KRW) -> dict | None:
+    """오늘(KST) 비용이 직전 7일 평균의 `ratio` 배 이상이고 `min_krw` 이상이면 근거 dict, 아니면 None. 순수에 가깝다(원장 읽기만).
+
+    평균은 **비용이 있던 날만이 아니라 7일 전부**로 나눈다 — 안 돈 날을 빼면 평균이 부풀어 급증을 놓친다.
+    직전 7일 기록이 하나도 없으면 판정하지 않는다(새 원장에서 첫날이 늘 '급증' 이 된다)."""
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    kst = _tz(_td(hours=9))
+    now = time.time() if now is None else now
+    days = daily_cost_krw(8, now=now)
+    today = _dt.fromtimestamp(now, kst).date()
+    prev = [(today - _td(days=i)).isoformat() for i in range(1, 8)]
+    if not any(d in days for d in prev):
+        return None
+    avg = sum(days.get(d, {}).get("total", 0.0) for d in prev) / 7
+    cur = days.get(today.isoformat(), {"total": 0.0, "by_sub": {}})
+    if cur["total"] < min_krw or cur["total"] < ratio * max(avg, 1.0):
+        return None
+    top = sorted(cur["by_sub"].items(), key=lambda kv: kv[1], reverse=True)[:5]
+    return {"date": today.isoformat(), "today_krw": round(cur["total"]), "avg_krw": round(avg),
+            "ratio": cur["total"] / max(avg, 1.0), "top": [(k, round(v)) for k, v in top]}
+
+
+def cost_anomaly_text(a: dict) -> str:
+    """텔레그램 본문(HTML) — 무엇이 얼마나 늘었는지 구성요소까지(#356 이 줄만 보고 다음 수가 정해지게)."""
+    import html as _h
+    lines = [f"💸 <b>AI 비용 급증</b> — 오늘({a['date']}) ₩{a['today_krw']:,} · 최근 7일 평균 ₩{a['avg_krw']:,}"
+             f"의 {a['ratio']:.1f}배",
+             "오늘 비용 상위: " + " · ".join(f"{_h.escape(k)} ₩{v:,}" for k, v in a["top"]),
+             f"NOAH 원장(usage.jsonl) 기준 · 환산 ₩{KRW_PER_USD}/$ · 하루 한 번만 알립니다. /usage 로 자세히."]
+    return "\n".join(lines)
+
+
 def log_failure(ticker: str, reason: str) -> None:
     """Record an analysis that didn't complete — timeout, exception, etc."""
     _append({

@@ -50,7 +50,9 @@ _MAG7 = {
 
 _BOND_FX = {
     "US 10Y": "^TNX",
-    "US 2Y": "^IRX",
+    # ^IRX 는 2년물이 아니라 **13주 T-bill** 수익률이다(옛 라벨 'US 2Y' 가 틀렸다, 2026-12-23).
+    # 2년물은 시황판이 매크로 스냅샷의 FRED DGS2 로 싣는다.
+    "US 13W T-bill": "^IRX",
     "DXY": "DX-Y.NYB",
     "Gold": "GC=F",
     "WTI": "CL=F",
@@ -447,6 +449,20 @@ def build_prompt(data: dict) -> str:
 """
 
 
+def build_board_prompt(data: dict, board: dict) -> str:
+    """시황판용 프롬프트(사용자 2026-12-23) — 옛 데이터 블록 + 시황판 데이터 + JSON 출력 규칙."""
+    from bot.daily_byte_board import AI_JSON_RULES, board_prompt_block
+    sd = board.get("session_date") or _now_kst().date().isoformat()
+    return (f"""당신은 미국 주식시장 buy-side 애널리스트입니다. 아래는 {sd} 미국 정규장 마감 후 yfinance·
+매크로 스냅샷에서 Python 이 직접 산출한 **정확한 수치**입니다. 'Daily Byte' 시황판의 글 부분(한 줄 정리 ·
+시장을 움직인 것 · 종목 사유)을 쓰세요. 숫자 표는 화면이 직접 그리므로 다시 나열하지 말고 **왜 움직였는지**
+(실적·연준·물가·정책·뉴스)를 웹 검색으로 확인해 설명하세요. 미국엔 투자주체 데이터가 없으므로 breadth·거래대금·
+거래량 급증이 수급 프록시입니다(지수 상승 + breadth 약세 = 쏠림).
+
+{_format_data_for_prompt(data)}
+""" + board_prompt_block(board) + AI_JSON_RULES.format(date=_now_kst().date().isoformat()))
+
+
 # ── 비용 로깅 + 아카이브 ────────────────────────────────────────────────────
 _HOME = os.path.expanduser("~")
 _ARCHIVE_DIR = os.path.join(_HOME, ".tradingagents", "daily_byte_archive")
@@ -475,7 +491,8 @@ def _log_usage(pt: int, ot: int, cost_krw: float) -> None:
         log.warning("us_market_daily: usage log write failed: %s", exc)
 
 
-def _save_archive(body: str, cost_krw: float, elapsed_sec: float = 0.0) -> str | None:
+def _save_archive(body: str, cost_krw: float, elapsed_sec: float = 0.0, *,
+                  board: dict | None = None, ai: dict | None = None) -> str | None:
     """Write → ~/.tradingagents/daily_byte_archive/YYYY-MM-DD/HHMMSS_us_daily_byte.json"""
     import json as _json
     try:
@@ -492,6 +509,13 @@ def _save_archive(body: str, cost_krw: float, elapsed_sec: float = 0.0) -> str |
             "cost_krw": round(cost_krw, 4),
             "elapsed_sec": round(elapsed_sec, 1),
         }
+        # 시황판(사용자 2026-12-23) — 데이터와 AI 답을 저장, 화면은 렌더 때(#18).
+        # session_date = 미국 정규장 날짜(한국 실행 날짜가 아니다 — 12/22 장을 '12/23 미국 증시' 로 적던 결함).
+        if board:
+            rec["board"] = board
+            rec["session_date"] = board.get("session_date") or date_iso
+        if ai:
+            rec["ai"] = ai
         with open(path, "w", encoding="utf-8") as f:
             _json.dump(rec, f, ensure_ascii=False)
         return path
@@ -546,9 +570,16 @@ def generate() -> tuple[str, float] | None:
         log.warning("us_market_daily: no index data collected")
         return None
 
+    board = None
+    try:
+        from bot import daily_byte_board as _dbb
+        board = _dbb.collect_us_board(data, _dbb.us_session_date(_now_kst().date()))
+    except Exception as exc:                                    # noqa: BLE001
+        log.warning("us_market_daily: 시황판 데이터 수집 실패 — 옛 글 형식으로: %s", exc)
+
     from bot.screener import _call_pro, _USD_TO_KRW
     _PRO_IN, _PRO_OUT = 1.25, 10.00
-    prompt = build_prompt(data)
+    prompt = build_board_prompt(data, board) if board else build_prompt(data)
     try:
         raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True)
     except Exception as exc:
@@ -557,12 +588,17 @@ def generate() -> tuple[str, float] | None:
     if not raw:
         return None
 
-    body = _post_process(raw)
+    ai = None
+    if board:
+        ai = _dbb.parse_ai(raw, _dbb.board_codes(board), session_date=_now_kst().date().isoformat())
+        if ai is None:
+            log.warning("us_market_daily: AI 답을 JSON 으로 읽지 못했습니다 — 글 형식으로 저장(숫자 칸은 그대로)")
+    body = _dbb.telegram_text("us", board, ai) if ai else _post_process(raw)
     cost_krw = (pt * _PRO_IN + ot * _PRO_OUT) / 1e6 * _USD_TO_KRW
     _log_usage(pt, ot, cost_krw)
 
     elapsed = _time.monotonic() - _t0
-    _save_archive(body, cost_krw, elapsed_sec=elapsed)
+    _save_archive(body, cost_krw, elapsed_sec=elapsed, board=board, ai=ai)
 
     try:
         from bot.dashboard import regenerate_daily_byte_index, regenerate_market_index
@@ -571,7 +607,8 @@ def generate() -> tuple[str, float] | None:
     except Exception as exc:
         log.warning("us_market_daily: dashboard regen failed: %s", exc)
 
-    title = f"🇺🇸 <b>미국 Daily Byte - {_now_kst().strftime('%Y.%m.%d')}</b>"
+    _sd = (board or {}).get("session_date") or _now_kst().strftime("%Y-%m-%d")
+    title = f"🇺🇸 <b>미국 Daily Byte - {_sd.replace('-', '.')} 장 마감</b>"
     full = f"{title}\n<i>미국 장 마감 후 시장 브리프 · 생성 {_now_kst():%H:%M} KST</i>\n\n{body}"
     return full, cost_krw
 

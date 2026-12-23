@@ -164,7 +164,10 @@ def test_sig_changes_seed_silently_then_report_added_and_removed(tmp_path, monke
     run = _campaign(monkeypatch, tmp_path, evs, bars)
     ch: list = []
     run(changes=ch)
-    assert ch == []                                               # 첫 실행은 기록만(#9 seed)
+    # 2026-12-23 계약 변경(#222): 첫 실행의 ⭐ 는 '첫 판정' 으로 **알린다** — 옛 판은 기록만 해 새 캠페인(⑨)의
+    # 첫 유의 판정이 영영 안 왔다. 기존 캠페인은 상태 파일이 있어 이 갈래를 안 탄다.
+    assert len(ch) == 1 and ch[0][1].get("first") and ch[0][1]["added"] and not ch[0][1]["removed"]
+    ch.clear()
     run(changes=ch)
     assert ch == []                                               # 그대로면 알림 없음
     bars["A.KS"], bars["B.KS"] = flat, up                         # 방향이 뒤집힌다 → ⭐ 가 바뀐다

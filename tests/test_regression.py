@@ -45596,6 +45596,44 @@ def _bollinger_html() -> str:
         _bb._NAME_KICK = kick_before
 
 
+def _daily_byte_board_html(market: str) -> str:
+    from bot import daily_byte_board as _b
+    row = {"code": "005930", "name": "삼성전자", "close": 100000, "pct": 1.2, "value_eok": 5000,
+           "net": 1200, "mcap_eok": 6e6, "fgn": 10, "inst": -5, "dollar_m": 900, "mcap_b": 100,
+           "surge": 2.1}
+    ai = {"headline": "h", "summary": "s", "drivers": [{"title": "t", "body": "b"}],
+          "stock_notes": {"005930": "n"}}
+    macro = [{"key": "usdkrw", "label": "원/달러", "unit": "", "value": 1478.1, "change": -5.0,
+              "change_pct": None, "decimals": 1, "pct_style": False, "asof": "x"},
+             {"key": "wti", "label": "WTI", "unit": "$", "value": 69.0, "change": 1.0,
+              "change_pct": 1.5, "decimals": 2, "pct_style": True, "asof": "x"}]
+    cal = [{"date": "2026-12-24", "label": "CPI", "src": "FRED"}]
+    if market == "us":
+        return _b.render_us({"market": "us", "session_date": "2026-12-22", "generated": "x",
+                             "indices": [{"key": "SPX", "sym": "SPX", "name": "S&P 500", "close": 1.0,
+                                          "prev": 1.0, "chg": 0.1, "pct": 0.1}],
+                             "sectors": [{"name": "기술", "pct": 1.0}],
+                             "breadth": {"n": 500, "up_pct": 55, "avg": 0.3},
+                             "highlow": {"high": 3, "low": 1}, "mag7": [row], "by_dollar": [row],
+                             "gainers": [row], "losers": [row], "surges": [row], "macro": macro,
+                             "calendar": cal, "notes": {"x": "y"}}, ai)
+    ix = {"key": "kospi", "name": "코스피", "close": 4117.75, "prev": 4105.86, "chg": 11.89,
+          "pct": 0.29, "open": 1, "high": 2, "low": 0.5, "value_eok": 155000}
+    return _b.render_kr({"market": "kr", "session_date": "2026-12-22", "generated": "x",
+                         "indices": [ix, dict(ix, key="kosdaq", name="코스닥"),
+                                     dict(ix, key="kospi200", name="코스피200")],
+                         "sectors": {"KOSPI": [{"name": "증권", "pct": 1.0}, {"name": "보험", "pct": -1.0}],
+                                     "KOSDAQ": [{"name": "제약", "pct": 0.5}]},
+                         "size": {"KOSPI": [{"name": "대형주", "pct": 0.3}]},
+                         "breadth": {"KOSPI": {"up": 1, "flat": 1, "down": 1, "upper": 0, "lower": 0, "n": 3}},
+                         "investors": {"KOSPI": {"개인": -1, "외국인": 2, "기관합계": 1, "연기금": 1}},
+                         "flows": {"외국인": {"buy": [row], "sell": [row]}, "기관합계": {"buy": [row], "sell": []}},
+                         "themes": [{"name": "반도체", "pct": 2.0, "leaders": [{"name": "a", "pct": 1.0}]}],
+                         "value_top": [row], "value_total": {"KOSPI": 10, "KOSDAQ": 5},
+                         "mcap_top": [row], "gainers": [row], "losers": [row], "macro": macro,
+                         "calendar": cal, "liquidity": "예탁금", "notes": {"x": "y"}}, ai)
+
+
 def _render_all_pages():
     """화면이 실제로 그리는 경로 그대로 — **내용이 있는** 픽스처로 태운다.
 
@@ -45695,6 +45733,9 @@ def _render_all_pages():
             "ftd_note": {"ftd_date": "2026-08-27", "age_sessions": 6,
                          "dd_after": 3},
             "latest_date": "2026-09-04", "latest_close": 7718.6}}})),
+        # Daily Byte 시황판(2026-12-23) — 섹션이 **실제로 그려지는** 픽스처(#91c).
+        ("daily_byte_board", _daily_byte_board_html("kr")),
+        ("daily_byte_board:us", _daily_byte_board_html("us")),
     ]
 
 

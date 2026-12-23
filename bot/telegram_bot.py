@@ -1101,7 +1101,7 @@ _HELP_TEXT = """🧠 <b>주식분석 봇</b>
  🌍 <b>Main</b> — 글로벌스냅샷·매크로(금리·물가·환율) · 다가오는 실적(한·미·일·대·중·홍 · 🗓️주간 어닝 캘린더 미국) · 리서치 액션(한국 기업/산업/전략 + 미국 TP) · 관심종목(한글명·시총·현재/예상 PER·등락·★중요표시+중요만 필터·정렬/필터 · 5분 주기 갱신) · 📋DART 공시(40+종 구조화 카드 · 중요 🔥호재/🚨악재/⚖️판단·⚠️미파싱 색상 + 카테고리 필터 · 📊유의 분류 과거통계 · CSV) · 업종등락 + 🏯ASIA(신고저·급등락·거래량상위·장전/장후·NXT) · 🗞️보유종목 News(매일 07:00·19:00 + 자산 기록 변경 시 새 종목 즉시 · 보유 종목 뉴스·텔레그램 → AI Pros/Cons(업종 대조로 동명 기사 제외) · 종목명=종목분석 링크·업종·종가·전일대비(KST 전날 마지막 자산 기록 대비 장종료가 누적 + 장 중 10분 간격 실시간 · 여러 세션이면 'N세션' 표기) 금액(해외=환율 반영 원화)·전체/국내/해외 요약 · 날짜 칸 3(뉴스일·자산 업로드·시세 반영)) · 종목검색·스크롤복원 · 새 데이터 하단알림(1분 체크·반영은 사용자 선택)
  📈 <b>차트보드</b> — 🚦시장타이밍(분산일·FTD·섹터 breadth·VKOSPI/VIX/MOVE) · 🧭Breadth 전략(역추세/회복/비추세/추세 4구간 · 섹터 MA120 상회비율 · 월말 확정) · 🔋Bollinger(볼린저 상단 돌파 종목수 · 5일선 추이 · 에너지 국면) · 📅경제캘린더(CPI·PPI·고용·AHE·실업률·실업수당·소매·ECI·GDP·PCE·FOMC·JOLTS·소비자심리·산업생산 — 5일변동성/정책민감/침체조기경보 분류, 최근발표 대비·1M·3M·6M·1Y) · 🏭PPI · 🛒CPI · 💧유동성
  🌐 <b>국가별</b>(한·미·일·대·중 · TradingView 업종 · 매일 장 마감 3시간 뒤) — 🗺️심리지도(업종×요일 6갈래·칸 누르면 종목) · 섹터혼합(2국 이상 겹치는 업종의 시장 대비 %p·이긴 날·판정) · 📑섹터종목(한·미 Breadth 섹터 ETF 상위 15종목)
- 🗂 <b>그 밖에</b> — 분석 아카이브 · 🧪Alpha-lab(지난 판정 성적표·워크포워드 검증 · ⭐변화 알림) · 자산 · Screener(워치·도메인 목록도 여기) · 레딧 · Daily Byte · 🏦Daily 기관매수(시총 대비 기관 순매수 TOP10 · 매 거래일 20:30 · 개장일 08:00 채널 알림) · 블로그 · 밸류체인 · 🏆Market cap · 부동산(청약 포함) · 수출입
+ 🗂 <b>그 밖에</b> — 분석 아카이브 · 🧪Alpha-lab(지난 판정 성적표·워크포워드 검증 · ⭐변화 알림) · 자산 · Screener(워치·도메인 목록도 여기) · 레딧 · Daily Byte(시황판) · 🏦Daily 기관매수(시총 대비 기관 순매수 TOP10 · 매 거래일 20:30 · 개장일 08:00 채널 알림) · 블로그 · 밸류체인 · 🏆Market cap · 부동산(청약 포함) · 수출입
  ★📝⏰ <b>카드 도구</b>(카드형 보드 공통 · 차트보드 제외) — 카드마다 ★중요·📝메모·⏰알람(서버 저장 → 모바일↔PC 동기화). 검색창 옆 필터로 표시한 것만 보기. ⏰=매일(시각) 또는 특정일(MM.DD.HH:MM)·KST 발송, ✅확인 시 종료·미확인 시 다음날 재발송
 
 <b>【종목 상세 탭】</b>
@@ -1126,7 +1126,7 @@ _HELP_TEXT = """🧠 <b>주식분석 봇</b>
 
 ━━━━━━━━━
 <b>【채널 알림】</b>
-🚀 배포 · ⚠️ hang · ❌ 실패 · 📋 관심종목 DART공시(/dart_alert) · ⏰ 카드 알람 · 📰 Daily Byte(한 평일19:00·미 08:00·주간 한·미 일22:00) · 🎟️ 청약(평일10·14시) · 🏠 부동산(금09:00·1일) · 📝 블로그(30분) · 📣 DAJU 실적예정(실시간) · 📨 레딧(1분) · 🔍 대시보드 감사(매일08:00·이상 있을 때만)
+🚀 배포 · ⚠️ hang · ❌ 실패 · 📋 관심종목 DART공시(/dart_alert) · ⏰ 카드 알람 · 📰 Daily Byte(한 평일19:00·미 08:00·주간 한·미 일22:00) · 🎟️ 청약(평일10·14시) · 🏠 부동산(금09:00·1일) · 📝 블로그(30분) · 📣 DAJU 실적예정(실시간) · 📨 레딧(1분) · 🔍 대시보드 감사(매일08:00·이상 있을 때만) · 💸비용급증
 
 ━━━━━━━━━
 <b>【분석 &amp; 비용】</b> ~3분 · ₩100~150/회 (/compare ₩200~300)
@@ -4448,6 +4448,40 @@ async def _periodic_audit_sweep(application) -> None:
             log.exception("audit sweep failed")
 
 
+async def _periodic_cost_alert(application) -> None:
+    """AI 비용 급증 알림(사용자 2026-12-23 '추가 기능') — 1시간마다 오늘(KST) 비용을 최근 7일 평균과 비교해
+    `usage_tracker.COST_ALERT_RATIO` 배를 넘으면 **하루 한 번** 알린다. 보낸 날은 디스크에 적어 재시작해도
+    같은 날 다시 안 보낸다. 수신자는 다른 운영 알림과 같은 DART 공시알림 chat_id(별도 등록 절차를 만들지 않는다)."""
+    from bot import usage_tracker as _ut
+    while True:
+        try:
+            await asyncio.sleep(3600)
+            a = await asyncio.to_thread(_ut.cost_anomaly)
+            if not a:
+                continue
+            try:
+                sent = json.loads(_ut.COST_ALERT_STATE.read_text(encoding="utf-8")).get("date")
+            except (OSError, ValueError, AttributeError):
+                sent = None
+            if sent == a["date"]:
+                continue
+            from bot.dart_fav_alerts import status as _dfa_status
+            chat_id = (_dfa_status() or {}).get("chat_id")
+            if not chat_id:
+                log.info("cost alert: 오늘 ₩%s(평균의 %.1f배) — 수신 chat_id 없음, 발송 생략",
+                         f"{a['today_krw']:,}", a["ratio"])
+                continue
+            await application.bot.send_message(chat_id=chat_id, text=_ut.cost_anomaly_text(a),
+                                               parse_mode=ParseMode.HTML)
+            # 전달이 끝난 뒤에 기록한다 — 보내다 실패한 날을 '보냄' 으로 묻지 않는다(#410).
+            _ut.COST_ALERT_STATE.parent.mkdir(parents=True, exist_ok=True)
+            _ut.COST_ALERT_STATE.write_text(json.dumps({"date": a["date"]}), encoding="utf-8")
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("cost alert failed")
+
+
 # 보드 재생성 주기. 사용자 2026-08-20 "6시간기준을 3시간으로 바꿔져.
 # 이거 시스템에 부하가 될까?" — 실측 근거로 답하면 **부담되지 않는다**:
 #   · FRED: 재생성 1회당 ~280콜(PPI 134 + CPI 74 + 유동성 53 + 전가 스프레드 쌍에만 쓰는 약 10종,
@@ -5271,6 +5305,7 @@ async def _on_startup(application) -> None:
     application._alpha_mentions_task = asyncio.create_task(_periodic_alpha_mentions(application))
     application._audit_sweep_task = asyncio.create_task(
         _periodic_audit_sweep(application))
+    application._cost_alert_task = asyncio.create_task(_periodic_cost_alert(application))
     application._paper_pending_task = asyncio.create_task(_periodic_paper_pending(application))
     application._market_refresh_task = asyncio.create_task(_periodic_market_refresh())
     application._fav_refresh_task = asyncio.create_task(
