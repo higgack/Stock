@@ -594,3 +594,67 @@ def test_every_krx_query_gets_a_timeout(monkeypatch):
     ak._pykrx_fetch(date(2026, 12, 22), "fnet", ak.Budget())
     assert calls[0] == "t" and calls.count("t") == 3                          # 앞 1 + 시장마다 1
     assert all(calls[i - 1] == "t" for i, c in enumerate(calls) if c != "t")  # 모든 조회 직전에 붙인다
+
+
+# ── 재시작해도 같은 날 다시 돌지 않는다(디스크 실행 기록) ─────────────────────────────
+
+def test_should_run_today_branches():
+    T, V = "2026-12-23", ae.VERSION
+    assert ae.should_run_today({}, T)[0] is True
+    assert ae.should_run_today({"date": "2026-12-22", "status": "done", "version": V, "attempts": 3}, T)[0]
+    assert ae.should_run_today({"date": T, "status": "done", "version": V, "attempts": 1}, T) == (False, "오늘 이미 끝남")
+    go, why = ae.should_run_today({"date": T, "status": "done", "version": "old", "attempts": 1}, T)
+    assert go and "판이 바뀌어" in why
+    go, why = ae.should_run_today({"date": T, "status": "started", "version": V, "attempts": 1}, T)
+    assert go and "끊김" in why
+    assert ae.should_run_today({"date": T, "status": "started", "version": V, "attempts": 3}, T)[0] is False
+    assert ae.should_run_today({"date": T, "status": "done", "version": "old", "attempts": 3}, T)[0] is False
+
+
+def test_run_state_survives_restart_and_bad_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    assert ae.load_run_state() == {}
+    ae.save_run_state({"date": "2026-12-23", "status": "done", "version": ae.VERSION, "attempts": 1})
+    assert ae.load_run_state()["status"] == "done"
+    (tmp_path / ae.RUN_STATE).write_text("[1, 2]", encoding="utf-8")
+    assert ae.load_run_state() == {}
+    (tmp_path / ae.RUN_STATE).write_bytes(b"\xff\xfe garbage")
+    assert ae.load_run_state() == {}
+
+
+def test_scheduler_runs_once_across_restarts(tmp_path, monkeypatch):
+    pytest.importorskip("telegram")
+    import bot.telegram_bot as tb
+    monkeypatch.setattr(ae, "root", lambda: tmp_path)
+    runs = []
+
+    async def fake_once():
+        runs.append(ae.load_run_state().get("status"))
+        return [], []
+    monkeypatch.setattr(tb, "_run_alpha_lab_once", fake_once)
+
+    class _DT:
+        @staticmethod
+        def now(tz=None):
+            import datetime as _d
+            return _d.datetime(2026, 12, 23, 8, 0, tzinfo=tz)
+    monkeypatch.setattr(tb, "datetime", _DT)
+
+    def drive(wakes):
+        n = {"k": 0}
+
+        async def fake_sleep(sec):
+            n["k"] += 1
+            if n["k"] > wakes:
+                raise asyncio.CancelledError
+        monkeypatch.setattr(tb.asyncio, "sleep", fake_sleep)
+        with pytest.raises(asyncio.CancelledError):
+            asyncio.run(tb._periodic_alpha_mentions(None))
+    drive(3)                                                   # 한 프로세스에서 세 번 깨어나도 한 번
+    assert runs == ["started"] and ae.load_run_state()["status"] == "done"
+    drive(2)                                                   # 재시작(새 루프) — 같은 날 다시 안 돈다
+    assert runs == ["started"]
+    st = ae.load_run_state()
+    ae.save_run_state({**st, "status": "started"})            # 실행 중에 죽은 것처럼
+    drive(1)
+    assert len(runs) == 2 and ae.load_run_state()["attempts"] == 2
