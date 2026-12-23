@@ -380,7 +380,35 @@ def _svg_bars(labels: list[str], vals: list[int], *, ma: list[float] | None = No
     return "".join(out) + "</svg>"
 
 
-def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None) -> str:
+def cost_stats(runs: list[dict], today: _date) -> dict:
+    """공급망 실행 기록(Daily Byte 아카이브의 kind=supply_chain)에서 비용 3창(KST) + 실행 수·마지막 실행.
+
+    다른 대시보드와 같은 규약(사용자 2026-07-05 '오늘/이번 달/누적') — 날짜는 기록의 KST `date` 로 가른다."""
+    rs = [r for r in runs if r.get("kind") == "supply_chain"]
+    d, m = today.isoformat(), today.isoformat()[:7]
+
+    def _c(r):
+        try:
+            return float(r.get("cost_krw") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+    return {"today": sum(_c(r) for r in rs if r.get("date") == d),
+            "month": sum(_c(r) for r in rs if str(r.get("date") or "").startswith(m)),
+            "total": sum(_c(r) for r in rs), "n": len(rs),
+            "last": max((str(r.get("ts") or "") for r in rs), default="")}
+
+
+def _load_runs() -> list[dict]:
+    try:
+        from bot.dashboard import _load_daily_byte_runs
+        return _load_daily_byte_runs()
+    except Exception as exc:                                    # noqa: BLE001
+        log.warning("supply_chain: 실행 기록을 읽지 못해 비용 칸을 비웁니다: %s", exc)
+        return []
+
+
+def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
+                runs: list[dict] | None = None) -> str:
     from bot.dashboard import _SCREENER_CSS
     evs = store.get("events") or []
     # NEW = 오늘 수록된 기록(저장된 `added` 에서) — 호출부가 넘기지 않아도(자정·목록 재생성) 같은 표시가 나온다(독립 리뷰).
@@ -394,6 +422,20 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None) 
          '<div class="sc-sub">AI(Gemini)가 웹 검색으로 찾은 실제 보도·공시·정부 발표를 매일 08:30 에 누적합니다 — '
          '사실 여부는 각 기록의 원문 링크로 확인하십시오.</div></div>'
          f'<div class="sc-total">{total}건<small>누적</small></div></div>']
+    # 비용 — 다른 대시보드와 같은 오늘/이번 달/누적(KST). 기록을 못 읽으면 ₩0 대신 사유를 적는다(#43).
+    if runs is None:
+        P.append('<div class="sc-sub">비용: 실행 기록을 읽지 못해 표시하지 않습니다.</div>')
+    else:
+        cs = cost_stats(runs, today)
+        last = cs["last"][:16].replace("T", " ") if cs["last"] else "—"
+        P.append('<div class="stats">'
+                 f'<div class="stat"><div class="stat-v">₩{cs["today"]:,.0f}</div><div class="stat-l">오늘 비용</div></div>'
+                 f'<div class="stat"><div class="stat-v">₩{cs["month"]:,.0f}</div><div class="stat-l">이번 달</div></div>'
+                 f'<div class="stat"><div class="stat-v">₩{cs["total"]:,.0f}</div><div class="stat-l">누적 비용</div></div>'
+                 f'<div class="stat"><div class="stat-v">{cs["n"]}회</div><div class="stat-l">수집 실행</div></div>'
+                 f'<div class="stat"><div class="stat-v">{_e(last)}</div><div class="stat-l">마지막 수집 (KST)</div></div>'
+                 '</div>'
+                 '<div class="sc-sub">비용 = Gemini 2.5 Pro + Google 검색 호출(기록이 남은 실행 기준) · Daily Byte 비용에 합산됩니다.</div>')
     P.append('<div class="sc-pills"><div class="sc-pill sc-pill-all">전체<b>' + str(total) + '건</b></div>' + "".join(
         f'<div class="sc-pill"><span class="sc-dot" style="background:{b["color"]}"></span>{_e(b["name"])}'
         f'<b>{by_b.get(b["key"], 0)}건</b></div>' for b in BUCKETS) + '</div>')
@@ -492,8 +534,8 @@ def regenerate_page(store: dict | None = None, *, new_keys: set[str] | None = No
     from bot.dashboard import ARCHIVE_ROOT, _inject_update_banner, _write_text_if_changed
     store = store if store is not None else load_store()
     ARCHIVE_ROOT.mkdir(parents=True, exist_ok=True)
-    return _write_text_if_changed(ARCHIVE_ROOT / PAGE, _inject_update_banner(render_page(store, today_kst(),
-                                                                                       new_keys=new_keys)))
+    return _write_text_if_changed(ARCHIVE_ROOT / PAGE, _inject_update_banner(render_page(
+        store, today_kst(), new_keys=new_keys, runs=_load_runs())))
 
 
 # ── 실행 ────────────────────────────────────────────────────────────────────────

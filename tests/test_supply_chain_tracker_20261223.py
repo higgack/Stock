@@ -155,3 +155,36 @@ def test_tracker_and_board_pages_share_the_daily_byte_nav():
         nav = re.search(r'<div class="nav">(.*?)</div>', html).group(1)
         for href in ("market.html", "index.html", "daily_inst.html", "daily_byte.html"):
             assert f'href="{pre}{href}"' in nav, (href, nav)
+
+
+def test_page_shows_cost_three_windows_from_supply_chain_runs():
+    """공급망 대시보드 비용 칸(사용자 2026-12-23 "다른것처럼 비용부분") — 오늘/이번 달/누적(KST) 3창,
+    다른 kind(KR·US 시황판) 비용은 섞이지 않는다."""
+    from datetime import date
+    from bot import supply_chain_tracker as sc
+    runs = [
+        {"kind": "supply_chain", "date": "2026-12-23", "ts": "2026-12-23T08:31:00+09:00", "cost_krw": 120.4},
+        {"kind": "supply_chain", "date": "2026-12-02", "ts": "2026-12-02T08:31:00+09:00", "cost_krw": 100},
+        {"kind": "supply_chain", "date": "2026-11-30", "ts": "2026-11-30T08:31:00+09:00", "cost_krw": 50},
+        {"kind": "kr_board", "date": "2026-12-23", "ts": "2026-12-23T19:00:00+09:00", "cost_krw": 9999},
+    ]
+    cs = sc.cost_stats(runs, date(2026, 12, 23))
+    assert (round(cs["today"], 1), round(cs["month"], 1), round(cs["total"], 1), cs["n"]) == (120.4, 220.4, 270.4, 3)
+    html = sc.render_page({"events": [], "cliffs": []}, date(2026, 12, 23), runs=runs)
+    assert "₩120</div><div class=\"stat-l\">오늘 비용" in html
+    assert "₩220</div><div class=\"stat-l\">이번 달" in html
+    assert "₩270</div><div class=\"stat-l\">누적 비용" in html
+    assert "2026-12-23 08:31" in html and "9,999" not in html
+    # 기록을 못 읽으면 ₩0 이 아니라 사유
+    miss = sc.render_page({"events": [], "cliffs": []}, date(2026, 12, 23), runs=None)
+    assert "실행 기록을 읽지 못해" in miss and "오늘 비용" not in miss
+
+
+def test_regenerate_page_wires_runs(monkeypatch, tmp_path):
+    from bot import supply_chain_tracker as sc
+    import bot.dashboard as d
+    monkeypatch.setattr(d, "ARCHIVE_ROOT", tmp_path)
+    monkeypatch.setattr(sc, "_load_runs", lambda: [
+        {"kind": "supply_chain", "date": sc.today_kst().isoformat(), "ts": "x", "cost_krw": 77}])
+    sc.regenerate_page({"events": [], "cliffs": []})
+    assert "₩77</div><div class=\"stat-l\">오늘 비용" in (tmp_path / sc.PAGE).read_text(encoding="utf-8")
