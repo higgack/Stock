@@ -13311,7 +13311,12 @@ def _render_daily_byte_page(runs: list[dict]) -> str:
                               else "📅 미국 Weekly" if kind == "us_weekly"
                               else "🇺🇸 미국 Daily" if is_us
                               else "🇰🇷 한국 Daily")
-                title = f"{kind_badge} · {_html.escape(date)}"
+                # 미국은 정규장 날짜(시황판이 원천에서 읽은 날)를 적는다 — 실행 날짜(KST)로 적으면
+                # 12/22 장이 '12/23 미국' 으로 보였다(사용자 2026-12-23).
+                _sess = str(r.get("session_date") or "")
+                title = (f"{kind_badge} · {_html.escape(_sess)} 장 (생성 {_html.escape(date)})"
+                         if is_us and _sess and _sess != date
+                         else f"{kind_badge} · {_html.escape(date)}")
                 # Body is already Telegram-safe HTML (<b>/<i> only) from
                 # daily_kr_flow._post_process. Strip the leading title line
                 # (Python adds '📰 <b>Daily Byte - ...</b>' + <i>subtitle</i>)
@@ -13354,6 +13359,14 @@ def _render_daily_byte_page(runs: list[dict]) -> str:
                                 f'style="width:100%;max-width:680px;border-radius:10px;'
                                 f'margin:8px auto 14px;display:block">')
 
+                # 시황판(사용자 2026-12-23) — 레코드에 데이터가 있으면 전체 화면으로 가는 링크.
+                _bd = r.get("board") if isinstance(r.get("board"), dict) else None
+                if _bd:
+                    from bot.daily_byte_board import board_rel as _db_rel
+                    img_html = (f'<a href="{_html.escape(_db_rel(_bd.get("market", "kr"), _bd.get("session_date", "")))}" '
+                                'style="display:inline-block;margin:6px 0 12px;padding:8px 14px;border-radius:8px;'
+                                'background:var(--accent);color:#fff;font-weight:600;text-decoration:none">'
+                                '📊 시황판 전체 보기 →</a>') + img_html
                 parts.append(f"""
       <details class="card"{card_open_attr} id="{card_id}" data-date="{_html.escape(r.get('_date',''))}" data-filename="{filename}" data-search="{search_attr}" data-lines="{lines_attr}" data-default-open="{'true' if card_default_open else 'false'}">
         <summary class="card-h">
@@ -13385,7 +13398,15 @@ def regenerate_daily_byte_index() -> None:
         html = _inject_update_banner(_render_daily_byte_page(runs))
         ARCHIVE_ROOT.mkdir(parents=True, exist_ok=True)
         (ARCHIVE_ROOT / "daily_byte.html").write_text(html, encoding="utf-8")
-        log.info("dashboard: daily_byte.html regenerated (%d runs)", len(runs))
+        # 시황판 HTML — 저장된 데이터에서 매번 렌더(렌더 코드 수정이 옛 날짜에도 따라온다, #18),
+        # 내용이 같으면 쓰지 않는다(#271).
+        try:
+            from bot.daily_byte_board import write_boards
+            nb = write_boards(runs, ARCHIVE_ROOT)
+        except Exception as exc:                                # noqa: BLE001
+            nb = 0
+            log.warning("dashboard: daily_byte board render failed: %s", exc)
+        log.info("dashboard: daily_byte.html regenerated (%d runs, 시황판 %d개 갱신)", len(runs), nb)
     except Exception as exc:
         log.warning("dashboard: daily_byte regen failed: %s", exc)
 
@@ -19727,13 +19748,21 @@ def _render_market_daily_cards() -> str:
         # 'YYYY년 M월 D일 {한국|미국} 증시 데일리 브리프' 강제. 렌더 시점
         # 보정이라 옛 기록도 즉시 적용. 날짜 파싱 실패 시에만 본문 첫 줄.
         _country = "한국" if label.startswith("한국") else "미국"
-        _d_raw = rec.get("_date") or rec.get("date") or ""
+        # 미국은 정규장 날짜(시황판 session_date)가 있으면 그것 — 실행 날짜로 적으면 12/22 장이
+        # '12월 23일 미국 증시' 로 보였다(사용자 2026-12-23 캡처).
+        _d_raw = rec.get("session_date") or rec.get("_date") or rec.get("date") or ""
         try:
             _y, _m, _dd = str(_d_raw).split("-")
             title = f"{int(_y)}년 {int(_m)}월 {int(_dd)}일 {_country} 증시 데일리 브리프"
         except Exception:
             pass
         summary = _extract_daily_summary(body, 400)
+        _ai = rec.get("ai") if isinstance(rec.get("ai"), dict) else None
+        if _ai and (_ai.get("headline") or _ai.get("summary")):
+            # 시황판 기록은 본문 첫 줄이 리드라 위 추출이 그걸 건너뛴다 — AI 리드+한 줄 정리를 직접.
+            _sm = str(_ai.get("summary") or "")
+            summary = (f"<b>{_html.escape(str(_ai.get('headline') or ''))}</b> "
+                       f"{_html.escape(_sm[:400] + ('…' if len(_sm) > 400 else ''))}")
         ts = rec.get("ts", rec.get("date", ""))
         rel = _relative_time(ts) if ts else ""
         rel_span = f' · {_html.escape(rel)}' if rel else ""
@@ -19745,13 +19774,19 @@ def _render_market_daily_cards() -> str:
         if _d and _fn:
             _cid = f"card-{_d}-{_fn}".replace(".", "_")
             deep = f"{link}#{_cid}"
+        _bd = rec.get("board") if isinstance(rec.get("board"), dict) else None
+        more = "전체 보기 →"
+        if _bd:   # 시황판이 있으면 그 화면으로(사용자 2026-12-23)
+            from bot.daily_byte_board import board_rel as _db_rel
+            deep = _db_rel(_bd.get("market", "kr"), _bd.get("session_date", ""))
+            more = "📊 시황판 전체 보기 →"
         return (
             f'<div class="md-card">'
             f'<div class="md-label">{flag} {_html.escape(label)} '
             f'<span class="md-time">⏰ 매일 {_html.escape(schedule)} KST{rel_span}</span></div>'
             f'<h3>{_html.escape(title)}</h3>'
             f'<div class="md-body fade">{summary}</div>'
-            f'<a class="md-more" href="{_html.escape(deep)}">전체 보기 →</a>'
+            f'<a class="md-more" href="{_html.escape(deep)}">{more}</a>'
             f'</div>'
         )
 

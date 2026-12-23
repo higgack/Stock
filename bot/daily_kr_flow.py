@@ -384,6 +384,24 @@ def build_prompt(data: dict) -> str:
                           data_summary=build_data_summary(data))
 
 
+_BOARD_INTRO = """당신은 한국 주식시장 buy-side 애널리스트입니다. 아래는 {date} 장 마감 후 pykrx·KRX·매크로
+스냅샷에서 Python 이 직접 산출한 **정확한 수치**입니다. 이 숫자로 'Daily Byte' 시황판의 글 부분(한 줄 정리 ·
+핵심 드라이버 · 종목 사유)을 쓰세요. 숫자 표·순위는 화면이 직접 그리므로 다시 나열하지 말고, **왜 움직였는지**
+(정책·뉴스·공시·수급 맥락)를 웹 검색으로 확인해 설명하세요. 외국인·기관·개인의 디커플링, 업종 순환,
+테마 쏠림, 다중 시간축(당일·5일·20일) 수급을 드라이버로 묶습니다.
+
+{data_summary}
+"""
+
+
+def build_board_prompt(data: dict, board: dict) -> str:
+    """시황판용 프롬프트 — 옛 수급 블록 + 시황판 데이터 + JSON 출력 규칙(사용자 2026-12-23 개편)."""
+    from bot.daily_byte_board import AI_JSON_RULES, board_prompt_block
+    iso = _iso_dot(str(data["date"])).replace(".", "-")
+    return (_BOARD_INTRO.format(date=data["date"], data_summary=build_data_summary(data))
+            + board_prompt_block(board) + AI_JSON_RULES.format(date=iso))
+
+
 def _post_process(text: str, date_iso: str) -> str:
     """오늘 audit 가드(미래 날짜 citation strip + invalid 날짜 validator)
     재사용 후 Telegram-safe HTML 로 변환.
@@ -502,7 +520,8 @@ def _log_daily_byte_usage(pt: int, ot: int, cost_krw: float) -> None:
 
 def _save_daily_byte_archive(body: str, cost_krw: float, date_yyyymmdd: str,
                              elapsed_sec: float = 0.0, kind: str = "daily",
-                             png_rel: str | None = None) -> str | None:
+                             png_rel: str | None = None, board: dict | None = None,
+                             ai: dict | None = None) -> str | None:
     """Write run → ~/.tradingagents/daily_byte_archive/YYYY-MM-DD/HHMMSS_
     daily_byte[_weekly].json (screener archive mirror) → regenerate
     daily_byte.html. body = post-processed 브리프 (Python 제목/부제 제외 —
@@ -521,6 +540,12 @@ def _save_daily_byte_archive(body: str, cost_krw: float, date_yyyymmdd: str,
             "kind": kind, "body": body, "cost_krw": round(cost_krw, 4),
             "elapsed_sec": round(elapsed_sec, 1), "png": png_rel,
         }
+        # 시황판(사용자 2026-12-23) — 데이터와 AI 답을 같이 저장하고 화면은 렌더 때 만든다(#18).
+        if board:
+            rec["board"] = board
+            rec["session_date"] = board.get("session_date") or date_iso
+        if ai:
+            rec["ai"] = ai
         with open(path, "w", encoding="utf-8") as f:
             _json.dump(rec, f, ensure_ascii=False)
     except Exception as exc:
@@ -575,9 +600,17 @@ def generate(*, archive: bool = True) -> tuple[str, float, str | None] | None:
         log.warning("daily_byte: no flow data for %s (after walk-back)", date)
         return None
 
+    # 시황판 데이터(사용자 2026-12-23 — 첨부 시황판처럼). 실패해도 옛 브리프는 그대로 나간다.
+    board = None
+    try:
+        from bot import daily_byte_board as _dbb
+        board = _dbb.collect_kr_board(data, date)
+    except Exception as exc:                                    # noqa: BLE001
+        log.warning("daily_byte: 시황판 데이터 수집 실패 — 옛 글 형식으로: %s", exc)
+
     from bot.screener import _call_pro, _USD_TO_KRW
     _PRO_IN, _PRO_OUT = 1.25, 10.00
-    prompt = build_prompt(data)
+    prompt = build_board_prompt(data, board) if board else build_prompt(data)
     try:
         raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True)
     except Exception as exc:
@@ -586,7 +619,14 @@ def generate(*, archive: bool = True) -> tuple[str, float, str | None] | None:
     if not raw:
         return None
 
-    body = _post_process(raw, _iso_dot(date).replace(".", "-"))
+    date_iso = _iso_dot(date).replace(".", "-")
+    ai = None
+    if board:
+        ai = _dbb.parse_ai(raw, _dbb.board_codes(board), session_date=date_iso)
+        if ai is None:
+            log.warning("daily_byte: AI 답을 JSON 으로 읽지 못했습니다 — 글 형식으로 저장(시황판 숫자 칸은 그대로)")
+    body = (_dbb.telegram_text("kr", board, ai) if ai
+            else _post_process(raw, date_iso))
     cost_krw = (pt * _PRO_IN + ot * _PRO_OUT) / 1e6 * _USD_TO_KRW
     _log_daily_byte_usage(pt, ot, cost_krw)
 
@@ -620,7 +660,7 @@ def generate(*, archive: bool = True) -> tuple[str, float, str | None] | None:
     if archive:
         _save_daily_byte_archive(body, cost_krw, date,
                                  elapsed_sec=_time.monotonic() - _t0,
-                                 kind="daily", png_rel=png_rel)
+                                 kind="daily", png_rel=png_rel, board=board, ai=ai)
 
     title = f"📰 <b>한국 Daily Byte - {_iso_dot(date)}</b>"
     full = f"{title}\n<i>장 마감 후 KR 수급 브리프 · 생성 {_now_kst():%H:%M} KST</i>\n\n{body}"
