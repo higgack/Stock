@@ -18056,8 +18056,8 @@ _MARKET_CSS = (
     ".sm-tbl .rk{color:var(--muted);width:22px;font-size:12px}"
     ".sm-note{color:var(--muted);font-size:12px;margin:-6px 0 10px}"
     # ── Market Daily cards ──
-    ".md-row{display:grid;grid-template-columns:repeat(2,1fr);gap:14px;margin-bottom:28px}"
-    "@media(max-width:700px){.md-row{grid-template-columns:1fr}}"
+    ".md-row{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-bottom:28px}"
+    "@media(max-width:1000px){.md-row{grid-template-columns:1fr}}"
     ".md-card{background:var(--card);border:1px solid var(--border);"
     "border-radius:12px;padding:18px 20px;display:flex;flex-direction:column}"
     ".md-card .md-label{font-size:11px;letter-spacing:1.5px;color:var(--muted);"
@@ -19726,6 +19726,37 @@ def _relative_time(ts_str: str) -> str:
         return ""
 
 
+def _supply_chain_home_card() -> str:
+    """홈 가운데 카드 — 저장된 트래커 기록에서 렌더 때 만든다(D-N 이 매번 오늘 기준). 실패해도 카드는 남는다(#335)."""
+    head = ('<div class="md-label">🧭 공급망·정책 트래커 '
+            '<span class="md-time">⏰ 매일 08:00 KST</span></div>')
+    try:
+        from bot import supply_chain_tracker as _sc
+        store = _sc.load_store()
+        today = _sc.today_kst()
+        evs = store.get("events") or []
+        if not evs:
+            return (f'<div class="md-card">{head}<div class="md-empty">아직 수집한 기록이 없습니다 — '
+                    '매일 08:00 KST 에 웹 검색으로 수집합니다.</div></div>')
+        last_add = max((e.get("added") or "") for e in evs)
+        new = [e for e in evs if (e.get("added") or "") == last_add]
+        when = "오늘" if last_add == today.isoformat() else (last_add or "—")
+        items = "".join(f'<li>[{_html.escape(_sc._BNAME.get(e["bucket"], ""))}] {_html.escape(e["title"])}</li>'
+                        for e in new[:4])
+        up = [c for c in store.get("cliffs") or [] if c.get("date", "") >= today.isoformat()][:2]
+        from datetime import date as _d_sc
+        cl = "".join(f'<li>⏳ {_html.escape(c["date"])} (D-{(_d_sc.fromisoformat(c["date"]) - today).days}) '
+                     f'{_html.escape(c["title"])}</li>' for c in up)
+        return (f'<div class="md-card">{head}'
+                f'<h3>새 기록 {len(new)}건({_html.escape(when)}) · 누적 {len(evs)}건</h3>'
+                f'<div class="md-body fade"><ul style="margin:0;padding-left:18px">{items}{cl}</ul></div>'
+                '<a class="md-more" href="supply_chain.html">🧭 트래커 전체 보기 →</a></div>')
+    except Exception as exc:                                    # noqa: BLE001
+        log.warning("dashboard: 공급망 홈 카드 실패: %s", exc)
+        return (f'<div class="md-card">{head}<div class="md-empty">트래커 기록을 읽지 못했습니다'
+                f'({_html.escape(type(exc).__name__)}) — 다음 갱신에 다시 읽습니다.</div></div>')
+
+
 def _render_market_daily_cards() -> str:
     """Render the 2-column Market Daily cards (Korea + US → both link to Daily Byte)."""
     kr = _load_latest_market_daily("daily_byte_archive", "daily")
@@ -19808,7 +19839,8 @@ def _render_market_daily_cards() -> str:
     us_card = _card(us, "미국 Daily Byte", "🇺🇸", "daily_byte.html",
                      "US Daily Byte 준비 중입니다.", "08:00",
                      kind="us_daily", feed="daily_byte_us")
-    return f'<div class="md-row">{kr_card}{us_card}</div>'
+    # 가운데 = 공급망·정책 통제 트래커(사용자 2026-12-23 "공급망을 가운데 놓고 세 개로").
+    return f'<div class="md-row">{kr_card}{_supply_chain_home_card()}{us_card}</div>'
 
 
 # 라이브 틱 (사용자 2026-06-15 '홈 위젯 실시간 — 신규기능') — 정적 market.html 은

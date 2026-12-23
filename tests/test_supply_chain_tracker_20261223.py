@@ -117,3 +117,19 @@ def test_cliffs_are_unioned_and_new_badge_survives_rerender():
     html = sc.render_page(store, T)                    # new_keys 없이(자정·목록 재생성)
     assert html.count('class="sc-new"') == 2
     assert 'class="sc-new"' not in sc.render_page(store, date(2026, 12, 24))
+
+
+def test_home_has_three_cards_supply_chain_in_middle(monkeypatch, tmp_path):
+    from bot import dashboard as dash
+    monkeypatch.setattr(sc, "STORE", tmp_path / "events.json")
+    monkeypatch.setattr(sc, "today_kst", lambda: T)
+    monkeypatch.setattr(dash, "_load_latest_market_daily", lambda a, k: None)
+    empty = dash._render_market_daily_cards()
+    assert empty.count('class="md-card"') == 3 and "아직 수집한 기록이 없습니다" in empty
+    store = {"events": [], "cliffs": [], "watching": ""}
+    sc.merge(store, sc.parse_ai(_raw(), T, oldest=date(2026, 12, 1)), T)
+    sc.save_store(store)
+    html = dash._render_market_daily_cards()
+    kr, mid, us = html.index("한국 Daily Byte"), html.index("공급망·정책 트래커"), html.index("미국 Daily Byte")
+    assert kr < mid < us
+    assert "새 기록 2건(오늘)" in html and "D-9" in html and 'href="supply_chain.html"' in html
