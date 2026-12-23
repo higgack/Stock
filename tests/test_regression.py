@@ -45634,6 +45634,17 @@ def _daily_byte_board_html(market: str) -> str:
                          "calendar": cal, "liquidity": "예탁금", "notes": {"x": "y"}}, ai)
 
 
+def _supply_chain_html() -> str:
+    from datetime import date as _dd
+    from bot import supply_chain_tracker as _sc
+    t = _dd(2026, 12, 23)
+    store = {"watching": "w", "cliffs": [{"date": "2027-01-01", "title": "c", "body": "b", "source": "s",
+                                         "url": "https://x"}],
+             "events": [{"date": "2026-12-22", "bucket": "semis", "type": "정책·규제", "title": "t",
+                         "source": "s", "region": "미국", "summary": "x", "tags": ["a"], "url": "https://y"}]}
+    return _sc.render_page(store, t, new_keys={_sc.event_key(store["events"][0])})
+
+
 def _render_all_pages():
     """화면이 실제로 그리는 경로 그대로 — **내용이 있는** 픽스처로 태운다.
 
@@ -45736,6 +45747,7 @@ def _render_all_pages():
         # Daily Byte 시황판(2026-12-23) — 섹션이 **실제로 그려지는** 픽스처(#91c).
         ("daily_byte_board", _daily_byte_board_html("kr")),
         ("daily_byte_board:us", _daily_byte_board_html("us")),
+        ("supply_chain_tracker", _supply_chain_html()),
     ]
 
 

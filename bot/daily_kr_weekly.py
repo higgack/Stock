@@ -52,7 +52,9 @@ def _load_week_briefs() -> list[dict]:
             try:
                 with open(os.path.join(day_dir, fn), encoding="utf-8") as f:
                     rec = json.load(f)
-                if rec.get("body"):
+                # 종류로 거른다(2026-12-23) — 같은 폴더에 공급망 트래커(kind=supply_chain)가 생겨 파일명 규칙만으로는
+                # 한국 주간 종합에 섞였다. kind 가 없는 옛 기록은 한국 daily 다(카드 배지와 같은 규약).
+                if rec.get("body") and rec.get("kind", "daily") == "daily":
                     out.append({"date": rec.get("date", d), "body": rec["body"]})
             except Exception as exc:
                 log.warning("weekly: load %s/%s failed: %s", d, fn, exc)
