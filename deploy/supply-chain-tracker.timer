@@ -1,8 +1,8 @@
 [Unit]
-Description=공급망·정책 통제 트래커 trigger — 매일 08:00 KST (사용자 2026-12-23 "매일 아침 8시")
+Description=공급망·정책 통제 트래커 trigger — 매일 08:30 KST (사용자 2026-12-23 "매일 아침 8시" → 2026-12-23 08:30 으로 변경)
 
 [Timer]
-OnCalendar=*-*-* 08:00:00 Asia/Seoul
+OnCalendar=*-*-* 08:30:00 Asia/Seoul
 Persistent=true
 Unit=supply-chain-tracker.service
 

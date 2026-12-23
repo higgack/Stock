@@ -1,4 +1,4 @@
-"""전략 공급망·정책 통제 트래커(Daily Byte 갈래, 매일 08:00 — 사용자 2026-12-23)."""
+"""전략 공급망·정책 통제 트래커(Daily Byte 갈래, 매일 08:30 — 사용자 2026-12-23)."""
 import json
 from datetime import date
 
