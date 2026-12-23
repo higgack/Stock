@@ -74614,8 +74614,13 @@ class TestMoversPageStatesTheReason20260918:
         """일시정지(안 물어본 것)와 404(주소가 없다)가 같이 나면 앞엣것이 먼저다."""
         import bot.naver_diag as nd
         import bot.naver_ranking_client as nr
-        order = iter([(None, nd.http_reason(404, 3)), (None, nd.PAUSED)])
-        monkeypatch.setattr(nd, "get_json", lambda *a, **k: next(order))
+        # 2026-12-23: 새 목록(`DEFAULT_URL`)을 먼저 묻게 되어 호출 수가 늘었다 — 순서 반복자 대신 **주소로** 답을 고른다
+        # (#222 계약은 그대로: 급등 404 · 급락 일시정지면 일시정지가 사유).
+        def fake(url, *a, params=None, **k):
+            if url == nr.DEFAULT_URL:
+                return None, nd.http_reason(404, 3)
+            return (None, nd.PAUSED) if "sortType=down" in url else (None, nd.http_reason(404, 3))
+        monkeypatch.setattr(nd, "get_json", fake)
         d = nr.fetch_kr_movers(limit=5)
         assert d["reason"] == nd.PAUSED, d["reason"]
 
@@ -74839,8 +74844,10 @@ class TestReasonChannelFollowups20260918:
         """0건은 '우리 필터' 와 다른 갈래다 — 고칠 것이 없을 수 있다(#82·#260)."""
         import bot.naver_diag as nd
         import bot.naver_ranking_client as nr
+        # 2026-12-23: 새 목록(맨 목록 응답)을 먼저 묻는다 — 두 주소 다 '0건' 으로 답하는 세계를 주소별로 만든다(#222)
         monkeypatch.setattr(nd, "get_json",
-                            lambda *a, **k: ({"result": {"stocks": []}}, ""))
+                            lambda url, *a, **k: (([], "") if url == nr.DEFAULT_URL
+                                                  else ({"result": {"stocks": []}}, "")))
         d = nr.fetch_kr_movers(limit=5)
         assert "0건" in d["reason"], d["reason"]
         assert "걸러졌습니다" not in d["reason"], d["reason"]
@@ -77181,22 +77188,20 @@ class TestProbeReviewFollowups20260919C:
         """
         import types
         import bot.source_health as sh
-        from bot.naver_ranking_client import KR_HIGHLOW_SORT, KR_MOVERS_SORT
+        from bot.naver_ranking_client import DEFAULT_URL
         seen: list = []
 
         def _spy(url, *a, **k):
             seen.append(url)
-            return types.SimpleNamespace(
-                status_code=200, json=lambda: {"result": {"stocks": [1, 2]}},
-                text="")
+            return types.SimpleNamespace(status_code=200, json=lambda: [1, 2], text="")
         monkeypatch.setattr("requests.get", _spy)
         ok, detail = sh._naver_domestic()
+        # 2026-12-23 전제 변경(#222): 옛 주소 자체가 404 가 되어 보드들이 새 목록으로 옮겼다 — 점검도 **보드가 쓰는
+        # 그 주소·그 값**을 찌른다(#35). 남는 보장: 죽은 주소를 찌르지 않는다 · 무엇으로 쟀는지 detail 이 말한다.
         assert ok is True, detail
-        assert seen and f"sortType={KR_HIGHLOW_SORT}" in seen[0], seen
-        # 반대 증거 — 죽은 값으로 되돌아가면 잡힌다(#25)
-        assert f"sortType={KR_MOVERS_SORT}&" not in seen[0], seen
-        # 무엇으로 쟀는지 detail 이 말한다(#43·#34)
-        assert KR_HIGHLOW_SORT in detail, detail
+        assert seen and seen[0].startswith(DEFAULT_URL) and "orderType=up" in seen[0], seen
+        assert "front-api/domestic/stock/list" not in seen[0], seen          # 반대 증거(#25)
+        assert "새 목록" in detail and "2건" in detail, detail
 
     def test_the_sort_values_have_one_source(self, monkeypatch):
         """리터럴을 각자 적으면 52주 보드가 값을 바꿀 때 점검만 남아 갈린다(#38).

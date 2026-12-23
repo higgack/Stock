@@ -68,20 +68,23 @@ def _naver_domestic() -> tuple[bool, str]:
     점검만 남아 갈린다(#38).
     ⚠️ 급등·급락이 쓰는 값이 거절당하는 **사실**은 이 줄이 아니라
     `kr_boards_audit` 의 보드 판정이 말한다(#45 두 모집단).
+    ⚠️ 2026-12-23: 옛 `front-api/domestic/stock/list` 가 404(`Route … not found`)가 되어 보드들이 새 목록
+    (`naver_ranking_client.DEFAULT_URL`)으로 옮겼다 — 점검도 **보드가 쓰는 그 주소**를 찌른다(#35). 옛 주소를 계속
+    찌르면 매일 못 고칠 ⚠️ 가 쌓인다(#260).
     """
     try:
         # ⚠️ import 도 `try` 안에 둔다 — 이 함수의 계약은 "graceful, 튜플을
         # 돌려준다" 이고, 호출부(`/health` 의 dict 리터럴)는 예외를 안 받는다.
-        from bot.naver_ranking_client import KR_HIGHLOW_SORT
+        from bot.naver_ranking_client import DEFAULT_URL, _DEFAULT_H
         ok, data, dt = _naver_get(
-            "https://m.stock.naver.com/front-api/domestic/stock/list"
-            f"?sortType={KR_HIGHLOW_SORT}&category=all&page=1&pageSize=5")
+            f"{DEFAULT_URL}?tradeType=KRX&marketType=ALL&orderType=up&startIdx=0&pageSize=5",
+            headers=_DEFAULT_H)
         if not ok:
             return False, f"{data} ({dt:.0f}ms)"
-        rows = (data or {}).get("result") or (data or {}).get("stocks") or data
-        n = len(rows) if isinstance(rows, list) else (
-            len(rows.get("stocks", [])) if isinstance(rows, dict) else 0)
-        return (n > 0), f"국내 랭킹({KR_HIGHLOW_SORT}) {n}건 ({dt:.0f}ms)"
+        rows = data if isinstance(data, list) else (
+            (data or {}).get("result") or (data or {}).get("stocks") or [])
+        n = len(rows) if isinstance(rows, list) else 0
+        return (n > 0), f"국내 랭킹(새 목록 up) {n}건 ({dt:.0f}ms)"
     except Exception as exc:
         return False, f"{type(exc).__name__}: {str(exc)[:120]}"
 

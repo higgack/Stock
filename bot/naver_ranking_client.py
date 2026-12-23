@@ -162,6 +162,82 @@ def _world_row(s: dict) -> dict:
 _PAGE_SIZE = 50
 
 
+# ── 새 국내 종목 목록(2026-12-23 VM 실측 — 옛 `front-api/domestic/stock/list` 가 404 `Route … not found`) ──
+# 주소는 새 사이트 랭킹 화면(`stock.naver.com/market/stock/kr/stocklist/{upper|lower|…}`)의 스크립트에서 읽었고
+# (`/api/domestic/market/stock/default?tradeType=…&marketType=…&orderType=…&startIdx=…&pageSize=…`), `orderType` 허용값은
+# 원천이 400 에 적어 보낸 목록이다(`up|down|quantTop|high52week|low52week|upperLimit|lowerLimit|…`). 응답은 **맨 목록**이고
+# 칸 이름이 옛 응답과 다르다(itemname·itemcode·nowPrice·prevChangeRate·upDownGb·marketSum·tradeAmount…) — 옛 칸 이름으로
+# 옮겨 담아 `_kr_row`·`_is_real_stock`·거래량 보드의 고가/저가 읽기가 그대로 쓰게 한다(#38 변환을 한 곳에).
+DEFAULT_URL = "https://stock.naver.com/api/domestic/market/stock/default"
+_DEFAULT_H = {**_H, "Referer": "https://stock.naver.com/market/stock/kr/stocklist/upper?exchange=krx"}
+# 같은 화면 스크립트의 표(`{upperLimit:"1",rising:"2",unchanged:"3",lowerLimit:"4",falling:"5"}` ·
+# `{KOSPI:"0",KOSDAQ:"1",KONEX:"2"}`) — 우리가 지은 값이 아니다.
+_UPDOWN = {"1": "UPPER_LIMIT", "2": "RISING", "3": "UNCHANGED", "4": "LOWER_LIMIT", "5": "FALLING"}
+_SOSOK = {"0": "KOSPI", "1": "KOSDAQ", "2": "KONEX"}
+# 옛 `sortType` → 새 `orderType`. 거래량은 `quantTop`.
+ORDER_OF = {"up": "up", "down": "down", "high52week": "high52week", "low52week": "low52week",
+            "quantTop": "quantTop"}
+
+
+def from_default(s: dict) -> dict:
+    """새 목록 행 → 옛 목록 칸 이름(순수). 고가·저가 원본 칸(highPrice·lowPrice)은 그대로 둔다."""
+    if not isinstance(s, dict):
+        return {}
+    t = str(s.get("type") or "")
+    return {**s,
+            "itemCode": s.get("itemcode"), "name": s.get("itemname"),
+            "stockExchangeType": _SOSOK.get(str(s.get("sosok") or ""), ""),
+            "currentPrice": s.get("nowPrice"),
+            "fluctuationsRatio": s.get("prevChangeRate"),
+            "fluctuationsType": _UPDOWN.get(str(s.get("upDownGb") or ""), ""),
+            "accumulatedTradingVolume": s.get("tradeVolume"),
+            "accumulatedTradingValue": s.get("tradeAmount"),
+            "marketValue": s.get("marketSum"),
+            # 'ST' = 주식(실측 표본). 그 밖(ETF·ETN 등)은 _is_real_stock 이 거른다.
+            "stockEndType": "stock" if t == "ST" else (t.lower() or "")}
+
+
+def _f(v):
+    try:
+        return float(str(v).replace(",", ""))
+    except (TypeError, ValueError):
+        return None
+
+
+def at_52w_extreme(s: dict, order: str) -> bool:
+    """52주 신고/신저 목록의 행이 정의를 만족하나(순수) — 오늘 고가 ≥ 52주 최고(신고) · 저가 ≤ 52주 최저(신저).
+    새 주소의 `high52week` 가 '신고가 종목만' 인지 '52주 고가 기준 정렬' 인지는 **재지 않았다**(#165) — 그래서 행마다
+    정의로 거른다. 칸이 없으면 거르지 않는다(못 재는 것을 탈락으로 세지 않는다, #54)."""
+    if order == "high52week":
+        a, b = _f(s.get("highPrice")), _f(s.get("week52HighPrice"))
+        return a is None or b is None or a >= b
+    if order == "low52week":
+        a, b = _f(s.get("lowPrice")), _f(s.get("week52LowPrice"))
+        return a is None or b is None or a <= b
+    return True
+
+
+def default_paged2(order: str, max_items: int = 200, *, trade_type: str = "KRX") -> tuple[list, str]:
+    """(옛 칸 이름으로 옮긴 행, 사유) — 새 목록을 `startIdx` 로 넘겨 받는다. 사유는 한 행도 못 받았을 때만."""
+    out: list = []
+    why = ""
+    start = 0
+    while len(out) < max_items:
+        d, w = _nd.get_json(DEFAULT_URL, headers=_DEFAULT_H, log=log, tag="naver_ranking", timeout=12,
+                            params={"tradeType": trade_type, "marketType": "ALL", "orderType": order,
+                                    "startIdx": start, "pageSize": _PAGE_SIZE})
+        if w or not isinstance(d, list):
+            if not out:
+                why = w or _nd.shape_reason("목록", d)
+            break
+        rows = [from_default(x) for x in d if isinstance(x, dict)]
+        out += [r for r in rows if at_52w_extreme(r, order)]
+        if len(d) < _PAGE_SIZE:
+            break
+        start += len(d)
+    return out[:max_items], why
+
+
 def _domestic_paged2(sort_type: str, category: str = "all",
                      max_items: int = 200) -> tuple[list, str]:
     """(행, 사유) — domestic 랭킹. pageSize 상한(50) 때문에 여러 페이지 합산.
@@ -170,6 +246,13 @@ def _domestic_paged2(sort_type: str, category: str = "all",
     실패가 아니고, 그걸 실패로 적으면 정상 화면에 경고가 상시로 뜬다(#25·#260).
     부분이라는 사실은 호출부가 행 수로 안다.
     """
+    # 새 주소 먼저(2026-12-23 옛 주소 404) — 행이 오면 그걸 쓰고, 못 받으면 옛 주소로 내려간다(#136 폴백은 지우지 않는다).
+    order = ORDER_OF.get(sort_type)
+    new_why = ""
+    if order and category == "all":
+        rows, new_why = default_paged2(order, max_items)
+        if rows:
+            return rows, ""
     out: list = []
     why = ""
     for page in range(1, max_items // _PAGE_SIZE + 2):
@@ -182,6 +265,14 @@ def _domestic_paged2(sort_type: str, category: str = "all",
         out += st
         if len(st) < _PAGE_SIZE or len(out) >= max_items:
             break
+    if not out and new_why:
+        if _nd.PAUSED in (new_why, why):
+            # 일시정지는 **우리가 끈 것**이다 — 그대로 둬야 폴백·감사가 물러난다(`_kr_bulk_fallback` 이 정확히 이 값을 본다,
+            # #279·#345). 다른 사유와 이어 붙이면 그 대조가 깨진다.
+            why = _nd.PAUSED
+        else:
+            # 둘 다 못 받았으면 **새 주소의 사유**가 앞이다 — 옛 주소 404 는 '이전했다' 는 이미 아는 사실이다(#275)
+            why = _nd.join_notes([f"새 목록: {new_why}", f"옛 목록: {why}" if why else ""])
     return out, why
 
 

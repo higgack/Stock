@@ -444,7 +444,22 @@ def fetch_kr_volume_top(limit: int = 50) -> dict:
         return c
     notes: list = []
     det: list = []                 # 원천이 준 기계 상세 — 꼬리로 모은다(#391)
+    # 새 국내 목록(2026-12-23 — 옛 `front-api/domestic/stock/list` 404) 먼저. `quantTop` 은 원천이 400 에 적어 보낸
+    # 허용값이다. 채택은 **거래량 내림차순일 때만**(`is_volume_desc` — 이름만 믿지 않는다, #25). 아니면 옛 경로로.
+    from bot.naver_ranking_client import default_paged2
+    nrows, nwhy = default_paged2("quantTop", max(limit * 2, 100))
+    if nrows and is_volume_desc(nrows):
+        out["sort"] = "quantTop"
+        _finish(out, nrows, notes, partial=False, det=det)
+        if out["rows"]:
+            _cache_write(_CACHE, out)
+        return out
+    # 새 목록을 못 쓴 사유는 **옛 경로까지 비었을 때만** 싣는다 — 옛 경로가 채우면 정상 화면에 경고가 상시로 뜬다(#25·#260)
+    new_note = (f"새 목록: {nwhy}" if nwhy else
+                (f"새 목록 {len(nrows)}행이 거래량 내림차순이 아니라 쓰지 않았습니다" if nrows else ""))
     sort, why, probe_rows = learn_sort_type()
+    if not sort and not probe_rows and new_note:
+        det.append(new_note)
     if not sort:
         det.append(why)
         if probe_rows:
@@ -482,6 +497,8 @@ def fetch_kr_volume_top(limit: int = 50) -> dict:
         if len(raw) >= want:
             break
     if not raw:
+        if new_note:
+            det.insert(0, new_note)
         return (_bulk_fallback(out, notes, det) or _stale(notes, det)
                 or _finish(out, [], notes, partial=False, det=det))
     _finish(out, raw, notes, partial=partial, det=det)
