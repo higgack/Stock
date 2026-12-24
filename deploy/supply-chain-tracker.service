@@ -11,4 +11,4 @@ EnvironmentFile=/home/higgack/stock/.env
 ExecStart=/home/higgack/stock/.venv/bin/python -m bot.supply_chain_tracker
 StandardOutput=journal
 StandardError=journal
-TimeoutStartSec=900
+TimeoutStartSec=1500

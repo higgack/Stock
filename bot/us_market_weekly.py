@@ -1,6 +1,6 @@
 """US Weekly Byte — 주간 미국 시장 종합 (일요일 22:00 KST, KR Weekly 동일 시각).
 
-이번 주 미국 Daily Byte 아카이브(kind=us_daily) 본문을 모아 Gemini Pro 로
+이번 주 미국 Daily Byte 아카이브(kind=us_daily) 본문을 모아 Claude(구독 — 못 쓰면 Gemini Pro)로
 주간 시장 종합을 작성 → NOAH 채널 push + 아카이브(kind="us_weekly").
 daily_kr_weekly.py 패턴 mirror — 수치는 daily 브리프(yfinance 정확값)를
 그대로 인용, weekly 는 재계산 없이 주간 방향/섹터 로테이션/지속 강세·약세
@@ -95,7 +95,7 @@ _PROMPT = """당신은 미국 주식시장 전문 buy-side 애널리스트입니
 
 
 def _save_weekly_archive(body: str, cost_krw: float,
-                         elapsed_sec: float = 0.0) -> str | None:
+                         elapsed_sec: float = 0.0, engine: str = "") -> str | None:
     """→ daily_byte_archive/YYYY-MM-DD/HHMMSS_us_daily_byte_weekly.json.
     파일명에 'weekly' 포함 — KR/US weekly 의 daily 로더가 둘 다 제외."""
     try:
@@ -110,7 +110,7 @@ def _save_weekly_archive(body: str, cost_krw: float,
             "kind": "us_weekly",
             "body": body,
             "cost_krw": round(cost_krw, 4),
-            "elapsed_sec": round(elapsed_sec, 1),
+            "elapsed_sec": round(elapsed_sec, 1), "engine": engine,
         }
         with open(path, "w", encoding="utf-8") as f:
             json.dump(rec, f, ensure_ascii=False)
@@ -140,21 +140,23 @@ def generate() -> tuple[str, float] | None:
     )
     prompt = _PROMPT.format(briefs=briefs_txt)
 
-    from bot.screener import _call_pro, _USD_TO_KRW
+    from bot import brief_ai
+    from bot.screener import _USD_TO_KRW
     _PRO_IN, _PRO_OUT = 1.25, 10.00
     try:
-        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True)
+        raw, pt, ot, engine = brief_ai.write(prompt, api_key=api_key, ok=brief_ai.has_heads("📊", "🎯"), label="us weekly")
     except Exception as exc:
-        log.exception("us weekly: Pro call failed: %s", exc)
+        log.exception("us weekly: AI call failed: %s", exc)
         return None
     if not raw:
         return None
 
     body = _post_process(raw)
     cost_krw = (pt * _PRO_IN + ot * _PRO_OUT) / 1e6 * _USD_TO_KRW
-    _log_usage(pt, ot, cost_krw)
+    if pt or ot:                                               # Claude 구독으로 썼으면 요금이 없다
+        _log_usage(pt, ot, cost_krw)
     _save_weekly_archive(body, cost_krw,
-                         elapsed_sec=_time.monotonic() - _t0)
+                         elapsed_sec=_time.monotonic() - _t0, engine=engine)
 
     try:
         from bot.dashboard import regenerate_daily_byte_index

@@ -1,6 +1,6 @@
 """Daily Byte Weekly — 주간 KR 수급 종합 (일요일 22:00 KST, SV weekly 동일 시각).
 
-이번 주(월–금) Daily Byte 아카이브 본문을 모아 Gemini Pro 로 주간 수급
+이번 주(월–금) Daily Byte 아카이브 본문을 모아 Claude(구독 — 못 쓰면 Gemini Pro)로 주간 수급
 종합을 작성 → NOAH 채널 push + 아카이브(kind="weekly"). SV weekly_pusher.py
 패턴 mirror. 수치는 daily 브리프(pykrx 정확값)를 그대로 인용 — weekly 는
 재계산 없이 누적 방향 / 섹터 로테이션 / 지속 매집·이탈 추세만 종합한다.
@@ -118,12 +118,13 @@ def generate() -> tuple[str, float] | None:
     )
     prompt = _PROMPT.format(briefs=briefs_txt)
 
-    from bot.screener import _call_pro, _USD_TO_KRW
+    from bot import brief_ai
+    from bot.screener import _USD_TO_KRW
     _PRO_IN, _PRO_OUT = 1.25, 10.00
     try:
-        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True)
+        raw, pt, ot, engine = brief_ai.write(prompt, api_key=api_key, ok=brief_ai.has_heads("📊", "🎯"), label="weekly")
     except Exception as exc:
-        log.exception("weekly: Pro call failed: %s", exc)
+        log.exception("weekly: AI call failed: %s", exc)
         return None
     if not raw:
         return None
@@ -131,11 +132,12 @@ def generate() -> tuple[str, float] | None:
     today = _now_kst()
     body = _post_process(raw, today.date().isoformat())
     cost_krw = (pt * _PRO_IN + ot * _PRO_OUT) / 1e6 * _USD_TO_KRW
-    _log_daily_byte_usage(pt, ot, cost_krw)
+    if pt or ot:                                               # Claude 구독으로 썼으면 요금이 없다
+        _log_daily_byte_usage(pt, ot, cost_krw)
 
     today_yyyymmdd = today.strftime("%Y%m%d")
     _save_daily_byte_archive(body, cost_krw, today_yyyymmdd,
-                             elapsed_sec=_time.monotonic() - _t0, kind="weekly")
+                             elapsed_sec=_time.monotonic() - _t0, kind="weekly", engine=engine)
 
     # 주간 범위 (월~금) 제목
     days = [b["date"] for b in briefs]

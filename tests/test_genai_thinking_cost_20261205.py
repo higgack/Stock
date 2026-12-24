@@ -99,7 +99,9 @@ def _call_pro_budgets(rel: str) -> list:
     tree = ast.parse((ROOT / rel).read_text(encoding="utf-8"))
     out = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "_call_pro":
+        # 2026-12-24 — 브리프는 `brief_ai.write`(Claude 먼저, 못 쓰면 `_call_pro`)를 거친다. 상한 인자는 그대로 넘어간다.
+        if isinstance(node, ast.Call) and (getattr(node.func, "id", None) == "_call_pro"
+                                           or ast.unparse(node.func) == "brief_ai.write"):
             kw = {k.arg: k.value for k in node.keywords}
             v = kw.get("thinking_budget")
             out.append(getattr(v, "id", None) if v is not None else None)

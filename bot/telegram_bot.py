@@ -406,11 +406,11 @@ async def on_channel_post(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
         today_pt = int(data.get("today_prompt_tok", 0) or 0)
         today_ot = int(data.get("today_output_tok", 0) or 0)
         text_out = (
-            "💰 <b>Daily Byte 비용</b> (Gemini Pro · 웹 검색 grounding)\n"
+            "💰 <b>Daily Byte 비용</b> (Gemini 로 쓴 실행만 — Claude 구독으로 쓴 편은 ₩0)\n"
             f"오늘: <b>₩{today_krw:,.1f}</b> · {today_calls}회\n"
             f"이번 달: <b>₩{month_krw:,.0f}</b> · {month_calls}회\n"
             f"오늘 tokens: in {today_pt:,} / out {today_ot:,}\n"
-            "<i>모델: gemini-2.5-pro · 한국거래일 19:00 Daily + 일 22:00 Weekly</i>"
+            "<i>모델: Claude(구독) 먼저 → 못 쓰면 gemini-2.5-pro · 한국거래일 19:00 Daily + 일 22:00 Weekly</i>"
         )
         await ctx.bot.send_message(
             chat_id=post.chat.id, text=text_out, parse_mode=ParseMode.HTML,
@@ -2087,11 +2087,11 @@ async def cmd_daily_byte_cost(update: Update, _: ContextTypes.DEFAULT_TYPE) -> N
     today_pt = int(data.get("today_prompt_tok", 0) or 0)
     today_ot = int(data.get("today_output_tok", 0) or 0)
     text = (
-        "💰 <b>Daily Byte 비용</b> (Gemini Pro · 웹 검색 grounding)\n"
+        "💰 <b>Daily Byte 비용</b> (Gemini 로 쓴 실행만 — Claude 구독으로 쓴 편은 ₩0)\n"
         f"오늘: <b>₩{today_krw:,.1f}</b> · {today_calls}회\n"
         f"이번 달: <b>₩{month_krw:,.0f}</b> · {month_calls}회\n"
         f"오늘 tokens: in {today_pt:,} / out {today_ot:,}\n"
-        "<i>모델: gemini-2.5-pro · 한국거래일 19:00 Daily + 일 22:00 Weekly · "
+        "<i>모델: Claude(구독) 먼저 → 못 쓰면 gemini-2.5-pro · 한국거래일 19:00 Daily + 일 22:00 Weekly · "
         "수치는 pykrx 정확값, Pro 는 섹터/로테이션/catalyst narrative</i>"
     )
     await update.message.reply_text(text, parse_mode=ParseMode.HTML)
