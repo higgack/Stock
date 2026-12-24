@@ -785,7 +785,8 @@ def library_items(ex: dict, st: dict, today: _date, cands: list[dict]) -> tuple[
     for d in docs:
         vid = video_id(d["url"])
         if vid:
-            if (st["videos"].get(vid) or {}).get("status") in ("ok", "absent", "skip") or vid in vids:
+            rec = st["videos"].get(vid) or {}
+            if rec.get("status") in ("ok", "absent", "skip") or rec.get("tries", 0) >= MAX_VIDEO_TRIES or vid in vids:
                 continue                                       # 이미 읽은 영상 — 같은 말을 두 번 세지 않는다
             c = by_id.get(vid) or {"id": vid, "title": d["title"], "channel": "", "rel": "", "sec": None, "days": None, "said": d["date"]}
             if len(d["body"]) >= max(MIN_SCRIPT, 2 * (c.get("sec") or 0)):

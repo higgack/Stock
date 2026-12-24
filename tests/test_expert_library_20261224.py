@@ -127,6 +127,8 @@ def test_library_transcript_replaces_listening(wired, monkeypatch):
     assert {"RAG", "학습노트", "텔레그램"} <= {e["src"] for e in ev.load("yoon_jiho")["evidence"]}
     items, vids, _, _ = ev.library_items(ex, {"videos": {}}, TODAY, [dict(_v("a", "긴 영상", sec=20000), days=3)])
     assert vids == [] and V not in str([i["link"] for i in items])
+    st = {"videos": {V: {"status": "fail", "tries": ev.MAX_VIDEO_TRIES}}}             # 계속 실패한 것은 매번 다시 시도하지 않는다
+    assert ev.library_items(ex, st, TODAY, [])[1] == [] and len(ev.library_items(ex, {"videos": {V: {"status": "fail", "tries": 1}}}, TODAY, [])[1]) == 1
 
 
 def test_read_video_uses_given_text(home, monkeypatch):
