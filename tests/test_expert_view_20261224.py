@@ -500,9 +500,10 @@ def test_cost_bucket_and_usage_line(monkeypatch):
 def test_timer_twice_a_week_and_installed():
     root = Path(__file__).resolve().parents[1]
     t = (root / "deploy/expert-view.timer").read_text(encoding="utf-8")
-    assert re.findall(r"^OnCalendar=(.+)$", t, re.M) == ["Mon *-*-* 07:00:00 Asia/Seoul"]
+    assert re.findall(r"^OnCalendar=(.+)$", t, re.M) == [
+        "2026-12-25 09:20:00 Asia/Seoul", "2026-12-31 07:00:00 Asia/Seoul", "Mon 2027..2099-*-* 07:00:00 Asia/Seoul"]
     from bot import expert_view as _ev, feed_health
-    assert _ev.SCHEDULE == "월요일 07:00(KST)" and feed_health._MAX_GAP_H["expert_view"] > 168
+    assert _ev.SCHEDULE == "월요일 07:00(KST)" and _ev.ONCE.replace("T", " ") + ":00 Asia/Seoul" in t and feed_health._MAX_GAP_H["expert_view"] > 168
     inst = (root / "deploy/install.sh").read_text(encoding="utf-8")
     assert "expert-view.service" in inst and "enable --now expert-view.timer" in inst
 
@@ -1271,3 +1272,11 @@ def test_run_says_who_read(ev, yoon, wired, claude, monkeypatch, capsys):
     out = []
     ev.check(out.append)
     assert any("읽기·점검 Claude 0번" in x for x in out)
+
+
+def test_page_tells_the_one_time_day_until_it_passes(ev, yoon, wired):
+    from bot.expert_view_page import render_page
+    assert ev.schedule(datetime(2026, 12, 31, 6, 59, tzinfo=KST)) == "매주 월요일 07:00(KST) · 다음은 12월 31일(목)"
+    assert ev.schedule(datetime(2026, 12, 31, 7, 0, tzinfo=KST)) == "매주 월요일 07:00(KST)"
+    stores = {x["key"]: ev.load(x["key"]) for x in ev.EXPERTS}
+    assert "다음은 12월 31일(목) 갱신" in render_page(stores, NOW) and "KST) 갱신" in render_page(stores, NOW + timedelta(days=10))

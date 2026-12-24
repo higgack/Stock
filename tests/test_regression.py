@@ -47486,7 +47486,13 @@ class TestThemePageIsNotSevenSerialFetches20260904:
     """
 
     def _clean(self, monkeypatch, tmp_path):
+        import threading
         import bot.naver_sector_client as nsc
+        # 앞 테스트가 띄운 배경 갱신이 아직 돌면, 비운 **뒤에** 옛 작업이 자리를 잡아 이 테스트의 갱신이
+        # 거기 얹힌다(2026-12-25 병렬 실행에서 실측) — 끝나기를 기다린 뒤 비운다.
+        for t in threading.enumerate():
+            if t.name.startswith("naver-"):
+                t.join(10)
         monkeypatch.setattr(nsc, "_CACHE_DIR", tmp_path / "ns")
         nsc._BG_KEYS.clear()                 # 전역 상태는 시작할 때 비운다(#127)
         import bot.singleflight as sf

@@ -2,7 +2,10 @@
 Description=전문가뷰 trigger — 월 07:00 KST (사용자 2026-12-24)
 
 [Timer]
-OnCalendar=Mon *-*-* 07:00:00 Asia/Seoul
+# 사용자 2026-12-25 "오늘 돌리고 … 담주는 목요일로 해주고 다다음주부터 월요일 7시로" — 앞의 두 줄은 한 번씩만 울린다.
+OnCalendar=2026-12-25 09:20:00 Asia/Seoul
+OnCalendar=2026-12-31 07:00:00 Asia/Seoul
+OnCalendar=Mon 2027..2099-*-* 07:00:00 Asia/Seoul
 Persistent=true
 Unit=expert-view.service
 

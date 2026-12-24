@@ -47,6 +47,7 @@ SCHEDULE = "월요일 07:00(KST)"     # 화면 문구 — 실제 시각은 deplo
 FEED = "expert_view"               # feed_health 도장
 SUBSYSTEM = "expert_view"          # usage.jsonl 태그 — 비용 카드·/usage 버킷
 
+ONCE = "2026-12-31T07:00"          # 월요일 대신 한 번 목요일에 도는 날(사용자 2026-12-25) — 지나면 화면에서 저절로 빠진다
 WINDOW_DAYS = 31                   # '최근 뷰' = 대략 한 달(사용자 2026-12-24)
 SPARSE_LINES = 8                   # 한 달 안 본인 발언이 이보다 적으면(드물게 나오는 사람) 아래 기간까지 넓히고 그렇게 적는다
 SPARSE_DAYS = 100
@@ -183,6 +184,13 @@ def now_kst() -> datetime:
 
 
 # ── 저장 ────────────────────────────────────────────────────────────────────────
+def schedule(now: datetime | None = None) -> str:
+    """화면에 적는 갱신 주기 — 예외로 도는 날이 남아 있으면 같이 적는다."""
+    once = datetime.fromisoformat(ONCE).replace(tzinfo=_KST)
+    note = f" · 다음은 {once.month}월 {once.day}일({'월화수목금토일'[once.weekday()]})" if (now or now_kst()) < once else ""
+    return f"매주 {SCHEDULE}{note}"
+
+
 def _path(key: str) -> Path:
     return DIR / f"{key}.json"
 
