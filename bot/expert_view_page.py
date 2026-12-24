@@ -13,7 +13,11 @@ _GEN = "\x00GEN\x00"               # 생성 시각 자리 — 내용 비교에�
 
 CSS = """<style>
 .xv-cmp{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin:12px 0}
-.xv-cmp-c{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px 16px;text-decoration:none;color:var(--fg);display:block}
+.xv-cmp-c{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:14px 16px;color:var(--fg);display:flex;flex-direction:column;align-items:flex-start;width:100%;font:inherit;text-align:left;cursor:pointer}
+.xv-cmp-c:hover{border-color:var(--accent)}
+.xv-cmp-c[aria-expanded="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.xv-more{margin-top:auto;padding-top:8px;font-size:12.5px;font-weight:600;color:var(--accent)}
+.xv-card[hidden]{display:none}
 .xv-who{font-size:15px;font-weight:700}
 .xv-role{font-size:12.5px;color:var(--muted);margin-top:2px}
 .xv-go{color:var(--accent);font-weight:600;text-decoration:none}
@@ -103,8 +107,34 @@ JS = """<script>
         msg.textContent = d.ok ? '지웠습니다' : (d.error || '지우지 못했습니다'); load(box);
       }).catch(function(){ msg.textContent = '지우지 못했습니다'; });
     });
-    load(box);
   });
+  // 전문가 카드를 누르면 그 아래에 한 사람 것만 펼친다. 다시 누르면 접는다. 질문 목록은 펼칠 때 받는다.
+  var tabs = document.querySelectorAll('[data-xv-open]');
+  function show(key, jump){
+    tabs.forEach(function(t){
+      var k = t.getAttribute('data-xv-open'), on = k === key, p = document.getElementById(k);
+      t.setAttribute('aria-expanded', on ? 'true' : 'false');
+      t.querySelector('.xv-more').textContent = on ? '▲ 접기' : '▼ 자세히 보기';
+      p.hidden = !on;
+      if (on) {
+        var box = p.querySelector('[data-xv]'); if (box) load(box);
+        if (jump && p.getBoundingClientRect().top > window.innerHeight * 0.6) p.scrollIntoView({behavior:'smooth', block:'start'});
+      }
+    });
+  }
+  tabs.forEach(function(t){
+    t.addEventListener('click', function(){
+      show(t.getAttribute('aria-expanded') === 'true' ? '' : t.getAttribute('data-xv-open'), true);
+    });
+  });
+  function fromHash(){
+    var h = decodeURIComponent(location.hash.slice(1)), key = h.replace(/^ask-/, '');
+    tabs.forEach(function(t){
+      if (t.getAttribute('data-xv-open') !== key) return;
+      show(key, false); document.getElementById(h).scrollIntoView();
+    });
+  }
+  fromHash(); window.addEventListener('hashchange', fromHash);
   // 뒤로 가기로 돌아오면 브라우저가 펼친 상태까지 되살린다 — 다시 들어온 것이므로 접는다(사용자 2026-12-24).
   window.addEventListener('pageshow', function(e){
     if (e.persisted) document.querySelectorAll('.xv-qa[data-done]').forEach(function(x){ x.open = false; });
@@ -147,7 +177,7 @@ def _status(st: dict) -> str:
     if v:
         n_all, n_ev = v.get("n_all") or 0, v.get("n_ev", 0)
         more = f" · 모은 {n_all}건 중 중요한 순서로" if n_all > n_ev else ""
-        out.append(f'정리 {_e(v["at"][:16].replace("T", " "))} KST · 최근 {v.get("span") or ev.WINDOW_DAYS}일 발언 {v.get("n_ev", 0)}건을 종합{more}(가장 최근 말 {_e(v.get("newest") or "—")})')
+        out.append(f'정리 {_e(v["at"][:16].replace("T", " "))} KST · 최근 {v.get("span") or ev.WINDOW_DAYS}일 발언 {v.get("n_ev", 0)}건을 종합{more}(가장 최근 말 {_e(v.get("newest") or "—")}) · {_e(v.get("engine") or "Gemini Pro")} 정리')
         if (v.get("span") or 0) > ev.WINDOW_DAYS:
             out.append("회견 간격이 6주 안팎이라 기간을 넓게 봅니다" if st.get("wide") else "최근 한 달 발언이 적어 기간을 넓혔습니다")
         if v.get("checked") and v["checked"] != v["at"]:
@@ -213,10 +243,10 @@ def card(ex: dict, st: dict, now: datetime) -> str:
     v = (st["views"] or [None])[-1]
     head = (f'<h2 class="xv-name">{_e(ex["name"])}</h2><div class="xv-role">{_e(ex["role"])} · <a class="xv-go" href="#ask-{_e(ex["key"])}">💬 바로 질문하기</a></div>')
     if st.get("_read_failed"):
-        return f'<div class="xv-card" id="{_e(ex["key"])}">{head}<div class="xv-p">⚠️ 저장된 정리를 읽지 못했습니다(파일 손상 의심).</div></div>'
+        return f'<div class="xv-card" id="{_e(ex["key"])}" hidden>{head}<div class="xv-p">⚠️ 저장된 정리를 읽지 못했습니다(파일 손상 의심).</div></div>'
     if not v:
         body = _status(st) or f'<div class="xv-p">첫 정리를 기다리는 중입니다 — 매주 {ev.SCHEDULE}에 정리합니다.</div>'
-        return f'<div class="xv-card" id="{_e(ex["key"])}">{head}{body}{_sources(st, now.date()) if st["runs"] else ""}{_ask_box(ex, False)}</div>'
+        return f'<div class="xv-card" id="{_e(ex["key"])}" hidden>{head}{body}{_sources(st, now.date()) if st["runs"] else ""}{_ask_box(ex, False)}</div>'
     parts = [head, _scale(v["stance"], ex), f'<div class="xv-head">{_e(v["headline"])}</div>', _status(st),
              f'<div class="xv-sum">{_paras(v["summary"])}</div>' if v["summary"] else ""]
     act = v.get("action") or ""
@@ -225,7 +255,7 @@ def card(ex: dict, st: dict, now: datetime) -> str:
     parts += [_sec(title, v.get(k, ""), _positions(v) if k == "position" else "") for k, title in ev.sections(ex)]
     parts.append(_sec("❔ 자료로는 알 수 없는 것", v.get("gaps", "")))
     parts += [_ask_box(ex, True), _history(st), _sources(st, now.date())]
-    return f'<div class="xv-card" id="{_e(ex["key"])}">{"".join(parts)}</div>'
+    return f'<div class="xv-card" id="{_e(ex["key"])}" hidden>{"".join(parts)}</div>'
 
 
 def qa_cost(r: dict) -> str:
@@ -254,7 +284,7 @@ def qa_html(r: dict) -> str:
     quotes = "".join(f'<div class="xv-m">📈 {_e(q)}</div>' for q in r.get("quotes") or [])
     return (f'<details class="xv-qa" data-id="{_e(r["id"])}" data-done><summary>{rm}{_e(r["q"])}'
             f'<span class="xv-b">{_e(a["verdict"])}</span>{qa_cost(r)}</summary><div>'
-            f'<div class="xv-m">{at} 질문 · {_e(str(r.get("view_at", ""))[:10])} 정리 기준</div>{quotes}'
+            f'<div class="xv-m">{at} 질문 · {_e(str(r.get("view_at", ""))[:10])} 정리 기준 · {_e(r.get("engine") or "Gemini Pro")} 답변</div>{quotes}'
             f'<div class="xv-sum">{_paras(a["conclusion"])}</div>'
             + "".join(_sec(_e(x["title"]), x["text"]) for x in a["sections"]) + "</div></details>")
 
@@ -271,6 +301,7 @@ _GUIDE = f"""<details class="guide"><summary>ℹ️ 이 화면 읽는 법</summa
 공시를 직접 받아 직전 분기와 비교합니다.<br>
 <b>중앙은행 총재</b> — 미국 연준 의장과 한국은행 총재는 투자자가 아니라 정책 결정자라, 포지션 대신 정책 방향(완화↔긴축)을 정리합니다. '투자자는 어떻게 읽어야 하나'는 본인의 조언이 아니라 AI 의 해석입니다. 회견 간격이 6주 안팎이라 최근 {ev.SPARSE_DAYS}일을 봅니다.<br>
 <b>13F 의 한계</b> — 분기말 보유를 최대 45일 뒤에 알리는 공시라 이미 바뀌었을 수 있고, 미국 상장 주식·옵션만 보입니다(채권·현금·외환·공매도는 안 보입니다).<br>
+<b>누가 쓰나</b> — 정리 글과 질문 답변은 Claude 구독으로 쓰고(따로 요금 없음), 구독이 연결돼 있지 않거나 한도가 찼거나 실패하면 Gemini 가 대신 씁니다. 어느 쪽이 썼는지는 정리·질문 시각 옆에 적습니다. 영상·기사 읽기와 질문 속 종목 찾기는 Gemini 이고, 비용 칸은 Gemini 요금입니다.<br>
 <b>페르소나와 질문란</b> — 정리할 때마다 그가 판단하는 순서·잣대·습관을 최근 발언으로 다시 써서 AI 페르소나를 갱신합니다. 질문하면 그 페르소나가
 현재 뷰에 지금 시세·최신 뉴스와 내 자료(RAG 요약·NOAH 종목분석·최근 DART 공시)를 더해 분석과 전략을 답합니다. 답이 나오면 접어 두니
 질문을 눌러 펼치십시오. 질문마다 든 AI 비용을 옆에 적습니다.<br>
@@ -287,18 +318,20 @@ def cost_line(now: datetime) -> str:
 def render_page(stores: dict[str, dict], now: datetime, gen: str = "") -> str:
     from bot.feed_health import note as _note
     from bot.fred_boards import _BOARD_CSS, _theme_head
-    cmp_ = []
-    for ex in ev.EXPERTS:
+
+    def tab(ex: dict) -> str:
         v = (stores[ex["key"]]["views"] or [None])[-1]
         tag = f'<span class="xv-tag xv-s{v["stance"]}">{_e(v["stance_label"])}</span>' if v else ""
-        cmp_.append(f'<a class="xv-cmp-c" href="#{_e(ex["key"])}"><span class="xv-who">{"🇰🇷" if ex["region"] == "KR" else "🌍"} {_e(ex["name"])}</span>{tag}'
-                    f'<div class="xv-head">{_e(v["headline"]) if v else "첫 정리를 기다리는 중"}</div>'
-                    + (f'<div class="xv-m">{_e(v["at"][:10])} 정리 · 최신 근거 {_e(v.get("newest") or "—")}</div>' if v else "") + "</a>")
+        return (f'<button type="button" class="xv-cmp-c" data-xv-open="{_e(ex["key"])}" aria-expanded="false" aria-controls="{_e(ex["key"])}">'
+                f'<div><span class="xv-who">{_e(ex["name"])}</span>{tag}</div><div class="xv-role">{_e(ex["role"])}</div>'
+                f'<div class="xv-head">{_e(v["headline"]) if v else "첫 정리를 기다리는 중"}</div>'
+                + (f'<div class="xv-m">{_e(v["at"][:10])} 정리 · 최신 근거 {_e(v.get("newest") or "—")}</div>' if v else "")
+                + '<div class="xv-more">▼ 자세히 보기</div></button>')
     body = ""
     for rg, title in ev.REGIONS:
         xs = [x for x in ev.EXPERTS if x["region"] == rg]
         if xs:
-            body += f'<h2 class="xv-h2">{title}</h2>' + "".join(card(x, stores[x["key"]], now) for x in xs)
+            body += f'<h2 class="xv-h2">{title}</h2><div class="xv-cmp">{"".join(map(tab, xs))}</div>' + "".join(card(x, stores[x["key"]], now) for x in xs)
     return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>전문가뷰</title>{_BOARD_CSS}{CSS}
@@ -309,7 +342,6 @@ def render_page(stores: dict[str, dict], now: datetime, gen: str = "") -> str:
 <div class="sub">전문가의 눈으로 본 지금 시장 · 최근 {ev.WINDOW_DAYS}일 공개 발언과 공시를 AI 가 정리 · 매주 {ev.SCHEDULE} 갱신 ·
 {_e(_note(ev.FEED))} · 비용 오늘/이번 달/누적 <span id="xv-cost">{_e(cost_line(now))}</span></div>
 {_GUIDE}
-<div class="xv-cmp">{"".join(cmp_)}</div>
 {body}
 <div class="footer">전문가뷰 — 공개 발언을 AI 가 정리한 참고 자료이며 본인이 확인한 내용도, 투자 권유도 아닙니다 · 생성 {gen}</div>
 </div>{JS}</body></html>"""

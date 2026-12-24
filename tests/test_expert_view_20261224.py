@@ -16,6 +16,7 @@ def ev(tmp_path, monkeypatch):
     import bot.expert_view as m
     monkeypatch.setattr(m, "DIR", tmp_path / "xv")
     monkeypatch.setattr(m, "now_kst", lambda: NOW)
+    monkeypatch.setattr("bot.claude_sub.token", lambda: "")      # 운영 .env 의 토큰으로 구독을 쓰지 않게
     return m
 
 
@@ -892,3 +893,202 @@ def test_policy_words_survive_the_whole_run_and_a_question(ev, qa, wired):
     r = qa.ask(ex["key"], "금리를 더 올리면 반도체주는?", start=False)
     qa.answer(ex["key"], r["id"], "금리를 더 올리면 반도체주는?")
     assert qa.load_qa(ex["key"])[0]["a"]["verdict"] == "부담되는 환경"
+
+
+# ── 정리 글은 Claude 구독으로 ─────────────────────────────────────────────────────
+@pytest.fixture
+def claude(tmp_path, monkeypatch):
+    """가짜 `claude` 실행 파일을 진짜 프로세스로 태운다 — 인자·환경·작업 폴더·입력을 그대로 본다. `S["out"]` = 모델별 답."""
+    import sys
+
+    import bot.claude_sub as cs
+    exe, S = tmp_path / "bin" / "claude", {"out": {}, "log": tmp_path / "calls.jsonl"}
+    exe.parent.mkdir()
+
+    def reply(**by_model):
+        exe.write_text(f"""#!{sys.executable}
+import json, os, sys
+a = sys.argv[1:]
+m = a[a.index("--model") + 1]
+with open({str(S["log"])!r}, "a") as f:
+    f.write(json.dumps({{"argv": a, "env": dict(os.environ), "cwd": os.getcwd(), "in": sys.stdin.read()}}) + "\\n")
+o = json.loads({json.dumps(json.dumps(by_model))})[m]
+print(json.dumps(o) if isinstance(o, dict) else o)
+sys.exit(1 if isinstance(o, dict) and o.get("is_error") else 0)
+""", encoding="utf-8")
+        exe.chmod(0o755)
+    S["reply"] = reply
+    S["calls"] = lambda: [json.loads(x) for x in S["log"].read_text().splitlines()] if S["log"].exists() else []
+    monkeypatch.setattr(cs, "binary", lambda: str(exe))
+    return S
+
+
+def _ok(text):
+    return {"is_error": False, "subtype": "success", "result": text}
+
+
+def _fail(text, code=429):
+    return {"is_error": True, "subtype": "success", "api_error_status": code, "result": text}
+
+
+def test_claude_call_is_isolated_and_never_uses_an_api_key(claude, monkeypatch):
+    import bot.claude_sub as cs
+    monkeypatch.setattr(cs, "token", lambda: "tok-" + "x" * 30)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    claude["reply"](opus=_ok("답"))
+    assert cs.ask("긴 재료", system="지시") == ("답", "", "opus")
+    c = claude["calls"]()[0]
+    assert c["in"] == "긴 재료" and "긴 재료" not in " ".join(c["argv"])                 # 재료는 명령줄이 아니라 입력으로
+    assert "ANTHROPIC_API_KEY" not in c["env"] and "TELEGRAM_BOT_TOKEN" not in c["env"] and c["env"][cs.TOKEN].startswith("tok-")
+    assert c["env"]["HOME"] == c["cwd"] and not Path(c["cwd"]).exists() and "--bare" not in c["argv"]
+    assert c["argv"][c["argv"].index("--tools") + 1] == "" and c["argv"][c["argv"].index("--setting-sources") + 1] == "" and "--strict-mcp-config" in c["argv"]
+
+
+def test_claude_falls_to_the_next_model_only_for_model_problems(claude, monkeypatch):
+    import bot.claude_sub as cs
+    monkeypatch.setattr(cs, "token", lambda: "tok-" + "x" * 30)
+    for text in ("Claude Opus is not available with the Claude Pro plan", "You've hit your Opus limit · resets 3:45pm"):
+        claude["reply"](opus=_fail(text), sonnet=_ok("답"))
+        assert cs.ask("x", system="s")[2] == "sonnet", text
+    claude["log"].unlink()
+    for text, code in (("You've hit your session limit · resets 3:45pm", 429), ("Not logged in · Please run /login", 401)):
+        claude["reply"](opus=_fail(text, code), sonnet=_ok("답"))
+        got, why, _ = cs.ask("x", system="s")
+        assert not got and text in why and str(code) in why
+    assert len(claude["calls"]()) == 2                                                  # 다시 불러도 같은 실패는 한 번만
+    claude["reply"](opus="깨진 출력")
+    assert "읽지 못함" in cs.ask("x", system="s")[1]
+
+
+def test_view_is_written_by_claude_and_costs_nothing(ev, yoon, wired, claude, monkeypatch):
+    import bot.expert_view_page as page
+    monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
+    claude["reply"](opus=_ok("```json\n" + json.dumps(_view(headline="클로드가 쓴 정리"), ensure_ascii=False) + "\n```"))
+    r = ev.update_expert(yoon, NOW)
+    st = ev.load("yoon_jiho")
+    v = st["views"][-1]
+    assert r["ok"] and v["headline"] == "클로드가 쓴 정리" and v["engine"] == "Claude Opus(구독)" and wired["prompts"] == [] and r["cost_usd"] == 0
+    assert "Claude Opus(구독) 정리" in page.card(yoon, st, NOW) and "발언" in claude["calls"]()[0]["in"]
+
+
+@pytest.mark.parametrize("bad", [_fail("You've hit your weekly limit"), _ok("JSON 이 아닌 답")])
+def test_view_falls_back_to_gemini_and_says_why(ev, yoon, wired, claude, monkeypatch, bad):
+    import bot.expert_view_page as page
+    monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
+    claude["reply"](opus=bad)
+    r = ev.update_expert(yoon, NOW)
+    st = ev.load("yoon_jiho")
+    assert r["ok"] and st["views"][-1]["engine"] == "Gemini Pro" and len(wired["prompts"]) == 1
+    assert "Claude 로 정리하지 못해 Gemini 로" in r["notes"][0] and ("weekly limit" in r["notes"][0] or "형식" in r["notes"][0])
+    assert "Gemini Pro 정리" in page.card(yoon, st, NOW) and "Claude 로 정리하지 못해" in page.card(yoon, st, NOW)
+
+
+def test_without_a_token_claude_is_never_called(ev, yoon, wired, claude):
+    claude["reply"](opus=_ok("x"))
+    r = ev.update_expert(yoon, NOW)
+    assert r["ok"] and claude["calls"]() == [] and not any("Claude" in n for n in r["notes"])
+
+
+# ── 질문란도 Claude · 녹화일 연도 · 카드로 펼치기(2026-12-24) ────────────────────────
+_ANS = json.dumps({"verdict": "기다림", "conclusion": "클로드 결론", "sections": [{"title": "전략", "text": "하나."}]}, ensure_ascii=False)
+
+
+def _ask(qa, q="삼성전자를 지금 사도 되나?"):
+    r = qa.ask("yoon_jiho", q, start=False)
+    return qa.answer("yoon_jiho", r["id"], q)
+
+
+def test_question_is_answered_by_claude_with_only_web_search(ev, qa, wired, claude, monkeypatch):
+    monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
+    claude["reply"](opus=_ok("답입니다.\n" + _ANS))
+    n = len(wired["prompts"])
+    p = _ask(qa)
+    a = claude["calls"]()[-1]["argv"]
+    assert a[a.index("--tools") + 1] == "WebSearch" == a[a.index("--allowedTools") + 1]
+    assert p["a"]["conclusion"] == "클로드 결론" and p["engine"] == "Claude Opus(구독)" and len(wired["prompts"]) == n
+    assert "Claude Opus(구독) 답변" in qa.api_list("yoon_jiho")["html"]
+
+
+@pytest.mark.parametrize("case", ["한도", "형식", "바쁨"])
+def test_question_falls_back_to_gemini(ev, qa, wired, claude, monkeypatch, case):
+    monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
+    claude["reply"](opus=_fail("You've hit your session limit", 429) if case == "한도" else _ok("형식 아님"))
+    if case == "바쁨":
+        with qa._CLAUDE:
+            p = _ask(qa)
+        assert claude["calls"]() == []
+    else:
+        p = _ask(qa)
+        assert not qa._CLAUDE.locked()
+    assert p["status"] == "done" and p["engine"].startswith("Gemini Pro — Claude 는 못 씀(")
+
+
+def test_view_call_has_no_tools(claude):
+    import bot.claude_sub as cs
+    claude["reply"](opus=_ok("답"))
+    cs.ask("p", system="s")
+    a = claude["calls"]()[0]["argv"]
+    assert a[a.index("--tools") + 1] == "" and "--allowedTools" not in a
+
+
+@pytest.mark.parametrize("post,said,date,claimed", [
+    ("2026-12-14", "2023-12-14", "2026-12-14", True),       # 연도만 틀림(실측)
+    ("2026-11-20", "2023-10-20", "2026-10-20", True),
+    ("2027-01-05", "2024-12-28", "2026-12-28", True),       # 해를 넘긴 녹화
+    ("2026-12-01", "2023-01-26", "2026-12-01", True),       # 월·일도 멀다 → 게시일
+    ("2026-12-14", "2026-12-02", "2026-12-02", False),
+    ("2026-12-14", "2024-02-29", "2026-12-14", True),       # 없는 날짜
+    (None, "2023-12-14", "2023-12-14", True)])
+def test_recorded_year_is_not_trusted(ev, post, said, date, claimed):
+    rec = {"date": post}
+    ev.set_recorded(rec, said)
+    assert rec["date"] == date and bool(rec.get("claimed")) is claimed
+
+
+def test_read_video_applies_the_rule(ev, yoon, monkeypatch):
+    monkeypatch.setattr(ev, "yt_meta", lambda v, need_date=False: {"title": "윤지호", "channel": "증시각도기TV", "date": "2026-12-14", "sec": 900})
+    monkeypatch.setattr("bot.youtube_transcript.fetch_youtube_transcript", lambda *a, **k: "자막 " * 200)
+    ans = {"present": True, "recorded": "2023-12-14", "points": [{"t": "", "kind": "전망", "asset": "a", "text": "말"}]}
+    monkeypatch.setattr(ev, "call_ai", lambda p, **k: (json.dumps(ans), ""))
+    r = ev.read_video(yoon, {"id": "a" * 11, "days": 10}, ev.Meter())
+    assert r["status"] == "ok" and r["date"] == "2026-12-14" and r["claimed"] == "2023-12-14"
+
+
+def test_misdated_videos_come_back_without_reading_again(ev, yoon, wired):
+    vid, checked = "a" * 11, "b" * 11
+    old = {"status": "ok", "title": "영상", "channel": "채널", "sec": 900, "posted": "2026-12-14", "date": "2023-12-14",
+           "points": [{"t": "01:00", "kind": "전망", "asset": "x", "text": "되살아난 말", "quote": ""}]}
+    st = ev.load("yoon_jiho")
+    st["videos"] = {vid: dict(old), checked: dict(old, points=[dict(old["points"][0], text="확인된 옛말")])}
+    st["talks"] = {checked: "2023-12", vid: ""}
+    ev.save("yoon_jiho", st)
+    asked = []
+    real = ev.call_ai
+
+    def ai(p, **k):
+        if "원래 언제 있었는지" in p:
+            asked.append(p)
+        return real(p, **k)
+    ev.call_ai = ai
+    try:
+        r = ev.update_expert(yoon, NOW)
+    finally:
+        ev.call_ai = real
+    st = ev.load("yoon_jiho")
+    assert st["videos"][vid]["date"] == "2026-12-14" and st["videos"][checked]["date"] == "2023-12-14"
+    assert [e["date"] for e in st["evidence"] if e["text"] == "되살아난 말"] == ["2026-12-14"]
+    assert any("영상 1개를 되살렸습니다" in n for n in r["notes"])
+    assert len(asked) == 1 and "되살아난 말" in asked[0]                                  # 정말 옛 대담인지는 웹으로 확인한다
+    assert ev.repair_dates(st, NOW.date()) == 0
+
+
+def test_page_opens_one_expert_at_a_time(ev, yoon, wired):
+    from bot.expert_view_page import render_page
+    ev.update_expert(yoon, NOW)
+    html = render_page({x["key"]: ev.load(x["key"]) for x in ev.EXPERTS}, NOW, "g")
+    kr, gl = html[html.index("🇰🇷 국내</h2>"):html.index("🌍 해외</h2>")], html[html.index("🌍 해외</h2>"):]
+    for ex in ev.EXPERTS:
+        k, here = ex["key"], kr if ex["region"] == "KR" else gl
+        assert here.count(f'data-xv-open="{k}"') == 1 and f'id="{k}" hidden>' in here
+        assert here.index(f'data-xv-open="{k}"') < here.index('class="xv-card"')           # 카드 줄이 먼저, 펼친 내용은 그 아래
