@@ -1,0 +1,15 @@
+[Unit]
+Description=전문가뷰 — 전문가별 최근 한 달 발언·공시 수집 → 현재 시장 뷰 정리·텔레그램 푸시 (월 09:00 · 금 18:00 KST)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=higgack
+WorkingDirectory=/home/higgack/stock
+EnvironmentFile=/home/higgack/stock/.env
+ExecStart=/home/higgack/stock/.venv/bin/python -m bot.expert_view
+StandardOutput=journal
+StandardError=journal
+# 첫 정리는 전문가마다 영상 최대 30개를 읽는다(동시 4개) — 넉넉히 2시간.
+TimeoutStartSec=7200

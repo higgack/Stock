@@ -475,7 +475,7 @@ def _compute_stats(records: list[dict]) -> dict:
     # land in usage.jsonl with subsystem='screener'. (SV 행 제거 2026-06-12
     # — Standard View 폐기 #148 + 소스 삭제.)
     _sub_keys = {"분석": 0.0, "실적분석": 0.0, "Screener": 0.0, "Daily Byte": 0.0,
-                 "부동산": 0.0, "블로그": 0.0, "보유종목 News": 0.0, "관계후보": 0.0,
+                 "부동산": 0.0, "블로그": 0.0, "보유종목 News": 0.0, "전문가뷰": 0.0, "관계후보": 0.0,
                  "수출입": 0.0, "보조": 0.0}
     today_cost_by_sub_usd: dict[str, float] = dict(_sub_keys)
     month_cost_by_sub_usd: dict[str, float] = dict(_sub_keys)
@@ -499,6 +499,7 @@ def _compute_stats(records: list[dict]) -> dict:
                 "quarterly_infographic": "실적분석",
                 # 보유종목 News Pros/Cons(사용자 2026-10-12) — 종목분석에 접히지 않게.
                 "holdings_news": "보유종목 News",
+                "expert_view": "전문가뷰",
                 # 종목분석 밖의 보조 호출 — '분석' 에 접히면 그 몫이 종목분석 비용처럼 보인다.
                 **{s: "보조" for s in _ut.AUX_COST_SUBSYSTEMS}}.get(_subsys, "분석"))
         if rec_day.startswith(month_prefix):
@@ -758,7 +759,7 @@ def _render_stats_panel(stats: dict) -> str:
     for key, label in [("분석", "분석"), ("실적분석", "실적분석"),
                        ("Screener", "screener"), ("Daily Byte", "Daily Byte"),
                        ("부동산", "부동산"), ("블로그", "블로그"),
-                       ("보유종목 News", "보유종목 News"),
+                       ("보유종목 News", "보유종목 News"), ("전문가뷰", "전문가뷰"),
                        ("관계후보", "관계후보"), ("수출입", "수출입"),
                        ("보조", _ut.AUX_COST_LABEL)]:
         m_usd = stats["month_cost_by_sub_usd"].get(key, 0) or 0
@@ -10575,6 +10576,9 @@ def regenerate_index() -> None:
     # 기억 파일만 읽고(네트워크 0) 내용이 바뀔 때만 쓴다. 내부에서 예외를 삼킨다.
     from bot.alpha_playbook import regenerate as _regen_alpha_lab
     _regen_alpha_lab()
+    # 👁️ 전문가뷰(사용자 2026-12-24) — 저장분만 읽는다(네트워크·AI 0). 배포 직후에도 화면이 있게.
+    from bot.expert_view_page import regenerate as _regen_expert_view
+    _regen_expert_view()
 
 
 # ── Screener archive view ────────────────────────────────────────────────
@@ -19953,6 +19957,7 @@ def _render_market_page(data: dict) -> str:
     &middot; <a href="asia.html">🏯 ASIA</a>
     &middot; <a href="index.html">🦉 종목분석</a>
     &middot; <a href="alpha_lab.html">🧪 Alpha-lab</a>
+    &middot; <a href="expert_view.html">👁️ 전문가뷰</a>
     &middot; <a href="screener.html">📊 Screener</a>
     &middot; <a href="dart_feed.html">📋 DART</a>
     &middot; <a href="valuechain.html">🔗 밸류체인</a>

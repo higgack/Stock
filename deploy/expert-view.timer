@@ -1,0 +1,11 @@
+[Unit]
+Description=전문가뷰 trigger — 월 09:00 · 금 18:00 KST (사용자 2026-12-24)
+
+[Timer]
+OnCalendar=Mon *-*-* 09:00:00 Asia/Seoul
+OnCalendar=Fri *-*-* 18:00:00 Asia/Seoul
+Persistent=true
+Unit=expert-view.service
+
+[Install]
+WantedBy=timers.target
