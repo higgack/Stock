@@ -386,7 +386,7 @@ def qa(ev, yoon, wired, monkeypatch):
     import bot.expert_view_qa as q
     ev.update_expert(yoon, NOW)
     monkeypatch.setattr("bot.genai_factory.llm_ready", lambda: True)
-    monkeypatch.setattr(q, "find_targets", lambda s, m, topics=None: [{"name": "삼성전자", "ticker": "005930.KS"}])
+    monkeypatch.setattr(q, "find_targets", lambda s, m, topics=None, prev="": [{"name": "삼성전자", "ticker": "005930.KS"}])
     monkeypatch.setattr("bot.dashboard.build_live_quote", lambda t: {"fmt": {"price": "₩90,000", "trailingPE": "12.00x"}, "meta": {"ts": "15:30"}})
     wired["view"] = json.dumps({"verdict": "나눠서 매수", "conclusion": "결론 <script>x</script>",
                                 "sections": [{"title": "전략", "text": "하나.\n\n둘."}, {"title": "빈칸", "text": ""}]}, ensure_ascii=False)
@@ -494,7 +494,9 @@ def test_cost_bucket_and_usage_line(monkeypatch):
 def test_timer_twice_a_week_and_installed():
     root = Path(__file__).resolve().parents[1]
     t = (root / "deploy/expert-view.timer").read_text(encoding="utf-8")
-    assert re.findall(r"^OnCalendar=(.+)$", t, re.M) == ["Mon *-*-* 09:00:00 Asia/Seoul", "Fri *-*-* 18:00:00 Asia/Seoul"]
+    assert re.findall(r"^OnCalendar=(.+)$", t, re.M) == ["Mon *-*-* 07:00:00 Asia/Seoul"]
+    from bot import expert_view as _ev, feed_health
+    assert _ev.SCHEDULE == "월요일 07:00(KST)" and feed_health._MAX_GAP_H["expert_view"] > 168
     inst = (root / "deploy/install.sh").read_text(encoding="utf-8")
     assert "expert-view.service" in inst and "enable --now expert-view.timer" in inst
 
@@ -542,3 +544,86 @@ def test_one_month_ago_gets_exact_date_and_rare_speaker_keeps_older_talk(ev, yoo
     monkeypatch.setattr(ev, "yt_search", lambda q, lang: (rows, ""))
     got, _ = ev.find_videos(ev.expert("druckenmiller"), {"videos": {}}, TODAY)
     assert [g["id"][0] for g in got if not g.get("seed")] == ["a"]
+
+
+def test_answers_fold_and_show_cost(ev, qa, wired, monkeypatch):
+    """답이 나온 질문은 접혀 있고(진행 중만 펼침) 접힌 줄에 비용이 보인다 — 사용자 2026-12-24."""
+    from bot.usage_tracker import KRW_PER_USD
+    a = qa.ask("yoon_jiho", "첫 질문입니다", start=False)["id"]
+    qa.ask("yoon_jiho", "둘째 질문입니다", start=False)
+    qa.answer("yoon_jiho", a, "첫 질문입니다")
+    h = qa.api_list("yoon_jiho")["html"]
+    run, done = h.split("</details>")[:2]
+    assert " open>" in run and "data-done" not in run
+    head = done.split("</summary>")[0]
+    assert " open" not in head and "data-done" in head and f"₩{round(0.1 * KRW_PER_USD):,}" in head
+    from bot.expert_view_page import qa_cost
+    assert qa_cost({}) == "" and "₩0" in qa_cost({"cost_usd": 0})
+
+
+def test_kr_quote_has_multiples_at_current_price(ev, monkeypatch):
+    """이오테크닉스 화면(2026-12-24)에 PER·PBR 이 빠져 있었다 — 국내는 네이버 EPS·BPS 를 지금 가격에서 나눈다."""
+    import bot.expert_view_qa as q
+    monkeypatch.setattr("bot.dashboard.build_live_quote", lambda t: {"fmt": {"price": "₩294,000", "w52_pos_label": "현재가 (16%)"}, "meta": {}})
+    monkeypatch.setattr("bot.naver_finance_client.get_naver_valuation", lambda t: {"eps": 5880.0, "cns_eps": 9800.0, "bps": 58800.0})
+    ln, ok = q.quote_line({"name": "이오테크닉스", "ticker": "039030.KQ"})
+    assert ok and "PER(후행) 50.00x" in ln and "PER(선행) 30.00x" in ln and "PBR 5.00x" in ln and "52주 범위 위치 16%" in ln
+    monkeypatch.setattr("bot.naver_finance_client.get_naver_valuation", lambda t: {"eps": -10.0})
+    assert "PER(후행) 적자" in q.quote_line({"name": "x", "ticker": "039030.KQ"})[0] and q.kr_multiples("NVDA", "$1") == {}
+
+
+def test_whole_month_reaches_the_summary(ev):
+    """영상 30개 × 20줄 — 옛 판은 최근 220줄(13일)만 넣고 앞 18일을 버렸다. 넘치면 영상마다 덜 중요한 줄부터 줄인다."""
+    st = ev.load("yoon_jiho")
+    ev.add_evidence(st, [{"date": (TODAY - timedelta(days=v)).isoformat(), "src": "유튜브", "text": f"영상{v} 말{k}", "t": str(k),
+                          "url": f"https://www.youtube.com/watch?v={v:011d}&t={k}s"} for v in range(31) for k in range(22)], TODAY)
+    cur, _ = ev.window(st, TODAY)
+    assert len({e["date"] for e in cur}) == 31 and len(cur) <= ev.MAX_POINTS
+    texts = {e["text"] for e in cur}
+    assert "영상30 말0" in texts and "영상30 말21" not in texts and len(ev.own_ids(st, TODAY)) == 31 * 22
+
+
+def test_numbers_not_in_material_are_checked(ev, yoon, monkeypatch):
+    src = "코스피 5,000 · 현금 30% · 금리 4.6%"
+    v = {"headline": "h", "summary": "현금을 30% 듭니다. 반도체는 45% 줄였습니다.", "market": "코스피는 5000입니다. 2026년 1분기가 고비입니다."}
+    assert ev.loose_sentences(v, src) == [("summary", "반도체는 45% 줄였습니다.")]
+    seen = []
+    monkeypatch.setattr(ev, "call_ai", lambda p, **k: (seen.append(p), (json.dumps({"items": [{"i": 0, "ok": False, "text": "반도체는 줄였습니다."}, {"i": 9}]}), ""))[1])
+    assert "1개 고침" in ev.fix_numbers(yoon, v, src, ev.Meter()) and v["summary"] == "현금을 30% 듭니다. 반도체는 줄였습니다."
+    assert ev.fix_numbers(yoon, v, src, ev.Meter()) == "" and len(seen) == 1            # 걸린 문장이 없으면 AI 를 안 부른다
+    v["summary"] = "77% 입니다."
+    monkeypatch.setattr(ev, "call_ai", lambda p, **k: (json.dumps({"items": [{"i": 0, "ok": False, "text": "88% 입니다."}]}), ""))
+    ev.fix_numbers(yoon, v, src, ev.Meter())
+    assert v["summary"] == "77% 입니다."                                                 # 고친 문장의 숫자도 재료에 있어야 한다
+
+
+def test_library_video_date_is_checked_on_youtube(ev, yoon, monkeypatch):
+    """RAG 에 오늘 저장한 2018 년 인터뷰 — 저장한 날이 아니라 게시일로 판단한다."""
+    monkeypatch.setattr(ev, "yt_meta", lambda v, need_date=False: {"title": "t", "channel": "c", "date": "2018-09-01" if need_date else None})
+    r = ev.read_video(yoon, {"id": "z" * 11, "days": None, "said": "2026-12-23", "text": "가" * 3000}, ev.Meter())
+    assert r["status"] == "skip" and "2018" in r["why"]
+
+
+def test_question_uses_own_analysis_and_filings(ev, tmp_path, monkeypatch):
+    import bot.expert_view_qa as q
+    d = tmp_path / "2026-12-10"
+    d.mkdir()
+    (d / "039030.KQ.json").write_text(json.dumps({"summary": "**보유** 레이저 장비 수주 회복"}), encoding="utf-8")
+    monkeypatch.setattr("bot.archive.ARCHIVE_ROOT", tmp_path)
+    monkeypatch.setattr("bot.dart_feed.load_all_archives", lambda n: {"2026-12-20": [
+        {"stock_code": "039030", "corp_name": "이오테크닉스", "report_nm": "단일판매·공급계약체결", "detail": ["계약금액 120억"]},
+        {"stock_code": "005930", "corp_name": "삼성전자", "report_nm": "x"}]})
+    ln = q.own_lines([{"name": "이오테크닉스", "ticker": "039030.KQ"}])
+    assert len(ln) == 2 and "수주 회복" in ln[0] and "120억" in ln[1] and q.own_lines([]) == []
+    seen = []
+    monkeypatch.setattr(ev, "call_ai", lambda p, **k: (seen.append((p, k["model"])), ("{}", ""))[1])
+    q.find_targets("그럼 얼마에 더 살까?", ev.Meter(), [], "이오테크닉스 어떤가?")
+    assert "이오테크닉스 어떤가?" in seen[0][0] and "lite" not in seen[0][1]              # flash-lite 는 2027-01-28 에 종료된다
+
+
+def test_show_prints_view_and_answers(ev, qa, capsys):
+    a = qa.ask("yoon_jiho", "질문 전문 보기", start=False)["id"]
+    qa.answer("yoon_jiho", a, "질문 전문 보기")
+    assert ev.main(["--show", "--only", "yoon_jiho"]) == 0
+    o = capsys.readouterr().out
+    assert "반도체는 들고" in o and "질문 전문 보기" in o and "나눠서 매수" in o

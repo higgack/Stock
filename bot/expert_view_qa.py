@@ -78,7 +78,7 @@ def ask(key: str, question: str, *, start=True) -> dict:
         return {"ok": False, "error": "AI 키(GOOGLE_API_KEY)가 없어 답을 만들 수 없습니다"}
     st = ev.load(key)
     if not st["views"]:
-        return {"ok": False, "error": "아직 이 전문가의 뷰 정리가 없습니다 — 첫 정리(월 09:00 · 금 18:00) 뒤에 물어봐 주십시오"}
+        return {"ok": False, "error": "아직 이 전문가의 뷰 정리가 없습니다 — 첫 정리(매주 " + ev.SCHEDULE + ") 뒤에 물어봐 주십시오"}
     with _LOCK, ev.flock(f"qa_{key}"):
         rows = load_qa(key)
         live = [r for r in rows if r.get("status") == "running" and not is_stale(r)]
@@ -107,13 +107,14 @@ def delete(key: str, qid: str) -> bool:
 
 
 # ── 재료 ────────────────────────────────────────────────────────────────────────
-def find_targets(q: str, meter: ev.Meter, topics: list | None = None) -> list[dict]:
+def find_targets(q: str, meter: ev.Meter, topics: list | None = None, prev: str = "") -> list[dict]:
     """질문 속 종목 → [{name, ticker}] (최대 3). `topics` 를 주면 주제 낱말(반도체·금리 등)을 거기 담는다. 이름·티커는 AI 가 짚고, 티커 확정은 레포의 해석기가 한다."""
     prompt = f"""질문에서 상장 주식·ETF 만 골라 JSON 으로 주세요: {{"items": [{{"name": "정식 종목명(한국 종목은 한글)", "ticker": "야후 티커를 확실히 알 때만"}}],
  "topics": ["질문의 핵심 업종·주제 낱말(예: 반도체, 금리) 최대 2개"]}}
 지수·금리·환율·업종은 items 에 넣지 말 것. 없으면 빈 목록. items 최대 3개.
+{f"앞선 질문(이번 질문이 그 종목·거기·그럼 처럼 앞을 가리킬 때만 참고): {prev}" if prev else ""}
 질문: {q}"""
-    txt, why = ev.call_ai(prompt, model="gemini-2.5-flash-lite", meter=meter, retries=(5,))
+    txt, why = ev.call_ai(prompt, model=ev.MODEL_READ, thinking=0, meter=meter, retries=(5,))
     if why:
         log.warning("expert_view_qa: 종목 찾기 실패: %s", why)
     out, seen = [], set()
@@ -143,6 +144,24 @@ _FMT = (("price", "현재가"), ("mcap", "시가총액"), ("trailingPE", "PER(�
         ("dividendYield", "배당수익률"))
 
 
+def kr_multiples(ticker: str, price: str) -> dict:
+    """국내 종목의 PER·PBR — 시세 경로가 안 준다. 네이버의 EPS·추정 EPS·BPS 로 지금 가격에서 나눈다."""
+    from bot.krx_code import is_krx_code
+    if not is_krx_code(ticker.split(".")[0]):
+        return {}
+    try:
+        from bot.naver_finance_client import get_naver_valuation
+        nv = get_naver_valuation(ticker) or {}
+        px = float(re.sub(r"[^\d.]", "", price))
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("expert_view_qa: %s PER 재료 실패: %s", ticker, exc)
+        return {}
+    out = {k: f"{px / nv[src]:.2f}x" for k, src in (("trailingPE", "eps"), ("forwardPE", "cns_eps"), ("priceToBook", "bps")) if (nv.get(src) or 0) > 0}
+    if (nv.get("eps") or 0) < 0:
+        out["trailingPE"] = "적자"
+    return out
+
+
 def quote_line(t: dict) -> tuple[str, bool]:
     """종목 하나의 지금 숫자 한 줄 — 종목분석 화면과 같은 함수(`build_live_quote`)가 준 값."""
     try:
@@ -154,8 +173,36 @@ def quote_line(t: dict) -> tuple[str, bool]:
     f = (d or {}).get("fmt") or {}
     if not f.get("price"):
         return f"{t['name']}({t['ticker']}): 시세를 받지 못함", False
+    f = dict(f, **{k: v for k, v in kr_multiples(t["ticker"], f["price"]).items() if not f.get(k)})
+    f["w52_pos_label"] = str(f.get("w52_pos_label") or "").replace("현재가 ", "").strip("()")
     body = " · ".join(f"{lab} {f[k]}" for k, lab in _FMT if f.get(k))
     return f"{t['name']}({t['ticker']}): {body} ({(d.get('meta') or {}).get('ts') or ''} KST 조회)", True
+
+
+def own_lines(targets: list[dict]) -> list[str]:
+    """이 레포가 이미 만들어 둔 것 — 그 종목의 최근 NOAH 분석 요약(90일)과 DART 공시(30일). 읽기만 한다(AI·네트워크 0)."""
+    from bot.archive import ARCHIVE_ROOT
+    out = []
+    try:
+        lo = (ev.now_kst().date() - timedelta(days=90)).isoformat()
+        for t in targets:
+            files = [p for p in ARCHIVE_ROOT.glob(f"20*/{t['ticker']}.json") if p.parent.name >= lo]
+            if files:
+                p = max(files, key=lambda x: x.parent.name)
+                s = json.loads(p.read_text(encoding="utf-8")).get("summary")
+                out.append(f"- {p.parent.name} · NOAH 종목분석 {t['name']}: {ev.clean(s, 1200)}")
+        codes = {t["ticker"].split(".")[0]: t["name"] for t in targets if t["ticker"].endswith((".KS", ".KQ"))}
+        if codes:
+            from bot.dart_feed import load_all_archives
+            for day, items in load_all_archives(30).items():
+                for it in items:
+                    if it.get("stock_code") in codes and len(out) < 14:
+                        d = it.get("detail")
+                        d = " / ".join(map(str, d)) if isinstance(d, list) else str(d or "")
+                        out.append(f"- {day} · DART 공시 {it.get('corp_name')}: {ev.clean(it.get('report_nm'), 80)} — {ev.clean(d, 260)}")
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("expert_view_qa: 내 분석·공시 읽기 실패: %s", exc)
+    return out
 
 
 def view_text(v: dict) -> str:
@@ -184,7 +231,7 @@ def qa_prompt(ex: dict, st: dict, q: str, quotes: list[str], market: list[str], 
 ## 질문 속 종목의 지금 숫자
 {chr(10).join(quotes) or '(종목이 없거나 받지 못함)'}
 
-## 질문자가 모아 둔 자료(내 RAG 의 최근 요약 — 이 전문가의 말이 아니라 사실 확인용)
+## 질문자가 모아 둔 자료(내 RAG 의 최근 요약 · NOAH 종목분석 · DART 공시 — 이 전문가의 말이 아니라 사실 확인용)
 {chr(10).join(mine or []) or '(없음)'}
 
 ## 앞선 질문과 답
@@ -196,6 +243,7 @@ def qa_prompt(ex: dict, st: dict, q: str, quotes: list[str], market: list[str], 
 규칙:
 1) 질문에 정면으로 답할 것. 살지 말지, 얼마에, 어떻게 나눠서, 비중은 얼마까지, 어디서 멈출지처럼 **실행할 수 있는 전략**까지.
    사용자가 가격을 말했으면 지금 가격과 견줘 그 가격이 어떤 의미인지(밸류에이션·52주 범위·그가 말한 조건) 분석할 것.
+   이미 들고 있다고 했으면(주력 종목·보유·평단 언급) **보유자 기준**으로 답할 것: 계속 들지, 더 살지, 줄일지와 각각의 조건을 먼저.
 2) 이 대상을 최근 직접 언급했으면 그 말을 살려 답하고, 없으면 "이 종목을 직접 말한 적은 없지만 제 기준을 대입하면" 처럼 밝힌 뒤 추론할 것.
 3) 위 모아 둔 자료와 웹 검색으로 질문 대상의 최근 사실(실적·수급·뉴스·정책)을 확인해 분석에 쓸 것. 가격은 위 '지금 숫자' 만 쓸 것. 숫자를 지어내지 말 것.
 4) 결론을 질문자가 듣고 싶은 쪽으로 맞추지 말 것 — 그라면 반대했을 일이면 반대하고, 이 관점의 약점이나 지금 상황과 안 맞는 부분은
@@ -226,10 +274,11 @@ def answer(key: str, qid: str, q: str) -> dict:
     try:
         ex, st = ev.expert(key), ev.load(key)
         topics: list[str] = []
-        targets = find_targets(q, meter, topics)
+        past = [r for r in load_qa(key) if r["id"] != qid and r.get("status") == "done"][:3]
+        targets = find_targets(q, meter, topics, past[0]["q"] if past else "")
         terms = [t["name"] for t in targets] + topics
         from bot.expert_library import topic_lines
-        mine = topic_lines(terms, (ev.now_kst().date() - timedelta(days=LIB_DAYS)).isoformat())
+        mine = topic_lines(terms, (ev.now_kst().date() - timedelta(days=LIB_DAYS)).isoformat()) + own_lines(targets)
         got = [quote_line(t) for t in targets]
         quotes = [g[0] for g in got]
         try:
@@ -237,7 +286,6 @@ def answer(key: str, qid: str, q: str) -> dict:
         except Exception as exc:                               # noqa: BLE001
             log.warning("expert_view_qa: 시장 숫자 실패: %s", exc)
             market = []
-        past = [r for r in load_qa(key) if r["id"] != qid and r.get("status") == "done"][:3]
         prompt = qa_prompt(ex, st, q, quotes, market, past, terms, mine)
         a, why = None, ""
         for _ in range(2):
@@ -266,5 +314,5 @@ def api_list(key: str) -> dict:
     from bot.expert_view_page import cost_line, qa_html
     rows = load_qa(key)
     return {"ok": True, "running": sum(r.get("status") == "running" and not is_stale(r) for r in rows),
-            "html": "".join(qa_html(r, i == 0) for i, r in enumerate(rows)), "n": len(rows),
+            "html": "".join(qa_html(r) for r in rows), "n": len(rows),
             "cost": cost_line(ev.now_kst())}

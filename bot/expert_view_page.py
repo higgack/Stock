@@ -61,11 +61,11 @@ JS = """<script>
       .then(function(d){
         if (!d.ok) { list.textContent = '질문 목록을 받지 못했습니다: ' + (d.error || ''); return; }
         var open = {};
-        list.querySelectorAll('details[data-id]').forEach(function(x){ open[x.getAttribute('data-id')] = x.open; });
+        list.querySelectorAll('details[data-done]').forEach(function(x){ open[x.getAttribute('data-id')] = x.open; });
         if (list.getAttribute('data-raw') !== d.html) {
           list.innerHTML = d.html; list.setAttribute('data-raw', d.html);
           list.querySelectorAll('details[data-id]').forEach(function(x){
-            var id = x.getAttribute('data-id'); if (id in open && !x.querySelector('[data-fresh]')) x.open = open[id]; });
+            var id = x.getAttribute('data-id'); if (id in open) x.open = open[id]; });
         }
         if (d.cost) { var c = document.getElementById('xv-cost'); if (c) c.textContent = d.cost; }
         clearTimeout(timers[key]);
@@ -104,6 +104,10 @@ JS = """<script>
       }).catch(function(){ msg.textContent = '지우지 못했습니다'; });
     });
     load(box);
+  });
+  // 뒤로 가기로 돌아오면 브라우저가 펼친 상태까지 되살린다 — 다시 들어온 것이므로 접는다(사용자 2026-12-24).
+  window.addEventListener('pageshow', function(e){
+    if (e.persisted) document.querySelectorAll('.xv-qa[data-done]').forEach(function(x){ x.open = false; });
   });
 })();
 </script>"""
@@ -209,7 +213,7 @@ def card(ex: dict, st: dict, now: datetime) -> str:
     if st.get("_read_failed"):
         return f'<div class="xv-card" id="{_e(ex["key"])}">{head}<div class="xv-p">⚠️ 저장된 정리를 읽지 못했습니다(파일 손상 의심).</div></div>'
     if not v:
-        body = _status(st) or '<div class="xv-p">첫 정리를 기다리는 중입니다 — 월요일 09:00 · 금요일 18:00(KST)에 정리합니다.</div>'
+        body = _status(st) or f'<div class="xv-p">첫 정리를 기다리는 중입니다 — 매주 {ev.SCHEDULE}에 정리합니다.</div>'
         return f'<div class="xv-card" id="{_e(ex["key"])}">{head}{body}{_sources(st, now.date()) if st["runs"] else ""}{_ask_box(ex, False)}</div>'
     parts = [head, _scale(v["stance"]), f'<div class="xv-head">{_e(v["headline"])}</div>', _status(st),
              f'<div class="xv-sum">{_paras(v["summary"])}</div>' if v["summary"] else ""]
@@ -219,8 +223,17 @@ def card(ex: dict, st: dict, now: datetime) -> str:
     return f'<div class="xv-card" id="{_e(ex["key"])}">{"".join(parts)}</div>'
 
 
-def qa_html(r: dict, first: bool = False) -> str:
-    """질문·답 한 장(서버가 `/api/expert_qa` 로 준다)."""
+def qa_cost(r: dict) -> str:
+    """질문 하나에 든 AI 비용 — 접힌 줄에서도 보이게."""
+    usd = r.get("cost_usd")
+    if not isinstance(usd, (int, float)):
+        return ""
+    from bot.usage_tracker import KRW_PER_USD
+    return f'<span class="xv-b" title="이 질문에 든 AI 비용(추정)">₩{round(usd * KRW_PER_USD):,}</span>'
+
+
+def qa_html(r: dict) -> str:
+    """질문·답 한 장(서버가 `/api/expert_qa` 로 준다). 답이 나온 것은 접어 둔다(질문이 여럿 쌓인다)."""
     from bot.expert_view_qa import is_stale
     at = _e(str(r.get("at", ""))[:16].replace("T", " "))
     rm = f'<button type="button" class="xv-del" data-id="{_e(r["id"])}" title="지우기">🗑️</button>'
@@ -230,13 +243,12 @@ def qa_html(r: dict, first: bool = False) -> str:
         return (f'<details class="xv-qa" data-id="{_e(r["id"])}" open><summary>{rm}⏳ {_e(r["q"])}</summary>'
                 f'<div class="xv-m">{at} 질문 · 답을 만드는 중입니다(보통 1~2분).</div></details>')
     if r.get("status") != "done" or not r.get("a"):
-        return (f'<details class="xv-qa" data-id="{_e(r["id"])}" open><summary>{rm}{_e(r["q"])}</summary>'
+        return (f'<details class="xv-qa" data-id="{_e(r["id"])}" data-done><summary>{rm}{_e(r["q"])}<span class="xv-b">답 실패</span>{qa_cost(r)}</summary>'
                 f'<div class="xv-m">{at} 질문 · 답을 만들지 못했습니다 — {_e(r.get("why") or "사유 미기록")}</div></details>')
     a = r["a"]
     quotes = "".join(f'<div class="xv-m">📈 {_e(q)}</div>' for q in r.get("quotes") or [])
-    fresh = " data-fresh" if first else ""
-    return (f'<details class="xv-qa" data-id="{_e(r["id"])}"{" open" if first else ""}><summary>{rm}{_e(r["q"])}'
-            f'<span class="xv-b">{_e(a["verdict"])}</span></summary><div{fresh}>'
+    return (f'<details class="xv-qa" data-id="{_e(r["id"])}" data-done><summary>{rm}{_e(r["q"])}'
+            f'<span class="xv-b">{_e(a["verdict"])}</span>{qa_cost(r)}</summary><div>'
             f'<div class="xv-m">{at} 질문 · {_e(str(r.get("view_at", ""))[:10])} 정리 기준</div>{quotes}'
             f'<div class="xv-sum">{_paras(a["conclusion"])}</div>'
             + "".join(_sec(_e(x["title"]), x["text"]) for x in a["sections"]) + "</div></details>")
@@ -245,16 +257,17 @@ def qa_html(r: dict, first: bool = False) -> str:
 _GUIDE = f"""<details class="guide"><summary>ℹ️ 이 화면 읽는 법</summary>
 <b>무엇인가</b> — 전문가마다 최근 {ev.WINDOW_DAYS}일의 유튜브·뉴스·기고·인터뷰·공시를 모아 '지금 시장을 어떻게 보고, 어떤 포지션이며, 앞으로
 어떻게 하라고 하는지'를 정리하고, 그 관점으로 내 질문에 답하는 화면입니다.<br>
-<b>언제 갱신되나</b> — 월요일 09:00 · 금요일 18:00(KST)에 수집을 시작하고, 끝나는 대로 이 화면과 텔레그램에 올립니다. 새 자료가 하나도 없으면
+<b>언제 갱신되나</b> — 매주 {ev.SCHEDULE}에 수집을 시작하고, 끝나는 대로 이 화면과 텔레그램에 올립니다. 새 자료가 하나도 없으면
 앞 정리를 그대로 두고 '다시 확인' 시각만 적습니다.<br>
 <b>어떻게 모으나</b> — 내가 이미 모아 둔 자료(RAG·학습노트·텔레그램 채널·블로그)를 먼저 보고, 거기 없는 것만 새로 읽습니다. 한 번 읽은 것은 다시 읽지 않고,
 새 발언이나 공시가 없으면 정리도 그대로 둡니다. 유튜브는 검색으로 최근 한 달 영상을 찾아 영상마다 본인이 한 말만 뽑습니다(진행자·다른 출연자의 말은 뺍니다).
-본인이 진행하는 방송은 대부분 초대손님 말이라 정리마다 최근 2개(첫 정리 4개)만 읽습니다. 드러켄밀러처럼 본인 출연보다 해설이 훨씬 많은 경우엔 해설 영상을 참고로만 쓰고, 본인인 척하는 것으로 보이는 영상은 읽지 않습니다. 뉴스는
+본인이 진행하는 방송은 대부분 초대손님 말이라 정리마다 최근 {ev.MAX_HOSTED}개(첫 정리 {ev.MAX_HOSTED_FIRST}개)만 읽습니다. 드러켄밀러처럼 본인 출연보다 해설이 훨씬 많은 경우엔 해설 영상을 참고로만 쓰고, 본인인 척하는 것으로 보이는 영상은 읽지 않습니다. 뉴스는
 네이버·구글 뉴스, 그 밖의 웹은 구글 검색으로 찾고 주소를 실제로 열어 본인 이름이 있는지 확인합니다. 드러켄밀러는 미국 증권거래위원회(SEC) 13F
 공시를 직접 받아 직전 분기와 비교합니다.<br>
 <b>13F 의 한계</b> — 분기말 보유를 최대 45일 뒤에 알리는 공시라 이미 바뀌었을 수 있고, 미국 상장 주식·옵션만 보입니다(채권·현금·외환·공매도는 안 보입니다).<br>
 <b>페르소나와 질문란</b> — 정리할 때마다 그가 판단하는 순서·잣대·습관을 최근 발언으로 다시 써서 AI 페르소나를 갱신합니다. 질문하면 그 페르소나가
-현재 뷰에 지금 시세와 최신 뉴스를 더해 분석과 전략을 답합니다. 질문 한 번에 AI 비용이 듭니다.<br>
+현재 뷰에 지금 시세·최신 뉴스와 내 자료(RAG 요약·NOAH 종목분석·최근 DART 공시)를 더해 분석과 전략을 답합니다. 답이 나오면 접어 두니
+질문을 눌러 펼치십시오. 질문마다 든 AI 비용을 옆에 적습니다.<br>
 <b>주의</b> — 전문가 본인이 쓰거나 확인한 내용이 아닙니다. AI 가 말을 잘못 옮길 수 있으니 중요한 판단은 맨 아래 접힌 자료의 원문을 확인하십시오. 투자 권유가 아닙니다.
 </details>"""
 
@@ -286,7 +299,7 @@ def render_page(stores: dict[str, dict], now: datetime, gen: str = "") -> str:
 </head><body><div class="wrap">
 <div class="nav"><a href="market.html">🌍 홈</a> · <a href="index.html">🦉 종목분석</a> · <a href="daily_byte.html">📰 Daily Byte</a> · <a href="market_timing.html">🚦 시장타이밍</a></div>
 <h1>👁️ 전문가뷰</h1>
-<div class="sub">전문가의 눈으로 본 지금 시장 · 최근 {ev.WINDOW_DAYS}일 공개 발언과 공시를 AI 가 정리 · 월 09:00 · 금 18:00(KST) 갱신 ·
+<div class="sub">전문가의 눈으로 본 지금 시장 · 최근 {ev.WINDOW_DAYS}일 공개 발언과 공시를 AI 가 정리 · 매주 {ev.SCHEDULE} 갱신 ·
 {_e(_note(ev.FEED))} · 비용 오늘/이번 달/누적 <span id="xv-cost">{_e(cost_line(now))}</span></div>
 {_GUIDE}
 <div class="xv-cmp">{"".join(cmp_)}</div>
