@@ -790,3 +790,105 @@ def test_full_transcript_is_read_whole(ev, monkeypatch):
     monkeypatch.setattr(ev, "call_ai", lambda p, **k: (seen.append(p), ('{"points":[{"i":0,"text":"새 줄"}]}', ""))[1])
     rows, why = ev.news_points(ex, items + [dict(items[0], url="n1", long=False, title="짧은글", body="b")], st, ev.Meter())
     assert len(seen) == 2 and "끝" in seen[0] and "짧은글" not in seen[0] and len(rows) == 2 and st["evidence"] == []
+
+
+# ── 정책 결정자(연준 의장·한국은행 총재)·하워드 막스 ─────────────────────────────
+POLICY = ("fed_chair", "bok_governor")
+
+
+@pytest.mark.parametrize("key", POLICY)
+def test_policy_makers_get_policy_words_not_trades(ev, key):
+    """중앙은행 총재에게 포지션·매수 조언을 붙이지 않는다 — 정리·화면·질문란·텔레그램 네 곳."""
+    import bot.expert_view_page as page
+    import bot.expert_view_qa as qa
+    ex, st = ev.expert(key), ev.load(key)
+    p = ev.view_prompt(ex, st, TODAY, [])
+    assert "통화정책 결정자입니다" in p and "-2 강한 긴축" in p and "적극적 위험선호" not in p and "인상|인하" in p
+    v = ev.parse_view(json.dumps(_view(positions=[{"asset": "기준금리", "view": "인상", "text": "x"}, {"asset": "물가", "view": "숏", "text": "y"}])), ex)
+    assert v["stance_label"] == "긴축 쪽" and [x["view"] for x in v["positions"]] == ["인상", "관망"]
+    v.update(at="2026-12-24T09:00", checked="2026-12-24T09:00", n_ev=1, span=100, sig="s", ids=[])
+    st["views"] = [v]
+    h = page.card(ex, st, NOW)
+    assert "강한 긴축" in h and "투자자는 어떻게 읽어야 하나(AI 해석)" in h and "무엇을 들고" not in h and "회견 간격" in h and "방어적" not in h
+    q = qa.qa_prompt(ex, st, "삼성전자를 살까?", [], [], [])
+    assert "사라, 팔라" in q and "우호적 환경|중립" in q and "매수 가능" not in q
+    a = {"conclusion": "c", "sections": [{"title": "t", "text": "x"}]}
+    assert qa.parse_answer(json.dumps({"verdict": "매수 가능", **a}), ex)["verdict"] == "판단 어려움"
+    assert qa.parse_answer(json.dumps({"verdict": "우호적 환경", **a}), ex)["verdict"] == "우호적 환경"
+    t = ev.telegram_text([(ex, st, {"ok": True})], NOW)
+    assert "<b>정책</b>" in t and "AI 해석" in t and "<b>포지션</b>" not in t
+
+
+def test_investors_keep_their_own_words(ev, yoon):
+    import bot.expert_view_qa as qa
+    st = ev.load("yoon_jiho")
+    st["views"] = [dict(ev.parse_view(json.dumps(_view()), yoon), at="2026-12-24T09:00")]
+    assert "통화정책 결정자" not in ev.view_prompt(yoon, st, TODAY, []) + qa.qa_prompt(yoon, st, "삼성전자를 살까?", [], [], [])
+    assert not st.get("wide") and ev.sections(yoon) == list(ev.SECTIONS)
+
+
+def test_policy_window_covers_the_last_press_conference(ev):
+    """12/28 정리에서 11/26 회견은 32일 전이다 — 최근 말이 많아도 회견이 빠지면 안 된다."""
+    day = date(2026, 12, 28)
+    rows = [{"date": "2026-12-15", "src": "뉴스", "text": f"말{i}", "url": "https://n/1"} for i in range(12)] \
+        + [{"date": "2026-11-26", "src": "유튜브", "text": "회견", "url": "https://youtu.be/" + "a" * 11}]
+    for key, want in (("bok_governor", True), ("yoon_jiho", False)):
+        st = ev.load(key)
+        ev.add_evidence(st, rows, day)
+        ev.save(key, st)
+        assert ("회견" in [e["text"] for e in ev.window(ev.load(key), day)[0]]) is want, key
+
+
+def test_policy_reads_one_channel_per_press_conference(ev, wired, monkeypatch):
+    """2026-12-24 실측 — 12/9 회견 하나를 방송사 20여 곳이 제목만 바꿔 올렸다. 정한 채널만, 상한 안에서 읽는다."""
+    ex = ev.expert("fed_chair")
+    chans = ["USA TODAY", "PBS NewsHour", "ABC News", "Associated Press", "Forbes", "CNBC Television"] + ["Associated Press"] * 9
+    rows = [{"id": f"{i:02d}" + "x" * 9, "title": f"제목{i} Kevin Warsh", "channel": c, "rel": "2주 전", "sec": 2300 + 130 * i, "snip": ""} for i, c in enumerate(chans)]
+    monkeypatch.setattr(ev, "yt_search", lambda q, lang: (rows, ""))
+    read = []
+    monkeypatch.setattr(ev, "read_video", lambda x, v, m: read.append(v["channel"]) or {"status": "absent", "points": [], "title": "", "why": ""})
+    ev.update_expert(ex, NOW)
+    assert read == ["Associated Press"] * ex["max_videos"]
+
+
+def test_policy_video_from_any_channel_is_own_words(ev, monkeypatch):
+    """웹 검색이 찾아 준 다른 방송의 인터뷰는 해설이 아니라 본인 말로 읽는다."""
+    monkeypatch.setattr(ev, "yt_meta", lambda vid, need_date=False: {"title": "신현송 총재 대담", "channel": "한국경제TV뉴스", "date": "2026-12-12"})
+    seen = []
+    monkeypatch.setattr(ev, "call_ai", lambda c, **k: seen.append(c) or (json.dumps({"present": True, "points": [{"text": "말"}]}), ""))
+    r = ev.read_video(ev.expert("bok_governor"), {"id": "m" * 11, "days": None, "text": "자막 " * 300}, ev.Meter())
+    assert r["status"] == "ok" and not r["third"] and "제3자 해설입니다" not in seen[0]
+
+
+def test_howard_marks_channels_and_fakes(ev):
+    ex = ev.expert("howard_marks")
+    for ch in ("Bloomberg Television", "Oaktree", "Brookfield", "Peter Mallouk 및 Creative Planning", "LSE SU Alternative Investments Conference"):
+        assert not ev.is_third(ex, ch), ch
+    assert ev.is_fake(ex, "How Interest Rates Move Markets | Howard Marks | Stock Market | Investment", "fud")
+    assert ev.is_fake(ex, "저점에서 매수하고 고점에서 매도하는 법 | 하워드 막스 | 주식 | 투자", "The Financial Economics")
+    assert ex["cik"] is None and ev.video_days(ex, False) == ev.SPARSE_DAYS
+
+
+def test_view_signature_follows_policy_rules(ev, monkeypatch):
+    a, b = ev.load("fed_chair"), ev.load("ackman")
+    sa, sb = ev.basis_sig(a), ev.basis_sig(b)
+    def policy_note(ex):
+        return "바뀜"
+    monkeypatch.setattr(ev, "policy_note", policy_note)
+    assert ev.basis_sig(a) != sa and ev.basis_sig(b) == sb
+
+
+def test_policy_words_survive_the_whole_run_and_a_question(ev, qa, wired):
+    """정리(update_expert)와 질문(answer)을 끝까지 태운다 — 정책용 태도·판정이 저장된 기록에 남아야 한다."""
+    ex = ev.expert("bok_governor")
+    st = ev.load(ex["key"])
+    ev.add_evidence(st, [{"date": "2026-12-15", "src": "뉴스", "text": "물가를 본다", "url": "https://n/9"}], TODAY)
+    ev.save(ex["key"], st)
+    wired["view"] = json.dumps(_view(positions=[{"asset": "기준금리", "view": "인상", "text": "x"}]), ensure_ascii=False)
+    assert ev.update_expert(ex, NOW)["ok"]
+    v = ev.load(ex["key"])["views"][-1]
+    assert (v["stance_label"], v["positions"][0]["view"], v["span"]) == ("긴축 쪽", "인상", ev.SPARSE_DAYS)
+    wired["view"] = json.dumps({"verdict": "부담되는 환경", "conclusion": "c", "sections": [{"title": "t", "text": "x"}]}, ensure_ascii=False)
+    r = qa.ask(ex["key"], "금리를 더 올리면 반도체주는?", start=False)
+    qa.answer(ex["key"], r["id"], "금리를 더 올리면 반도체주는?")
+    assert qa.load_qa(ex["key"])[0]["a"]["verdict"] == "부담되는 환경"

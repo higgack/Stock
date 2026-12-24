@@ -123,9 +123,44 @@ EXPERTS: list[dict] = [
      "cik": "0002026053",
      "filing_note": "Pershing Square Inc·Pershing Square USA·Howard Hughes Holdings 는 자기 회사·계열사 지분이다(Pershing Square Inc 는 상장으로 새로 "
                     "잡힌 것이지 산 것이 아니다) — 투자 판단으로 읽지 말고, 나머지 종목의 실제 비중은 표시된 것보다 크다"},
+    {"key": "howard_marks", "region": "GL", "name": "하워드 막스",
+     "aliases": ["Howard Marks", "하워드 막스", "하워드 마크스"],
+     "role": "오크트리캐피털(Oaktree Capital) 공동창업자 겸 공동회장 · 사이클·위험 관리의 대가",
+     "identity": "Howard Marks — co-founder of Oaktree Capital, 투자 메모(The Memo)의 저자. 본인이 쓴 메모와 그 낭독은 본인 말이다. 같은 이름의 "
+                 "영국인 작가(2016년 사망)는 다른 사람이다. 옛 강연을 짜깁기해 다시 올린 영상이 아주 많다 — 녹화 시점이 근거 날짜다.",
+     "yt": ["Howard Marks interview", "Howard Marks memo Oaktree 2026", "Howard Marks Oaktree market outlook", "Howard Marks AI bubble credit",
+            "하워드 막스 인터뷰", "하워드 막스 메모"], "yt_lang": "en",
+     "news": ["Howard Marks Oaktree", "Howard Marks memo", "Howard Marks says"], "news_market": "US",
+     "web": ["Howard Marks latest memo oaktreecapital.com", "Howard Marks interview market AI credit latest", "Howard Marks says offense defense portfolio",
+             "하워드 막스 최근 메모"],
+     # 2026-12-24 실측: 검색 결과 대부분이 짜깁기("… | Howard Marks | Stocks")·해설이고 본인 출연은 Bloomberg·Oaktree·Brookfield·Creative Planning·LSE 다.
+     "official": _HOSTS + r"|Oaktree|Brookfield|Creative Planning|LSE SU|Master Investor Podcast", "sparse": True,
+     # 오크트리의 13F 는 회사 전체의 보유(대부분 구조조정으로 받은 주식)라 그의 판단으로 읽을 수 없다 — 싣지 않는다.
+     "seeds": [], "cik": None},
+    # 정책 결정자(`policy`) — 사용자 2026-12-24 "미국 FED 의장과 한국은행장은 무조건 포함". 투자자가 아니므로 포지션·매수 조언 대신 정책 방향을 읽는다.
+    # 회견 간격이 6주 안팎이라 늘 `SPARSE_DAYS` 를 본다. 같은 회견을 방송사 20여 곳이 제목만 바꿔 올리므로(실측) 채널을 한두 곳으로 좁힌다.
+    # 사람이 바뀌면 여기를 고친다(워시 2026-05-22 취임 · 신현송 2026-04 취임).
+    {"key": "fed_chair", "region": "GL", "name": "케빈 워시", "aliases": ["Kevin Warsh", "Warsh", "케빈 워시", "워시 의장", "워시 연준"],
+     "role": "미국 연방준비제도(Fed) 의장", "policy": True, "sparse": True, "max_videos": 6,
+     "identity": "Kevin Warsh — Chair of the Federal Reserve(2026-05-22 취임). 투자자가 아니라 통화정책 결정자다 — 투자 포지션은 없고, 금리·물가·고용·"
+                 "대차대조표·금융안정에 대한 판단과 그 근거가 핵심이다. 기자의 질문, FOMC 성명문, 다른 위원의 말, 취임 전 발언은 지금의 본인 견해가 아니다.",
+     "yt": ["Kevin Warsh press conference", "Fed Chair Kevin Warsh speaks", "Kevin Warsh speech"], "yt_lang": "en",
+     "news": ["Kevin Warsh", "Fed Chair Warsh says"], "news_market": "US",
+     "web": ["Kevin Warsh press conference transcript federalreserve.gov", "Fed Chair Warsh speech latest inflation rates balance sheet",
+             "Warsh says rate hike 2027", "케빈 워시 의장 발언"],
+     "official": r"^Associated Press$|^Federal Reserve", "seeds": [], "cik": None},
+    {"key": "bok_governor", "region": "KR", "name": "신현송", "aliases": ["신현송"],
+     "role": "한국은행 총재 · 금융통화위원회 의장", "policy": True, "sparse": True, "max_videos": 6,
+     "identity": "한국은행 총재(2026-04 취임, 전 국제결제은행 BIS 경제보좌관). 투자자가 아니라 통화정책 결정자다 — 투자 포지션은 없고, 기준금리·물가·환율·"
+                 "가계부채·성장에 대한 판단과 그 근거가 핵심이다. 기자의 질문, 의결문, 다른 금통위원·정부의 말, 취임 전 논문은 지금의 본인 견해가 아니다.",
+     "yt": ["신현송 한국은행 총재 기자간담회", "신현송 총재", "신현송 총재 대담", "한국은행 통화정책방향 관련 총재 기자간담회 신현송"], "yt_lang": "ko",
+     "news": ["신현송 총재", "신현송 기준금리", "신현송 환율"], "news_market": "KR",
+     "web": ["신현송 총재 기자간담회 발언", "신현송 총재 물가 환율 금리 전망", "신현송 총재 인터뷰 대담"],
+     "official": r"^한국은행$", "seeds": [], "cik": None},
 ]
 REGIONS = (("KR", "🇰🇷 국내"), ("GL", "🌍 해외"))
 STANCES = {2: "적극적 위험선호", 1: "조심스러운 낙관", 0: "중립·관망", -1: "방어적", -2: "강한 경계"}
+POLICY_STANCES = {2: "강한 완화", 1: "완화 쪽", 0: "중립·관망", -1: "긴축 쪽", -2: "강한 긴축"}
 KINDS = ("시장진단", "포지션", "전망", "행동조언", "종목·업종", "원칙")
 _UA = {"User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                       "(KHTML, like Gecko) Chrome/126.0 Safari/537.36"),
@@ -171,6 +206,8 @@ def flock(name: str, *, wait: bool = True):
 def load(key: str) -> dict:
     """전문가 한 명의 저장분 {evidence, videos, filing, views, runs}. 못 읽으면 `_read_failed` — 덮어쓰지 않는다."""
     base = {"evidence": [], "videos": {}, "filing": None, "views": [], "runs": []}
+    if (expert(key) or {}).get("policy"):
+        base["wide"] = True                                    # 회견이 6주 간격 — 한 달만 보면 지난 회견이 빠진다(`span_days`)
     try:
         d = json.loads(_path(key).read_text(encoding="utf-8"))
         if isinstance(d, dict):
@@ -632,7 +669,7 @@ def read_video(ex: dict, v: dict, meter: Meter) -> dict:
         rec["date"], rec["date_approx"], rec["unsure"] = iso_day(v["said"]), True, True     # 저장·검색한 날일 뿐이다
     if is_fake(ex, rec["title"], rec["channel"]):
         return dict(rec, status="skip", why="본인 사칭으로 보이는 영상")
-    rec["third"] = is_third(ex, rec["channel"])
+    rec["third"] = is_third(ex, rec["channel"]) and not ex.get("policy")   # 정책 결정자의 회견은 어느 방송이든 본인 말이다
     if meta.get("live"):
         return dict(rec, status="fail", why="생방송 중·예정 — 끝난 뒤 읽음")
     if rec["date"] and not v.get("seed") and rec["date"] < (now_kst().date() - timedelta(days=video_days(ex, rec["third"]))).isoformat():
@@ -1103,7 +1140,9 @@ def video_rows(vid: str, rec: dict) -> list[dict]:
 
 
 def span_days(st: dict, today: _date) -> int:
-    """'현재 뷰' 로 읽는 기간 — 보통 한 달, 본인 발언이 드물면 `SPARSE_DAYS`."""
+    """'현재 뷰' 로 읽는 기간 — 보통 한 달, 본인 발언이 드물거나 정책 결정자(`wide`)면 `SPARSE_DAYS`."""
+    if st.get("wide"):
+        return SPARSE_DAYS
     lo = (today - timedelta(days=WINDOW_DAYS)).isoformat()
     n = sum(e["date"] >= lo and e["src"] != "해설" for e in st["evidence"])
     return WINDOW_DAYS if n >= SPARSE_LINES else SPARSE_DAYS
@@ -1204,6 +1243,33 @@ SECTIONS = (("market", "🔭 지금 시장을 어떻게 보나"), ("position", "
             ("action", "🧭 그래서 지금부터 어떻게 해야 하나"), ("triggers", "🔄 이 생각이 바뀔 조건"), ("logic", "🧠 지금의 페르소나 — 이 사람이 판단하는 방식"),
             ("changes", "🆕 최근 달라진 점"))
 VIEWS = ("확대", "보유", "축소", "회피", "숏", "관망")
+POLICY_SECTIONS = {"market": "🔭 지금 경제를 어떻게 보나", "position": "🏦 정책 — 금리·물가·환율·금융안정", "outlook": "🗓️ 앞으로의 정책 경로",
+                   "action": "🧭 투자자는 어떻게 읽어야 하나(AI 해석)", "triggers": "🔄 정책이 바뀔 조건", "logic": "🧠 지금의 페르소나 — 이 사람이 판단하는 방식"}
+POLICY_VIEWS = ("인상", "인하", "동결", "경계", "양호", "관망")
+
+
+def stances(ex: dict) -> dict[int, str]:
+    return POLICY_STANCES if ex.get("policy") else STANCES
+
+
+def sections(ex: dict) -> list[tuple[str, str]]:
+    return [(k, POLICY_SECTIONS.get(k, t) if ex.get("policy") else t) for k, t in SECTIONS]
+
+
+def view_words(ex: dict) -> tuple[str, ...]:
+    return POLICY_VIEWS if ex.get("policy") else VIEWS
+
+
+def policy_note(ex: dict) -> str:
+    """정책 결정자용 지시 — 투자자용 규칙 뒤에 붙는다(중앙은행 총재에게 포지션·매매 조언을 지어 붙이지 않게)."""
+    if not ex.get("policy"):
+        return ""
+    return """10) **이 사람은 투자자가 아니라 통화정책 결정자입니다. 아래가 위 규칙보다 우선합니다.**
+   market = 경기·물가·고용·금융시장에 대한 그의 진단. position = 투자 포지션이 아니라 정책 스탠스(기준금리·물가·환율·대차대조표·가계부채·금융안정)와 그 이유.
+   outlook = 그가 시사한 앞으로의 정책 경로(시점·횟수·조건, 점도표·전망치를 본인이 설명했으면 그 숫자). triggers = 정책을 바꿀 지표와 조건.
+   action = 그가 투자 조언을 한 것이 아니므로 "그의 말을 투자자 입장에서 읽으면" 으로 시작해, 금리·환율·주식·채권에 주는 의미와 확인할 일정을
+   당신의 해석이라고 밝히며 쓸 것(그가 사거나 팔라고 했다고 쓰지 말 것). logic 은 어떤 지표를 먼저 보고 어떤 순서로 정책을 정하는지.
+   stance 는 완화·긴축 방향, positions 는 정책 변수별(기준금리·물가·환율·성장·금융안정 등)로 쓸 것."""
 
 
 def view_prompt(ex: dict, st: dict, today: _date, market: list[str]) -> str:
@@ -1246,12 +1312,13 @@ def view_prompt(ex: dict, st: dict, today: _date, market: list[str]) -> str:
 8) action 에서는 투자자가 **앞으로 실제로 할 일**(무엇을 언제·어떤 가격·비중·조건에서 사고 기다리고 줄이고 섞을지)을 말하는 핵심 문장을
    문단마다 1~2개 골라 문장 전체를 **별표 두 개**로 감쌀 것. 다른 칸에는 별표를 쓰지 말 것.
 9) 쉬운 한국어 존댓말, 3인칭. 뻔한 일반론("분산투자가 중요합니다" 류) 금지 — 이 사람만의 논리를 쓸 것.
+{policy_note(ex)}
 출력은 JSON 하나:
 {{"headline": "현재 관점 한 문장(60자 안팎)",
- "stance": -2~2 정수(2 적극적 위험선호, 1 조심스러운 낙관, 0 중립·관망, -1 방어적, -2 강한 경계),
+ "stance": -2~2 정수({', '.join(f'{n} {t}' for n, t in stances(ex).items())}),
  "summary": "핵심 요약 4~6문장",
  "market": "", "position": "", "outlook": "", "action": "", "triggers": "", "logic": "", "changes": "",
- "positions": [{{"asset": "대상", "view": "{'|'.join(VIEWS)}", "text": "이유·조건 한 문장"}}],
+ "positions": [{{"asset": "대상", "view": "{'|'.join(view_words(ex))}", "text": "이유·조건 한 문장"}}],
  "gaps": "자료로는 알 수 없는 것 1~3문장"}}
 positions 는 자산·업종·종목별로 4~12줄."""
 
@@ -1271,7 +1338,7 @@ def paras(v, n: int = 9000, *, bold: bool = False) -> str:
     return "\n\n".join(re.sub(r"^#+\s*", "", p) for p in ps if p)[:n]
 
 
-def parse_view(txt: str) -> dict | None:
+def parse_view(txt: str, ex: dict | None = None) -> dict | None:
     """AI 답 → 화면 기록. 핵심 칸(한 문장·태도·시장 진단)이 없으면 None."""
     o = parse_json(txt)
     if not o:
@@ -1280,14 +1347,14 @@ def parse_view(txt: str) -> dict | None:
         score = max(-2, min(2, int(round(float(o.get("stance"))))))
     except (TypeError, ValueError):
         return None
-    v = {"headline": clean(o.get("headline"), 200), "stance": score, "stance_label": STANCES[score],
+    v = {"headline": clean(o.get("headline"), 200), "stance": score, "stance_label": stances(ex or {})[score],
          "summary": paras(o.get("summary"), 2500), "gaps": paras(o.get("gaps"), 1200), "positions": []}
     for k, _ in SECTIONS:
         v[k] = paras(o.get(k), bold=k == "action")
     for p in o.get("positions") if isinstance(o.get("positions"), list) else []:
         if isinstance(p, dict) and clean(p.get("asset"), 60):
             v["positions"].append({"asset": clean(p.get("asset"), 60), "text": clean(p.get("text"), 400),
-                                   "view": p.get("view") if p.get("view") in VIEWS else "관망"})
+                                   "view": p.get("view") if p.get("view") in view_words(ex or {}) else "관망"})
     v["positions"] = v["positions"][:14]
     return v if v["headline"] and v["market"] else None
 
@@ -1496,7 +1563,7 @@ def fix_numbers(ex: dict, view: dict, source: str, meter: Meter) -> str:
 def basis_sig(st: dict) -> str:
     """본인 발언 말고 정리를 다시 쓰게 하는 것 — 공시와 지시문."""
     import inspect
-    return hashlib.sha1((str((st.get("filing") or {}).get("acc")) + inspect.getsource(view_prompt)).encode()).hexdigest()[:12]
+    return hashlib.sha1((str((st.get("filing") or {}).get("acc")) + inspect.getsource(view_prompt) + (inspect.getsource(policy_note) if st.get("wide") else "")).encode()).hexdigest()[:12]
 
 
 def needs_view(st: dict, today: _date) -> bool:
@@ -1547,8 +1614,9 @@ def update_expert(ex: dict, now: datetime | None = None) -> dict:
     host = [v for v in own if is_hosted(ex, v.get("title")) and not v.get("seed")]
     own = [v for v in own if v not in host[cap:]]
     third = [v for v in cands if v.get("third")]               # 해설은 정해진 수만 — 남은 것을 '못 읽은 것' 으로 세지 않는다
-    cap = MAX_VIDEOS_FIRST if first else MAX_VIDEOS
-    batch, left = l_vids + own[:cap] + third[:MAX_THIRD_FIRST if first else MAX_THIRD], max(0, len(own) - cap)
+    cap = min(MAX_VIDEOS_FIRST if first else MAX_VIDEOS, ex.get("max_videos") or MAX_VIDEOS_FIRST)
+    n_third = 0 if ex.get("policy") else MAX_THIRD_FIRST if first else MAX_THIRD      # 정책 결정자의 '그 밖의 채널' 은 같은 회견의 재전송이다
+    batch, left = l_vids + own[:cap] + third[:n_third], max(0, len(own) - cap)
 
     def one(v):
         try:
@@ -1603,7 +1671,7 @@ def update_expert(ex: dict, now: datetime | None = None) -> dict:
         view = None
         for _ in range(2):                                     # 형식이 깨진 답은 한 번 더
             txt, why = call_ai(prompt, model=MODEL_THINK, meter=meter, thinking=THINK_VIEW)
-            view = parse_view(txt) if txt else None
+            view = parse_view(txt, ex) if txt else None
             if view or not txt:
                 break
             why = "AI 정리 형식을 읽지 못함"
@@ -1652,8 +1720,8 @@ def telegram_text(results: list[tuple[dict, dict, dict]], now: datetime) -> str:
         if run.get("same"):
             continue
         out.append(e(v["summary"]))
-        for lab, rows in (("포지션", [f"{r['asset']} {r['view']} — {r['text']}" for r in v["positions"][:6]]),
-                          ("지금부터", v["action"].split("\n\n")[:2])):
+        for lab, rows in (("정책" if ex.get("policy") else "포지션", [f"{r['asset']} {r['view']} — {r['text']}" for r in v["positions"][:6]]),
+                          ("투자자가 읽으면(AI 해석)" if ex.get("policy") else "지금부터", v["action"].split("\n\n")[:2])):
             if any(rows):
                 out.append(f"\n<b>{lab}</b>")
                 out += [f"• {bold_html(x[:420])}" for x in rows if x]
@@ -1741,7 +1809,7 @@ def show(only: str | None = None, out=print) -> int:
                 for k, x in st["videos"].items() if not x.get("third")))
             out("마지막 실행: " + " / ".join((st["runs"] or [{}])[-1].get("notes") or ["특이사항 없음"]))
             out(f"발언 {v.get('n_ev')}/{v.get('n_all') or v.get('n_ev')}줄 · 최근 {v.get('newest')} · " + " ".join(f"{k} {len(v.get(k) or '')}자" for k, _ in SECTIONS))
-            out(view_text(v))
+            out(view_text(v, ex))
         for r in load_qa(ex["key"])[:3]:
             a = r.get("a") or {}
             out(f"\n--- 질문({r.get('at', '')[:16]} · ${r.get('cost_usd')}): {r.get('q')}\n" + "\n".join(r.get("quotes") or []))

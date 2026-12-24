@@ -135,9 +135,9 @@ def _positions(v: dict) -> str:
                    for p in v.get("positions") or [])
 
 
-def _scale(score: int) -> str:
+def _scale(score: int, ex: dict) -> str:
     return '<div class="xv-scale">' + "".join(
-        f'<div class="xv-seg{f" xv-on xv-s{s}" if s == score else ""}">{_e(ev.STANCES[s])}</div>' for s in (-2, -1, 0, 1, 2)) + "</div>"
+        f'<div class="xv-seg{f" xv-on xv-s{s}" if s == score else ""}">{_e(ev.stances(ex)[s])}</div>' for s in (-2, -1, 0, 1, 2)) + "</div>"
 
 
 def _status(st: dict) -> str:
@@ -149,7 +149,7 @@ def _status(st: dict) -> str:
         more = f" · 모은 {n_all}건 중 중요한 순서로" if n_all > n_ev else ""
         out.append(f'정리 {_e(v["at"][:16].replace("T", " "))} KST · 최근 {v.get("span") or ev.WINDOW_DAYS}일 발언 {v.get("n_ev", 0)}건을 종합{more}(가장 최근 말 {_e(v.get("newest") or "—")})')
         if (v.get("span") or 0) > ev.WINDOW_DAYS:
-            out.append("최근 한 달 발언이 적어 기간을 넓혔습니다")
+            out.append("회견 간격이 6주 안팎이라 기간을 넓게 봅니다" if st.get("wide") else "최근 한 달 발언이 적어 기간을 넓혔습니다")
         if v.get("checked") and v["checked"] != v["at"]:
             out.append(f'{_e(v["checked"][:16].replace("T", " "))} 다시 확인 — 새 발언·공시 없음')
     line = " · ".join(out)
@@ -200,7 +200,7 @@ def _history(st: dict) -> str:
 
 
 def _ask_box(ex: dict, ready: bool) -> str:
-    eg = ("지금 삼성전자를 얼마에 매수하면 좋을까?" if ex["region"] == "KR" else "지금 엔비디아를 사도 될까? 산다면 얼마에, 비중은?")
+    eg = ("금리를 더 올리면 반도체주와 환율은 어떻게 될까?" if ex.get("policy") else "지금 삼성전자를 얼마에 매수하면 좋을까?" if ex["region"] == "KR" else "지금 엔비디아를 사도 될까? 산다면 얼마에, 비중은?")
     off = "" if ready else '<div class="xv-m">첫 정리가 끝나면 질문할 수 있습니다.</div>'
     return (f'<div class="xv-ask" id="ask-{_e(ex["key"])}" data-xv="{_e(ex["key"])}"><h3>💬 {_e(ex["name"])}의 AI 페르소나에게 묻기</h3>'
             f'<div class="xv-m">최근 한 달의 발언·포지션으로 만든 페르소나가 1인칭으로 답합니다. 본인의 말이 아니라 AI 가 추론한 것입니다.</div>{off}'
@@ -217,12 +217,12 @@ def card(ex: dict, st: dict, now: datetime) -> str:
     if not v:
         body = _status(st) or f'<div class="xv-p">첫 정리를 기다리는 중입니다 — 매주 {ev.SCHEDULE}에 정리합니다.</div>'
         return f'<div class="xv-card" id="{_e(ex["key"])}">{head}{body}{_sources(st, now.date()) if st["runs"] else ""}{_ask_box(ex, False)}</div>'
-    parts = [head, _scale(v["stance"]), f'<div class="xv-head">{_e(v["headline"])}</div>', _status(st),
+    parts = [head, _scale(v["stance"], ex), f'<div class="xv-head">{_e(v["headline"])}</div>', _status(st),
              f'<div class="xv-sum">{_paras(v["summary"])}</div>' if v["summary"] else ""]
     act = v.get("action") or ""
     if "**" not in act:                                        # 강조 표시 전에 쓴 정리 — 칸 전체를 굵게
         v = dict(v, action="\n\n".join(f"**{p}**" for p in act.split("\n\n") if p))
-    parts += [_sec(title, v.get(k, ""), _positions(v) if k == "position" else "") for k, title in ev.SECTIONS]
+    parts += [_sec(title, v.get(k, ""), _positions(v) if k == "position" else "") for k, title in ev.sections(ex)]
     parts.append(_sec("❔ 자료로는 알 수 없는 것", v.get("gaps", "")))
     parts += [_ask_box(ex, True), _history(st), _sources(st, now.date())]
     return f'<div class="xv-card" id="{_e(ex["key"])}">{"".join(parts)}</div>'
@@ -269,6 +269,7 @@ _GUIDE = f"""<details class="guide"><summary>ℹ️ 이 화면 읽는 법</summa
 몇 해 전 대담을 최근에 다시 올린 것은 말의 내용으로 시기를 대조해 최근 뷰에서 뺍니다. 본인이 진행하는 방송은 대부분 초대손님 말이라 정리마다 최근 {ev.MAX_HOSTED}개(첫 정리 {ev.MAX_HOSTED_FIRST}개)만 읽습니다. 드러켄밀러·애크먼처럼 본인 출연보다 해설이 훨씬 많은 경우엔 해설 영상을 참고로만 쓰고, 본인인 척하는 것으로 보이는 영상은 읽지 않습니다. 뉴스는
 네이버·구글 뉴스, 그 밖의 웹은 구글 검색으로 찾고 주소를 실제로 열어 본인 이름이 있는지 확인합니다. 드러켄밀러와 애크먼은 미국 증권거래위원회(SEC) 13F
 공시를 직접 받아 직전 분기와 비교합니다.<br>
+<b>중앙은행 총재</b> — 미국 연준 의장과 한국은행 총재는 투자자가 아니라 정책 결정자라, 포지션 대신 정책 방향(완화↔긴축)을 정리합니다. '투자자는 어떻게 읽어야 하나'는 본인의 조언이 아니라 AI 의 해석입니다. 회견 간격이 6주 안팎이라 최근 {ev.SPARSE_DAYS}일을 봅니다.<br>
 <b>13F 의 한계</b> — 분기말 보유를 최대 45일 뒤에 알리는 공시라 이미 바뀌었을 수 있고, 미국 상장 주식·옵션만 보입니다(채권·현금·외환·공매도는 안 보입니다).<br>
 <b>페르소나와 질문란</b> — 정리할 때마다 그가 판단하는 순서·잣대·습관을 최근 발언으로 다시 써서 AI 페르소나를 갱신합니다. 질문하면 그 페르소나가
 현재 뷰에 지금 시세·최신 뉴스와 내 자료(RAG 요약·NOAH 종목분석·최근 DART 공시)를 더해 분석과 전략을 답합니다. 답이 나오면 접어 두니
