@@ -25,6 +25,7 @@ LIB_DAYS = 45                      # 질문 속 종목·주제의 내 RAG 자료
 MAX_RUNNING = 3
 STALE_MIN = 15                     # 이보다 오래 '작성 중' 이면 서버가 도중에 재시작된 것
 VERDICTS = ("매수 가능", "나눠서 매수", "기다림", "보유", "줄이기", "피하기", "판단 어려움")
+POLICY_VERDICTS = ("우호적 환경", "중립", "부담되는 환경", "판단 어려움")   # 정책 결정자 — 매수·매도를 말하지 않는다
 _LOCK = threading.Lock()
 
 
@@ -205,9 +206,23 @@ def own_lines(targets: list[dict]) -> list[str]:
     return out
 
 
-def view_text(v: dict) -> str:
+def verdicts(ex: dict) -> tuple[str, ...]:
+    return POLICY_VERDICTS if ex.get("policy") else VERDICTS
+
+
+def policy_rule(ex: dict) -> str:
+    """중앙은행 총재의 페르소나가 종목을 권하지 않게 — 정책이 그 대상에 주는 환경으로 답한다."""
+    if not ex.get("policy"):
+        return ""
+    return """8) **당신은 투자자가 아니라 통화정책 결정자의 페르소나입니다. 이 규칙이 위 1·6·7번과 칸 순서보다 우선합니다.** 특정 종목·자산을 사라, 팔라, 얼마에
+   얼마나 담으라고 말하지 말 것. 대신 지금의 정책 판단(금리·물가·환율·금융안정)이 질문 대상에 어떤 환경을 만드는지, 앞으로의 정책 경로가 갈리는 조건마다
+   무엇이 달라지는지, 질문자가 확인할 지표와 일정을 답할 것. 앞으로의 금리 결정을 확정된 것처럼 말하지 말 것. verdict 는 그 대상에 대한 정책 환경.
+   칸은 이런 순서: 제가 보는 이 질문의 핵심 → 지금 정책과 경제 판단 → 그 대상에 닿는 경로 → 조건별 시나리오 → 이 의견이 틀릴 수 있는 경우와 확인할 지표."""
+
+
+def view_text(v: dict, ex: dict) -> str:
     out = [f"한 문장: {v['headline']} (태도: {v['stance_label']})", v["summary"]]
-    out += [f"[{title}]\n{v[k]}" for k, title in ev.SECTIONS if v.get(k)]
+    out += [f"[{title}]\n{v[k]}" for k, title in ev.sections(ex) if v.get(k)]
     out += [f"- {p['asset']}: {p['view']} — {p['text']}" for p in v.get("positions") or []]
     return "\n\n".join(out)
 
@@ -221,7 +236,7 @@ def qa_prompt(ex: dict, st: dict, q: str, quotes: list[str], market: list[str], 
 아래 페르소나의 판단 순서·잣대·습관 그대로 생각해, 사용자의 질문에 **그의 지금 관점에서** 분석적이고 합리적인 의견을 주세요. 대상: {ex['role']}. {ex['identity']}
 
 ## 이 사람의 현재 뷰({v['at'][:10]} 정리)
-{view_text(v)}
+{view_text(v, ex)}
 
 {ev.material(st, now.date(), limit=QA_LINES, terms=terms or [])}
 
@@ -253,20 +268,21 @@ def qa_prompt(ex: dict, st: dict, q: str, quotes: list[str], market: list[str], 
 6) verdict·conclusion·전략은 서로 어긋나지 않을 것 — 지금 할 일과 기다렸다 할 일을 나누고, 지금 산다면 얼마나, 안 산다면 무엇을 기다리는지
    한 가지로 말할 것('지금은 사지 말라' 와 '지금 20%를 사라' 를 같이 쓰지 말 것).
 7) 앞으로 어떻게 할지를 말하는 핵심 문장은 문장 전체를 **별표 두 개**로 감쌀 것(conclusion 1개, 전략·상황별 대응 칸은 문단마다 1개. 나머지는 쓰지 말 것).
+{policy_rule(ex)}
 출력: JSON 하나만(설명·코드펜스 금지).
-{{"verdict": "{'|'.join(VERDICTS)}", "conclusion": "결론 3~4문장",
+{{"verdict": "{'|'.join(verdicts(ex))}", "conclusion": "결론 3~4문장",
  "sections": [{{"title": "소제목", "text": "여러 문단"}}]}}
 sections 는 질문에 맞게 4~6칸. 보통 이런 순서: 제가 보는 이 질문의 핵심 → 지금 상황·가격 분석 → 구체적인 전략(진입·분할·비중·멈출 기준) →
 상황별 대응(오를 때·내릴 때) → 이 의견이 틀릴 수 있는 경우와 확인할 것."""
 
 
-def parse_answer(txt: str) -> dict | None:
+def parse_answer(txt: str, ex: dict | None = None) -> dict | None:
     o = ev.parse_json(txt)
     if not o:
         return None
     secs = [{"title": ev.clean(x.get("title"), 80), "text": ev.paras(x.get("text"), 6000, bold=True)}
             for x in (o.get("sections") if isinstance(o.get("sections"), list) else []) if isinstance(x, dict)]
-    a = {"verdict": o.get("verdict") if o.get("verdict") in VERDICTS else "판단 어려움",
+    a = {"verdict": o.get("verdict") if o.get("verdict") in verdicts(ex or {}) else "판단 어려움",
          "conclusion": ev.paras(o.get("conclusion"), 2000, bold=True), "sections": [x for x in secs if x["text"]][:8]}
     return a if a["conclusion"] and a["sections"] else None
 
@@ -293,7 +309,7 @@ def answer(key: str, qid: str, q: str) -> dict:
         a, why = None, ""
         for _ in range(2):
             txt, why = ev.call_ai(prompt, model=ev.MODEL_THINK, meter=meter, search=True, thinking=6144, retries=(20,))
-            a = parse_answer(txt) if txt else None
+            a = parse_answer(txt, ex) if txt else None
             if a or not txt:
                 break
             why = "AI 답 형식을 읽지 못했습니다"
