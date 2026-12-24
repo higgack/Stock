@@ -52,6 +52,8 @@ from bot import naver_diag as _naver_diag                   # noqa: E402
 from bot import usage_tracker as _ut                        # noqa: E402
 from bot.krx_code import is_krx_code  # KRX 단축코드 단일 판정(영문 혼합 0015G0 포함)
 from bot.page_health import static_region as _ph_static  # 고정 구역 표식(화면 감사가 건너뜀)
+from bot.update_key import publish as _publish_page  # 페이지 쓰기 + 업데이트 배너의 내용 열쇠
+from bot.update_key import write_text_if_changed as _write_text_if_changed  # noqa: F401 — 다른 보드가 가져다 쓴다
 _KRW_PER_USD = _ut.KRW_PER_USD
 
 # ⚠️ 이건 표시 환율과 **다른 것**이다: 레거시 `cost_krw` 레코드가 기록될 때
@@ -10533,9 +10535,7 @@ def regenerate_index() -> None:
                             _fn, _fe)
         # 업데이트 배너(1분 팝업 + 30분 기준선) — index 도 콘텐츠 페이지와 동일
         # (리뷰 finding #3: 미주입이면 mf/검색 복원 코드가 영영 안 돎).
-        _it = (ARCHIVE_ROOT / "index.html").with_suffix(".html.tmp")
-        _it.write_text(_inject_update_banner(_idx_html), encoding="utf-8")
-        _it.replace(ARCHIVE_ROOT / "index.html")
+        _publish_page(ARCHIVE_ROOT / "index.html", _inject_update_banner(_idx_html))
         # Errors / partial-completion catalog (Option A from the spec).
         hard_failures = _read_hard_failures()
         (ARCHIVE_ROOT / "errors.html").write_text(
@@ -13094,11 +13094,11 @@ _UPDATE_BANNER_JS = """<script>
   // 갱신 UX(사용자 2026-07-03 스펙):
   // ① 기준선 — 30분마다 새 버전 있으면 **자동 반영**(스크롤·검색어·시장필터
   //   저장→복원 = 보던 자리 그대로. 입력 중이면 그 틱 스킵 → 다음 체크에 재시도).
-  // ② 그 사이 — 1분마다 조용히 HEAD 체크, 새 버전이면 하단 팝업으로 선택:
+  // ② 그 사이 — 1분마다 조용히 HEAD 체크, **새 항목**이 생겼으면 하단 팝업으로 선택:
   //   [바로 반영]=즉시(상태 복원) / [그대로 보기]=유지(같은 버전 재팝업 없음,
   //   단 30분 기준선 도달 시 자동 반영).
   var CHECK=60000, BASELINE=1800000;
-  var url=location.pathname+location.search, base=null, ignored=null;
+  var url=location.pathname+location.search, base=null, ignored=null, latest=null;
   var loadedAt=Date.now(), SK='updst:'+location.pathname;
   var lastKey=0;
   document.addEventListener('keydown', function(){ lastKey=Date.now(); }, true);
@@ -13137,7 +13137,13 @@ _UPDATE_BANNER_JS = """<script>
   function head(){ return fetch(url,{method:'HEAD',cache:'no-store'})
     .then(function(r){ return r.ok?r.headers.get('Last-Modified'):null; })
     .catch(function(){ return null; }); }
+  // 내용 열쇠(bot/update_key.py) — 시세·생성시각만 바뀐 재생성은 팝업을 띄우지 않는다.
+  function sig(){ return fetch(window.__updKeyUrl,{cache:'no-store'})
+    .then(function(r){ return r.ok?r.json():null; })
+    .then(function(j){ return (j&&j.k)||null; })
+    .catch(function(){ return null; }); }
   function banner(cur){
+    latest=cur;
     if(document.getElementById('upd-banner')) return;
     var b=document.createElement('div'); b.id='upd-banner';
     b.style.cssText='position:fixed;left:50%;bottom:18px;transform:translateX(-50%);'+
@@ -13150,7 +13156,7 @@ _UPDATE_BANNER_JS = """<script>
     var n=document.createElement('span'); n.textContent='그대로 보기';
     n.style.cssText='cursor:pointer;opacity:.8;padding:4px 10px';
     n.title='하던 작업 그대로 — 이 버전은 다시 알리지 않음(30분 기준선에선 자동 반영)';
-    n.onclick=function(){ ignored=cur; b.remove(); };
+    n.onclick=function(){ ignored=latest; b.remove(); };
     b.appendChild(t); b.appendChild(y); b.appendChild(n);
     document.body.appendChild(b);
   }
@@ -13161,7 +13167,9 @@ _UPDATE_BANNER_JS = """<script>
       if(Date.now()-loadedAt>=BASELINE){          // ① 30분 기준선 = 자동 반영
         if(typing()) return;                       //   입력 중 → 이 틱 스킵
         apply(); return; }
-      if(v!==ignored) banner(v);                   // ② 사이 = 팝업으로 선택
+      if(!window.__updKey){ if(v!==ignored) banner(v); return; }
+      sig().then(function(k){                      // ② 사이 = 새 항목이 있을 때만 팝업
+        if(k && k!==window.__updKey && k!==ignored) banner(k); });
     }); }
   head().then(function(v){ if(base===null) base=v; });   // 로드 시점 = 보고 있는 버전
   restoreState();
@@ -13409,7 +13417,7 @@ def regenerate_daily_byte_index() -> None:
         runs = _load_daily_byte_runs()
         html = _inject_update_banner(_render_daily_byte_page(runs))
         ARCHIVE_ROOT.mkdir(parents=True, exist_ok=True)
-        (ARCHIVE_ROOT / "daily_byte.html").write_text(html, encoding="utf-8")
+        _publish_page(ARCHIVE_ROOT / "daily_byte.html", html, [r.get("_path") for r in runs])
         # 시황판 HTML — 저장된 데이터에서 매번 렌더(렌더 코드 수정이 옛 날짜에도 따라온다, #18),
         # 내용이 같으면 쓰지 않는다(#271).
         try:
@@ -13592,7 +13600,7 @@ def regenerate_realestate_index() -> None:
         runs = re_runs + ch_runs
         html = _inject_update_banner(_render_realestate_page(runs))
         ARCHIVE_ROOT.mkdir(parents=True, exist_ok=True)
-        (ARCHIVE_ROOT / "realestate.html").write_text(html, encoding="utf-8")
+        _publish_page(ARCHIVE_ROOT / "realestate.html", html, [r.get("_path") for r in runs])
         # 옛 단독 페이지(cheongyak.html) 잔재 제거 — 갱신이 멈춘 채로 남아
         # 있으면 링크가 없어도 URL 로 열려 6월치 숫자를 보여준다(멱등·SSH 0).
         try:
@@ -13855,9 +13863,8 @@ def regenerate_reddit_insider_index() -> None:
                 _ft.replace(ARCHIVE_ROOT / _fn)
             except Exception as _fe:
                 log.warning("dashboard: reddit fragment %s failed: %s", _fn, _fe)
-        _rt = (ARCHIVE_ROOT / "reddit_insider.html").with_suffix(".html.tmp")
-        _rt.write_text(_inject_update_banner(_ri_html), encoding="utf-8")
-        _rt.replace(ARCHIVE_ROOT / "reddit_insider.html")
+        _publish_page(ARCHIVE_ROOT / "reddit_insider.html", _inject_update_banner(_ri_html),
+                      [r.get("_path") for r in runs])
         log.info(
             "dashboard: reddit_insider.html regenerated (%d runs)",
             len(runs),
@@ -14474,9 +14481,8 @@ def regenerate_blog_index() -> None:
                 _ft.replace(ARCHIVE_ROOT / _fn)
             except Exception as _fe:
                 log.warning("dashboard: blog fragment %s failed: %s", _fn, _fe)
-        _bt = (ARCHIVE_ROOT / "blog.html").with_suffix(".html.tmp")
-        _bt.write_text(_inject_update_banner(_bl_html), encoding="utf-8")
-        _bt.replace(ARCHIVE_ROOT / "blog.html")
+        _publish_page(ARCHIVE_ROOT / "blog.html", _inject_update_banner(_bl_html),
+                      [r.get("_path") for r in runs])
         log.info("dashboard: blog.html regenerated (%d posts)", len(runs))
     except Exception as exc:
         log.warning("dashboard: blog regen failed: %s", exc)
@@ -14848,7 +14854,9 @@ def regenerate_valuechain_index() -> None:
         ct, cm, cx = _kg_candidate_cost_usd()
         html = _inject_update_banner(_render_valuechain_page(edges, ct, cm, cx))
         ARCHIVE_ROOT.mkdir(parents=True, exist_ok=True)
-        (ARCHIVE_ROOT / "valuechain.html").write_text(html, encoding="utf-8")
+        _publish_page(ARCHIVE_ROOT / "valuechain.html", html,
+                      ["|".join(str(e.get(k) or "") for k in ("company", "relation", "target", "source"))
+                       for e in edges])
         log.info("dashboard: valuechain.html regenerated (%d edges)", len(edges))
     except Exception as exc:
         log.warning("dashboard: valuechain regen failed: %s", exc)
@@ -16609,7 +16617,7 @@ def regenerate_marketcap_page() -> None:
         data = fetch_all_axes(100)
         html = _inject_update_banner(_render_marketcap_page(data))
         ARCHIVE_ROOT.mkdir(parents=True, exist_ok=True)
-        (ARCHIVE_ROOT / "marketcap.html").write_text(html, encoding="utf-8")
+        _publish_page(ARCHIVE_ROOT / "marketcap.html", html)
         log.info("dashboard: marketcap.html regenerated (%s)",
                  {k: len((v or {}).get("rows") or []) for k, v in data.items()})
     except Exception as exc:
@@ -17851,6 +17859,19 @@ def _render_dart_feed_page(by_date: dict[str, list[dict]], *,
     return "\n".join(parts), fragments
 
 
+def _dart_update_ids(by_date: dict[str, list[dict]]) -> list[str]:
+    """업데이트 배너가 '새것' 으로 칠 공시 — 최근 이틀치 접수번호, 본문이 뒤늦게 채워지면 한 번 더."""
+    from bot.dart_feed import _has_meaningful_detail
+    out: list[str] = []
+    for d in sorted(by_date, reverse=True)[:2]:
+        for it in by_date[d]:
+            no = str(it.get("rcept_no") or "")
+            out.append(no)
+            if _has_meaningful_detail(it.get("detail")):
+                out.append(no + "|본문")
+    return out
+
+
 def regenerate_dart_feed_index() -> None:
     """DART feed archive → dart_feed.html."""
     try:
@@ -17877,7 +17898,7 @@ def regenerate_dart_feed_index() -> None:
                 log.warning("dashboard: dart fragment %s failed: %s", _fn, _fe)
         html = _inject_update_banner(_df_html)
         ARCHIVE_ROOT.mkdir(parents=True, exist_ok=True)
-        (ARCHIVE_ROOT / "dart_feed.html").write_text(html, encoding="utf-8")
+        _publish_page(ARCHIVE_ROOT / "dart_feed.html", html, _dart_update_ids(by_date))
         total = sum(len(v) for v in by_date.values())
         log.info("dashboard: dart_feed.html regenerated (%d disclosures)", total)
     except Exception as exc:
@@ -19419,7 +19440,7 @@ def _render_macro_snapshot(macro: dict) -> str:
     out.append(f"""
   <div class="section-hd">
     <h2>Macro Snapshot</h2>
-    <span class="ts">{_html.escape(macro.get("ts", ""))} 기준 · 새 데이터 시 하단 알림(1분 체크·30분 자동반영)</span>
+    <span class="ts">{_html.escape(macro.get("ts", ""))} 기준 · 30분마다 자동 반영 · 새 브리핑·리서치·실적은 하단 알림</span>
   </div>
   <details class="macro-note" style="font-size:11px;color:var(--muted);margin:-2px 0 8px">
     <summary style="cursor:pointer;list-style:none">ℹ️ 기준 날짜·<b>⚠ 지연</b> 배지 읽는 법</summary>
@@ -19560,8 +19581,8 @@ def _render_liquidity_section(macro: dict, dep: dict) -> str:
     return (
         '<details class="csec" id="sec-liquidity" open>'
         '<summary><div class="section-hd"><h2>시장유동성</h2>'
-        f'<span class="ts">{_html.escape(ts)} 기준 · 새 데이터 시 하단 알림'
-        '(1분 체크·30분 자동반영)</span></div></summary>'
+        f'<span class="ts">{_html.escape(ts)} 기준 · 30분마다 자동 반영 · '
+        '새 브리핑·리서치·실적은 하단 알림</span></div></summary>'
         + charts_row + dep_w + dep_c + '</details>')
 
 
@@ -19998,7 +20019,7 @@ def _render_market_page(data: dict) -> str:
   <details class="csec" id="sec-gsnap" open>
   <summary><div class="section-hd">
     <h2>글로벌 시장 스냅샷</h2>
-    <span class="ts">{_html.escape(ts)} 기준 · 새 데이터 시 하단 알림(1분 체크·30분 자동반영)</span>
+    <span class="ts">{_html.escape(ts)} 기준 · 30분마다 자동 반영 · 새 브리핑·리서치·실적은 하단 알림</span>
   </div></summary>
   <div class="card-grid">
 """)
@@ -20940,7 +20961,7 @@ def _render_asia_page(data: dict) -> str:
         '    <a href="market.html">🌍 홈</a>\n'
         '    &middot; <a href="index.html">🦉 종목분석</a>\n'
         '  </div>\n  <h1>🏯 아시아 업종 등락</h1>\n'
-        '  <p class="sub">일본·중국·홍콩·대만 업종 등락 — 홈과 동일 소스 · 새 데이터 시 하단 알림(1분 체크·30분 자동반영)</p>\n'
+        '  <p class="sub">일본·중국·홍콩·대만 업종 등락 — 홈과 동일 소스 · 30분마다 자동 반영</p>\n'
         '  <div id="live-sections">')
     parts.append(_render_etf_sector_movers(
         data.get("jp_sector_movers", {}), "🇯🇵 일본 업종 등락 TOP 10",
@@ -20977,17 +20998,25 @@ def _render_asia_page(data: dict) -> str:
 # (2026-06-11 트리거 확장, 실수기록 #11: '배포 완료 ≠ 서버 프로세스에 로드됨').
 
 
-def _write_text_if_changed(path: Path, body: str) -> bool:
-    """내용이 다를 때만 원자적으로 쓴다(임시 파일 + replace). 쓴 경우 True. 지금 파일을 못 읽으면 쓴다."""
+def _home_update_ids(data: dict) -> list[str]:
+    """홈 배너가 '새것' 으로 칠 항목 — 브리핑·공급망 기록·리서치·실적 일정. 시세·지표는 넣지 않는다
+    (30초마다 바뀌어 배너가 늘 떴다, 사용자 2026-12-24)."""
+    ids: list[str] = []
+    for kind in ("daily", "us_daily"):
+        rec = _load_latest_market_daily("daily_byte_archive", kind)
+        if rec:
+            ids.append(f"brief|{rec.get('_date')}/{rec.get('_filename')}")
     try:
-        if path.exists() and path.read_text(encoding="utf-8") == body:
-            return False
-    except (OSError, UnicodeDecodeError):
-        pass
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(body, encoding="utf-8")
-    tmp.replace(path)
-    return True
+        from bot import supply_chain_tracker as _sc
+        ids += [f"sc|{e.get('added')}|{e.get('title')}" for e in _sc.load_store().get("events") or []]
+    except Exception as exc:                                    # noqa: BLE001
+        log.warning("dashboard: 홈 배너용 공급망 기록 읽기 실패: %s", exc)
+    for k, rows in data.items():
+        if k.startswith("research_") and isinstance(rows, list):
+            ids += ["|".join([k] + [str(r.get(c) or "") for c in (
+                "code", "symbol", "broker", "firm", "title", "to_grade", "date")]) for r in rows]
+    ids += [f"earn|{e.get('symbol')}|{e.get('date')}" for e in data.get("earnings") or []]
+    return ids
 
 
 def regenerate_market_index() -> None:
@@ -21004,12 +21033,14 @@ def regenerate_market_index() -> None:
         # 내용이 같으면 쓰지 않는다(2026-12-23 부하 절감) — 30초마다 같은 60KB 를 다시 쓰면 디스크 쓰기만 늘고,
         # 파일 시각이 바뀌어 업데이트 배너(HEAD 폴링)가 '새 내용' 으로 오판한다(#271·#442). 실측: 같은 데이터면
         # 렌더 결과가 1분 간격에도 바이트 단위로 같다(렌더 시각을 찍지 않는다).
-        wrote = [nm for nm, body in (("market.html", html),) if _write_text_if_changed(ARCHIVE_ROOT / nm, body)]
+        wrote = [nm for nm, body in (("market.html", html),)
+                 if _publish_page(ARCHIVE_ROOT / nm, body, _home_update_ids(data))]
         # ASIA 별도 대시보드도 같은 data 로 함께 렌더(추가 fetch 0, 사용자
         # 2026-06-15 — 홈에서 일·중·홍·대 분리). 실패해도 market.html 은 유지.
         try:
-            if _write_text_if_changed(ARCHIVE_ROOT / "asia.html",
-                                      _inject_update_banner(_render_asia_page(data))):
+            # 업종 등락(시세)뿐이라 '새 항목' 이 없다 — 팝업 없이 30분 자동 반영만.
+            if _publish_page(ARCHIVE_ROOT / "asia.html",
+                             _inject_update_banner(_render_asia_page(data)), []):
                 wrote.append("asia.html")
         except Exception as aexc:
             log.warning("dashboard: asia.html regen failed: %s", aexc)

@@ -945,7 +945,7 @@ class CpiBoardTests(unittest.TestCase):
     def test_nav_and_regen_wired(self):
         self.assertIn('href="cpi.html">🛒 CPI</a>', fb._NAV)
         src = open("bot/fred_boards.py", encoding="utf-8").read()
-        assert '(ARCHIVE_ROOT / "cpi.html").write_text' in src
+        assert '_publish_page(ARCHIVE_ROOT / "cpi.html"' in src
         assert "_load_cpi()" in src and "render_cpi_page(" in src
 
 

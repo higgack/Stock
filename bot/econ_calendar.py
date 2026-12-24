@@ -507,11 +507,11 @@ treasurydirect.gov 재무부 공지 직접 확인 권장.
 def regenerate_econ_calendar() -> None:
     """econ_calendar.html 재생성 — 자정/3시간 주기 + startup. 실패해도 기존
     파일 유지(graceful). ⚠️ 네트워크 호출 — to_thread 필수(이벤트루프 차단 금지)."""
-    from bot.dashboard import ARCHIVE_ROOT, _inject_update_banner
+    from bot.dashboard import ARCHIVE_ROOT, _inject_update_banner, _publish_page
     try:
         data = _load_econ_calendar()
         html = _inject_update_banner(render_econ_calendar_page(data))
-        (ARCHIVE_ROOT / "econ_calendar.html").write_text(html, encoding="utf-8")
+        _publish_page(ARCHIVE_ROOT / "econ_calendar.html", html)
         log.info("econ_calendar: econ_calendar.html regenerated")
     except Exception:
         log.exception("econ_calendar: regen failed")

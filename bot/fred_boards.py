@@ -1691,7 +1691,7 @@ def regenerate_fred_boards() -> None:
     실수 #11. FRED 캐시 12h 라 같은 날 재실행은 사실상 무료). 실패 시 기존
     파일 유지(graceful). ⚠️ 네트워크 ~90콜+ — 반드시 스레드/to_thread 로
     호출(이벤트루프 차단 금지)."""
-    from bot.dashboard import ARCHIVE_ROOT, _inject_update_banner
+    from bot.dashboard import ARCHIVE_ROOT, _inject_update_banner, _publish_page
     _ensure_chartjs()
     try:                       # CPI 보드에만 싣는 CPI↔PPI 전가 스프레드(사용자 2026-12-07 "굳이 중복할 필요는 없어") — 실패해도 보드 본체는 그린다(#315)
         passthrough = _load_passthrough()
@@ -1702,7 +1702,7 @@ def regenerate_fred_boards() -> None:
         rows, margins, dropped = _load_ppi()
         html = _inject_update_banner(render_ppi_page(rows, margins,
                                                      dropped=dropped))
-        (ARCHIVE_ROOT / "ppi.html").write_text(html, encoding="utf-8")
+        _publish_page(ARCHIVE_ROOT / "ppi.html", html)
         log.info("fred_boards: ppi.html regenerated (%d series, %d margins)",
                  len(rows), len(margins))
     except Exception:
@@ -1710,14 +1710,14 @@ def regenerate_fred_boards() -> None:
     try:
         rows, dropped = _load_cpi()
         html = _inject_update_banner(render_cpi_page(rows, dropped=dropped, passthrough=passthrough))
-        (ARCHIVE_ROOT / "cpi.html").write_text(html, encoding="utf-8")
+        _publish_page(ARCHIVE_ROOT / "cpi.html", html)
         log.info("fred_boards: cpi.html regenerated (%d series)", len(rows))
     except Exception:
         log.exception("fred_boards: cpi regen failed")
     try:
         rows, derived, score = _load_liq()
         html = _inject_update_banner(render_liquidity_page(rows, derived, score))
-        (ARCHIVE_ROOT / "liquidity.html").write_text(html, encoding="utf-8")
+        _publish_page(ARCHIVE_ROOT / "liquidity.html", html)
         log.info("fred_boards: liquidity.html regenerated (%d series, score=%s)",
                  len(rows), score)
     except Exception:

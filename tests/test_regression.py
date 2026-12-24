@@ -22055,7 +22055,7 @@ class TestCpiBoardWiring20260724:
         from bot import fred_boards as fb
         assert 'href="cpi.html">🛒 CPI</a>' in fb._NAV
         src = open("bot/fred_boards.py", encoding="utf-8").read()
-        assert '(ARCHIVE_ROOT / "cpi.html").write_text' in src
+        assert '_publish_page(ARCHIVE_ROOT / "cpi.html"' in src
         assert "regenerate_fred_boards" in src
 
     def test_help_text_length_still_under_cap(self):
@@ -22445,7 +22445,7 @@ class TestMarketTiming20260726:
             assert _n in _grp, (_n, _grp)
         mtsrc = open("bot/market_timing.py", encoding="utf-8").read()
         assert "def regenerate_market_timing" in mtsrc
-        assert '(ARCHIVE_ROOT / "market_timing.html").write_text' in mtsrc
+        assert '_publish_page(ARCHIVE_ROOT / "market_timing.html"' in mtsrc
 
 
 class TestBacktestReview20260726:
@@ -22894,7 +22894,7 @@ class TestEconCalendar20260726:
         assert "econ_calendar" in tb.lower()
         ecsrc = open("bot/econ_calendar.py", encoding="utf-8").read()
         assert "def regenerate_econ_calendar" in ecsrc
-        assert '(ARCHIVE_ROOT / "econ_calendar.html").write_text' in ecsrc
+        assert '_publish_page(ARCHIVE_ROOT / "econ_calendar.html"' in ecsrc
 
 
 class TestDividendScreener20260726:
