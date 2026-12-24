@@ -79305,3 +79305,49 @@ class TestTradeStockDeepLink20260922:
         out = ds._rewrite_trade_html(
             f'href="{sl.LOOKUP_PREFIX}TTMI"'.encode(), "")
         assert out == b'href="/lookup/TTMI"', out
+
+
+def _newer_fstrings(src: str) -> list[int]:
+    """파이썬 3.12 부터만 되는 f-string(안에서 같은 따옴표·역슬래시)의 줄. 3.12+ 의 토크나이저로만 잴 수 있다."""
+    import io
+    import tokenize
+    bad, stack = [], []
+    for t in tokenize.generate_tokens(io.StringIO(src).readline):
+        name = tokenize.tok_name[t.type]
+        if name in ("STRING", "FSTRING_START"):
+            q = t.string.lstrip("rRbBuUfF")
+            q = q[:3] if q[:3] in ('"""', "\'\'\'") else q[:1]
+            if any(q[0] == o[0] and (len(o) == 1 or len(q) == 3) for o in stack) or (stack and "\\" in t.string):
+                bad.append(t.start[0])
+            if name == "FSTRING_START":
+                stack.append(q)
+        elif name == "FSTRING_END":
+            stack.pop()
+    return bad
+
+
+def test_source_compiles_on_the_servers_python():
+    """서버 파이썬은 3.10 이다. 2026-12-24 — 개발 환경(3.13)에서만 되는 f-string 한 줄이 전 회귀를 통과하고 배포돼 전문가뷰
+    화면과 질문란이 멈췄다(SyntaxError). 추적·새 파일 전부를 3.10 문법으로 잰다."""
+    import subprocess
+    import sys
+    from pathlib import Path
+    root = Path(__file__).resolve().parent.parent
+    files = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard", "*.py"], cwd=root,
+                           capture_output=True, text=True, check=True).stdout.split()
+    assert len(files) > 300
+    bad = []
+    for f in files:
+        if not (root / f).exists():
+            continue
+        src = (root / f).read_text(encoding="utf-8")
+        try:
+            ast.parse(src, feature_version=(3, 10))
+        except SyntaxError as exc:
+            bad.append(f"{f}:{exc.lineno} {exc.msg}")
+        if sys.version_info >= (3, 12):
+            bad += [f"{f}:{n} 3.12 전용 f-string" for n in _newer_fstrings(src)]
+    assert not bad, bad
+    if sys.version_info >= (3, 12):                            # 재는 도구가 눈이 멀지 않았나
+        assert _newer_fstrings("x = f'{f\"{v[\"a\"]}\"}'") and _newer_fstrings("x = f'{\"\\n\".join(a)}'")
+        assert not _newer_fstrings("x = f'{v[\"a\"]}' + f\"\"\"{v['a']} {d[\"b\"]}\"\"\"")
