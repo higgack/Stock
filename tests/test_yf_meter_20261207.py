@@ -1,4 +1,5 @@
 """야후 호출 계측(bot/yf_meter.py) — 사용자 2026-12-07 "야후호출시간도 조사해줘"."""
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -13,6 +14,8 @@ KST = timezone(timedelta(hours=9))
 def home(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     m._counts.clear()
+    # 마지막 저장이 60초 전이면 첫 기록이 계수를 비운다 — 앞 테스트들의 소요 시간에 기대지 않게 시계를 맞춘다(2026-12-24 전체 실행 실패).
+    monkeypatch.setattr(m, "_last_flush", time.time())
     return tmp_path
 
 

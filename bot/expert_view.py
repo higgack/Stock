@@ -52,12 +52,12 @@ KEEP_DAYS = 400                    # 근거 보관 — 원칙·지난 뷰 비교
 KEEP_VIEWS = 120
 MAX_VIDEOS_FIRST = 30              # 첫 정리에서 읽는 영상 상한(전문가당) — 사용자 2026-12-24 "가능한 다 모아서"
 MAX_VIDEOS = 20                    # 그 뒤 한 번에 새로 읽는 영상 상한 — 남은 것은 다음 정리가 잇는다
-MAX_HOSTED_FIRST = 4               # 본인이 진행하는 방송 — 대부분 초대손님 말이라 최근 것만(정리마다)
-MAX_HOSTED = 2
+MAX_HOSTED_FIRST = 6               # 본인이 진행하는 방송 — 대부분 초대손님 말이라 최근 것만(정리마다)
+MAX_HOSTED = 4                     # 주 1회라 한 주치(대개 3~4개)
 VIEW_MAX_AGE = 13                  # 새 발언이 없어도 이 날수가 지나면 시장 변화를 반영해 다시 쓴다
 WEB_OVERLAP = 3                    # 웹 검색은 지난 검색일부터 — 늦게 색인되는 기사를 위해 겹치는 날수
 MAX_THIRD_FIRST = 4                # 제3자 해설 영상(본인 출연 아님) — 참고만 하므로 적게
-MAX_THIRD = 2
+MAX_THIRD = 3
 MAX_THIRD_LINES = 45
 MIN_VIDEO_SEC = 90                 # 이보다 짧은 것은 본편을 자른 조각이라 읽지 않는다
 MAX_VIDEO_SEC = 3 * 3600           # 한 영상에서 읽는 길이 상한
@@ -65,7 +65,8 @@ CLIP_SEC = 2700                    # 긴 영상이 거절되면 앞 45분만 다
 MAX_VIDEO_TRIES = 3
 MAX_NEWS = 80
 MAX_BODIES = 40
-MAX_POINTS = 220                   # 정리에 넘기는 근거 줄 상한
+MAX_POINTS = 600                   # 정리에 넣는 발언 줄 — 한 달치가 다 들어가게(220 이면 최근 13일에서 잘렸다, 2026-12-24 실측)
+PER_SOURCE = (24, 18, 14, 10, 7, 5)  # 넘치면 옛것을 버리지 않고 영상·기사마다 덜 중요한 줄부터 줄인다(줄은 중요한 순서)
 MODEL_READ = "gemini-2.5-flash"    # 영상·기사에서 본인 말을 옮겨 적는 일
 MODEL_THINK = "gemini-2.5-pro"     # 정리·답변
 THINK_SEARCH = 4096
@@ -567,7 +568,7 @@ def video_prompt(ex: dict, meta: dict) -> str:
 {{"present": true, "recorded": "영상 안에서 확인되는 녹화일 YYYY-MM-DD 또는 빈칸",
  "points": [{{"t": "MM:SS 또는 H:MM:SS", "kind": "{'|'.join(KINDS)}", "asset": "대상(예: 반도체, 현금, 미국 국채)",
   "text": "한국어 1~2문장, 조건·숫자 포함", "quote": "핵심 원문 한 구절(원어 60자 이내)"}}]}}
-points 는 중요한 순서로 최대 18개."""
+points 는 중요한 순서로 최대 {24 if (meta.get("sec") or 0) >= 2400 else 18}개. 영상 앞·중간·뒤를 고루 볼 것."""
 
 
 def third_prompt(ex: dict, meta: dict) -> str:
@@ -580,7 +581,7 @@ def third_prompt(ex: dict, meta: dict) -> str:
  "text": "한국어 1~2문장", "quote": ""}}]}} (최대 12개, 중요한 순서)"""
 
 
-def parse_points(obj: dict | None, n: int = 18) -> list[dict]:
+def parse_points(obj: dict | None, n: int = 24) -> list[dict]:
     out = []
     for p in (obj or {}).get("points") or []:
         if not isinstance(p, dict):
@@ -596,8 +597,8 @@ def parse_points(obj: dict | None, n: int = 18) -> list[dict]:
 
 def read_video(ex: dict, v: dict, meter: Meter) -> dict:
     """영상 하나 → 저장 기록 {status: ok|absent|fail|skip, title, channel, date, points, via, why}."""
-    # '1개월 전' 은 30~59일이다 — 그만큼 뭉뚱그린 것은 정확한 게시일을 묻는다.
-    meta = yt_meta(v["id"], need_date=(v.get("days") or 0) >= 28 or (v.get("days") is None and not v.get("said")))
+    # '1개월 전' 은 30~59일이고, RAG·웹 검색이 준 날은 '내가 저장한 날' 일 수 있다(옛 인터뷰를 최근 말로 읽지 않게) — 정확한 게시일을 묻는다.
+    meta = yt_meta(v["id"], need_date=v.get("days") is None or v["days"] >= 28)
     rec = {"title": meta.get("title") or v.get("title") or "", "channel": meta.get("channel") or v.get("channel") or "",
            "date": meta.get("date"), "sec": meta.get("sec") or v.get("sec"), "points": [], "via": "", "why": "",
            "read": now_kst().isoformat(timespec="minutes"), "seed": bool(v.get("seed"))}
@@ -668,7 +669,7 @@ def _ask_video(vid: str, prompt: str, sec: int | None, meter: Meter) -> tuple[st
 
 
 # ── 뉴스·웹 ─────────────────────────────────────────────────────────────────────
-def page_text(html: str, n: int = 6000) -> str:
+def page_text(html: str, n: int = 30_000) -> str:
     """기사 화면 → 본문 글(네이버 기사 칸이 있으면 그 칸, 없으면 문단 태그)."""
     import html as _h
     h = re.sub(r"<(script|style|noscript)\b.*?</\1>", " ", html or "", flags=re.S | re.I)
@@ -749,6 +750,7 @@ NEWS_CHUNK = 15                    # 한 번의 AI 호출에 묶는 기사 수
 
 def news_points(ex: dict, items: list[dict], st: dict, meter: Meter) -> tuple[list[dict], str]:
     """기사들에서 본인 발언만 → 근거 줄. 이미 읽은 기사는 다시 묻지 않고, 실패한 묶음은 다음 정리에서 다시 읽는다."""
+    from bot.expert_library import excerpt
     seen = set(st.get("news_seen") or [])
     new = [it for it in items if it["url"] and it["url"] not in seen]
     if not new:
@@ -758,7 +760,7 @@ def news_points(ex: dict, items: list[dict], st: dict, meter: Meter) -> tuple[li
     with ThreadPoolExecutor(max_workers=6) as pool:
         for it, (verdict, body) in zip(todo, pool.map(lambda x: open_page(x["body_url"], ex), todo), strict=True):
             if verdict == "ok":
-                it["body"] = body[:3500]
+                it["body"] = excerpt(body, ex["aliases"], 5000)        # 인용이 기사 뒤쪽에 있어도 이름 앞뒤를 싣는다
     out, why, done = [], "", []
     for i in range(0, len(new), NEWS_CHUNK):
         part = new[i:i + NEWS_CHUNK]
@@ -1076,18 +1078,27 @@ def span_days(st: dict, today: _date) -> int:
     return WINDOW_DAYS if n >= SPARSE_LINES else SPARSE_DAYS
 
 
+def own_ids(st: dict, today: _date) -> set[str]:
+    """창 안 본인 발언의 id 전부(줄 수 상한 전) — '새 말이 있나' 는 이걸로 잰다."""
+    lo = (today - timedelta(days=span_days(st, today))).isoformat()
+    return {e["id"] for e in st["evidence"] if e["date"] >= lo and e["src"] != "해설"}
+
+
 def window(st: dict, today: _date) -> tuple[list[dict], list[dict]]:
     """(최근 한 달 근거 — 최신 순, 그보다 오래된 근거 중 원칙·직접 준 영상). 뒤엣것은 '배경' 으로만 쓴다."""
     lo = (today - timedelta(days=span_days(st, today))).isoformat()
     cur = [e for e in st["evidence"] if e["date"] >= lo and e["src"] != "해설"]
     # 한 영상·한 매체가 목록을 다 차지하지 않게 날짜 순으로 자르되 출처마다 상한을 둔다.
-    per: dict[str, int] = {}
-    pick = []
-    for e in cur:
-        k = str(e.get("url") or "").split("&t=")[0]
-        per[k] = per.get(k, 0) + 1
-        if per[k] <= 18:
-            pick.append(e)
+    for cap in PER_SOURCE:
+        per: dict[str, int] = {}
+        pick = []
+        for e in cur:
+            k = str(e.get("url") or e["id"]).split("&t=")[0]
+            per[k] = per.get(k, 0) + 1
+            if per[k] <= cap:
+                pick.append(e)
+        if len(pick) <= MAX_POINTS:
+            break
     seeds = {video_id(u) for x in EXPERTS for u in x["seeds"]}
     old = [e for e in st["evidence"] if e["date"] < lo and e["src"] != "해설" and (e.get("kind") == "원칙" or video_id(e.get("url")) in seeds)]
     return pick[:MAX_POINTS], old[:20]
@@ -1240,18 +1251,62 @@ def parse_view(txt: str) -> dict | None:
     return v if v["headline"] and v["market"] else None
 
 
+def loose_sentences(view: dict, source: str) -> list[tuple[str, str]]:
+    """[(칸, 문장)] — 정리 글에 있는데 **재료 어디에도 없는 숫자**를 담은 문장. 코드가 찾는다(AI 0). 한 자리 수와 연도는 뺀다."""
+    have = set(re.findall(r"\d+(?:\.\d+)?", source.replace(",", "")))
+    out = []
+    for k in ["headline", "summary"] + [k for k, _ in SECTIONS]:
+        for sent in re.split(r"(?<=[.!?])\s+", view.get(k) or ""):
+            nums = [x for x in re.findall(r"\d+(?:\.\d+)?", sent.replace(",", "")) if (len(x) > 1 and not re.fullmatch(r"20[1-3]\d", x))]
+            if any(x not in have for x in nums):
+                out.append((k, sent))
+    return out[:25]
+
+
+def fix_numbers(ex: dict, view: dict, source: str, meter: Meter) -> str:
+    """재료에 없는 숫자가 든 문장만 재료와 대조해 고친다 → 한 일(없으면 빈 글). 걸린 문장이 없으면 AI 를 부르지 않는다."""
+    bad = loose_sentences(view, source)
+    if not bad:
+        return ""
+    lines = "\n".join(f"[{i}] {s}" for i, (_, s) in enumerate(bad))
+    txt, why = call_ai(f"""아래 문장들은 {ex['name']}의 시장관을 정리한 글에서 뽑은 것입니다. 숫자가 재료에서 그대로 확인되지 않았습니다. 재료와 하나씩 대조하세요.
+재료에서 계산·반올림·단위 환산으로 나온 맞는 숫자면 ok 를 true 로. 근거가 없거나 틀리면 ok 를 false 로 하고 text 에 재료에 있는 사실만으로 고친 문장
+(고칠 근거가 없으면 숫자를 뺀 문장)을 쓰세요. 말투(존댓말, 3인칭)는 그대로.
+출력은 JSON 하나: {{"items": [{{"i": 번호, "ok": true, "text": ""}}]}}
+
+## 문장
+{lines}
+
+## 재료
+{source}""", model=MODEL_READ, meter=meter, thinking=2048)
+    obj = parse_json(txt) if txt else None
+    if not obj:
+        return f"재료에 없는 숫자가 든 문장 {len(bad)}개를 대조하지 못했습니다({why or '형식 오류'})"
+    n = 0
+    for it in obj.get("items") if isinstance(obj.get("items"), list) else []:
+        try:
+            k, sent = bad[int(it.get("i"))]
+        except (AttributeError, TypeError, ValueError, IndexError):
+            continue
+        new = clean(it.get("text"), 2 * len(sent) + 80)
+        if it.get("ok") is False and new and not loose_sentences({"summary": new}, source):
+            view[k] = view[k].replace(sent, new, 1)
+            n += 1
+    return f"숫자 대조: 문장 {len(bad)}개 확인, {n}개 고침"
+
+
 def basis_sig(st: dict) -> str:
     """본인 발언 말고 정리를 다시 쓰게 하는 것 — 공시와 지시문."""
     import inspect
     return hashlib.sha1((str((st.get("filing") or {}).get("acc")) + inspect.getsource(view_prompt)).encode()).hexdigest()[:12]
 
 
-def needs_view(st: dict, cur: list[dict], today: _date) -> bool:
+def needs_view(st: dict, today: _date) -> bool:
     """정리를 새로 쓸 이유가 있나 — 새 본인 발언 · 새 공시 · 바뀐 지시문 · 오래된 정리. 옛 말이 창에서 빠진 것만으로는 아니다."""
     v = st["views"][-1] if st["views"] else None
     if not v or v.get("sig") != basis_sig(st) or (today - _date.fromisoformat(v["at"][:10])).days >= VIEW_MAX_AGE:
         return True
-    return bool({e["id"] for e in cur} - set(v.get("ids") or []))
+    return bool(own_ids(st, today) - set(v.get("ids") or []))
 
 
 def update_expert(ex: dict, now: datetime | None = None) -> dict:
@@ -1332,7 +1387,7 @@ def update_expert(ex: dict, now: datetime | None = None) -> dict:
     cur, _ = window(st, today)
     if not cur and not st.get("filing") and not third_lines(st, today):
         run["why"] = f"최근 {WINDOW_DAYS}일 근거를 하나도 모으지 못했습니다"
-    elif not needs_view(st, cur, today):
+    elif not needs_view(st, today):
         st["views"][-1]["checked"] = run["at"]
         run.update(ok=True, same=True)
     else:
@@ -1346,8 +1401,13 @@ def update_expert(ex: dict, now: datetime | None = None) -> dict:
                 break
             why = "AI 정리 형식을 읽지 못함"
         if view:
-            view.update(at=run["at"], checked=run["at"], sig=basis_sig(st), ids=[e["id"] for e in cur], market_now=market, n_ev=len(cur), span=span_days(st, today),
+            done = step("숫자 대조", lambda: fix_numbers(ex, view, prompt, meter), "")
+            if done:
+                run["notes"].append(done)
+            view.update(at=run["at"], checked=run["at"], sig=basis_sig(st), ids=sorted(own_ids(st, today)), market_now=market, n_ev=len(cur), span=span_days(st, today),
                         newest=cur[0]["date"] if cur else None)
+            for old in st["views"]:
+                old.pop("ids", None)                           # 대조는 마지막 정리와만 한다
             st["views"] = (st["views"] + [view])[-KEEP_VIEWS:]
             run["ok"] = True
         else:
@@ -1453,6 +1513,25 @@ def check(out=print) -> int:
     return rc
 
 
+def show(only: str | None = None, out=print) -> int:
+    """저장된 정리와 최근 질문·답 3개를 글로 — 내용 점검용."""
+    from bot.expert_view_qa import load_qa, view_text
+    for ex in EXPERTS:
+        if only and ex["key"] != only:
+            continue
+        st = load(ex["key"])
+        v = (st["views"] or [None])[-1]
+        out(f"\n{'=' * 20} {ex['name']} · {v['at'] if v else '정리 없음'}")
+        if v:
+            out(f"발언 {v.get('n_ev')}줄 · 최근 {v.get('newest')} · " + " ".join(f"{k} {len(v.get(k) or '')}자" for k, _ in SECTIONS))
+            out(view_text(v))
+        for r in load_qa(ex["key"])[:3]:
+            a = r.get("a") or {}
+            out(f"\n--- 질문({r.get('at', '')[:16]} · ${r.get('cost_usd')}): {r.get('q')}\n" + "\n".join(r.get("quotes") or []))
+            out(f"[{a.get('verdict')}] {a.get('conclusion')}\n" + "\n\n".join(f"## {x['title']}\n{x['text']}" for x in a.get("sections") or []) if a else f"실패: {r.get('why')}")
+    return 0
+
+
 def probe(out=print) -> int:
     """원천이 지금 답하는지만 잰다 — AI 호출 0, 저장 0."""
     from bot.genai_factory import llm_ready
@@ -1487,12 +1566,15 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description="전문가뷰 — 수집·정리")
     ap.add_argument("--check", action="store_true", help="저장 상태(읽기 전용)")
+    ap.add_argument("--show", action="store_true", help="현재 정리와 최근 질문·답 전문을 글로(점검용, AI 0)")
     ap.add_argument("--probe", action="store_true", help="원천 응답만 확인(AI 호출 0)")
     ap.add_argument("--no-push", action="store_true", help="텔레그램 없이 정리")
     ap.add_argument("--only", choices=[x["key"] for x in EXPERTS])
     a = ap.parse_args(argv)
     if a.check:
         return check()
+    if a.show:
+        return show(a.only)
     if a.probe:
         return probe()
     from bot import feed_health
