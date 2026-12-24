@@ -305,6 +305,9 @@ def wired(ev, monkeypatch):
     monkeypatch.setattr(ev, "market_lines", lambda *a: ["코스피 5,000 (2026-12-24)"])
 
     def ai(p, **k):
+        if "옛 대담을 최근에" in p:
+            S.setdefault("era", []).append(p)
+            return S.get("old", '{"old": []}'), ""
         S["prompts"].append(p)
         m = k.get("meter")
         if m:
@@ -627,3 +630,94 @@ def test_show_prints_view_and_answers(ev, qa, capsys):
     assert ev.main(["--show", "--only", "yoon_jiho"]) == 0
     o = capsys.readouterr().out
     assert "반도체는 들고" in o and "질문 전문 보기" in o and "나눠서 매수" in o
+
+
+def test_reposted_old_talk_leaves_the_current_view(ev, wired, monkeypatch):
+    """2026-12-24 실측 — 드러켄밀러의 몇 해 전 말('1880년대 이래 … 파산이 없다')이 최근 게시된 영상으로 들어와 이번 달 뷰에 실렸다."""
+    ex = ev.expert("druckenmiller")
+    st = ev.load("druckenmiller")
+    ev.add_evidence(st, [{"date": "2026-12-02", "src": "유튜브", "title": "옛 대담", "text": "1880년대 이래 가장 파괴적인데 파산이 없다", "url": f"https://www.youtube.com/watch?v={'q' * 11}"},
+                         {"date": "2026-12-05", "src": "뉴스", "title": "최근 기사", "text": "12개월 뒤가 안 보인다", "url": "https://n"},
+                         {"date": "2026-12-06", "src": "뉴스", "title": "최근 기사", "text": "구리를 공매도했다", "url": "https://n2"}], TODAY)
+    st["videos"]["q" * 11] = {"status": "ok", "date": "2026-12-02", "title": "옛 대담"}
+    ev.save("druckenmiller", st)
+
+    def old(p):
+        i = int(re.search(r"\[(\d+)\] 1880", p)[1])
+        ok = int(re.search(r"\[(\d+)\] 구리", p)[1])
+        return json.dumps({"old": [{"i": i, "when": "2023-05", "why": "2023년 대담과 같은 말"}, {"i": ok, "when": "2026-11", "why": "x"},
+                                   {"i": 99, "when": "2018", "why": "x"}, {"i": ok, "when": "예전", "why": "x"}, {"i": ok, "when": "2018", "why": ""}]})
+    real = ev.call_ai
+    monkeypatch.setattr(ev, "call_ai", lambda p, **k: (old(p), "") if "옛 대담을 최근에" in p else real(p, **k))
+    r = ev.update_expert(ex, NOW)
+    st = ev.load("druckenmiller")
+    cur = [e["text"] for e in ev.window(st, TODAY)[0]]
+    assert not any("1880" in t for t in cur) and any("구리" in t for t in cur) and any("12개월" in t for t in cur)
+    assert "1880년대" not in wired["prompts"][0] and "2023년 · 1줄" in r["notes"][0] and st["videos"]["q" * 11]["date"] == "2023-05-31"
+    seen = []
+    monkeypatch.setattr(ev, "call_ai", lambda p, **k: (seen.append(p), ("", "막힘"))[1])
+    assert ev.check_era(ex, st, TODAY, [], ev.Meter()) == "" and seen == []                # 본 줄은 다시 묻지 않는다
+    ev.add_evidence(st, [{"date": "2026-12-20", "src": "뉴스", "text": "새 말", "url": "https://n3"}], TODAY)
+    assert "막힘" in ev.check_era(ex, st, TODAY, [], ev.Meter()) and not all(e.get("era") for e in st["evidence"])   # 실패는 다음에 다시
+
+
+def test_actions_are_bold_on_page_and_in_answers(ev):
+    import bot.expert_view_page as page
+    import bot.expert_view_qa as q
+    v = ev.parse_view(json.dumps(_view(action="**4,500 이하에서 나눠 사라 <b>x</b>.** 이유입니다.\n\n둘째 **짝 없음.", market="**시장** 글")))
+    assert v["market"] == "시장 글" and "**4,500" in v["action"]
+    assert ev.bold_html(v["action"]) == "<b>4,500 이하에서 나눠 사라 x.</b> 이유입니다.\n\n둘째 짝 없음."
+    assert ev.bold_html("<script>**&**") == "&lt;script&gt;<b>&amp;</b>"
+    ex = ev.expert("yoon_jiho")
+    st = ev.load("yoon_jiho")
+    st["views"] = [dict(v, at="2026-12-24T18:00+09:00", action="옛 정리 하나.\n\n둘.")]
+    h = page.card(ex, st, NOW)
+    assert "<b>옛 정리 하나.</b>" in h and "<b>둘.</b>" in h                      # 표시 전에 쓴 정리는 칸 전체
+    st["views"][0]["action"] = "**사라.** 이유."
+    assert "<b>사라.</b> 이유." in page.card(ex, st, NOW) and "**" not in page.card(ex, st, NOW)
+    a = q.parse_answer(json.dumps({"verdict": "보유", "conclusion": "**들고 가라.** 왜.", "sections": [{"title": "t", "text": "**줄여라.**"}]}))
+    h = page.qa_html({"id": "a", "q": "q", "at": "2026-12-24T10:00", "status": "done", "a": a})
+    assert "<b>들고 가라.</b>" in h and "<b>줄여라.</b>" in h
+    t = ev.telegram_text([(ex, st, {"ok": True})], NOW)
+    assert "<b>사라.</b>" in t and "**" not in t
+
+
+def test_more_sources_than_the_cap_keep_every_day(ev):
+    """기사·영상 250건 × 10줄 — 600줄을 넘어도 건수를 버리지 않고 건마다 중요한 줄부터 남긴다."""
+    st = ev.load("yoon_jiho")
+    ev.add_evidence(st, [{"date": (TODAY - timedelta(days=v % 31)).isoformat(), "src": "뉴스", "text": f"건{v} 말{k}", "url": f"https://n/{v}"}
+                         for v in range(250) for k in range(10)], TODAY)
+    cur, _ = ev.window(st, TODAY)
+    assert len(cur) <= ev.MAX_POINTS and len({e["url"] for e in cur}) == 250 and {f"건{v} 말0" for v in range(250)} <= {e["text"] for e in cur}
+
+
+def test_ackman_channels_filing_and_window(ev, monkeypatch):
+    """2026-12-24 실측 — 본인 출연 채널 / 해설 / 이름을 끼운 짜깁기, 그리고 13F 제출자가 모회사로 바뀐 것."""
+    ex = ev.expert("ackman")
+    for ch in ("Citi", "Semafor", "Harvard Business School", "CNBC Television", "The Master Investor Podcast with Wilfred Frost", "Norges Bank Investment Management"):
+        assert not ev.is_third(ex, ch), ch
+    for ch in ("머니네버슬립", "Win With Ryan", "Weiss Ratings", "WallStreetZen"):
+        assert ev.is_third(ex, ch), ch
+    assert ev.is_fake(ex, "How to Survive the AI Bubble - MUST WATCH | Bill Ackman | Stock Market", "fud")
+    assert not ev.is_fake(ex, "Bill Ackman Just Rebuilt His 15 Stock Portfolio", "WallStreetZen") and not ev.is_fake(ex, "x | Bill Ackman", "Citi")
+    assert ev.video_days(ex, False) == ev.WINDOW_DAYS and ev.video_days(ev.expert("druckenmiller"), False) == ev.SPARSE_DAYS
+    subs = [("13F-NT", "2026-11-16", "2026-09-30", "n"), ("13F-HR", "2026-05-15", "2026-03-31", "b"), ("13F-HR", "2026-02-17", "2025-12-31", "a")]
+
+    def feed(rows):
+        f, d, r, a = zip(*rows, strict=True)
+        return {"filings": {"recent": {"form": f, "filingDate": d, "reportDate": r, "accessionNumber": a}}}
+    monkeypatch.setattr("bot.edgar_client._submissions", lambda cik: feed(subs))
+    monkeypatch.setattr(ev, "_filing_rows", lambda cik, acc: [{"issuer": "PERSHING SQUARE INC", "cls": "", "cusip": "1", "pc": "", "value": 9e9, "shares": 1e8}])
+    f, why = ev.fetch_filing(ex, None)
+    assert "제출자가 바뀌" in why and "2026-03-31" in why and "자기 회사" in ev.filing_lines(f)[-1]
+    assert "제출자가 바뀌" in ev.fetch_filing(ex, f)[1]
+    subs[0] = ("13F-HR", "2026-11-16", "2026-09-30", "n")
+    assert ev.fetch_filing(ex, None)[1] == ""
+
+
+def test_new_expert_waits_without_breaking_the_page(ev):
+    import bot.expert_view_page as page
+    h = page.render_page({x["key"]: ev.load(x["key"]) for x in ev.EXPERTS}, NOW, "g")
+    for ex in ev.EXPERTS:
+        assert "첫 정리를 기다리는 중" in page.card(ex, ev.load(ex["key"]), NOW)
+    assert "빌 애크먼" in h

@@ -45651,7 +45651,7 @@ def _expert_view_html() -> str:
            "a": {"verdict": "기다림", "conclusion": "c", "sections": [{"title": "t", "text": "x"}]}},
           {"id": "2", "at": _ev.now_kst().isoformat(), "q": "q", "status": "running"},
           {"id": "3", "at": now.isoformat(), "q": "q", "status": "fail", "why": "w"}]
-    html = _p.render_page({"yoon_jiho": st, "druckenmiller": empty}, now, "g")
+    html = _p.render_page({x["key"]: st if i == 0 else empty for i, x in enumerate(_ev.EXPERTS)}, now, "g")
     return html.replace('<div class="js-xv-list"></div>', "".join(_p.qa_html(r) for r in qa), 1)
 
 
