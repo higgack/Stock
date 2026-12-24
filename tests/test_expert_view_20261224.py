@@ -721,3 +721,72 @@ def test_new_expert_waits_without_breaking_the_page(ev):
     for ex in ev.EXPERTS:
         assert "첫 정리를 기다리는 중" in page.card(ex, ev.load(ex["key"]), NOW)
     assert "빌 애크먼" in h
+
+
+def test_talks_are_dated_as_a_whole(ev, wired, monkeypatch):
+    """2026-12-24 VM 실측 — 2024-11 노르웨이 국부펀드 대담이 '오늘' 말로, 2018·2015년 영상은 일부 줄만 빠진 채 남았고, 지난 정리가 다음 정리로 옮겼다."""
+    ex = ev.expert("druckenmiller")
+    st = ev.load("druckenmiller")
+    pts = [{"t": "", "kind": "포지션", "asset": "a", "text": f"말{i}", "quote": ""} for i in range(3)]
+
+    def vid(k, date, **x):
+        rec = {"status": "ok", "date": date, "title": f"대담 {k}", "channel": "Norges Bank", "points": [dict(p, text=f"{k} {p['text']}") for p in pts], **x}
+        st["videos"][k * 11] = rec
+        ev.add_evidence(st, ev.video_rows(k * 11, rec), TODAY)
+    vid("n", "2026-12-24", date_approx=True)                       # 옛 대담 — 전부 빠져야
+    vid("m", "2025-01-30", posted="2026-11-12")                    # AI 가 녹화일을 잘못 읽어 창 밖으로 간 최근 대담 — 돌아와야
+    vid("u", "2026-12-20", unsure=True)                            # 저장일만 아는 영상, 확인 안 됨 — 빠져야
+    vid("r", "2026-11-25")                                         # 확인 안 됐지만 두 줄이 옛말 — 전부 빠져야
+    for e in st["evidence"][:]:
+        if e["text"] in ("r 말0", "r 말1"):
+            e.update(posted=e["date"], date="2018-12-31", old_why="x", era=1)
+    st["views"] = [dict(ev.parse_view(json.dumps(_view(headline="국채 25% 공매도"))), at="2026-12-24T10:00+09:00", ids=[], sig=ev.basis_sig(st))]
+    ev.save("druckenmiller", st)
+    asked = []
+
+    def ai(p, **k):
+        if "원래 언제 있었는지" in p:
+            asked.append(p)
+            assert k["search"]
+            w = {"대담 n": "2024-11-06", "대담 m": "2026-11-12"}
+            return json.dumps({"talks": [{"i": int(i), "when": w.get(t, ""), "why": "검색"} for i, t in re.findall(r"\[(\d+)\] (대담 \w)", p)]}), ""
+        if "옛 대담을 최근에" in p:
+            return '{"old": []}', ""
+        wired["prompts"].append(p)
+        return wired["view"], ""
+    monkeypatch.setattr(ev, "call_ai", ai)
+    monkeypatch.setattr(ev, "find_videos", lambda *a: ([], []))
+    r = ev.update_expert(ex, NOW)
+    st = ev.load("druckenmiller")
+    cur = {e["text"] for e in ev.window(st, TODAY)[0]}
+    assert cur == {"m 말0", "m 말1", "m 말2"} and st["videos"]["u" * 11]["status"] == "skip" and st["videos"]["m" * 11]["date"] == "2026-11-12"
+    assert "대담 n(2024년 · 3줄)" in r["notes"][0] + r["notes"][1] and len(asked) == 1
+    assert "국채 25% 공매도" not in wired["prompts"][-1] and "n 말0" not in wired["prompts"][-1]   # 지난 정리를 거쳐 되살아나지 않는다
+    assert not st["views"][-1].get("tainted")
+    ev.update_expert(ex, NOW)
+    assert len(asked) == 1                                                                        # 확인한 대담은 다시 묻지 않는다
+
+
+def test_absent_answer_on_an_official_talk_is_checked_once_more(ev, monkeypatch):
+    ex = ev.expert("druckenmiller")
+    v = _vr("t" * 11, "TomorrowX Summit | Stan Druckenmiller", "3일 전")
+    v["videoRenderer"]["ownerText"] = {"runs": [{"text": "Morgan Stanley"}]}
+    monkeypatch.setattr(ev, "yt_search", lambda q, lang: (ev.parse_yt_search(_search_html(v)), ""))
+    ids = lambda n, s="absent": [x["id"][0] for x in ev.find_videos(ex, {"videos": {"t" * 11: {"status": s, "tries": n, "title": "TomorrowX Summit | Stan Druckenmiller", "sec": 1800}}}, TODAY)[0]]   # noqa: E731
+    assert "t" in ids(1) and "t" not in ids(2) and "t" not in ids(1, "ok")
+
+
+def test_full_transcript_is_read_whole(ev, monkeypatch):
+    from bot import expert_library as lib
+    assert lib.is_talk("Transcript: Stan Druckenmiller Interview with Iliana", ["Druckenmiller"]) and not lib.is_talk("Druckenmiller 13F", ["Druckenmiller"])
+    ex, st = ev.expert("druckenmiller"), ev.load("druckenmiller")
+    monkeypatch.setattr(lib, "find", lambda n, s: ([{"key": "rag:1", "src": "RAG", "title": "Transcript", "body": "가" * 30000 + "끝", "url": "https://t", "date": "2026-12-07",
+                                                     "source": "내 RAG", "long": True}], {}, []))
+    items = ev.library_items(ex, st, TODAY, [])[0]
+    assert items[0]["body"].endswith("끝") and items[0]["url"] == "rag:1#full"
+    ev.add_evidence(st, [{"date": "2026-12-07", "src": "RAG", "text": "앞부분만 읽은 줄", "url": "https://t"}], TODAY)
+    st["news_seen"] = ["rag:1"]
+    seen = []
+    monkeypatch.setattr(ev, "call_ai", lambda p, **k: (seen.append(p), ('{"points":[{"i":0,"text":"새 줄"}]}', ""))[1])
+    rows, why = ev.news_points(ex, items + [dict(items[0], url="n1", long=False, title="짧은글", body="b")], st, ev.Meter())
+    assert len(seen) == 2 and "끝" in seen[0] and "짧은글" not in seen[0] and len(rows) == 2 and st["evidence"] == []
