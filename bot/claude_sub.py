@@ -1,9 +1,9 @@
-"""Claude 구독(Pro)으로 글 한 편을 받는다 — 서버의 Claude Code 를 한 번 부른다(사용자 2026-12-24 "Gemini 요금대신 클로드토큰" · "뷰정리만 옮겨줘").
+"""Claude 구독(Pro)으로 글 한 편을 받는다 — 서버의 Claude Code 를 한 번 부른다(사용자 2026-12-24 "Gemini 요금대신 클로드토큰" · "뷰정리만 옮겨줘" · "질문란도 클로드 가능해?").
 
 `claude -p` 는 구독으로 로그인돼 있으면 구독 사용 한도를 쓴다(support.claude.com 15036540). 준비는 두 가지: Claude Code 설치와, `claude setup-token`
 이 준 토큰을 `.env` 의 `CLAUDE_CODE_OAUTH_TOKEN` 에 넣는 것. 둘 중 하나라도 없으면 `ready()` 가 거짓이고 부르는 쪽은 쓰던 AI 를 쓴다.
 
-도구·설정·CLAUDE.md·MCP 를 모두 끈 순수한 글 요청이다: 재료(남의 글)에 지시가 섞여 있어도 할 수 있는 일이 없고, 레포의 긴 지시서가 한도를 먹지
+도구·설정·CLAUDE.md·MCP 를 모두 끈 순수한 글 요청이다(질문란만 웹 검색을 켠다): 재료(남의 글)에 지시가 섞여 있어도 할 수 있는 일이 없고, 레포의 긴 지시서가 한도를 먹지
 않는다. `--bare` 는 쓸 수 없다 — 구독 로그인을 읽지 않는다(문서·`--help`). 자식 환경은 필요한 것만 넘긴다: `ANTHROPIC_API_KEY` 가 섞이면
 구독보다 먼저 쓰여 API 요금이 나간다.
 
@@ -44,8 +44,8 @@ def ready() -> bool:
     return bool(token() and binary())
 
 
-def _run(prompt: str, system: str, model: str, timeout: int) -> tuple[str, str]:
-    """(글, 실패 사유)."""
+def _run(prompt: str, system: str, model: str, timeout: int, search: bool = False) -> tuple[str, str]:
+    """(글, 실패 사유). `search` 면 웹 검색 도구 하나만 켠다(파일·명령은 여전히 못 쓴다)."""
     exe = binary()
     if not exe:
         return "", "Claude Code 가 설치돼 있지 않음"
@@ -53,8 +53,10 @@ def _run(prompt: str, system: str, model: str, timeout: int) -> tuple[str, str]:
         env = {k: os.environ[k] for k in _PASS if os.environ.get(k)}
         env |= {"HOME": home, "PATH": f"{Path(exe).parent}:/usr/local/bin:/usr/bin:/bin", TOKEN: token(),
                 "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
-        cmd = [exe, "-p", "--output-format", "json", "--model", model, "--effort", "medium", "--tools", "", "--strict-mcp-config",
+        cmd = [exe, "-p", "--output-format", "json", "--model", model, "--effort", "medium", "--tools", "WebSearch" if search else "", "--strict-mcp-config",
                "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system]
+        if search:
+            cmd += ["--allowedTools", "WebSearch"]
         try:
             r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=home, timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -74,13 +76,13 @@ def _run(prompt: str, system: str, model: str, timeout: int) -> tuple[str, str]:
     return text, ""
 
 
-def ask(prompt: str, *, system: str, timeout: int = TIMEOUT) -> tuple[str, str, str]:
+def ask(prompt: str, *, system: str, timeout: int = TIMEOUT, search: bool = False) -> tuple[str, str, str]:
     """(글, 실패 사유, 쓴 모델). 모델 탓으로 막혔을 때만 다음 모델을 부른다 — 로그인·전체 한도 문제는 바꿔 불러도 같다."""
     from bot.env_keys import remember_secret
     remember_secret(token())
     whys = []
     for m in MODELS:
-        text, why = _run(prompt, system, m, timeout)
+        text, why = _run(prompt, system, m, timeout, search)
         if text:
             return text, "", m
         log.warning("claude_sub: %s 실패: %s", m, why)

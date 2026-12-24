@@ -988,3 +988,107 @@ def test_without_a_token_claude_is_never_called(ev, yoon, wired, claude):
     claude["reply"](opus=_ok("x"))
     r = ev.update_expert(yoon, NOW)
     assert r["ok"] and claude["calls"]() == [] and not any("Claude" in n for n in r["notes"])
+
+
+# ── 질문란도 Claude · 녹화일 연도 · 카드로 펼치기(2026-12-24) ────────────────────────
+_ANS = json.dumps({"verdict": "기다림", "conclusion": "클로드 결론", "sections": [{"title": "전략", "text": "하나."}]}, ensure_ascii=False)
+
+
+def _ask(qa, q="삼성전자를 지금 사도 되나?"):
+    r = qa.ask("yoon_jiho", q, start=False)
+    return qa.answer("yoon_jiho", r["id"], q)
+
+
+def test_question_is_answered_by_claude_with_only_web_search(ev, qa, wired, claude, monkeypatch):
+    monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
+    claude["reply"](opus=_ok("답입니다.\n" + _ANS))
+    n = len(wired["prompts"])
+    p = _ask(qa)
+    a = claude["calls"]()[-1]["argv"]
+    assert a[a.index("--tools") + 1] == "WebSearch" == a[a.index("--allowedTools") + 1]
+    assert p["a"]["conclusion"] == "클로드 결론" and p["engine"] == "Claude Opus(구독)" and len(wired["prompts"]) == n
+    assert "Claude Opus(구독) 답변" in qa.api_list("yoon_jiho")["html"]
+
+
+@pytest.mark.parametrize("case", ["한도", "형식", "바쁨"])
+def test_question_falls_back_to_gemini(ev, qa, wired, claude, monkeypatch, case):
+    monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
+    claude["reply"](opus=_fail("You've hit your session limit", 429) if case == "한도" else _ok("형식 아님"))
+    if case == "바쁨":
+        with qa._CLAUDE:
+            p = _ask(qa)
+        assert claude["calls"]() == []
+    else:
+        p = _ask(qa)
+        assert not qa._CLAUDE.locked()
+    assert p["status"] == "done" and p["engine"].startswith("Gemini Pro — Claude 는 못 씀(")
+
+
+def test_view_call_has_no_tools(claude):
+    import bot.claude_sub as cs
+    claude["reply"](opus=_ok("답"))
+    cs.ask("p", system="s")
+    a = claude["calls"]()[0]["argv"]
+    assert a[a.index("--tools") + 1] == "" and "--allowedTools" not in a
+
+
+@pytest.mark.parametrize("post,said,date,claimed", [
+    ("2026-12-14", "2023-12-14", "2026-12-14", True),       # 연도만 틀림(실측)
+    ("2026-11-20", "2023-10-20", "2026-10-20", True),
+    ("2027-01-05", "2024-12-28", "2026-12-28", True),       # 해를 넘긴 녹화
+    ("2026-12-01", "2023-01-26", "2026-12-01", True),       # 월·일도 멀다 → 게시일
+    ("2026-12-14", "2026-12-02", "2026-12-02", False),
+    ("2026-12-14", "2024-02-29", "2026-12-14", True),       # 없는 날짜
+    (None, "2023-12-14", "2023-12-14", True)])
+def test_recorded_year_is_not_trusted(ev, post, said, date, claimed):
+    rec = {"date": post}
+    ev.set_recorded(rec, said)
+    assert rec["date"] == date and bool(rec.get("claimed")) is claimed
+
+
+def test_read_video_applies_the_rule(ev, yoon, monkeypatch):
+    monkeypatch.setattr(ev, "yt_meta", lambda v, need_date=False: {"title": "윤지호", "channel": "증시각도기TV", "date": "2026-12-14", "sec": 900})
+    monkeypatch.setattr("bot.youtube_transcript.fetch_youtube_transcript", lambda *a, **k: "자막 " * 200)
+    ans = {"present": True, "recorded": "2023-12-14", "points": [{"t": "", "kind": "전망", "asset": "a", "text": "말"}]}
+    monkeypatch.setattr(ev, "call_ai", lambda p, **k: (json.dumps(ans), ""))
+    r = ev.read_video(yoon, {"id": "a" * 11, "days": 10}, ev.Meter())
+    assert r["status"] == "ok" and r["date"] == "2026-12-14" and r["claimed"] == "2023-12-14"
+
+
+def test_misdated_videos_come_back_without_reading_again(ev, yoon, wired):
+    vid, checked = "a" * 11, "b" * 11
+    old = {"status": "ok", "title": "영상", "channel": "채널", "sec": 900, "posted": "2026-12-14", "date": "2023-12-14",
+           "points": [{"t": "01:00", "kind": "전망", "asset": "x", "text": "되살아난 말", "quote": ""}]}
+    st = ev.load("yoon_jiho")
+    st["videos"] = {vid: dict(old), checked: dict(old, points=[dict(old["points"][0], text="확인된 옛말")])}
+    st["talks"] = {checked: "2023-12", vid: ""}
+    ev.save("yoon_jiho", st)
+    asked = []
+    real = ev.call_ai
+
+    def ai(p, **k):
+        if "원래 언제 있었는지" in p:
+            asked.append(p)
+        return real(p, **k)
+    ev.call_ai = ai
+    try:
+        r = ev.update_expert(yoon, NOW)
+    finally:
+        ev.call_ai = real
+    st = ev.load("yoon_jiho")
+    assert st["videos"][vid]["date"] == "2026-12-14" and st["videos"][checked]["date"] == "2023-12-14"
+    assert [e["date"] for e in st["evidence"] if e["text"] == "되살아난 말"] == ["2026-12-14"]
+    assert any("영상 1개를 되살렸습니다" in n for n in r["notes"])
+    assert len(asked) == 1 and "되살아난 말" in asked[0]                                  # 정말 옛 대담인지는 웹으로 확인한다
+    assert ev.repair_dates(st, NOW.date()) == 0
+
+
+def test_page_opens_one_expert_at_a_time(ev, yoon, wired):
+    from bot.expert_view_page import render_page
+    ev.update_expert(yoon, NOW)
+    html = render_page({x["key"]: ev.load(x["key"]) for x in ev.EXPERTS}, NOW, "g")
+    kr, gl = html[html.index("🇰🇷 국내</h2>"):html.index("🌍 해외</h2>")], html[html.index("🌍 해외</h2>"):]
+    for ex in ev.EXPERTS:
+        k, here = ex["key"], kr if ex["region"] == "KR" else gl
+        assert here.count(f'data-xv-open="{k}"') == 1 and f'id="{k}" hidden>' in here
+        assert here.index(f'data-xv-open="{k}"') < here.index('class="xv-card"')           # 카드 줄이 먼저, 펼친 내용은 그 아래
