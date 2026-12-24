@@ -145,7 +145,9 @@ def _status(st: dict) -> str:
     v, r = (st["views"] or [None])[-1], (st["runs"] or [None])[-1]
     out = []
     if v:
-        out.append(f'정리 {_e(v["at"][:16].replace("T", " "))} KST · 최근 {v.get("span") or ev.WINDOW_DAYS}일 발언 {v.get("n_ev", 0)}건을 종합{f" · 모은 {v["n_all"]}건 중 중요한 순서로" if (v.get("n_all") or 0) > v.get("n_ev", 0) else ""}(가장 최근 말 {_e(v.get("newest") or "—")})')
+        n_all, n_ev = v.get("n_all") or 0, v.get("n_ev", 0)
+        more = f" · 모은 {n_all}건 중 중요한 순서로" if n_all > n_ev else ""
+        out.append(f'정리 {_e(v["at"][:16].replace("T", " "))} KST · 최근 {v.get("span") or ev.WINDOW_DAYS}일 발언 {v.get("n_ev", 0)}건을 종합{more}(가장 최근 말 {_e(v.get("newest") or "—")})')
         if (v.get("span") or 0) > ev.WINDOW_DAYS:
             out.append("최근 한 달 발언이 적어 기간을 넓혔습니다")
         if v.get("checked") and v["checked"] != v["at"]:
