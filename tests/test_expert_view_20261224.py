@@ -1,0 +1,544 @@
+"""👁️ 전문가뷰 (사용자 2026-12-24) — 수집·정리·질문란·화면·배선."""
+import json
+import re
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+KST = timezone(timedelta(hours=9))
+TODAY = date(2026, 12, 24)
+NOW = datetime(2026, 12, 24, 18, 0, tzinfo=KST)
+
+
+@pytest.fixture
+def ev(tmp_path, monkeypatch):
+    import bot.expert_view as m
+    monkeypatch.setattr(m, "DIR", tmp_path / "xv")
+    monkeypatch.setattr(m, "now_kst", lambda: NOW)
+    return m
+
+
+@pytest.fixture
+def yoon(ev):
+    return ev.expert("yoon_jiho")
+
+
+def _view(**k):
+    return {"headline": "반도체는 들고 현금을 늘릴 때", "stance": -1, "summary": "요약 하나.\n\n요약 둘.", "market": "문단 1.\n\n문단 2 <b>굵게</b>.",
+            "position": "포지션 글", "outlook": "전망 글", "action": "행동 하나.\n\n행동 둘.", "triggers": "조건", "logic": "원칙", "changes": "",
+            "positions": [{"asset": "현금", "view": "확대", "text": "50%"}, {"asset": "코인", "view": "??", "text": "x"}],
+            "gaps": "모름", **k}
+
+
+# ── 순수 함수 ───────────────────────────────────────────────────────────────────
+def test_video_id_and_times(ev):
+    for u in ("https://www.youtube.com/watch?v=SOREYIUFP8g", "https://youtu.be/SOREYIUFP8g?t=3", "https://www.youtube.com/live/SOREYIUFP8g",
+              "https://m.youtube.com/watch?app=desktop&v=SOREYIUFP8g"):
+        assert ev.video_id(u) == "SOREYIUFP8g", u
+    assert ev.video_id("https://www.youtube.com/@channel") is None
+    assert (ev.to_sec("12:34"), ev.to_sec("1:02:03"), ev.to_sec("x")) == (754, 3723, None)
+    assert ev.rel_days("3일 전") == 3 and ev.rel_days("2 weeks ago") == 14 and ev.rel_days("1개월 전") == 30
+    assert ev.rel_days("5시간 전") < 1 and ev.rel_days("") is None
+
+
+def _search_html(*items):
+    return "<script>var ytInitialData = " + json.dumps({"contents": [{"x": i} for i in items]}, ensure_ascii=False) + ";</script>"
+
+
+def _vr(vid, title, rel, length="30:00", snip=""):
+    return {"videoRenderer": {"videoId": vid, "title": {"runs": [{"text": title}]}, "ownerText": {"runs": [{"text": "채널"}]},
+                              "publishedTimeText": {"simpleText": rel}, "lengthText": {"simpleText": length},
+                              "detailedMetadataSnippets": [{"snippetText": {"runs": [{"text": snip}]}}] if snip else []}}
+
+
+def _lockup(vid, title, rel):
+    return {"lockupViewModel": {"contentId": vid, "metadata": {"lockupMetadataViewModel": {
+        "title": {"content": title}, "metadata": {"contentMetadataViewModel": {"metadataRows": [
+            {"metadataParts": [{"text": {"content": "새채널"}}]}, {"metadataParts": [{"text": {"content": "조회수 1만회"}}, {"text": {"content": rel}}]}]}}}},
+        "contentImage": {"thumbnailViewModel": {"overlays": [{"thumbnailBadgeViewModel": {"text": "41:02"}}]}}}}
+
+
+def test_parse_yt_search_both_shapes_and_blocked(ev):
+    got = ev.parse_yt_search(_search_html(_vr("a" * 11, "윤지호 진단", "3일 전"), _lockup("b" * 11, "윤지호 전망", "2주 전")))
+    assert [(g["id"][0], g["title"], g["rel"], g["sec"]) for g in got] == [("a", "윤지호 진단", "3일 전", 1800), ("b", "윤지호 전망", "2주 전", 2462)]
+    assert got[1]["channel"] == "새채널"
+    assert ev.parse_yt_search("<html>consent</html>") is None                 # 차단은 0건이 아니다
+
+
+def test_parse_watch_date_is_kst(ev):
+    html = "var ytInitialPlayerResponse = " + json.dumps({
+        "videoDetails": {"title": "t", "author": "c", "lengthSeconds": "61", "shortDescription": "d"},
+        "microformat": {"playerMicroformatRenderer": {"publishDate": "2026-12-13T18:00:00-08:00"}}}) + ";"
+    m = ev.parse_watch(html)
+    assert (m["date"], m["sec"], m["title"]) == ("2026-12-14", 61, "t")
+
+
+def test_find_videos_month_window_names_and_order(ev, yoon, monkeypatch):
+    rows = ev.parse_yt_search(_search_html(
+        _vr("h" * 11, "초대손님 대담｜윤지호의 경제쇼", "1일 전"), _vr("n" * 11, "윤지호 단독 인터뷰", "5일 전"), _vr("o" * 11, "윤지호 옛날", "2개월 전"),
+        _vr("s" * 11, "윤지호 쇼츠", "1일 전", "0:40"), _vr("z" * 11, "무관한 영상", "2일 전"),
+        _vr("p" * 11, "스니펫 영상", "9일 전", snip="출연 윤지호"), _vr("k" * 11, "윤지호 이미 읽음", "4일 전")))
+    monkeypatch.setattr(ev, "yt_search", lambda q, lang: (rows, ""))
+    got, why = ev.find_videos(yoon, {"videos": {"k" * 11: {"status": "ok"}}}, TODAY, [{"url": "https://youtu.be/" + "w" * 11, "date": "2026-12-10"}])
+    ids = [g["id"][0] for g in got]
+    assert ids[0] == "S" and got[0]["seed"]                                   # 예로 준 영상
+    assert set(ids[1:]) == {"n", "p", "h", "w"} and ids[-1] == "h" and why == []   # 진행 방송은 맨 뒤
+
+
+def test_druckenmiller_own_third_and_fake(ev, monkeypatch):
+    """2026-12-24 실측 제목·채널 — 본인 출연 / 해설 / 이름을 서명처럼 붙인 사칭 의심."""
+    ex = ev.expert("druckenmiller")
+
+    def vr(i, title, ch):
+        x = _vr(i * 11, title, "3일 전")
+        x["videoRenderer"]["ownerText"] = {"runs": [{"text": ch}]}
+        return x
+    rows = ev.parse_yt_search(_search_html(
+        vr("f", "Bank Stocks Are in Free Fall. One Chart Decides What's Next | Stanley Druckenmiller", "Macro Tradecraft"),
+        vr("t", "앞이 안 보인다는 드러켄밀러", "크로키뷰 CrokyView"),
+        vr("m", "TomorrowX Summit | Stan Druckenmiller & Iliana Bouzali", "Morgan Stanley")))
+    monkeypatch.setattr(ev, "yt_search", lambda q, lang: (rows, ""))
+    got, why = ev.find_videos(ex, {"videos": {}}, TODAY)
+    assert [(g["id"][0], g["third"]) for g in got[1:]] == [("m", False), ("t", True)] and "1개" in why[0]
+    monkeypatch.setattr(ev, "yt_meta", lambda v, **k: {"title": "해설", "channel": "크로키뷰"})
+    monkeypatch.setattr("bot.youtube_transcript.fetch_youtube_transcript", lambda *a, **k: None)
+    seen = []
+    monkeypatch.setattr(ev, "_ask_video", lambda v, p, *a: (seen.append(p), ('{"points":[{"text":"해설이 전한 말"}]}', ""))[1])
+    rec = ev.read_video(ex, {"id": "t" * 11, "days": 3}, ev.Meter())
+    assert rec["third"] and rec["date"] == "2026-12-21" and "제3자 해설" in seen[0]
+    st = ev.load("druckenmiller")
+    ev.add_evidence(st, ev.video_rows("t" * 11, rec), TODAY)
+    m = ev.material(st, TODAY)
+    assert "해설이 전한 말" not in m.split("## 제3자 해설")[0] and "해설이 전한 말" in m
+    assert ev.read_video(ex, {"id": "t" * 11}, ev.Meter())["status"] == "fail"           # 날짜를 모르면 최근 발언으로 치지 않는다
+    monkeypatch.setattr(ev, "yt_meta", lambda v, **k: {"title": "x | Stan Druckenmiller", "channel": "The Macro Strategist"})
+    assert ev.read_video(ex, {"id": "g" * 11}, ev.Meter())["status"] == "skip" and len(seen) == 2
+
+
+def test_yt_meta_opens_page_only_without_date(ev, monkeypatch):
+    asked = []
+
+    def get(u, **k):
+        asked.append(u)
+        return type("R", (), {"status_code": 200, "text": '<meta itemprop="uploadDate" content="2026-12-01">',
+                              "json": lambda s: {"title": "t", "author_name": "c"}})()
+    monkeypatch.setattr(ev, "_get", get)
+    assert ev.yt_meta("v" * 11) == {"title": "t", "channel": "c"} and len(asked) == 1
+    m = ev.yt_meta("v" * 11, need_date=True)
+    assert (m["title"], m["date"]) == ("t", "2026-12-01")
+
+
+def test_read_video_keeps_own_words_and_recorded_date(ev, yoon, monkeypatch):
+    monkeypatch.setattr(ev, "yt_meta", lambda v, **k: {"title": "t", "channel": "c", "date": "2026-12-20", "sec": 600})
+    monkeypatch.setattr("bot.youtube_transcript.fetch_youtube_transcript", lambda *a, **k: None)
+    ans = {"present": True, "recorded": "2026-12-14", "points": [{"t": "12:00", "kind": "전망", "asset": "a", "text": "말1"},
+                                                               {"t": "02:00", "kind": "??", "text": "말2"}, {"text": ""}]}
+    monkeypatch.setattr(ev, "_ask_video", lambda *a: (json.dumps(ans), ""))
+    rec = ev.read_video(yoon, {"id": "v" * 11, "days": 4}, ev.Meter())
+    assert (rec["status"], rec["date"], rec["posted"], len(rec["points"])) == ("ok", "2026-12-14", "2026-12-20", 2)
+    rows = ev.video_rows("v" * 11, rec)
+    assert rows[0]["t"] == "" and rows[0]["url"].endswith("v" * 11)            # 영상 길이(600초)를 넘는 시각은 버린다
+    assert rows[1]["url"].endswith("&t=120s") and rows[1]["kind"] == "시장진단"
+    monkeypatch.setattr(ev, "_ask_video", lambda *a: (json.dumps({"present": False, "points": []}), ""))
+    assert ev.read_video(yoon, {"id": "v" * 11, "days": 4}, ev.Meter())["status"] == "absent"
+    monkeypatch.setattr(ev, "yt_meta", lambda v, **k: {"title": "t", "date": "2026-10-01"})
+    assert ev.read_video(yoon, {"id": "v" * 11}, ev.Meter())["status"] == "skip"     # 한 달보다 앞선 영상
+
+
+def test_ask_video_passes_url_and_retries_short_clip(ev, monkeypatch):
+    pytest.importorskip("google.genai")
+    calls = []
+
+    def fake(contents, **k):
+        calls.append((contents, k))
+        return ("", "AI 거절(400)") if len(calls) == 1 else ("{}", "")
+    monkeypatch.setattr(ev, "call_ai", fake)
+    assert ev._ask_video("v" * 11, "p", 5000, ev.Meter()) == ("{}", "")
+    p0, p1 = calls[0][0].parts[0], calls[1][0].parts[0]
+    assert p0.file_data.file_uri == "https://www.youtube.com/watch?v=" + "v" * 11 and p0.video_metadata.end_offset is None
+    assert p1.video_metadata.end_offset == "2700s" and calls[0][1]["low_res"] is True
+
+
+class _Resp:
+    def __init__(self, text="{}", audio=0):
+        det = [type("D", (), {"modality": "AUDIO", "token_count": audio})()] if audio else []
+        self.text = text
+        self.usage_metadata = type("U", (), {"prompt_token_count": 1000, "candidates_token_count": 100, "thoughts_token_count": 0,
+                                             "prompt_tokens_details": det})()
+
+
+def _client(monkeypatch, seq):
+    calls = []
+
+    class C:
+        class models:
+            @staticmethod
+            def generate_content(**k):
+                calls.append(k)
+                x = seq[len(calls) - 1]
+                if isinstance(x, Exception):
+                    raise x
+                return x
+    monkeypatch.setattr("bot.genai_factory.effective_key", lambda: "k" * 20)
+    monkeypatch.setattr("bot.genai_factory.make_client", lambda *a, **k: C())
+    return calls
+
+
+def test_call_ai_never_drops_search_and_retries_only_transient(ev, monkeypatch):
+    pytest.importorskip("google.genai")
+    monkeypatch.setattr(ev.time, "sleep", lambda s: None)
+    logged = []
+    monkeypatch.setattr("bot.usage_tracker._append", logged.append)
+
+    class E(Exception):
+        def __init__(self, code):
+            super().__init__(f"code {code}")
+            self.code = code
+    calls = _client(monkeypatch, [E(503), _Resp("ok", audio=1_000_000)])
+    m = ev.Meter()
+    assert ev.call_ai("p", model=ev.MODEL_READ, meter=m, search=True) == ("ok", "")
+    assert len(calls) == 2 and all(c["config"].tools for c in calls)
+    assert logged[0]["subsystem"] == "expert_view" and m.usd > 0.70           # 오디오 요율 차이가 더해진다
+    calls = _client(monkeypatch, [E(400)])
+    txt, why = ev.call_ai("p", model=ev.MODEL_READ, search=True)
+    assert txt == "" and "거절" in why and len(calls) == 1                     # 검색 없이 다시 묻지 않는다
+
+
+def test_web_points_filters(ev, yoon, monkeypatch):
+    pts = [{"said": "2026-12-20", "kind": "전망", "text": "좋은 근거", "url": "https://a.com/1"},
+           {"said": "2026-12-20", "text": "없는 주소", "url": "https://a.com/404"},
+           {"said": "2026-12-20", "text": "이름 없는 화면", "url": "https://a.com/no"},
+           {"said": "2026-09-01", "kind": "전망", "text": "창 밖", "url": "https://a.com/1"},
+           {"said": "2026-09-01", "kind": "원칙", "text": "원칙", "url": "https://a.com/1"},
+           {"said": "2026-12-30", "text": "미래", "url": "https://a.com/1"},
+           {"said": "2026-12-21", "text": "막힌 화면", "url": "https://a.com/403"},
+           {"said": "2026-12-20", "text": "영상", "url": "https://youtu.be/" + "q" * 11}]
+    monkeypatch.setattr(ev, "call_ai", lambda *a, **k: (json.dumps({"points": pts, "videos": [{"url": "https://youtu.be/" + "r" * 11, "date": "2026-12-22"}, 3]}), ""))
+    monkeypatch.setattr(ev, "open_page", lambda u, ex: ({"404": "dead", "no": "noname", "403": "blocked"}.get(u.rsplit("/", 1)[1], "ok"), ""))
+    rows, vids, why = ev.web_points(yoon, TODAY, ev.Meter())
+    assert [r["text"] for r in rows] == ["좋은 근거", "원칙", "막힌 화면"]
+    assert {ev.video_id(v["url"])[0] for v in vids} == {"q", "r"} and "4건" in why
+
+
+def test_news_points_dates_and_seen(ev, yoon, monkeypatch):
+    items = [{"date": "2026-12-20", "title": "윤지호 a", "source": "s", "url": "https://n/1", "body_url": "https://n/1", "summary": "x"},
+             {"date": "2026-12-19", "title": "윤지호 b", "source": "s", "url": "https://n/2", "body_url": "https://news.google.com/x", "summary": ""}]
+    opened = []
+    monkeypatch.setattr(ev, "open_page", lambda u, ex: (opened.append(u), ("ok", "본문"))[1])
+    pts = [{"i": 0, "said": "", "text": "오늘 말"}, {"i": 1, "said": "2026-12-01", "text": "그 전 말"}, {"i": 1, "said": "옛 발언", "text": "버림"},
+           {"i": 9, "text": "없는 기사"}, {"i": -1, "text": "음수"}]
+    asked = []
+    monkeypatch.setattr(ev, "call_ai", lambda p, **k: (asked.append(p), (json.dumps({"points": pts}), ""))[1])
+    st = {}
+    rows, why = ev.news_points(yoon, items, st, ev.Meter())
+    assert [(r["text"], r["date"]) for r in rows] == [("오늘 말", "2026-12-20"), ("그 전 말", "2026-12-01")]
+    assert opened == ["https://n/1"] and "본문" in asked[0]
+    assert ev.news_points(yoon, items, st, ev.Meter()) == ([], "") and len(asked) == 1       # 이미 읽은 기사
+    monkeypatch.setattr(ev, "call_ai", lambda p, **k: ("", "AI 일시 오류"))
+    st = {}
+    assert ev.news_points(yoon, items, st, ev.Meter())[1] and st["news_seen"] == []          # 실패한 묶음은 다음에 다시
+
+
+def _xml(rows):
+    return ("<informationTable xmlns='http://www.sec.gov/edgar/document/thirteenf/informationtable'>" + "".join(
+        f"<infoTable><nameOfIssuer>{n}</nameOfIssuer><titleOfClass>COM</titleOfClass><cusip>{c}</cusip><value>{v}</value>"
+        f"<shrsOrPrnAmt><sshPrnamt>{s}</sshPrnamt><sshPrnamtType>SH</sshPrnamtType></shrsOrPrnAmt>{f'<putCall>{p}</putCall>' if p else ''}</infoTable>"
+        for n, c, v, s, p in rows) + "</informationTable>").encode()
+
+
+def test_13f_diff(ev):
+    prev = ev.parse_13f(_xml([("AAA INC", "1", 100, 10, ""), ("BBB", "2", 100, 10, ""), ("CCC", "3", 100, 10, ""), ("GONE", "4", 50, 5, "")]))
+    curr = ev.parse_13f(_xml([("AAA INC", "1", 100, 10, ""), ("AAA INC", "1", 100, 10, ""), ("BBB", "2", 110, 100, ""), ("CCC", "3", 50, 5, ""),
+                              ("NEWCO", "5", 640, 1, ""), ("AAA INC", "1", 10, 1, "Put")]))
+    d = ev.diff_13f(prev, curr)
+    assert [(r["issuer"], r["pct"]) for r in d["up"]] == [("AAA INC", 100)]     # 같은 종목 두 줄은 합친다
+    assert [(r["issuer"], r["pct"]) for r in d["down"]] == [("CCC", -50)]
+    assert d["split"] == ["BBB"]                                              # 주식 수 10배·단가 1/10 = 분할
+    assert [r["issuer"] for r in d["new"]] == ["NEWCO", "AAA INC"] and d["gone"][0]["issuer"] == "GONE"
+    f = dict(d, period="2026-09-30", filed="2026-11-16", url="https://x")
+    txt = "\n".join(ev.filing_lines(f))
+    assert "Aaa Inc (풋옵션)" in txt and "Newco" in txt and "2026-09-30" in txt
+
+
+def test_13f_thousands_unit_and_etf_name(ev):
+    """듀케인은 달러가 아니라 천 달러로 적는다(2026-09-30 분 실측: NTRA 1306335 / 3160666주)."""
+    rows = ev.parse_13f(_xml([("Natera Inc", "1", 1306335, 3160666, ""), ("Fox Corp", "2", 190835, 3046050, "")]))
+    assert rows[0]["value"] == 1306335000
+    assert ev._pos_name({"issuer": "ISHARES INC", "cls": "MSCI BRAZIL ETF", "pc": "CALL"}) == "Ishares Inc MSCI BRAZIL ETF (콜옵션)"
+
+
+def test_fetch_filing_pairs_latest_two_periods(ev, monkeypatch):
+    ex = ev.expert("druckenmiller")
+    rec = {"form": ["13F-HR/A", "13F-HR", "4", "13F-HR"], "filingDate": ["2026-12-01", "2026-11-16", "x", "2026-08-14"],
+           "reportDate": ["2026-09-30", "2026-09-30", "", "2026-06-30"], "accessionNumber": ["a", "0-3", "x", "0-2"]}
+    monkeypatch.setattr("bot.edgar_client._submissions", lambda c: {"filings": {"recent": rec}})
+    asked = []
+    monkeypatch.setattr(ev, "_filing_rows", lambda c, a: (asked.append(a), ev.parse_13f(_xml([("X", "1", 10, 1, "")])))[1])
+    f, why = ev.fetch_filing(ex, None)
+    assert why == "" and (f["period"], f["prev_period"], f["amended"]) == ("2026-09-30", "2026-06-30", True) and asked == ["0-2", "0-3"]
+    assert ev.fetch_filing(ex, f)[0]["acc"] == "0-3" and len(asked) == 2      # 같은 제출은 다시 받지 않는다
+    monkeypatch.setattr("bot.edgar_client._submissions", lambda c: 1 / 0)
+    old, why = ev.fetch_filing(ex, f)
+    assert old == f and "ZeroDivisionError" in why
+
+
+def test_parse_view_paragraphs_and_missing_core(ev):
+    v = ev.parse_view("```json\n" + json.dumps(_view(), ensure_ascii=False) + "\n```")
+    assert v["market"] == "문단 1.\n\n문단 2 굵게." and v["stance_label"] == "방어적"
+    assert [p["view"] for p in v["positions"]] == ["확대", "관망"]
+    assert ev.parse_view(json.dumps(_view(market=""))) is None and ev.parse_view(json.dumps(_view(stance="?"))) is None
+    assert ev.parse_view("말") is None
+
+
+# ── 한 바퀴 ─────────────────────────────────────────────────────────────────────
+@pytest.fixture
+def wired(ev, monkeypatch):
+    """바깥(유튜브·뉴스·SEC·AI)만 막고 update_expert 는 그대로 태운다."""
+    S = {"n": 0, "prompts": [], "view": json.dumps(_view(), ensure_ascii=False), "text": "발언"}
+    monkeypatch.setattr(ev, "yt_search", lambda q, lang: ([], ""))
+    monkeypatch.setattr(ev, "read_video", lambda ex, v, m: {
+        "status": "ok", "title": "영상", "channel": "채널", "date": "2026-12-14", "sec": 900,
+        "points": [{"t": "01:00", "kind": "전망", "asset": "반도체", "text": S["text"], "quote": "q"}]})
+    monkeypatch.setattr(ev, "fetch_news", lambda ex, t: ([], ["뉴스 막힘"]))
+    monkeypatch.setattr(ev, "web_points", lambda ex, t, m: ([], [], ""))
+    monkeypatch.setattr(ev, "market_lines", lambda *a: ["코스피 5,000 (2026-12-24)"])
+
+    def ai(p, **k):
+        S["prompts"].append(p)
+        m = k.get("meter")
+        if m:
+            m.add(0.1)
+        return (S["view"], "") if S["view"] else ("", "AI 일시 오류(503)")
+    monkeypatch.setattr(ev, "call_ai", ai)
+    return S
+
+
+def test_update_builds_view_then_skips_when_nothing_new(ev, yoon, wired):
+    r = ev.update_expert(yoon, NOW)
+    st = ev.load("yoon_jiho")
+    assert r["ok"] and r["new"] == 1 and "뉴스: 뉴스 막힘" in r["notes"] and r["cost_usd"] == 0.1
+    assert st["views"][-1]["newest"] == "2026-12-14" and "발언" in wired["prompts"][0] and "코스피 5,000" in wired["prompts"][0]
+    later = NOW + timedelta(days=3)
+    r2 = ev.update_expert(yoon, later)
+    st = ev.load("yoon_jiho")
+    assert r2["ok"] and r2["same"] and len(wired["prompts"]) == 1 and len(st["views"]) == 1
+    assert st["views"][-1]["checked"].startswith("2026-12-27")
+    txt = ev.telegram_text([(yoon, st, r)], NOW)
+    assert "반도체는 들고 현금을 늘릴 때" in txt and "현금 확대" in txt and "expert_view.html" in txt
+    assert "그대로 둡니다" in ev.telegram_text([(yoon, st, r2)], NOW)
+
+
+def test_failed_view_keeps_previous_and_evidence(ev, yoon, wired):
+    ev.update_expert(yoon, NOW)
+    wired["view"] = ""
+    st = ev.load("yoon_jiho")
+    ev.add_evidence(st, [{"date": "2026-12-23", "src": "뉴스", "text": "새 말", "url": "https://n"}], TODAY)
+    ev.save("yoon_jiho", st)
+    r = ev.update_expert(yoon, NOW)
+    st = ev.load("yoon_jiho")
+    assert not r["ok"] and "503" in r["why"] and len(st["views"]) == 1 and len(st["evidence"]) == 2
+    from bot.expert_view_page import card
+    html = card(yoon, st, NOW)
+    assert "정리 실패" in html and "503" in html and "반도체는 들고" in html
+
+
+def test_no_evidence_at_all_says_so_and_corrupt_store_is_kept(ev, yoon, wired, monkeypatch):
+    monkeypatch.setattr(ev, "read_video", lambda *a: {"status": "fail", "why": "막힘", "title": "영상", "points": []})
+    r = ev.update_expert(yoon, NOW)
+    assert not r["ok"] and "하나도" in r["why"] and any("막힘" in n for n in r["notes"]) and not wired["prompts"]
+    ev._path("yoon_jiho").write_text("{깨짐", encoding="utf-8")
+    assert "보호" in ev.update_expert(yoon, NOW)["why"]
+    assert ev._path("yoon_jiho").read_text(encoding="utf-8") == "{깨짐"
+
+
+def test_old_material_is_background_and_sparse_window_widens(ev, yoon, wired):
+    st = ev.load("yoon_jiho")
+    rows = [{"date": "2026-08-01", "src": "웹", "kind": "원칙", "text": "오래된 원칙", "url": "https://o"},
+            {"date": "2026-08-01", "src": "웹", "kind": "전망", "text": "아주 오래된 전망", "url": "https://p"},
+            {"date": "2026-11-17", "src": "웹", "kind": "전망", "text": "한 달 조금 넘은 말", "url": "https://q"},
+            {"date": "2026-11-23", "src": "웹", "kind": "전망", "text": "한 달 끝", "url": "https://r"}]
+    ev.add_evidence(st, rows, TODAY)
+    now_part, bg = ev.material(st, TODAY).split("## 배경")
+    assert "한 달 조금 넘은 말" in now_part and "최근 100일" in now_part         # 발언이 드물면 넓힌다(드러켄밀러 11-17 대담)
+    assert "오래된 원칙" in bg and "아주 오래된 전망" not in now_part + bg
+    ev.add_evidence(st, [{"date": "2026-12-20", "src": "뉴스", "text": f"말 {i}", "url": f"https://n/{i}"} for i in range(7)], TODAY)
+    m = ev.material(st, TODAY)
+    assert "최근 31일" in m and "한 달 조금 넘은 말" not in m and "한 달 끝" in m
+    n = ev.add_evidence(st, [{"date": "2026-11-23", "src": "웹", "text": "같은 화면을 다르게 옮김", "url": "https://r"}], TODAY + timedelta(days=3))
+    assert n == 0
+
+
+def test_persona_carries_over_and_answers(ev, yoon, wired):
+    """지난 페르소나가 다음 정리의 출발점이 되고, 질문란은 최신 페르소나로 답한다."""
+    from bot import expert_view_qa as qa
+    st = ev.load("yoon_jiho")
+    assert "[지난 페르소나]" not in ev.view_prompt(yoon, st, TODAY, [])
+    st["views"] = [{**ev.parse_view(json.dumps(_view(logic="먼저 이익 추정치를 본다"))), "at": "2026-12-21T09:00"}]
+    assert "[지난 페르소나]\n먼저 이익 추정치를 본다" in ev.view_prompt(yoon, st, TODAY, [])
+    p = qa.qa_prompt(yoon, st, "살까?", [], [], [])
+    assert "AI 페르소나" in p and "먼저 이익 추정치를 본다" in p
+
+
+# ── 질문란 ──────────────────────────────────────────────────────────────────────
+@pytest.fixture
+def qa(ev, yoon, wired, monkeypatch):
+    import bot.expert_view_qa as q
+    ev.update_expert(yoon, NOW)
+    monkeypatch.setattr("bot.genai_factory.llm_ready", lambda: True)
+    monkeypatch.setattr(q, "find_targets", lambda s, m: [{"name": "삼성전자", "ticker": "005930.KS"}])
+    monkeypatch.setattr("bot.dashboard.build_live_quote", lambda t: {"fmt": {"price": "₩90,000", "trailingPE": "12.00x"}, "meta": {"ts": "15:30"}})
+    wired["view"] = json.dumps({"verdict": "나눠서 매수", "conclusion": "결론 <script>x</script>",
+                                "sections": [{"title": "전략", "text": "하나.\n\n둘."}, {"title": "빈칸", "text": ""}]}, ensure_ascii=False)
+    return q
+
+
+def test_qa_round_trip(ev, qa, wired):
+    r = qa.ask("yoon_jiho", "지금 삼성전자를 8만원에 사는 건 어떤가?", start=False)
+    assert r["ok"] and qa.api_list("yoon_jiho")["running"] == 1
+    assert qa.ask("yoon_jiho", "지금 삼성전자를 8만원에 사는 건 어떤가?", start=False)["dup"]
+    qa.answer("yoon_jiho", r["id"], "지금 삼성전자를 8만원에 사는 건 어떤가?")
+    p = wired["prompts"][-1]
+    assert "₩90,000" in p and "8만원" in p and "반도체는 들고" in p and "발언" in p
+    d = qa.api_list("yoon_jiho")
+    assert d["running"] == 0 and "나눠서 매수" in d["html"] and "₩90,000" in d["html"] and "<script>" not in d["html"]
+    assert d["html"].count("<h3>") == 1 and d["cost"]
+    assert qa.delete("yoon_jiho", r["id"]) and qa.load_qa("yoon_jiho") == [] and not qa.delete("yoon_jiho", r["id"])
+
+
+def test_qa_rejects_and_failure_reason(ev, qa, wired, monkeypatch):
+    assert not qa.ask("nobody", "질문입니다")["ok"] and not qa.ask("yoon_jiho", " ")["ok"]
+    assert not qa.ask("yoon_jiho", "가" * 601)["ok"]
+    assert "정리가 없" in qa.ask("druckenmiller", "엔비디아는 어떤가?")["error"]
+    for i in range(3):
+        assert qa.ask("yoon_jiho", f"질문 번호 {i}", start=False)["ok"]
+    assert "3개" in qa.ask("yoon_jiho", "네 번째 질문", start=False)["error"]
+    wired["view"] = ""
+    qid = qa.load_qa("yoon_jiho")[0]["id"]
+    qa.answer("yoon_jiho", qid, "질문 번호 2")
+    assert "503" in qa.api_list("yoon_jiho")["html"]
+    monkeypatch.setattr(ev, "now_kst", lambda: NOW + timedelta(hours=1))        # 서버가 도중에 재시작된 질문
+    d = qa.api_list("yoon_jiho")
+    assert d["running"] == 0 and "다시 물어봐" in d["html"]
+
+
+def test_qa_broken_file_is_not_wiped(ev, qa):
+    qa._path("yoon_jiho").write_text("[깨짐", encoding="utf-8")
+    with pytest.raises(ValueError):
+        qa.ask("yoon_jiho", "질문입니다 하나", start=False)
+    assert qa._path("yoon_jiho").read_text(encoding="utf-8") == "[깨짐"
+
+
+def test_find_targets_uses_repo_resolver(ev, monkeypatch):
+    import bot.expert_view_qa as q
+    monkeypatch.setattr(ev, "call_ai", lambda *a, **k: ('{"items":[{"name":"삼성전자","ticker":"X"},{"name":"NVIDIA","ticker":"nvda"},{"name":"없는회사","ticker":"말 안됨"}]}', ""))
+    monkeypatch.setattr("bot.dashboard.resolve_name_to_ticker", lambda n: "005930.KS" if n == "삼성전자" else None)
+    assert [t["ticker"] for t in q.find_targets("q", ev.Meter())] == ["005930.KS", "NVDA"]
+
+
+# ── 화면·배선 ───────────────────────────────────────────────────────────────────
+def test_page_has_prose_and_no_citation_clutter(ev, yoon, wired):
+    from bot.expert_view_page import render_page
+    ev.update_expert(yoon, NOW)
+    html = render_page({x["key"]: ev.load(x["key"]) for x in ev.EXPERTS}, NOW, "g")
+    assert "국내" in html and "해외" in html and "첫 정리를 기다리는 중" in html          # 아직 없는 전문가도 자리가 있다
+    body = html[html.index('id="yoon_jiho"'):html.index('id="druckenmiller"')]
+    main, fold = body.split("📚 참고한 자료")
+    assert '<p class="xv-p">문단 1.</p><p class="xv-p">문단 2 굵게.</p>' in main
+    assert not re.search(r"\[\d+\]", main) and "↗" not in main                            # 본문엔 출처를 달지 않는다
+    assert "영상 ↗" in fold and "뉴스 막힘" in fold
+    assert body.index("💬") < body.index("📚")
+
+
+def test_regenerate_only_when_content_changes(ev, tmp_path, monkeypatch):
+    import bot.dashboard as d
+    from bot import expert_view_page as p
+    monkeypatch.setattr(d, "ARCHIVE_ROOT", tmp_path / "arch")
+    monkeypatch.setattr(p, "cost_line", lambda n: "₩1")
+    assert p.regenerate(NOW) is True
+    monkeypatch.setattr(p, "cost_line", lambda n: "₩2")
+    assert p.regenerate(NOW + timedelta(minutes=5)) is False                    # 비용·시각만 바뀐 것은 새 업데이트가 아니다
+    assert "\x00" not in (tmp_path / "arch" / "expert_view.html").read_text(encoding="utf-8")
+
+
+def test_nav_next_to_alpha_lab():
+    from bot.dashboard import _render_market_page
+    nav = _render_market_page({})
+    nav = nav[nav.index('<div class="nav">'):]
+    hrefs = re.findall(r'href="([^"]+)"', nav[:nav.index("</div>")])
+    assert hrefs.index("expert_view.html") == hrefs.index("alpha_lab.html") + 1
+
+
+def test_cost_bucket_and_usage_line(monkeypatch):
+    import time
+
+    import bot.dashboard as d
+    row = {"type": "llm_call", "model": "gemini-2.5-pro", "cost_usd": 0.5, "ts": time.time(), "subsystem": "expert_view"}
+    monkeypatch.setattr(d, "_read_usage_records", lambda *a, **k: [row])
+    monkeypatch.setattr(d, "_read_usage_rollup_usd", lambda: 0.0)
+    st = dict(d._compute_stats([]))
+    assert st["month_cost_by_sub_usd"]["전문가뷰"] == 0.5 and st["month_cost_by_sub_usd"]["분석"] == 0
+    st["total"] = 1
+    assert "전문가뷰" in d._render_stats_panel(st)
+    pytest.importorskip("telegram")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t" * 12)
+    import bot.telegram_bot as tb
+    import bot.usage_tracker as ut
+    monkeypatch.setattr(ut, "load_records", lambda *a, **k: [row])
+    monkeypatch.setattr(tb, "_count_watchdog_restarts_24h", lambda: 0)
+    out = tb._build_usage_report().splitlines()
+    assert "₩0" not in next(x for x in out if "전문가뷰" in x)
+    assert "₩0" in next(x for x in out if x.strip().startswith("• 분석")).replace(" ", "")
+
+
+def test_timer_twice_a_week_and_installed():
+    root = Path(__file__).resolve().parents[1]
+    t = (root / "deploy/expert-view.timer").read_text(encoding="utf-8")
+    assert re.findall(r"^OnCalendar=(.+)$", t, re.M) == ["Mon *-*-* 09:00:00 Asia/Seoul", "Fri *-*-* 18:00:00 Asia/Seoul"]
+    inst = (root / "deploy/install.sh").read_text(encoding="utf-8")
+    assert "expert-view.service" in inst and "enable --now expert-view.timer" in inst
+
+
+def test_server_routes(ev, qa, monkeypatch):
+    """핸들러를 실제로 태운다 — 접수·목록·지우기·형식 오류."""
+    import io
+
+    from bot.dashboard_server import DashboardHandler as H
+    monkeypatch.setattr(qa.threading, "Thread", lambda **k: type("T", (), {"start": lambda s: None})())
+
+    def call(method, path, body=None):
+        h = H.__new__(H)
+        raw = json.dumps(body).encode() if body is not None else b""
+        h.path, h.headers, h.rfile = path, {"Content-Length": str(len(raw))}, io.BytesIO(raw)
+        got = []
+        h._reply_json = lambda s, b: got.append((s, b))
+        monkeypatch.setattr(H, "_authorize", lambda s: True)
+        h.do_POST() if method == "POST" else h._handle_expert_qa_get()
+        return got[0]
+    s, b = call("POST", "/api/expert_ask", {"expert": "yoon_jiho", "q": "삼성전자 어떻게 보나?"})
+    assert s == 200 and b["ok"]
+    assert call("GET", "/api/expert_qa?expert=yoon_jiho")[1]["running"] == 1
+    assert call("GET", "/api/expert_qa?expert=x")[0] == 400
+    assert call("POST", "/api/expert_qa_delete", {"expert": "yoon_jiho", "id": b["id"]})[1]["ok"]
+    assert call("POST", "/api/expert_ask", ["x"])[0] == 400
+
+
+def test_one_month_ago_gets_exact_date_and_rare_speaker_keeps_older_talk(ev, yoon, monkeypatch):
+    """유튜브 '1개월 전' 은 30~59일이다 — 정확한 날짜를 물어보고, 드물게 말하는 사람(드러켄밀러)의 본인 대담은 100일까지 읽는다."""
+    ask = []
+    old = (ev.now_kst().date() - timedelta(days=45)).isoformat()
+    monkeypatch.setattr(ev, "yt_meta", lambda v, need_date=False: (ask.append(need_date), {"title": "대담", "channel": "Morgan Stanley", "date": old})[1])
+    monkeypatch.setattr("bot.youtube_transcript.fetch_youtube_transcript", lambda *a, **k: None)
+    monkeypatch.setattr(ev, "_ask_video", lambda *a: ('{"points":[{"text":"쉬고 있다"}]}', ""))
+    r = ev.read_video(ev.expert("druckenmiller"), {"id": "m" * 11, "days": 30}, ev.Meter())
+    assert (r["status"], r["date"], ask) == ("ok", old, [True])
+    assert ev.read_video(yoon, {"id": "y" * 11, "days": 30}, ev.Meter())["status"] == "skip"      # 자주 말하는 사람은 한 달만
+
+    def vr(i, ch, rel):
+        x = _vr(i * 11, "Druckenmiller 대담", rel)
+        x["videoRenderer"]["ownerText"] = {"runs": [{"text": ch}]}
+        return x
+    rows = ev.parse_yt_search(_search_html(vr("a", "CNBC", "2개월 전"), vr("b", "해설 채널", "2개월 전"), vr("c", "CNBC", "5개월 전")))
+    monkeypatch.setattr(ev, "yt_search", lambda q, lang: (rows, ""))
+    got, _ = ev.find_videos(ev.expert("druckenmiller"), {"videos": {}}, TODAY)
+    assert [g["id"][0] for g in got if not g.get("seed")] == ["a"]

@@ -1201,6 +1201,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_favorites_get()
         if raw == "/api/important":
             return self._handle_important_get()
+        if raw == "/api/expert_qa":
+            return self._handle_expert_qa_get()
         return self._serve_static_with_gzip("GET")
 
     def do_HEAD(self):
@@ -1283,6 +1285,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_portfolio_send()
         if self.path == "/api/run":
             return self._handle_run()
+        if self.path in ("/api/expert_ask", "/api/expert_qa_delete"):
+            return self._handle_expert_post()
         if self.path != "/api/delete":
             self.send_error(404, "Not Found")
             return
@@ -2814,6 +2818,41 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         except Exception as exc:
             log.exception("run: unexpected failure")
             self._reply_json(500, {"ok": False, "error": str(exc)})
+
+    def _handle_expert_qa_get(self) -> None:
+        """GET /api/expert_qa?expert=<key> — 전문가뷰 질문·답 목록(HTML 은 서버가 그린다)."""
+        import urllib.parse as _uparse
+        try:
+            from bot.expert_view_qa import api_list
+            key = _uparse.parse_qs(_uparse.urlparse(self.path).query).get("expert", [""])[0]
+            res = api_list(key)
+            self._reply_json(200 if res.get("ok") else 400, res)
+        except Exception as exc:
+            log.exception("expert_qa: 목록 실패")
+            self._reply_json(500, {"ok": False, "error": f"질문 기록을 읽지 못했습니다({type(exc).__name__})"})
+
+    def _handle_expert_post(self) -> None:
+        """POST /api/expert_ask {expert, q} — 질문 접수(답은 뒤에서 만든다) ·
+        /api/expert_qa_delete {expert, id} — 질문·답 지우기. Basic Auth 뒤."""
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if length <= 0 or length > 8192:
+                raise ValueError("요청 본문이 없거나 너무 깁니다")
+            p = json.loads(self.rfile.read(length))
+            if not isinstance(p, dict):
+                raise ValueError("요청 형식이 다릅니다")
+            from bot import expert_view_qa as _qa
+            if self.path == "/api/expert_ask":
+                res = _qa.ask(str(p.get("expert") or ""), str(p.get("q") or ""))
+            else:
+                ok = _qa.delete(str(p.get("expert") or ""), str(p.get("id") or ""))
+                res = {"ok": ok} if ok else {"ok": False, "error": "이미 지워진 질문입니다"}
+            self._reply_json(200 if res.get("ok") else 400, res)
+        except ValueError as exc:
+            self._reply_json(400, {"ok": False, "error": str(exc)})
+        except Exception as exc:
+            log.exception("expert_view: 요청 실패")
+            self._reply_json(500, {"ok": False, "error": f"처리 중 오류({type(exc).__name__})"})
 
     def _handle_command_result(self) -> None:
         """GET /api/command_result?id=<hex> — 봇이 기록한 명령 결과 폴링.

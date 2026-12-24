@@ -1,0 +1,1419 @@
+"""👁️ 전문가뷰 — 전문가가 **지금** 시장을 어떻게 보는지(사용자 2026-12-24).
+
+"전문가들이 '현재' 시장을 어떻게 보고 있는가를 참조하는 대시보드 … 그들의 눈을 빌려서 내가 관심있는 질문에 대한 답".
+주 2회(월 09:00 · 금 18:00 KST) 전문가마다 최근 한 달(`WINDOW_DAYS`)의 공개 발언을 모아 현재 뷰를 정리한다.
+
+흐름(전문가별):
+  1. 유튜브 — 검색 화면에서 최근 한 달 영상을 찾아 영상마다 **본인이 한 말만** 뽑는다(자막 → 없으면 Gemini 가 영상 주소를
+     직접 읽는다). 한 번 읽은 영상은 저장분을 다시 쓴다(영상은 안 바뀐다 — 비용은 새 영상에만).
+  2. 뉴스·기고 — 네이버 뉴스 검색 / 구글 뉴스 RSS.
+  3. 웹 전체 — Gemini + Google 검색(인터뷰·기고·SNS 인용). 주소를 실제로 열어 보고 없는 주소는 버린다.
+  4. 공시 — 13F 를 내는 전문가는 SEC EDGAR 의 최신 분기 보유와 직전 분기 대비 변화(계산은 코드가 한다).
+  5. 정리 — 모은 말을 통째로 Gemini Pro 에 주고 **종합한 해설**을 받는다. 줄마다 출처를 달지 않는다(사용자 2026-12-24
+     "굳이 모든것에 출처를 따져서 보여줄필요없이 그것들을 종합한 의견을 최대한 자세히 풀어내면돼") — 자료 목록은 맨 아래 접어 둔다.
+
+판단은 전부 **공개 발언으로 AI 가 정리한 것**이고 본인의 확인을 받은 것이 아니다 — 화면·텔레그램·답변이 그렇게 말한다.
+질문란은 `bot.expert_view_qa`, 화면은 `bot.expert_view_page`.
+
+CLI: `python -m bot.expert_view`(정리 실행) · `--check`(저장 상태) · `--probe`(원천이 지금 답하나 — AI 호출 0).
+"""
+from __future__ import annotations
+
+import fcntl
+import hashlib
+import json
+import logging
+import os
+import re
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import date as _date, datetime, timedelta, timezone
+from pathlib import Path
+
+log = logging.getLogger("bot.expert_view")
+
+_KST = timezone(timedelta(hours=9))
+DIR = Path.home() / ".tradingagents" / "expert_view"
+PAGE = "expert_view.html"
+FEED = "expert_view"               # feed_health 도장
+SUBSYSTEM = "expert_view"          # usage.jsonl 태그 — 비용 카드·/usage 버킷
+
+WINDOW_DAYS = 31                   # '최근 뷰' = 대략 한 달(사용자 2026-12-24)
+SPARSE_LINES = 8                   # 한 달 안 본인 발언이 이보다 적으면(드물게 나오는 사람) 아래 기간까지 넓히고 그렇게 적는다
+SPARSE_DAYS = 100
+KEEP_DAYS = 400                    # 근거 보관 — 원칙·지난 뷰 비교용
+KEEP_VIEWS = 120
+MAX_VIDEOS_FIRST = 30              # 첫 정리에서 읽는 영상 상한(전문가당) — 사용자 2026-12-24 "가능한 다 모아서"
+MAX_VIDEOS = 20                    # 그 뒤 한 번에 새로 읽는 영상 상한 — 남은 것은 다음 정리가 잇는다
+MAX_THIRD_FIRST = 8                # 제3자 해설 영상(본인 출연 아님) — 참고만 하므로 적게
+MAX_THIRD = 5
+MAX_THIRD_LINES = 45
+MIN_VIDEO_SEC = 90                 # 이보다 짧은 것은 본편을 자른 조각이라 읽지 않는다
+MAX_VIDEO_SEC = 3 * 3600           # 한 영상에서 읽는 길이 상한
+CLIP_SEC = 2700                    # 긴 영상이 거절되면 앞 45분만 다시 묻는다
+MAX_VIDEO_TRIES = 3
+MAX_NEWS = 80
+MAX_BODIES = 40
+MAX_POINTS = 220                   # 정리에 넘기는 근거 줄 상한
+MODEL_READ = "gemini-2.5-flash"    # 영상·기사에서 본인 말을 옮겨 적는 일
+MODEL_THINK = "gemini-2.5-pro"     # 찾기(검색)·정리·답변
+THINK_SEARCH = 4096
+THINK_VIEW = 16384
+RETRY_WAIT = (45, 120)             # 일시 오류(429·5xx·시간 초과) 뒤 쉬는 초
+
+# 전문가 등록부 — 한 명을 더하려면 여기 한 항목이면 된다(화면·텔레그램·질문란이 여기서 파생된다).
+# `seeds` 는 사용자가 예로 준 영상일 뿐이다("그걸로만 하라는게 아니야") — 수집 범위는 최근 한 달 전체다.
+# `identity` 는 동명이인·진행자 역할을 가르는 사실이다(AI 가 남의 말을 본인 말로 싣지 않게).
+EXPERTS: list[dict] = [
+    {"key": "yoon_jiho", "region": "KR", "name": "윤지호", "aliases": ["윤지호", "윤쎈"],
+     "role": "경제평론가 · 전 LS증권 리서치센터장·리테일사업부 대표",
+     "identity": "증권사 리서치센터장(이베스트투자증권·LS증권) 출신 경제평론가. KBS 라디오 '윤지호의 경제쇼' 진행자이기도 하다 — "
+                 "그 방송에서 초대손님이 한 말은 윤지호의 견해가 아니다. 같은 이름의 배우·가수·언론인 등은 다른 사람이다.",
+     "yt": ["윤지호 경제평론가", "윤지호 시장 전망", "윤지호 반도체 코스피", "윤지호 주식 인터뷰", "윤지호 평론가 증시 진단",
+            "윤지호 매불쇼", "윤지호의 경제쇼"], "yt_lang": "ko",
+     "news": ["윤지호 경제평론가", "윤지호 평론가 증시", "윤지호 칼럼 증시", "윤지호의 경제쇼"], "news_market": "KR",
+     "web": ["윤지호 경제평론가 인터뷰 증시 전망", "윤지호 칼럼 기고 시장", "윤지호 반도체 현금 비중", "윤지호 코스피 전략"],
+     "seeds": ["https://www.youtube.com/watch?v=SOREYIUFP8g"], "cik": None, "official": None},
+    {"key": "druckenmiller", "region": "GL", "name": "스탠리 드러켄밀러",
+     "aliases": ["Druckenmiller", "드러켄밀러", "드럭켄밀러", "드라켄밀러"],
+     "role": "듀케인 패밀리오피스(Duquesne Family Office) 회장 · 매크로 투자자",
+     "identity": "Stanley Druckenmiller — founder of Duquesne Capital, runs Duquesne Family Office. 기자·해설자가 그의 13F 를 "
+                 "풀이한 말은 본인 발언이 아니다. 옛 인터뷰를 다시 올린 영상은 녹화 시점이 근거 날짜다.",
+     "yt": ["Stanley Druckenmiller interview", "Druckenmiller market outlook", "Druckenmiller 2026", "Druckenmiller portfolio AI dollar",
+            "드러켄밀러 시장 전망", "드러켄밀러 인터뷰"], "yt_lang": "en",
+     "news": ["Stanley Druckenmiller", "Druckenmiller Duquesne", "Druckenmiller says"], "news_market": "US",
+     "web": ["Stanley Druckenmiller interview latest", "Druckenmiller says market AI dollar rates",
+             "Druckenmiller Duquesne portfolio 13F latest quarter", "드러켄밀러 최근 발언"],
+     # 이 이름으로 검색하면 최근 한 달 78개 중 본인 출연은 두어 개뿐이고(2026-12-24 실측) 나머지는 해설이거나, 이름을 서명처럼 붙여
+     # 매일 올리는 사칭 의심 영상이다. 아래 채널에서만 '본인 말' 로 읽고 나머지는 '제3자 해설' 로 따로 읽는다.
+     "official": r"Morgan Stanley|iConnections|CNBC|Bloomberg|Yahoo Finance|Fox Business|Goldman Sachs|Norges Bank|NBIM|Reuters|"
+                 r"Wall Street Journal|\bWSJ\b|Financial Times|Economic Club|Hoover|Stanford|\bUSC\b|Universit|Sohn|Invest Like the Best|"
+                 r"All-In Podcast|Real Vision|Barron|MOI Global|Council on Foreign|World Economic Forum",
+     "seeds": ["https://www.youtube.com/watch?v=dUq_EQDVusA"], "cik": "0001536411"},
+]
+REGIONS = (("KR", "🇰🇷 국내"), ("GL", "🌍 해외"))
+STANCES = {2: "적극적 위험선호", 1: "조심스러운 낙관", 0: "중립·관망", -1: "방어적", -2: "강한 경계"}
+KINDS = ("시장진단", "포지션", "전망", "행동조언", "종목·업종", "원칙")
+_UA = {"User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/126.0 Safari/537.36"),
+       "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8"}
+
+
+def expert(key: str) -> dict | None:
+    return next((x for x in EXPERTS if x["key"] == key), None)
+
+
+def now_kst() -> datetime:
+    return datetime.now(_KST)
+
+
+# ── 저장 ────────────────────────────────────────────────────────────────────────
+def _path(key: str) -> Path:
+    return DIR / f"{key}.json"
+
+
+def atomic_write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+@contextmanager
+def flock(name: str, *, wait: bool = True):
+    """프로세스 사이 잠금(정리 유닛 ↔ 대시보드 서버). 못 잡으면 False 를 준다(wait=False 일 때만)."""
+    DIR.mkdir(parents=True, exist_ok=True)
+    with open(DIR / f".{name}.lock", "a+", encoding="utf-8") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        except BlockingIOError:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
+def load(key: str) -> dict:
+    """전문가 한 명의 저장분 {evidence, videos, filing, views, runs}. 못 읽으면 `_read_failed` — 덮어쓰지 않는다."""
+    base = {"evidence": [], "videos": {}, "filing": None, "views": [], "runs": []}
+    try:
+        d = json.loads(_path(key).read_text(encoding="utf-8"))
+        if isinstance(d, dict):
+            return {**base, **d}
+        raise ValueError("dict 아님")
+    except FileNotFoundError:
+        return base
+    except (OSError, ValueError) as exc:
+        log.error("expert_view: %s 저장분을 읽지 못했습니다(%s) — 덮어쓰지 않습니다", key, exc)
+        return {**base, "_read_failed": True}
+
+
+def save(key: str, st: dict) -> bool:
+    if st.get("_read_failed"):
+        return False
+    atomic_write(_path(key), json.dumps(st, ensure_ascii=False, indent=1))
+    return True
+
+
+# ── 작은 도구 ───────────────────────────────────────────────────────────────────
+def clean(v, n: int) -> str:
+    s = re.sub(r"<[^>]+>|\*\*|`", "", str(v if v is not None else ""))
+    return " ".join(s.split())[:n]
+
+
+def iso_day(v) -> str | None:
+    m = re.search(r"(\d{4})[-./](\d{1,2})[-./](\d{1,2})", str(v or ""))
+    if not m:
+        return None
+    try:
+        return _date(int(m[1]), int(m[2]), int(m[3])).isoformat()
+    except ValueError:
+        return None
+
+
+def parse_json(text: str) -> dict | None:
+    t = str(text or "")
+    a = t.find("{")
+    if a < 0:
+        return None
+    try:
+        v, _ = json.JSONDecoder().raw_decode(t[a:])
+    except ValueError:
+        b = t.rfind("}")
+        try:
+            v = json.loads(t[a:b + 1])
+        except ValueError:
+            return None
+    return v if isinstance(v, dict) else None
+
+
+def _names_in(text: str, ex: dict) -> bool:
+    low = str(text or "").lower()
+    return any(a.lower() in low for a in ex["aliases"])
+
+
+def video_id(url: str) -> str | None:
+    m = re.search(r"(?:youtube\.com/(?:watch\?(?:[^#\s]*&)?v=|live/|embed/|shorts/)|youtu\.be/)([\w-]{11})(?![\w-])",
+                  str(url or ""))
+    return m[1] if m else None
+
+
+def video_url(vid: str, sec: int | None = None) -> str:
+    return f"https://www.youtube.com/watch?v={vid}" + (f"&t={int(sec)}s" if sec else "")
+
+
+def to_sec(t) -> int | None:
+    """'1:02:03' · '12:34' → 초. 못 읽으면 None."""
+    m = re.fullmatch(r"\s*(?:(\d{1,2}):)?(\d{1,3}):(\d{2})\s*", str(t or ""))
+    return (int(m[1] or 0) * 3600 + int(m[2]) * 60 + int(m[3])) if m else None
+
+
+def rel_days(text: str) -> float | None:
+    """유튜브의 '3일 전'·'2 weeks ago' → 며칠 전. 못 읽으면 None."""
+    m = re.search(r"(\d+)\s*(초|분|시간|일|주|개월|달|년|second|minute|hour|day|week|month|year)", str(text or ""))
+    if not m:
+        return None
+    n = int(m[1])
+    unit = {"초": 0, "second": 0, "분": 0, "minute": 0, "시간": 1 / 24, "hour": 1 / 24, "일": 1, "day": 1, "주": 7,
+            "week": 7, "개월": 30, "달": 30, "month": 30, "년": 365, "year": 365}[m[2]]
+    return n * unit
+
+
+# ── AI 호출 ─────────────────────────────────────────────────────────────────────
+class Meter:
+    """이번 실행의 비용·호출 수(스레드 여럿이 같이 적는다)."""
+
+    def __init__(self) -> None:
+        import threading
+        self._lock = threading.Lock()
+        self.usd, self.calls = 0.0, 0
+
+    def add(self, usd: float) -> None:
+        with self._lock:
+            self.usd += usd
+            self.calls += 1
+
+
+def _audio_tokens(resp) -> int:
+    um = getattr(resp, "usage_metadata", None)
+    n = 0
+    for d in getattr(um, "prompt_tokens_details", None) or []:
+        mod = getattr(d, "modality", "")
+        if str(getattr(mod, "value", mod)).upper() == "AUDIO":
+            n += int(getattr(d, "token_count", 0) or 0)
+    return n
+
+
+# 2.5 Flash 의 오디오 입력 요율은 글·영상(0.30)보다 비싼 1.00 USD/백만 토큰이다(공식 요율표) — 차이만큼 더한다.
+_AUDIO_EXTRA = {"gemini-2.5-flash": 0.70}
+
+
+def log_cost(model: str, resp, meter: Meter | None) -> float:
+    from bot import usage_tracker as ut
+    pt, ot = ut.genai_tokens(resp)
+    usd = ut.estimate_cost_usd(model, pt, ot) + _audio_tokens(resp) * _AUDIO_EXTRA.get(model, 0.0) / 1e6
+    try:
+        ut._append({"ts": time.time(), "type": "llm_call", "model": model, "prompt_tokens": pt,
+                    "completion_tokens": ot, "cost_usd": round(usd, 6), "subsystem": SUBSYSTEM})
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("expert_view: 비용 기록 실패: %s", exc)
+    if meter:
+        meter.add(usd)
+    return usd
+
+
+def call_ai(contents, *, model: str, meter: Meter | None = None, search: bool = False,
+            thinking: int | None = None, low_res: bool = False, retries=RETRY_WAIT) -> tuple[str, str]:
+    """(응답 글, 실패 사유). 검색(`search`)이 거절돼도 **검색 없이 다시 묻지 않는다** — 그러면 AI 가 기억으로 발언을
+    지어낸다. 일시 오류만 쉬었다 다시 묻는다. 사유는 화면에 실리므로 키를 가린다."""
+    from bot.genai_factory import effective_key, make_client
+    from bot.holdings_news import _exc_msg, _llm_fail_kind
+    key = effective_key()
+    if not key:
+        return "", "AI 키(GOOGLE_API_KEY) 없음"
+    from bot.env_keys import remember_secret
+    remember_secret(str(key))
+    from google.genai import types as t
+    kw: dict = {}
+    if search:
+        kw["tools"] = [t.Tool(google_search=t.GoogleSearch())]
+    else:
+        kw["response_mime_type"] = "application/json"
+    if thinking is not None:
+        kw["thinking_config"] = t.ThinkingConfig(thinking_budget=thinking)
+    if low_res:
+        kw["media_resolution"] = t.MediaResolution.MEDIA_RESOLUTION_LOW
+    cfg = t.GenerateContentConfig(**kw)
+    client = make_client()
+    why = ""
+    for i in range(len(retries) + 1):
+        try:
+            resp = client.models.generate_content(model=model, contents=contents, config=cfg)
+        except Exception as exc:                               # noqa: BLE001
+            kind = _llm_fail_kind(exc)
+            why = f"AI {'일시 오류' if kind == 'transient' else '거절'}({type(exc).__name__}: {_exc_msg(exc, 160)})"
+            log.warning("expert_view: %s 호출 실패(%d번째): %s", model, i + 1, why)
+            if kind != "transient" or i >= len(retries):
+                return "", why
+            time.sleep(retries[i])
+            continue
+        log_cost(model, resp, meter)
+        txt = (getattr(resp, "text", None) or "").strip()
+        return (txt, "") if txt else ("", "AI 응답이 비어 있음")
+    return "", why
+
+
+# ── 유튜브 ──────────────────────────────────────────────────────────────────────
+def _yt_json(html: str, var: str) -> dict | None:
+    for m in re.finditer(re.escape(var) + r"\s*=\s*(?=\{)", html or ""):
+        try:
+            v, _ = json.JSONDecoder().raw_decode(html[m.end():])
+        except ValueError:
+            continue
+        if isinstance(v, dict):
+            return v
+    return None
+
+
+def _runs(o) -> str:
+    if isinstance(o, str):
+        return o
+    if not isinstance(o, dict):
+        return ""
+    if o.get("simpleText") or o.get("content"):
+        return str(o.get("simpleText") or o.get("content"))
+    return "".join(str(r.get("text") or "") for r in o.get("runs") or [] if isinstance(r, dict))
+
+
+def _strings(o, out: list[str]) -> None:
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k in ("content", "text", "simpleText") and isinstance(v, str):
+                out.append(v)
+            else:
+                _strings(v, out)
+    elif isinstance(o, list):
+        for v in o:
+            _strings(v, out)
+
+
+_REL_RE = re.compile(r"\d+\s*(초|분|시간|일|주|개월|달|년)\s*전|\d+\s*(second|minute|hour|day|week|month|year)s?\s+ago")
+
+
+def parse_yt_search(html: str) -> list[dict] | None:
+    """검색 화면 → [{id, title, channel, rel, sec}] (순서 유지). 화면 데이터가 없으면 None(차단·개편) — 0건과 다르다.
+
+    두 모양을 받는다: 오래 쓰인 `videoRenderer` 와 새 `lockupViewModel`(화면마다 섞여 온다)."""
+    data = _yt_json(html, "ytInitialData")
+    if data is None:
+        return None
+    out: dict[str, dict] = {}
+
+    def walk(o) -> None:
+        if isinstance(o, list):
+            for v in o:
+                walk(v)
+            return
+        if not isinstance(o, dict):
+            return
+        vr = o.get("videoRenderer")
+        if isinstance(vr, dict) and re.fullmatch(r"[\w-]{11}", str(vr.get("videoId") or "")):
+            out.setdefault(vr["videoId"], {
+                "id": vr["videoId"], "title": _runs(vr.get("title")),
+                "channel": _runs(vr.get("ownerText") or vr.get("longBylineText")),
+                "rel": _runs(vr.get("publishedTimeText")), "sec": to_sec(_runs(vr.get("lengthText"))),
+                "snip": " ".join(_runs(x.get("snippetText")) for x in vr.get("detailedMetadataSnippets") or []
+                                 if isinstance(x, dict))[:400]})
+        lv = o.get("lockupViewModel")
+        if isinstance(lv, dict) and re.fullmatch(r"[\w-]{11}", str(lv.get("contentId") or "")):
+            meta = (lv.get("metadata") or {}).get("lockupMetadataViewModel") or {}
+            strs: list[str] = []
+            _strings(meta.get("metadata"), strs)
+            badge: list[str] = []
+            _strings(lv.get("contentImage"), badge)
+            out.setdefault(lv["contentId"], {
+                "id": lv["contentId"], "title": _runs(meta.get("title")),
+                "channel": next((s for s in strs if s.strip() and not _REL_RE.search(s)), ""),
+                "rel": next((s for s in strs if _REL_RE.search(s)), ""),
+                "sec": next((x for x in map(to_sec, badge) if x), None)})
+        for v in o.values():
+            walk(v)
+
+    walk(data)
+    return list(out.values())
+
+
+def _get(url: str, *, timeout: int = 15, **kw):
+    import requests
+    return requests.get(url, headers=_UA, timeout=timeout, **kw)
+
+
+def yt_search(query: str, lang: str) -> tuple[list[dict], str]:
+    """(영상 목록, 실패 사유) — '이번 달' 필터와 필터 없는 검색을 합친다(필터 값이 바뀌어도 한쪽은 남는다)."""
+    got: dict[str, dict] = {}
+    why = []
+    for sp in ("EgQIBBAB", ""):                 # EgQIBBAB = 업로드 날짜 이번 달 + 유형 동영상
+        params = {"search_query": query, "hl": "ko" if lang == "ko" else "en", "gl": "KR" if lang == "ko" else "US"}
+        if sp:
+            params["sp"] = sp
+        try:
+            r = _get("https://www.youtube.com/results", params=params)
+        except Exception as exc:                               # noqa: BLE001
+            why.append(f"유튜브 검색 실패({type(exc).__name__})")
+            continue
+        if r.status_code != 200:
+            why.append(f"유튜브 검색 HTTP {r.status_code}")
+            continue
+        vids = parse_yt_search(r.text)
+        if vids is None:
+            why.append("유튜브 검색 화면을 읽지 못함(차단·개편)")
+            continue
+        for v in vids:
+            got.setdefault(v["id"], v)
+    return list(got.values()), "" if got else (why[0] if why else "")
+
+
+def parse_watch(html: str) -> dict:
+    """영상 화면 → {title, channel, date, sec, desc}. 못 읽은 칸은 빈 값."""
+    pr = _yt_json(html, "ytInitialPlayerResponse") or {}
+    vd = pr.get("videoDetails") or {}
+    mf = ((pr.get("microformat") or {}).get("playerMicroformatRenderer")) or {}
+    raw = mf.get("publishDate") or mf.get("uploadDate") or ""
+    if not raw:
+        m = re.search(r'itemprop="(?:datePublished|uploadDate)" content="([^"]+)"', html or "")
+        raw = m[1] if m else ""
+    day = iso_day(raw)
+    if "T" in str(raw):                         # 시각이 있으면 KST 날짜로
+        try:
+            dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+            if dt.tzinfo:
+                day = dt.astimezone(_KST).date().isoformat()
+        except ValueError:
+            pass
+    try:
+        sec = int(vd.get("lengthSeconds") or 0) or None
+    except (TypeError, ValueError):
+        sec = None
+    return {"title": clean(vd.get("title"), 200), "channel": clean(vd.get("author"), 80), "date": day, "sec": sec,
+            "desc": clean(vd.get("shortDescription"), 1500), "live": bool(vd.get("isLive") or vd.get("isUpcoming"))}
+
+
+def yt_meta(vid: str, *, need_date: bool = False) -> dict:
+    """영상 정보 — 공개 oEmbed(제목·채널). 게시일을 모르는 영상만(`need_date`) 영상 화면을 한 번 연다. 유튜브가 확인 화면으로
+    돌려보내면 거기서 멈춘다(다른 길로 돌아가지 않는다) — 날짜는 검색 결과의 'N일 전' 으로 대신한다."""
+    out: dict = {}
+    try:
+        r = _get("https://www.youtube.com/oembed", params={"url": video_url(vid), "format": "json"})
+        if r.status_code == 200:
+            j = r.json()
+            out = {"title": clean(j.get("title"), 200), "channel": clean(j.get("author_name"), 80)}
+    except Exception as exc:                                   # noqa: BLE001
+        log.info("expert_view: oEmbed 실패 %s: %s", vid, type(exc).__name__)
+    if need_date:
+        try:
+            r = _get(video_url(vid), params={"hl": "ko"})
+            if r.status_code == 200:
+                out = {**parse_watch(r.text), **{k: v for k, v in out.items() if v}}
+        except Exception as exc:                               # noqa: BLE001
+            log.info("expert_view: 영상 화면 실패 %s: %s", vid, type(exc).__name__)
+    return out
+
+
+def is_third(ex: dict, channel: str) -> bool:
+    """본인 말로 읽어도 되는 채널이 아닌가 — 채널 목록을 둔 전문가만(없으면 늘 본인 출연으로 보고 AI 가 화자를 가른다)."""
+    return bool(ex.get("official")) and not re.search(ex["official"], channel or "", re.I)
+
+
+def is_fake(ex: dict, title: str, channel: str) -> bool:
+    """이름을 서명처럼 끝에 붙인 제3자 영상("… | Stanley Druckenmiller") — 본인인 척하는 합성 영상의 모양이라 아예 안 읽는다."""
+    names = "|".join(re.escape(a) for a in ex["aliases"])
+    return is_third(ex, channel) and bool(re.search(rf"[|｜]\s*(?:stan(?:ley)?\s+)?(?:{names})\s*$", (title or "").strip(), re.I))
+
+
+def video_days(ex: dict, third: bool) -> int:
+    """이 영상을 며칠 전 것까지 읽나 — 본인 출연이 드문 사람(`official` 을 둔 전문가)의 본인 대담만 더 길게."""
+    return SPARSE_DAYS if ex.get("official") and not third else WINDOW_DAYS
+
+
+def find_videos(ex: dict, st: dict, today: _date, extra: list[dict] | None = None) -> tuple[list[dict], list[str]]:
+    """(최근 한 달 영상 후보 — 읽을 순서, 실패·제외 사유). 이미 읽은 영상은 뺀다. `extra` = 웹 검색이 찾은 [{url, date}]."""
+    cand: dict[str, dict] = {}
+    why: list[str] = []
+    for q in ex["yt"]:
+        vids, w = yt_search(q, ex["yt_lang"])
+        if w:
+            why.append(f"'{q}': {w}")
+        for v in vids:
+            cand.setdefault(v["id"], v)
+    keep: dict[str, dict] = {}
+    fakes = 0
+    for v in cand.values():
+        d = rel_days(v.get("rel"))
+        if d is None or d > video_days(ex, is_third(ex, v.get("channel") or "")) or (v.get("sec") or MIN_VIDEO_SEC) < MIN_VIDEO_SEC:
+            continue
+        if not _names_in(f"{v.get('title')} {v.get('channel')} {v.get('snip')}", ex):
+            continue
+        if is_fake(ex, v.get("title") or "", v.get("channel") or ""):
+            fakes += 1
+            continue
+        keep[v["id"]] = dict(v, days=d, third=is_third(ex, v.get("channel") or ""))
+    if fakes:
+        why.append(f"본인을 사칭한 것으로 보이는 영상 {fakes}개는 뺐습니다")
+    for x in extra or []:
+        vid = video_id(x.get("url"))
+        if vid:
+            keep.setdefault(vid, {"id": vid, "title": "", "channel": "", "rel": "", "sec": None, "days": None, "said": x.get("date")})
+    for u in ex["seeds"]:
+        vid = video_id(u)
+        if vid:
+            v = cand.get(vid) or {"id": vid, "title": "", "channel": "", "rel": "", "sec": None}
+            keep[vid] = {**v, "days": rel_days(v.get("rel")), **keep.get(vid, {}), "seed": True}
+
+    def pending(v) -> bool:
+        rec = st["videos"].get(v["id"])
+        return not rec or (rec.get("status") == "fail" and rec.get("tries", 0) < MAX_VIDEO_TRIES)
+    # 예로 준 영상 → 본인 출연(진행하는 방송은 초대손님 말이 대부분이라 그 뒤) → 해설. 같은 급이면 최근 순.
+    hosted = [f"{a}의 " for a in ex["aliases"]]
+    return sorted(filter(pending, keep.values()), key=lambda k: (
+        not k.get("seed"), bool(k.get("third")), any(h in (k.get("title") or "") for h in hosted),
+        k["days"] if k.get("days") is not None else 15)), why
+
+
+def video_prompt(ex: dict, meta: dict) -> str:
+    return f"""다음 유튜브 영상에서 **{ex['name']}** 본인이 한 말만 골라 정리하세요.
+이 사람: {ex['role']}. {ex['identity']}
+영상 제목: {meta.get('title') or '(미상)'} · 채널: {meta.get('channel') or '(미상)'} · 게시일: {meta.get('date') or '(미상)'}
+
+규칙:
+1) {ex['name']} 이(가) 직접 말한 것만. 진행자·다른 출연자의 말, 그들의 질문에 담긴 주장은 넣지 말 것.
+2) 이 사람이 화면·음성에 나오지 않으면(이름만 언급·해설 영상) present 를 false 로 하고 points 를 비울 것.
+3) 현재 시장 진단, 본인 포지션·비중(주식/현금/채권/금/달러/업종/종목), 앞으로의 전망과 시점, 투자자에게 권한 행동, 판단을 바꿀
+   조건, 평소의 투자 원칙을 빠짐없이. 숫자(지수·금리·비중·시점)는 말한 그대로.
+4) 짐작·보충 금지. 조건부로 말했으면 조건까지 적을 것.
+출력은 JSON 하나:
+{{"present": true, "recorded": "영상 안에서 확인되는 녹화일 YYYY-MM-DD 또는 빈칸",
+ "points": [{{"t": "MM:SS 또는 H:MM:SS", "kind": "{'|'.join(KINDS)}", "asset": "대상(예: 반도체, 현금, 미국 국채)",
+  "text": "한국어 1~2문장, 조건·숫자 포함", "quote": "핵심 원문 한 구절(원어 60자 이내)"}}]}}
+points 는 중요한 순서로 최대 18개."""
+
+
+def third_prompt(ex: dict, meta: dict) -> str:
+    return f"""다음 유튜브 영상은 **{ex['name']}** 에 대한 제3자 해설입니다. 이 사람: {ex['role']}. {ex['identity']}
+영상 제목: {meta.get('title') or '(미상)'} · 채널: {meta.get('channel') or '(미상)'} · 게시일: {meta.get('date') or '(미상)'}
+해설자가 전하는 것 중 **{ex['name']}의 실제 발언·포지션 변화·논리**만 골라 정리하세요(언제 어디서 한 말인지 영상이 밝히면 같이).
+규칙: 1) 해설자 자신의 의견·전망·종목 추천은 넣지 말 것. 2) 몇 년 전 일화는 kind 를 "원칙" 으로. 3) 이 영상이 그 사람 본인인 것처럼 1인칭으로
+말하는 합성·낭독 영상이거나 그에 대한 실제 내용이 없으면 present 를 false 로 하고 points 를 비울 것. 4) 짐작 금지.
+출력은 JSON 하나: {{"present": true, "points": [{{"t": "MM:SS", "kind": "{'|'.join(KINDS)}", "asset": "대상",
+ "text": "한국어 1~2문장", "quote": ""}}]}} (최대 12개, 중요한 순서)"""
+
+
+def parse_points(obj: dict | None, n: int = 18) -> list[dict]:
+    out = []
+    for p in (obj or {}).get("points") or []:
+        if not isinstance(p, dict):
+            continue
+        text = clean(p.get("text"), 420)
+        if not text:
+            continue
+        k = str(p.get("kind") or "").strip()
+        out.append({"t": clean(p.get("t"), 10), "kind": k if k in KINDS else "시장진단",
+                    "asset": clean(p.get("asset"), 60), "text": text, "quote": clean(p.get("quote"), 160)})
+    return out[:n]
+
+
+def read_video(ex: dict, v: dict, meter: Meter) -> dict:
+    """영상 하나 → 저장 기록 {status: ok|absent|fail|skip, title, channel, date, points, via, why}."""
+    # '1개월 전' 은 30~59일이다 — 그만큼 뭉뚱그린 것은 정확한 게시일을 묻는다.
+    meta = yt_meta(v["id"], need_date=(v.get("days") or 0) >= 28 or (v.get("days") is None and not v.get("said")))
+    rec = {"title": meta.get("title") or v.get("title") or "", "channel": meta.get("channel") or v.get("channel") or "",
+           "date": meta.get("date"), "sec": meta.get("sec") or v.get("sec"), "points": [], "via": "", "why": "",
+           "read": now_kst().isoformat(timespec="minutes"), "seed": bool(v.get("seed"))}
+    if not rec["date"] and v.get("days") is not None:
+        rec["date"] = (now_kst() - timedelta(days=v["days"])).date().isoformat()
+        rec["date_approx"] = True
+    if not rec["date"] and v.get("said"):
+        rec["date"], rec["date_approx"] = iso_day(v["said"]), True
+    if is_fake(ex, rec["title"], rec["channel"]):
+        return dict(rec, status="skip", why="본인 사칭으로 보이는 영상")
+    rec["third"] = is_third(ex, rec["channel"])
+    if meta.get("live"):
+        return dict(rec, status="fail", why="생방송 중·예정 — 끝난 뒤 읽음")
+    if rec["date"] and not v.get("seed") and rec["date"] < (now_kst().date() - timedelta(days=video_days(ex, rec["third"]))).isoformat():
+        return dict(rec, status="skip", why=f"한 달보다 앞선 영상({rec['date']})")
+    prompt = (third_prompt if rec["third"] else video_prompt)(ex, rec)
+    try:
+        from bot.youtube_transcript import fetch_youtube_transcript
+        cap = fetch_youtube_transcript(video_url(v["id"]), lang=ex["yt_lang"])
+    except Exception:                                          # noqa: BLE001
+        cap = None
+    if cap and len(cap) > 400:
+        txt, why = call_ai(prompt + "\n\n자막(시각 정보 없음 — t 는 빈칸, 화자는 문맥으로 가를 것):\n" + cap[:150_000],
+                           model=MODEL_READ, meter=meter, thinking=2048)
+        rec["via"] = "자막"
+    else:
+        txt, why = _ask_video(v["id"], prompt, rec["sec"], meter)
+        rec["via"] = "영상 직접 읽기"
+    if not txt:
+        return dict(rec, status="fail", why=why)
+    obj = parse_json(txt)
+    if obj is None:
+        return dict(rec, status="fail", why="AI 답을 읽지 못함(JSON 아님)")
+    pts = parse_points(obj)
+    # 녹화일이 게시일보다 앞서면(옛 인터뷰 재게시) 그게 발언 날짜다. 뒤면 믿지 않는다.
+    recd = iso_day(obj.get("recorded"))
+    if recd and (not rec["date"] or recd < rec["date"]):
+        rec["posted"], rec["date"] = rec["date"], recd
+        rec.pop("date_approx", None)
+    if obj.get("present") is False or not pts:
+        return dict(rec, status="absent", why="본인 발언 없음(이름만 언급·다른 출연자)")
+    if not rec["date"]:
+        return dict(rec, status="fail", why="게시일을 알 수 없어 최근 발언인지 판단하지 못함")
+    return dict(rec, status="ok", points=pts)
+
+
+def _ask_video(vid: str, prompt: str, sec: int | None, meter: Meter) -> tuple[str, str]:
+    """Gemini 에 영상 주소를 그대로 준다. 화면은 거의 안 보고(20초에 한 장·저해상도) 말만 듣게 해 비용을 줄인다."""
+    from google.genai import types as t
+    ends = [min(sec or MAX_VIDEO_SEC, MAX_VIDEO_SEC)]
+    if ends[0] > CLIP_SEC:
+        ends.append(CLIP_SEC)
+    why = ""
+    for i, end in enumerate(ends):
+        vm = {"fps": 0.05}
+        if (sec or MAX_VIDEO_SEC + 1) > end:
+            vm["end_offset"] = f"{end}s"
+        part = t.Part(file_data=t.FileData(file_uri=video_url(vid), mime_type="video/mp4"),
+                      video_metadata=t.VideoMetadata(**vm))
+        txt, why = call_ai(t.Content(role="user", parts=[part, t.Part(text=prompt)]), model=MODEL_READ, meter=meter,
+                           thinking=2048, low_res=True)
+        if txt or "일시 오류" in why or "키" in why:
+            return txt, why
+        if i == 0 and len(ends) > 1:
+            log.info("expert_view: %s 전체 읽기 거절 — 앞 %d분만 다시", vid, CLIP_SEC // 60)
+    return "", why
+
+
+# ── 뉴스·웹 ─────────────────────────────────────────────────────────────────────
+def page_text(html: str, n: int = 6000) -> str:
+    """기사 화면 → 본문 글(네이버 기사 칸이 있으면 그 칸, 없으면 문단 태그)."""
+    import html as _h
+    h = re.sub(r"<(script|style|noscript)\b.*?</\1>", " ", html or "", flags=re.S | re.I)
+    m = re.search(r"<article[^>]*\bid=[\"']dic_area[\"'][^>]*>(.*?)</article>", h, re.S | re.I)
+    raw = m[1] if m else " ".join(re.findall(r"<p\b[^>]*>(.*?)</p>", h, re.S | re.I))
+    txt = " ".join(_h.unescape(re.sub(r"<[^>]+>", " ", raw)).split())
+    return txt[:n]
+
+
+def open_page(url: str, ex: dict) -> tuple[str, str]:
+    """(판정, 본문) — ok(본인 이름이 있는 화면) · blocked(열리지 않지만 없는 주소는 아님) · noname · dead(404·잘못된 주소)."""
+    if not re.match(r"https?://[^/\s]+\.[^/\s]+", url or ""):
+        return "dead", ""
+    try:
+        r = _get(url, timeout=12, stream=True)
+        if r.status_code in (404, 410):
+            return "dead", ""
+        if r.status_code != 200:
+            return "blocked", ""
+        raw = r.raw.read(1_500_000, decode_content=True)
+        enc = r.encoding if r.encoding and r.encoding.lower() != "iso-8859-1" else "utf-8"
+        html = raw.decode(enc, "replace")
+    except Exception as exc:                                   # noqa: BLE001
+        name = type(exc).__name__
+        return ("dead" if "InvalidURL" in name or "NameResolution" in str(exc) else "blocked"), ""
+    return ("ok" if _names_in(html, ex) else "noname"), page_text(html)
+
+
+def fetch_news(ex: dict, today: _date) -> tuple[list[dict], list[str]]:
+    """(최근 한 달 기사, 실패 사유들). 국내 = 네이버 → 안 되면 구글, 해외 = 구글 영문 + 국내 기사."""
+    from bot import google_news_client as gn
+    from bot import naver_news_client as nn
+
+    def naver(q):
+        r = nn.fetch_news(q, days_back=WINDOW_DAYS, max_items=60)
+        return r, "" if r is not None else "네이버 뉴스 0건 또는 실패(키·로그 확인)"
+
+    def google(q, mk):
+        hl, gl, ceid = gn.locale_for_market(mk)
+        r = gn.fetch_news(q, days_back=WINDOW_DAYS, max_items=60, lang=hl, country=gl, ceid=ceid, empty_ok=True)
+        return r, "" if r is not None else "구글 뉴스 실패"
+    got, why = {}, []
+    lo = (today - timedelta(days=WINDOW_DAYS)).isoformat()
+    asks = []
+    if ex["news_market"] == "KR":
+        asks = [("naver", q) for q in ex["news"]]
+    else:
+        asks = [("google", q) for q in ex["news"]] + [("naver", next(a for a in ex["aliases"] if re.search("[가-힣]", a)))]
+    for src, q in asks:
+        try:
+            items, w = naver(q) if src == "naver" else google(q, ex["news_market"])
+            if items is None and src == "naver":
+                n_w = w
+                items, w = google(q, "KR")
+                w = f"{n_w} · {w}" if w else ""
+        except Exception as exc:                               # noqa: BLE001
+            items, w = None, f"뉴스 검색 실패({type(exc).__name__})"
+        if items is None:
+            why.append(w)
+            continue
+        for it in items:
+            d = iso_day(it.get("date"))
+            if not d or not lo <= d <= today.isoformat():
+                continue
+            head = f"{it.get('title')} {it.get('summary')}"
+            if not _names_in(head, ex):
+                continue
+            k = re.sub(r"[\W_]+", "", str(it.get("title") or "").lower())[:60]
+            got.setdefault(k, {"date": d, "title": clean(it.get("title"), 200), "source": clean(it.get("source"), 60),
+                               "url": str(it.get("link") or ""), "summary": clean(it.get("summary"), 500),
+                               "body_url": (it.get("naver_link") if "news.naver.com" in str(it.get("naver_link")) else "")
+                               or str(it.get("link") or "")})
+    return sorted(got.values(), key=lambda x: x["date"], reverse=True)[:MAX_NEWS], why
+
+
+NEWS_CHUNK = 15                    # 한 번의 AI 호출에 묶는 기사 수
+
+
+def news_points(ex: dict, items: list[dict], st: dict, meter: Meter) -> tuple[list[dict], str]:
+    """기사들에서 본인 발언만 → 근거 줄. 이미 읽은 기사는 다시 묻지 않고, 실패한 묶음은 다음 정리에서 다시 읽는다."""
+    seen = set(st.get("news_seen") or [])
+    new = [it for it in items if it["url"] and it["url"] not in seen]
+    if not new:
+        return [], ""
+    # 구글 뉴스 중계 주소는 본문으로 이어지지 않는다 — 제목·요약만 쓴다.
+    todo = [it for it in new if "news.google.com" not in it["body_url"]][:MAX_BODIES]
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        for it, (verdict, body) in zip(todo, pool.map(lambda x: open_page(x["body_url"], ex), todo), strict=True):
+            if verdict == "ok":
+                it["body"] = body[:3500]
+    out, why, done = [], "", []
+    for i in range(0, len(new), NEWS_CHUNK):
+        part = new[i:i + NEWS_CHUNK]
+        rows, w = _news_chunk(ex, part, meter)
+        if w:
+            why = w
+            continue
+        out += rows
+        done += [it["url"] for it in part]
+    st["news_seen"] = (done + list(st.get("news_seen") or []))[:1500]
+    return out, why
+
+
+def _news_chunk(ex: dict, new: list[dict], meter: Meter) -> tuple[list[dict], str]:
+    lines = "\n\n".join(f"[{i}] {it['date']} · {it['source']} · {it['title']}\n{it.get('body') or it['summary'] or '(제목만)'}"
+                        for i, it in enumerate(new))
+    prompt = f"""아래 기사들에서 **{ex['name']}** 본인이 한 말(직접 인용·인터뷰·기고문)만 골라 정리하세요.
+이 사람: {ex['role']}. {ex['identity']}
+규칙: 1) 기자·다른 사람의 해석, 그의 보유 공시를 풀이한 말은 제외. 2) 기사에 적힌 것만 — 짐작 금지. 3) 옛 발언을 다시 소개한
+기사면 said 에 그 발언의 날짜를 적고, 모르면 "옛 발언" 이라고 적을 것. 4) 시장·투자와 무관한 말은 제외.
+출력은 JSON 하나: {{"points": [{{"i": 기사번호, "said": "YYYY-MM-DD 또는 빈칸 또는 옛 발언", "kind": "{'|'.join(KINDS)}",
+ "asset": "대상", "text": "한국어 1~2문장", "quote": "원문 한 구절"}}]}} (최대 40개, 없으면 빈 목록)
+
+{lines}"""
+    txt, why = call_ai(prompt, model=MODEL_READ, meter=meter, thinking=2048)
+    if not txt:
+        return [], why
+    obj = parse_json(txt)
+    if obj is None:
+        return [], "AI 답을 읽지 못함(JSON 아님)"
+    out = []
+    for p in obj.get("points") if isinstance(obj.get("points"), list) else []:
+        try:
+            i = int(p.get("i"))
+            if i < 0:
+                continue
+            it = new[i]
+        except (AttributeError, TypeError, ValueError, IndexError):
+            continue
+        said = str(p.get("said") or "").strip()
+        d = iso_day(said)
+        if (said and not d) or (d and d > it["date"]):
+            continue                                           # 날짜를 모르는 옛 발언은 '최근 뷰' 의 근거가 못 된다
+        for q in parse_points({"points": [p]}):
+            out.append(dict(q, date=d or it["date"], src="뉴스", source=it["source"] or "뉴스", title=it["title"],
+                            url=it["url"]))
+    return out, ""
+
+
+def web_prompt(ex: dict, today: _date) -> str:
+    lo = today - timedelta(days=WINDOW_DAYS)
+    return f"""오늘은 {today.isoformat()}(KST) 입니다. **웹 검색**으로 {ex['name']}({', '.join(ex['aliases'])})이(가)
+{lo.isoformat()} ~ {today.isoformat()} 사이에 **직접 한 말**(인터뷰·방송·강연·기고·SNS)과 본인의 포지션을 찾으세요.
+이 사람: {ex['role']}. {ex['identity']}
+검색어 예: {' / '.join(ex['web'])} — 여러 번 바꿔 가며 찾고, 유튜브·신문·방송·팟캐스트·공시·기고를 모두 볼 것.
+규칙: 1) 검색으로 확인한 것만. 발언·날짜·주소를 지어내지 말 것 — 확실하지 않으면 뺄 것. 2) said 는 말한 날짜(재게시일이
+아니라). 창 밖의 옛 발언은 빼되, 평소 투자 원칙이면 kind 를 "원칙" 으로 넣을 것. 3) url 은 그 발언이 실제로 실린 화면의 주소.
+출력: JSON 하나만(설명 금지).
+{{"points": [{{"said": "YYYY-MM-DD", "kind": "{'|'.join(KINDS)}", "asset": "대상", "text": "한국어 1~2문장(숫자·조건 포함)",
+  "quote": "원문 한 구절", "source": "매체·프로그램", "title": "기사·영상 제목", "url": "주소"}}],
+ "videos": [{{"url": "이 기간 본인이 출연한 유튜브 영상 주소", "date": "YYYY-MM-DD"}}]}}
+points 최대 25개."""
+
+
+def web_points(ex: dict, today: _date, meter: Meter) -> tuple[list[dict], list[dict], str]:
+    """(확인된 근거 줄, 유튜브 영상들, 실패·버림 사유). 주소가 없는 화면이거나 본인 이름이 없는 화면이면 버린다."""
+    txt, why = call_ai(web_prompt(ex, today), model=MODEL_THINK, meter=meter, search=True, thinking=THINK_SEARCH)
+    if not txt:
+        return [], [], why
+    obj = parse_json(txt)
+    if obj is None:
+        return [], [], "웹 검색 답을 읽지 못함(JSON 아님)"
+    lo = (today - timedelta(days=WINDOW_DAYS)).isoformat()
+    vids = [{"url": v.get("url"), "date": iso_day(v.get("date"))} for v in (obj.get("videos") or [])
+            if isinstance(v, dict) and video_id(v.get("url"))]
+    rows, drop = [], 0
+    for p in obj.get("points") or []:
+        if not isinstance(p, dict):
+            continue
+        d, url = iso_day(p.get("said")), str(p.get("url") or "").strip()
+        got = parse_points({"points": [p]})
+        if not (d and got) or d > today.isoformat():
+            drop += 1
+            continue
+        if video_id(url):
+            vids.append({"url": url, "date": d})                                   # 영상은 직접 읽는다 — 검색이 옮긴 말을 쓰지 않는다
+            continue
+        if d < lo and got[0]["kind"] != "원칙":
+            drop += 1
+            continue
+        rows.append(dict(got[0], date=d, src="웹", source=clean(p.get("source"), 60) or "웹", url=url,
+                         title=clean(p.get("title"), 200)))
+    urls = sorted({r["url"] for r in rows})
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        verdict = dict(zip(urls, [v for v, _ in pool.map(lambda u: open_page(u, ex), urls)], strict=True))
+    out = []
+    for r in rows:
+        v = verdict.get(r["url"], "dead")
+        if v in ("dead", "noname"):
+            drop += 1
+            continue
+        out.append(dict(r, unopened=v == "blocked"))
+    return out, vids, (f"확인 안 된 {drop}건 제외" if drop else "")
+
+
+# ── 13F 공시 ────────────────────────────────────────────────────────────────────
+def parse_13f(xml: bytes) -> list[dict]:
+    """13F 보유표 → 종목·옵션별 합계 [{issuer, cls, cusip, pc, value, shares}]. value 는 달러로 맞춘다."""
+    import xml.etree.ElementTree as ET
+
+    from bot.edgar_client import _find_all, _find_text
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return []
+    agg: dict = {}
+    for tb in _find_all(root, "infoTable"):
+        issuer, cusip = _find_text(tb, "nameOfIssuer") or "", _find_text(tb, "cusip") or ""
+        pc = (_find_text(tb, "putCall") or "").upper()
+        try:
+            val, sh = float(_find_text(tb, "value") or 0), float(_find_text(tb, "sshPrnamt") or 0)
+        except ValueError:
+            continue
+        if not issuer or not cusip:
+            continue
+        r = agg.setdefault((cusip.upper(), pc), {"issuer": issuer, "cls": _find_text(tb, "titleOfClass") or "",
+                                                 "cusip": cusip.upper(), "pc": pc, "value": 0.0, "shares": 0.0})
+        r["value"] += val
+        r["shares"] += sh
+    rows = sorted(agg.values(), key=lambda r: r["value"], reverse=True)
+    # 금액 단위 — 2023 년부터 달러가 원칙인데 듀케인은 2026-09-30 분에도 **천 달러**로 적는다(실측: 총액 $4.5M·주당 $0.41).
+    # 단가의 가운데 값이 2달러도 안 되면 천 달러 단위로 본다.
+    px = sorted(r["value"] / r["shares"] for r in rows if r["shares"] and not r["pc"])
+    if px and px[len(px) // 2] < 2:
+        for r in rows:
+            r["value"] *= 1000
+    return rows
+
+
+def diff_13f(prev: list[dict], curr: list[dict], top: int = 12) -> dict:
+    """분기 비교 — 신규·청산·증가·감소(주식 수 기준). 분할로 보이는 것은 증감에서 빼고 따로 센다."""
+    p = {(r["cusip"], r["pc"]): r for r in prev}
+    c = {(r["cusip"], r["pc"]): r for r in curr}
+    tot = sum(r["value"] for r in curr) or 1.0
+    up, down, split = [], [], []
+    for k, r in c.items():
+        o = p.get(k)
+        if not o or not o["shares"] or not r["shares"]:
+            continue
+        ch = r["shares"] / o["shares"]
+        px = (r["value"] / r["shares"]) / (o["value"] / o["shares"]) if o["value"] and r["value"] else None
+        if px and (ch >= 1.9 or ch <= 0.55) and 0.7 <= ch * px <= 1.4:
+            split.append(r["issuer"])                          # 주식 수가 늘어난 만큼 단가가 줄었다 = 분할
+        elif abs(ch - 1) >= 0.02:
+            (up if ch > 1 else down).append(dict(r, pct=round((ch - 1) * 100), w=round(r["value"] / tot * 100, 1)))
+    w = lambda r: dict(r, w=round(r["value"] / tot * 100, 1))   # noqa: E731
+    new = sorted((w(r) for k, r in c.items() if k not in p), key=lambda r: -r["value"])
+    gone = sorted((r for k, r in p.items() if k not in c), key=lambda r: -r["value"])
+    return {"total": sum(r["value"] for r in curr), "n": len(curr), "top": [w(r) for r in curr[:15]], "new": new[:top],
+            "n_new": len(new), "gone": gone[:top], "n_gone": len(gone), "split": split[:top],
+            "up": sorted(up, key=lambda r: -r["value"])[:top], "down": sorted(down, key=lambda r: -r["value"])[:top],
+            "n_up": len(up), "n_down": len(down)}
+
+
+def _filing_rows(cik: str, acc: str) -> list[dict]:
+    from bot.edgar_client import _ARCH_BASE, _get as sec_get
+    plain = acc.replace("-", "")
+    base = _ARCH_BASE.format(cik=int(cik), acc=plain)
+    items, last = [], None
+    for idx in ("index.json", f"{acc}-index.json"):
+        try:
+            items = (sec_get(f"{base}/{idx}", timeout=20).json().get("directory") or {}).get("item") or []
+            if items:
+                break
+        except Exception as exc:                               # noqa: BLE001
+            last = exc
+    if not items:
+        raise RuntimeError(f"제출 목록을 못 받음({type(last).__name__ if last else '빈 목록'})")
+    for it in items:
+        name = str(it.get("name") or "")
+        if not name.lower().endswith(".xml") or name.lower() == "primary_doc.xml":
+            continue
+        rows = parse_13f(sec_get(f"{base}/{name}", timeout=30).content)
+        if rows:
+            return rows
+    raise RuntimeError("보유표 XML 을 찾지 못함")
+
+
+def fetch_filing(ex: dict, old: dict | None) -> tuple[dict | None, str]:
+    """(최신 13F 요약, 실패 사유). 같은 제출이면 저장분을 그대로 쓴다. 정정본(13F-HR/A)은 있다는 사실만 적는다."""
+    if not ex.get("cik"):
+        return None, ""
+    try:
+        from bot.edgar_client import _submissions
+        rec = ((_submissions(ex["cik"]) or {}).get("filings") or {}).get("recent") or {}
+        rows = list(zip(rec.get("form") or [], rec.get("filingDate") or [], rec.get("reportDate") or [],
+                        rec.get("accessionNumber") or [], strict=False))
+        hr = [r for r in rows if r[0] == "13F-HR"]
+        per: dict[str, tuple] = {}
+        for r in hr:
+            per.setdefault(r[2], r)
+        order = sorted(per, reverse=True)
+        if len(order) < 2:
+            return old, "13F 제출 이력을 못 받음"
+        cur, prv = per[order[0]], per[order[1]]
+        amended = any(r[0] == "13F-HR/A" and r[2] == cur[2] for r in rows)
+        if old and old.get("acc") == cur[3]:
+            return dict(old, amended=amended), ""
+        d = diff_13f(_filing_rows(ex["cik"], prv[3]), _filing_rows(ex["cik"], cur[3]))
+        return dict(d, acc=cur[3], filed=cur[1], period=cur[2], prev_period=prv[2], amended=amended,
+                    url=f"https://www.sec.gov/Archives/edgar/data/{int(ex['cik'])}/{cur[3].replace('-', '')}/"), ""
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("expert_view: 13F 실패 %s: %s", ex["key"], exc)
+        return old, f"13F 조회 실패({type(exc).__name__}: {clean(exc, 80)})"
+
+
+def _pos_name(r: dict) -> str:
+    nm = r["issuer"].title()
+    if re.search(r"ISHARES|INVESCO|VANGUARD|SPDR|SELECT SECTOR|PROSHARES|DIREXION|VANECK|\bETF\b", r["issuer"], re.I):
+        nm += f" {r.get('cls') or ''}".rstrip()                # 운용사 이름만으론 무슨 ETF 인지 모른다
+    return nm + {"PUT": " (풋옵션)", "CALL": " (콜옵션)"}.get(r.get("pc") or "", "")
+
+
+def filing_lines(f: dict | None) -> list[str]:
+    """13F 요약 → 근거로 넘기는 사실 줄(계산은 코드가 한 것)."""
+    if not f:
+        return []
+    amt = lambda v: f"${v / 1e9:.2f}B" if v >= 1e9 else f"${v / 1e6:.0f}M"   # noqa: E731
+    out = [f"13F 보유 총액 {amt(f['total'])} · {f['n']}종목({f['period']} 분기말 기준, {f['filed']} 제출)",
+           "상위 보유(비중): " + ", ".join(f"{_pos_name(r)} {r['w']}%" for r in f["top"])]
+    if f["new"]:
+        out.append(f"신규 편입 {f['n_new']}종목 중 큰 것: " + ", ".join(f"{_pos_name(r)} {r['w']}%" for r in f["new"]))
+    if f["gone"]:
+        out.append(f"전량 청산 {f['n_gone']}종목 중 큰 것(직전 분기 금액): "
+                   + ", ".join(f"{_pos_name(r)} {amt(r['value'])}" for r in f["gone"]))
+    if f["up"]:
+        out.append(f"비중 늘림 {f['n_up']}종목 중 큰 것(주식 수): " + ", ".join(f"{_pos_name(r)} +{r['pct']}%" for r in f["up"]))
+    if f["down"]:
+        out.append(f"비중 줄임 {f['n_down']}종목 중 큰 것(주식 수): " + ", ".join(f"{_pos_name(r)} {r['pct']}%" for r in f["down"]))
+    return out
+
+
+# ── 근거 묶음 ───────────────────────────────────────────────────────────────────
+def ev_id(e: dict) -> str:
+    return "e" + hashlib.sha1(f"{e.get('url')}|{e.get('t')}|{e.get('text')}".encode()).hexdigest()[:10]
+
+
+def add_evidence(st: dict, rows: list[dict], today: _date) -> int:
+    have = {e["id"] for e in st["evidence"]}
+    # 웹 검색은 같은 인터뷰를 매번 다른 문장으로 옮긴다 — 지난 정리에서 이미 읽은 화면은 다시 넣지 않는다.
+    old_urls = {e.get("url") for e in st["evidence"] if e.get("added") != today.isoformat()}
+    n = 0
+    for r in rows:
+        if r.get("src") == "웹" and r.get("url") in old_urls:
+            continue
+        e = {k: r.get(k) for k in ("date", "src", "source", "title", "url", "t", "kind", "asset", "text", "quote")}
+        for k in ("unopened", "date_approx"):
+            if r.get(k):
+                e[k] = True
+        e["id"] = ev_id(e)
+        if e["id"] in have or not e["date"]:
+            continue
+        have.add(e["id"])
+        st["evidence"].append(dict(e, added=today.isoformat()))
+        n += 1
+    cut = (today - timedelta(days=KEEP_DAYS)).isoformat()
+    st["evidence"] = sorted((e for e in st["evidence"] if e["date"] >= cut), key=lambda e: e["date"], reverse=True)
+    return n
+
+
+def video_rows(vid: str, rec: dict) -> list[dict]:
+    out = []
+    for p in rec.get("points") or []:
+        sec = to_sec(p.get("t"))
+        if sec is not None and rec.get("sec") and sec > rec["sec"]:
+            sec = None                                         # 영상 길이를 넘는 시각은 틀린 것 — 링크에 싣지 않는다
+        out.append(dict(p, t=p["t"] if sec is not None else "", date=rec["date"], src="해설" if rec.get("third") else "유튜브",
+                        source=rec.get("channel") or "유튜브", title=rec.get("title"), url=video_url(vid, sec),
+                        date_approx=rec.get("date_approx")))
+    return out
+
+
+def span_days(st: dict, today: _date) -> int:
+    """'현재 뷰' 로 읽는 기간 — 보통 한 달, 본인 발언이 드물면 `SPARSE_DAYS`."""
+    lo = (today - timedelta(days=WINDOW_DAYS)).isoformat()
+    n = sum(e["date"] >= lo and e["src"] != "해설" for e in st["evidence"])
+    return WINDOW_DAYS if n >= SPARSE_LINES else SPARSE_DAYS
+
+
+def window(st: dict, today: _date) -> tuple[list[dict], list[dict]]:
+    """(최근 한 달 근거 — 최신 순, 그보다 오래된 근거 중 원칙·직접 준 영상). 뒤엣것은 '배경' 으로만 쓴다."""
+    lo = (today - timedelta(days=span_days(st, today))).isoformat()
+    cur = [e for e in st["evidence"] if e["date"] >= lo and e["src"] != "해설"]
+    # 한 영상·한 매체가 목록을 다 차지하지 않게 날짜 순으로 자르되 출처마다 상한을 둔다.
+    per: dict[str, int] = {}
+    pick = []
+    for e in cur:
+        k = str(e.get("url") or "").split("&t=")[0]
+        per[k] = per.get(k, 0) + 1
+        if per[k] <= 18:
+            pick.append(e)
+    seeds = {video_id(u) for x in EXPERTS for u in x["seeds"]}
+    old = [e for e in st["evidence"] if e["date"] < lo and e["src"] != "해설" and (e.get("kind") == "원칙" or video_id(e.get("url")) in seeds)]
+    return pick[:MAX_POINTS], old[:20]
+
+
+def third_lines(st: dict, today: _date) -> list[dict]:
+    lo = (today - timedelta(days=WINDOW_DAYS)).isoformat()
+    return [e for e in st["evidence"] if e["date"] >= lo and e["src"] == "해설"][:MAX_THIRD_LINES]
+
+
+def ev_line(e: dict) -> str:
+    bits = [e["date"] + ("경" if e.get("date_approx") else ""), e["src"], e.get("source") or "", e.get("kind") or ""]
+    q = f' (원문: "{e["quote"]}")' if e.get("quote") else ""
+    a = f"[{e['asset']}] " if e.get("asset") else ""
+    return f"- {' · '.join(b for b in bits if b)}: {a}{e['text']}{q}"
+
+
+def material(st: dict, today: _date) -> str:
+    """정리와 답변이 같이 쓰는 재료 — 최근 한 달 발언 · 공시 · 배경(오래된 원칙)."""
+    cur, old = window(st, today)
+    parts = [f"## 최근 {span_days(st, today)}일 본인 발언({len(cur)}건, 최신 순)\n" + ("\n".join(map(ev_line, cur)) or "(없음)")]
+    f = filing_lines(st.get("filing"))
+    if f:
+        parts.append("## 공시(미국 상장 주식·옵션만 — 채권·현금·외환·공매도는 안 보이고, 분기말 뒤 바뀌었을 수 있음)\n"
+                     + "\n".join(f"- {x}" for x in f))
+    third = third_lines(st, today)
+    if third:
+        parts.append("## 제3자 해설이 전한 것(본인 말이 아님 — 참고만. 위 발언·공시와 어긋나면 버리고, 이것만으로 포지션을 단정하지 말 것)\n"
+                     + "\n".join(map(ev_line, third)))
+    if old:
+        parts.append("## 배경: 더 오래된 발언(원칙·맥락으로만 — '현재 뷰' 로 쓰지 말 것)\n" + "\n".join(map(ev_line, old)))
+    return "\n\n".join(parts)
+
+
+_MK = (("^KS11", "코스피"), ("^KQ11", "코스닥"), ("^GSPC", "S&P500"), ("^IXIC", "나스닥"), ("^SOX", "필라델피아 반도체"),
+       ("^TNX", "미국 10년 금리(%)"), ("^VIX", "VIX"), ("KRW=X", "원/달러"), ("DX-Y.NYB", "달러지수"), ("GC=F", "금"),
+       ("CL=F", "WTI"))
+
+
+def market_lines(today: _date | None = None) -> list[str]:
+    """지금 시장 숫자(야후 일봉 종가) — 발언 이후 시장이 얼마나 움직였는지 대조하는 재료. 못 받으면 빈 목록."""
+    from bot.finviz_client import yf_paused
+    if yf_paused():
+        return []
+    from bot.holdings_news import _yf_daily
+    today = today or now_kst().date()
+    got, why = _yf_daily([s for s, _ in _MK], (today - timedelta(days=50)).isoformat(),
+                         (today + timedelta(days=1)).isoformat())
+    if why:
+        log.warning("expert_view: 시장 숫자 실패: %s", why)
+    out = []
+    for s, nm in _MK:
+        bars = got.get(s) or {}
+        if len(bars) < 2:
+            continue
+        ds = sorted(bars)
+        last = bars[ds[-1]]
+        ref = next((d for d in reversed(ds) if d <= (_date.fromisoformat(ds[-1]) - timedelta(days=30)).isoformat()), ds[0])
+        ch = f"{last - bars[ref]:+.2f}%p" if s == "^TNX" else f"{(last / bars[ref] - 1) * 100:+.1f}%"
+        out.append(f"{nm} {last:,.2f} ({ds[-1]}) · {ref} 대비 {ch}")
+    return out
+
+
+# ── 정리 ────────────────────────────────────────────────────────────────────────
+SECTIONS = (("market", "🔭 지금 시장을 어떻게 보나"), ("position", "💼 포지션 — 무엇을 들고 무엇을 피하나"), ("outlook", "🗓️ 앞으로의 전망"),
+            ("action", "🧭 그래서 지금부터 어떻게 해야 하나"), ("triggers", "🔄 이 생각이 바뀔 조건"), ("logic", "🧠 지금의 페르소나 — 이 사람이 판단하는 방식"),
+            ("changes", "🆕 최근 달라진 점"))
+VIEWS = ("확대", "보유", "축소", "회피", "숏", "관망")
+
+
+def view_prompt(ex: dict, st: dict, today: _date, market: list[str]) -> str:
+    prev = st["views"][-1] if st["views"] else None
+    pv = "(첫 정리)"
+    if prev:
+        pv = f"{prev['at'][:10]} · {prev['stance_label']} · {prev['headline']}\n{prev['summary']}\n" + "\n".join(
+            f"- {p['asset']}: {p['view']} — {p['text']}" for p in prev.get("positions") or [])
+        if prev.get("logic"):
+            pv += f"\n[지난 페르소나]\n{prev['logic']}"
+    return f"""당신은 투자 전문가 한 사람을 오래 따라온 수석 투자전략가입니다. 오늘은 {today.isoformat()}(KST).
+대상: {ex['name']} — {ex['role']}. {ex['identity']}
+
+{material(st, today)}
+
+## 지금 시장 숫자(발언 이후 시장이 움직였는지 대조용)
+{chr(10).join(market) or '(받지 못함)'}
+
+## 지난 정리
+{pv}
+
+위 자료를 **전부 읽고 종합해서**, 이 사람이 지금 시장을 어떻게 보고 어떤 포지션이며 앞으로 어떻게 하라고 하는지 독자가 그의 머릿속을
+들여다보듯 이해하게 자세히 풀어 쓰세요. 발언을 나열하지 말고, 흩어진 말들을 하나의 논리로 엮어 "왜 그렇게 보는지 → 그래서 무엇을 하는지"
+가 이어지게 쓸 것.
+규칙:
+1) 각 칸은 여러 문단의 글입니다(문단 사이는 빈 줄). market 4~6문단, position·outlook·action·logic 3~5문단, triggers 2~3문단,
+   changes 1~2문단. 문단마다 3~5문장. 구체적인 숫자·시점·업종·종목·조건을 살려 쓸 것.
+2) 출처 표기·번호·링크를 글에 넣지 말 것. 다만 그가 실제로 한 말과 당신이 이어 붙인 해석은 문장으로 구분되게 쓸 것
+   ("~라고 말합니다" / "~로 읽힙니다").
+3) 자료에 없는 숫자·종목·포지션을 만들지 말 것. 자료가 얇은 칸은 짧게 쓰고, 모르는 것은 gaps 에.
+4) 발언이 서로 다르면 더 최근 말이 현재 뷰입니다. 말이 바뀐 흐름과 지난 정리와 달라진 점은 changes 에.
+5) 발언 뒤 시장이 크게 움직였으면 그 점을 감안해 지금 시점에서 어떻게 읽어야 하는지 쓸 것.
+6) logic 은 이 사람의 **페르소나**입니다. 질문란이 이 글을 읽고 그처럼 생각해 답하므로, 처음 보는 종목·상황을 줘도 그의 판단을 따라 할 수
+   있게 쓸 것: 무엇을 먼저 보고 어떤 순서로 판단하나 · 싸다/비싸다를 가르는 잣대 · 사고 나누고 자르는 습관과 비중 감각 · 절대 하지 않는 것 ·
+   지금 가장 신경 쓰는 변수 · 말투와 자주 쓰는 비유. 오래 변하지 않는 원칙과 **지금 시장 때문에 이번 달에 달라진 태도**를 구분하고,
+   지난 페르소나는 출발점으로 삼되 최근 발언과 어긋나면 고칠 것.
+7) 공시는 분기말 스냅샷이고 미국 상장분만이다 — 전체 포지션처럼 쓰지 말 것.
+8) 쉬운 한국어 존댓말, 3인칭. 뻔한 일반론("분산투자가 중요합니다" 류) 금지 — 이 사람만의 논리를 쓸 것.
+출력은 JSON 하나:
+{{"headline": "현재 관점 한 문장(60자 안팎)",
+ "stance": -2~2 정수(2 적극적 위험선호, 1 조심스러운 낙관, 0 중립·관망, -1 방어적, -2 강한 경계),
+ "summary": "핵심 요약 4~6문장",
+ "market": "", "position": "", "outlook": "", "action": "", "triggers": "", "logic": "", "changes": "",
+ "positions": [{{"asset": "대상", "view": "{'|'.join(VIEWS)}", "text": "이유·조건 한 문장"}}],
+ "gaps": "자료로는 알 수 없는 것 1~3문장"}}
+positions 는 자산·업종·종목별로 4~12줄."""
+
+
+def paras(v, n: int = 9000) -> str:
+    """AI 가 준 긴 글 — 태그·마크다운을 걷고 문단(빈 줄)만 남긴다."""
+    if isinstance(v, list):
+        v = "\n\n".join(str(x) for x in v if isinstance(x, str))
+    t = re.sub(r"<[^>]+>|\*\*|`", "", str(v if v is not None else ""))
+    ps = [" ".join(p.split()) for p in re.split(r"\n\s*\n|\n(?=\s*[-•·])", t)]
+    return "\n\n".join(re.sub(r"^#+\s*", "", p) for p in ps if p)[:n]
+
+
+def parse_view(txt: str) -> dict | None:
+    """AI 답 → 화면 기록. 핵심 칸(한 문장·태도·시장 진단)이 없으면 None."""
+    o = parse_json(txt)
+    if not o:
+        return None
+    try:
+        score = max(-2, min(2, int(round(float(o.get("stance"))))))
+    except (TypeError, ValueError):
+        return None
+    v = {"headline": clean(o.get("headline"), 200), "stance": score, "stance_label": STANCES[score],
+         "summary": paras(o.get("summary"), 2500), "gaps": paras(o.get("gaps"), 1200), "positions": []}
+    for k, _ in SECTIONS:
+        v[k] = paras(o.get(k))
+    for p in o.get("positions") if isinstance(o.get("positions"), list) else []:
+        if isinstance(p, dict) and clean(p.get("asset"), 60):
+            v["positions"].append({"asset": clean(p.get("asset"), 60), "text": clean(p.get("text"), 400),
+                                   "view": p.get("view") if p.get("view") in VIEWS else "관망"})
+    v["positions"] = v["positions"][:14]
+    return v if v["headline"] and v["market"] else None
+
+
+def basis_sig(st: dict, today: _date) -> str:
+    """정리의 재료가 지난번과 같은지 — 같으면 AI 를 다시 부르지 않는다(지시문이 바뀌면 다시 부른다)."""
+    cur, old = window(st, today)
+    ids = [e["id"] for e in cur] + ["|"] + [e["id"] for e in old] + [e["id"] for e in third_lines(st, today)] + [str((st.get("filing") or {}).get("acc"))]
+    import inspect
+    return hashlib.sha1((" ".join(ids) + inspect.getsource(view_prompt)).encode()).hexdigest()[:12]
+
+
+def update_expert(ex: dict, now: datetime | None = None) -> dict:
+    """전문가 한 명 — 수집 → 근거 누적 → 정리 → 저장. 실행 기록(run)을 돌려준다. 예외를 던지지 않는다."""
+    now = now or now_kst()
+    today = now.date()
+    t0 = time.monotonic()
+    st = load(ex["key"])
+    run = {"at": now.isoformat(timespec="minutes"), "ok": False, "why": "", "notes": [], "new": 0}
+    if st.get("_read_failed"):
+        return dict(run, why="저장분을 읽지 못해 이번 정리를 멈췄습니다(기록 보호)")
+    meter = Meter()
+
+    def step(name, fn, default):
+        try:
+            return fn()
+        except Exception as exc:                               # noqa: BLE001
+            log.exception("expert_view: %s — %s 단계 실패", ex["key"], name)
+            run["notes"].append(f"{name} 실패({type(exc).__name__})")
+            return default
+
+    first = not st["views"]
+    # 웹 검색을 먼저 — 여기서 찾은 영상 주소도 유튜브 단계가 읽는다.
+    w_rows, w_vids, w_why = step("웹 검색", lambda: web_points(ex, today, meter), ([], [], ""))
+    if w_why:
+        run["notes"].append(f"웹 검색: {w_why}")
+    cands, y_why = step("유튜브 찾기", lambda: find_videos(ex, st, today, w_vids), ([], []))
+    if y_why:
+        run["notes"].append("유튜브 찾기: " + " / ".join(y_why[:2]))
+    own = [v for v in cands if not v.get("third")]
+    third = [v for v in cands if v.get("third")]               # 해설은 정해진 수만 — 남은 것을 '못 읽은 것' 으로 세지 않는다
+    cap = MAX_VIDEOS_FIRST if first else MAX_VIDEOS
+    batch, left = own[:cap] + third[:MAX_THIRD_FIRST if first else MAX_THIRD], max(0, len(own) - cap)
+
+    def one(v):
+        try:
+            return v, read_video(ex, v, meter)
+        except Exception as exc:                               # noqa: BLE001
+            log.exception("expert_view: 영상 %s 실패", v["id"])
+            return v, {"status": "fail", "why": type(exc).__name__, "title": v.get("title"), "points": []}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for v, rec in pool.map(one, batch):
+            rec["tries"] = (st["videos"].get(v["id"]) or {}).get("tries", 0) + 1
+            st["videos"][v["id"]] = rec
+            if rec["status"] == "ok" and rec.get("date"):
+                run["new"] += add_evidence(st, video_rows(v["id"], rec), today)
+    run["videos"] = {"read": sum(st["videos"][v["id"]]["status"] == "ok" for v in batch), "tried": len(batch), "left": left}
+    bad = [st["videos"][v["id"]] for v in batch if st["videos"][v["id"]]["status"] == "fail"]
+    if bad:
+        run["notes"].append(f"영상 {len(bad)}개를 읽지 못함(예: {clean(bad[0].get('title'), 40)} — {clean(bad[0].get('why'), 120)})")
+    if left:
+        run["notes"].append(f"새 영상 {left}개는 다음 정리에서 읽습니다")
+    items, n_why = step("뉴스", lambda: fetch_news(ex, today), ([], []))
+    if n_why:
+        run["notes"].append("뉴스: " + " / ".join(dict.fromkeys(n_why)))
+    n_rows, why = step("뉴스 읽기", lambda: news_points(ex, items, st, meter), ([], ""))
+    if why:
+        run["notes"].append(f"뉴스 읽기: {why}")
+    run["news"] = len(items)
+    run["new"] += add_evidence(st, n_rows + w_rows, today)
+    st["filing"], f_why = fetch_filing(ex, st.get("filing"))
+    if f_why:
+        run["notes"].append(f_why)
+    save(ex["key"], st)                                        # 정리가 실패해도 모은 근거는 남는다
+
+    cur, _ = window(st, today)
+    sig = basis_sig(st, today)
+    if not cur and not st.get("filing") and not third_lines(st, today):
+        run["why"] = f"최근 {WINDOW_DAYS}일 근거를 하나도 모으지 못했습니다"
+    elif st["views"] and st["views"][-1].get("sig") == sig:
+        st["views"][-1]["checked"] = run["at"]
+        run.update(ok=True, same=True)
+    else:
+        market = step("시장 숫자", lambda: market_lines(today), [])
+        prompt = view_prompt(ex, st, today, market)
+        view = None
+        for _ in range(2):                                     # 형식이 깨진 답은 한 번 더
+            txt, why = call_ai(prompt, model=MODEL_THINK, meter=meter, thinking=THINK_VIEW)
+            view = parse_view(txt) if txt else None
+            if view or not txt:
+                break
+            why = "AI 정리 형식을 읽지 못함"
+        if view:
+            view.update(at=run["at"], checked=run["at"], sig=sig, market_now=market, n_ev=len(cur), span=span_days(st, today),
+                        newest=cur[0]["date"] if cur else None)
+            st["views"] = (st["views"] + [view])[-KEEP_VIEWS:]
+            run["ok"] = True
+        else:
+            run["why"] = why or "정리 실패"
+    run.update(cost_usd=round(meter.usd, 4), calls=meter.calls, sec=round(time.monotonic() - t0))
+    run["notes"] = [clean(n, 300) for n in run["notes"]][:8]
+    st["runs"] = (st["runs"] + [run])[-60:]
+    save(ex["key"], st)
+    return run
+
+
+# ── 텔레그램 ────────────────────────────────────────────────────────────────────
+def dashboard_url() -> str:
+    from bot.daily_byte_board import dashboard_base
+    return dashboard_base().rstrip("/") + "/" + PAGE
+
+
+def telegram_text(results: list[tuple[dict, dict, dict]], now: datetime) -> str:
+    """[(전문가, 저장분, 실행 기록)] → 채널 글(HTML)."""
+    import html as _h
+    e = _h.escape
+    out = [f"👁️ <b>전문가뷰 — {now:%Y.%m.%d %H:%M}</b>",
+           f"<i>최근 {WINDOW_DAYS}일 공개 발언·공시를 AI 가 정리한 것 — 본인이 확인한 내용이 아닙니다</i>"]
+    for ex, st, run in results:
+        v = st["views"][-1] if st["views"] else None
+        flag = "🇰🇷" if ex["region"] == "KR" else "🌍"
+        out += ["", f"{flag} <b>{e(ex['name'])}</b>" + (f" · {e(v['stance_label'])}" if v else "")]
+        if not run.get("ok"):
+            out.append(f"⚠️ 이번 정리 실패: {e(run.get('why') or '사유 미기록')}" + (f" — 아래는 {v['at'][:10]} 정리" if v else ""))
+        if not v:
+            continue
+        if run.get("same"):
+            out.append(f"새 발언·공시가 없어 {v['at'][:10]} 정리를 그대로 둡니다.")
+        out.append(f"<b>{e(v['headline'])}</b>")
+        if run.get("same"):
+            continue
+        out.append(e(v["summary"]))
+        for lab, rows in (("포지션", [f"{r['asset']} {r['view']} — {r['text']}" for r in v["positions"][:6]]),
+                          ("지금부터", v["action"].split("\n\n")[:2])):
+            if any(rows):
+                out.append(f"\n<b>{lab}</b>")
+                out += [f"• {e(x[:420])}" for x in rows if x]
+    out += ["", f'📊 <a href="{e(dashboard_url())}">전체 보기 · 질문하기</a>']
+    return "\n".join(out)
+
+
+# ── 실행 ────────────────────────────────────────────────────────────────────────
+def run_all(*, push: bool = True, only: str | None = None) -> int:
+    with flock("run", wait=False) as got:
+        if not got:
+            print("이미 정리가 돌고 있습니다 — 이번 실행은 건너뜁니다.")
+            return 0
+        res = []
+        for ex in EXPERTS:
+            if only and ex["key"] != only:
+                continue
+            print(f"▶ {ex['name']} 수집·정리 시작", flush=True)
+            run = update_expert(ex)
+            print(f"  {'✅' if run['ok'] else '❌'} 새 근거 {run['new']}건 · {run.get('why') or '정리 완료'} · "
+                  f"${run.get('cost_usd', 0):.3f} · {run.get('sec', 0)}초" + "".join(f"\n  · {n}" for n in run["notes"]), flush=True)
+            res.append((ex, load(ex["key"]), run))
+            regenerate()                                       # 한 명이 끝날 때마다 화면에
+        if res and push:
+            from bot.us_market_daily import push_telegram_sync
+            push_telegram_sync(telegram_text(res, now_kst()))
+        return 0 if all(r["ok"] for _, _, r in res) else 1
+
+
+def regenerate() -> bool:
+    from bot.expert_view_page import regenerate as _r
+    return _r()
+
+
+def check(out=print) -> int:
+    out(f"# expert_view --check · {now_kst():%Y-%m-%d %H:%M} KST")
+    rc = 0
+    for ex in EXPERTS:
+        st = load(ex["key"])
+        cur, old = window(st, now_kst().date())
+        v, r = (st["views"] or [None])[-1], (st["runs"] or [None])[-1]
+        out(f"\n■ {ex['name']} — 근거 {len(cur)}건(최근 {span_days(st, now_kst().date())}일) + 배경 {len(old)}건 · 정리 {len(st['views'])}회")
+        kinds: dict[str, int] = {}
+        for x in st["videos"].values():
+            kinds[x.get("status", "?")] = kinds.get(x.get("status", "?"), 0) + 1
+        out(f"  영상: {kinds or '없음'} · 13F: {(st.get('filing') or {}).get('period') or '—'}")
+        if not r:
+            out("  ❓ 아직 실행 기록이 없습니다 — 첫 정리를 기다리는 중")
+            rc = rc or 2
+            continue
+        out(f"  마지막 실행 {r['at']} {'✅' if r['ok'] else '❌ ' + r['why']} · ${r.get('cost_usd', 0):.3f} · {r.get('sec')}초")
+        for n in r["notes"]:
+            out(f"   · {n}")
+        for vid, x in list(st["videos"].items())[-12:]:
+            out(f"   - {x.get('date') or '?'} {x.get('status')} {len(x.get('points') or [])}줄 {vid} {clean(x.get('title'), 50)}"
+                + (f" ({clean(x.get('why'), 80)})" if x.get("why") else ""))
+        if v:
+            out(f"  현재 뷰({v['at']}): {v['stance_label']} — {v['headline']}")
+        if not r["ok"]:
+            rc = 1
+    return rc
+
+
+def probe(out=print) -> int:
+    """원천이 지금 답하는지만 잰다 — AI 호출 0, 저장 0."""
+    from bot.genai_factory import llm_ready
+    out(f"# expert_view --probe · {sys.executable} · AI 키 {'있음' if llm_ready() else '없음 ❌'}")
+    rc = 0 if llm_ready() else 1
+    today = now_kst().date()
+    for ex in EXPERTS:
+        out(f"\n■ {ex['name']}")
+        st = {"evidence": [], "videos": {}, "views": []}
+        vids, why = find_videos(ex, st, today)
+        found = [v for v in vids if not v.get("seed")]
+        out(f"  유튜브: 최근 {WINDOW_DAYS}일 후보 {len(found)}개 {'✅' if found else '❌'}" + (f" · {why}" if why else ""))
+        for v in vids[:6]:
+            out(f"   - {v.get('rel') or '날짜 미상'} {v['id']} {'[해설] ' if v.get('third') else ''}{clean(v.get('title'), 60)} · {v.get('channel')}")
+        news, nw = fetch_news(ex, today)
+        out(f"  뉴스: {len(news)}건 {'✅' if news else '❌' if nw else '(0건)'}" + (f" · {nw}" if nw else ""))
+        if ex.get("cik"):
+            f, fw = fetch_filing(ex, None)
+            out(f"  13F: {f['period'] + ' · ' + str(f['n']) + '종목 ✅' if f else '❌ ' + fw}")
+            for ln in filing_lines(f):
+                out(f"   · {ln[:200]}")
+            rc = rc if f else 1
+        rc = rc if found else 1
+    return rc
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    ap = argparse.ArgumentParser(description="전문가뷰 — 수집·정리")
+    ap.add_argument("--check", action="store_true", help="저장 상태(읽기 전용)")
+    ap.add_argument("--probe", action="store_true", help="원천 응답만 확인(AI 호출 0)")
+    ap.add_argument("--no-push", action="store_true", help="텔레그램 없이 정리")
+    ap.add_argument("--only", choices=[x["key"] for x in EXPERTS])
+    a = ap.parse_args(argv)
+    if a.check:
+        return check()
+    if a.probe:
+        return probe()
+    from bot import feed_health
+    feed_health.mark(FEED)
+    return run_all(push=not a.no_push, only=a.only)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    import dotenv
+    dotenv.load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
+    sys.exit(main())

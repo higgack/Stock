@@ -4187,7 +4187,7 @@ def day_fragments(records: list[dict], now: datetime) -> dict[str, str]:
     return {frag_name(r["date"]): _day_body(r, final=r["date"] not in live, now=now) for r in recs[1:]}
 
 
-def _cost_line(now: datetime) -> str:
+def _cost_line(now: datetime, subsystem: str = SUBSYSTEM) -> str:
     """오늘 / 이번 달 / 누적(KST) — 비용 카드와 같은 3창·같은 환율(`usage_tracker.KRW_PER_USD`).
     usage.jsonl 을 **한 번만** 읽는다(15분마다 재생성한다). 누적 = 파일 합 + 30일 로테이션으로 빠진 이
     보드 몫(`rollup_cost_by_subsystem`) — 파일 합만이면 '누적' 이 조용히 '최근 30일' 이 된다(리뷰 2026-10-12,
@@ -4196,16 +4196,16 @@ def _cost_line(now: datetime) -> str:
         from bot.usage_tracker import KRW_PER_USD, USAGE_LOG, rollup_cost_by_subsystem
         t0 = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         m0 = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0).timestamp()
-        tot = [0.0, 0.0, rollup_cost_by_subsystem().get(SUBSYSTEM, 0.0)]
+        tot = [0.0, 0.0, rollup_cost_by_subsystem().get(subsystem, 0.0)]
         with open(USAGE_LOG, encoding="utf-8") as fh:
             for line in fh:
-                if SUBSYSTEM not in line:
+                if subsystem not in line:
                     continue
                 try:
                     r = json.loads(line)
                 except ValueError:
                     continue
-                if r.get("type") != "llm_call" or r.get("subsystem") != SUBSYSTEM:
+                if r.get("type") != "llm_call" or r.get("subsystem") != subsystem:
                     continue
                 c, ts = float(r.get("cost_usd") or 0), float(r.get("ts") or 0)
                 tot[2] += c
@@ -4216,7 +4216,7 @@ def _cost_line(now: datetime) -> str:
     except FileNotFoundError:
         try:
             from bot.usage_tracker import KRW_PER_USD, rollup_cost_by_subsystem
-            return f"₩0 / ₩0 / ₩{int(round(rollup_cost_by_subsystem().get(SUBSYSTEM, 0.0) * KRW_PER_USD)):,}"
+            return f"₩0 / ₩0 / ₩{int(round(rollup_cost_by_subsystem().get(subsystem, 0.0) * KRW_PER_USD)):,}"
         except Exception:                                      # noqa: BLE001
             return "₩0 / ₩0 / ₩0"
     except Exception:                                          # noqa: BLE001

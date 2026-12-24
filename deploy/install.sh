@@ -54,6 +54,7 @@ for unit in \
     daily-byte-weekly-us.service    daily-byte-weekly-us.timer \
     us-market-daily.service         us-market-daily.timer \
     supply-chain-tracker.service    supply-chain-tracker.timer \
+    expert-view.service             expert-view.timer \
     blog-watch.service              blog-watch.timer \
     realestate-byte.service         realestate-byte.timer \
     realestate-byte-monthly.service realestate-byte-monthly.timer \
@@ -187,6 +188,13 @@ if [ -f "$DEPLOY_DIR/cheongyak-byte.timer" ]; then
 fi
 if [ -f "$DEPLOY_DIR/supply-chain-tracker.timer" ]; then
     systemctl enable --now supply-chain-tracker.timer
+fi
+if [ -f "$DEPLOY_DIR/expert-view.timer" ]; then
+    systemctl enable --now expert-view.timer
+    # 첫 정리 — 저장분이 없으면 다음 월·금까지 화면이 비므로 설치 때 한 번 바로 돌린다(뒤에서).
+    if [ ! -d /home/higgack/.tradingagents/expert_view ]; then
+        systemctl start --no-block expert-view.service || true
+    fi
 fi
 if [ -f "$DEPLOY_DIR/reddit-insider-watch.timer" ]; then
     systemctl enable --now reddit-insider-watch.timer

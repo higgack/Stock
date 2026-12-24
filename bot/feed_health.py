@@ -37,6 +37,7 @@ _MAX_GAP_H: dict[str, float] = {
     # 주말을 통째로 건너도 안 울리게 넉넉히(#27 경계는 넉넉하게).
     "daily_byte_kr": 80.0,
     "daily_byte_us": 80.0,
+    "expert_view": 120.0,   # 월 09:00 → 금 18:00 이 105시간(긴 쪽)
 }
 
 

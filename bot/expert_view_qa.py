@@ -1,0 +1,256 @@
+"""👁️ 전문가뷰 질문란 — 전문가의 현재 뷰(최근 한 달 발언·공시)에 비춰 내 질문에 답한다(사용자 2026-12-24).
+
+"지금 삼성전자를 가격 얼마에 매수하는건 어떻게 보는가라는 질문을 던지면 그 전문가의 현재뷰에 따른 입장으로 전략을 세워주는 거야".
+
+답은 그의 현재 뷰를 바탕으로 한 분석적 의견이다("질문했을때 그것에 바탕으로 분석적이고 합리적인 의견을 주면 돼는거야"). 대시보드 서버가
+접수해 뒤에서 만들고(1~2분) 화면이 물어 간다. 가격은 코드가 받은 값을 준다 — AI 가 지어내지 않게. 전문가 본인의 답이 아니다.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+import uuid
+from datetime import datetime, timedelta
+
+from bot import expert_view as ev
+
+log = logging.getLogger("bot.expert_view_qa")
+
+MAX_Q = 600                        # 질문 글자 상한
+KEEP_QA = 200
+MAX_RUNNING = 3
+STALE_MIN = 15                     # 이보다 오래 '작성 중' 이면 서버가 도중에 재시작된 것
+VERDICTS = ("매수 가능", "나눠서 매수", "기다림", "보유", "줄이기", "피하기", "판단 어려움")
+_LOCK = threading.Lock()
+
+
+def _path(key: str):
+    return ev.DIR / f"qa_{key}.json"
+
+
+def load_qa(key: str) -> list[dict]:
+    """질문 목록(최신 순). 파일이 깨졌으면 예외 — 빈 목록으로 보면 다음 저장이 기록을 지운다."""
+    try:
+        d = json.loads(_path(key).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return []
+    if not isinstance(d, list):
+        raise ValueError("질문 기록이 목록이 아님")
+    return d
+
+
+def _save(key: str, rows: list[dict]) -> None:
+    ev.atomic_write(_path(key), json.dumps(rows[:KEEP_QA], ensure_ascii=False, indent=1))
+
+
+def _update(key: str, qid: str, patch: dict) -> None:
+    with _LOCK, ev.flock(f"qa_{key}"):
+        rows = load_qa(key)
+        for r in rows:
+            if r["id"] == qid:
+                r.update(patch)
+        _save(key, rows)
+
+
+def is_stale(r: dict, now: datetime | None = None) -> bool:
+    try:
+        return r.get("status") == "running" and (now or ev.now_kst()) - datetime.fromisoformat(r["at"]) > timedelta(minutes=STALE_MIN)
+    except (KeyError, TypeError, ValueError):
+        return True
+
+
+def ask(key: str, question: str, *, start=True) -> dict:
+    """질문 접수 → {ok, id} 또는 {ok: False, error}. 답은 뒤에서 만든다."""
+    ex = ev.expert(key)
+    q = " ".join(str(question or "").split())
+    if not ex:
+        return {"ok": False, "error": "모르는 전문가입니다"}
+    if len(q) < 4:
+        return {"ok": False, "error": "질문을 조금 더 자세히 적어 주십시오"}
+    if len(q) > MAX_Q:
+        return {"ok": False, "error": f"질문은 {MAX_Q}자까지입니다(지금 {len(q)}자)"}
+    from bot.genai_factory import llm_ready
+    if not llm_ready():
+        return {"ok": False, "error": "AI 키(GOOGLE_API_KEY)가 없어 답을 만들 수 없습니다"}
+    st = ev.load(key)
+    if not st["views"]:
+        return {"ok": False, "error": "아직 이 전문가의 뷰 정리가 없습니다 — 첫 정리(월 09:00 · 금 18:00) 뒤에 물어봐 주십시오"}
+    with _LOCK, ev.flock(f"qa_{key}"):
+        rows = load_qa(key)
+        live = [r for r in rows if r.get("status") == "running" and not is_stale(r)]
+        dup = next((r for r in live if r["q"] == q), None)
+        if dup:
+            return {"ok": True, "id": dup["id"], "dup": True}
+        if len(live) >= MAX_RUNNING:
+            return {"ok": False, "error": f"답을 만드는 중인 질문이 {len(live)}개 있습니다 — 끝난 뒤 다시 물어봐 주십시오"}
+        rec = {"id": uuid.uuid4().hex[:12], "at": ev.now_kst().isoformat(timespec="seconds"), "q": q, "status": "running"}
+        _save(key, [rec] + rows)
+    if start:
+        threading.Thread(target=answer, args=(key, rec["id"], q), daemon=True, name=f"expert-qa-{rec['id']}").start()
+    return {"ok": True, "id": rec["id"]}
+
+
+def delete(key: str, qid: str) -> bool:
+    if not ev.expert(key):
+        return False
+    with _LOCK, ev.flock(f"qa_{key}"):
+        rows = load_qa(key)
+        left = [r for r in rows if r["id"] != qid]
+        if len(left) == len(rows):
+            return False
+        _save(key, left)
+    return True
+
+
+# ── 재료 ────────────────────────────────────────────────────────────────────────
+def find_targets(q: str, meter: ev.Meter) -> list[dict]:
+    """질문 속 종목 → [{name, ticker}] (최대 3). 이름·티커는 AI 가 짚고, 티커 확정은 레포의 해석기가 한다."""
+    prompt = f"""질문에서 상장 주식·ETF 만 골라 JSON 으로 주세요: {{"items": [{{"name": "정식 종목명(한국 종목은 한글)", "ticker": "야후 티커를 확실히 알 때만"}}]}}
+지수·금리·환율·업종은 넣지 말 것. 없으면 빈 목록. 최대 3개.
+질문: {q}"""
+    txt, why = ev.call_ai(prompt, model="gemini-2.5-flash-lite", meter=meter, retries=(5,))
+    if why:
+        log.warning("expert_view_qa: 종목 찾기 실패: %s", why)
+    out, seen = [], set()
+    items = (ev.parse_json(txt) or {}).get("items")
+    for it in items if isinstance(items, list) else []:
+        if not isinstance(it, dict):
+            continue
+        nm, tk = ev.clean(it.get("name"), 60), str(it.get("ticker") or "").strip().upper()
+        t = None
+        try:
+            from bot.dashboard import resolve_name_to_ticker
+            t = resolve_name_to_ticker(nm) if nm else None
+        except Exception as exc:                               # noqa: BLE001
+            log.warning("expert_view_qa: %s 해석 실패: %s", nm, exc)
+        t = t or (tk if re.fullmatch(r"[A-Z0-9][A-Z0-9.\-^=]{0,11}", tk) else None)
+        if t and t not in seen:
+            seen.add(t)
+            out.append({"name": nm or t, "ticker": t})
+    return out[:3]
+
+
+_FMT = (("price", "현재가"), ("mcap", "시가총액"), ("trailingPE", "PER(후행)"), ("forwardPE", "PER(선행)"), ("priceToBook", "PBR"),
+        ("w52_low", "52주 최저"), ("w52_high", "52주 최고"), ("w52_pos_label", "52주 범위 위치"), ("target_mean", "증권사 평균 목표가"),
+        ("dividendYield", "배당수익률"))
+
+
+def quote_line(t: dict) -> tuple[str, bool]:
+    """종목 하나의 지금 숫자 한 줄 — 종목분석 화면과 같은 함수(`build_live_quote`)가 준 값."""
+    try:
+        from bot.dashboard import build_live_quote
+        d = build_live_quote(t["ticker"])
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("expert_view_qa: %s 시세 실패: %s", t["ticker"], exc)
+        d = None
+    f = (d or {}).get("fmt") or {}
+    if not f.get("price"):
+        return f"{t['name']}({t['ticker']}): 시세를 받지 못함", False
+    body = " · ".join(f"{lab} {f[k]}" for k, lab in _FMT if f.get(k))
+    return f"{t['name']}({t['ticker']}): {body} ({(d.get('meta') or {}).get('ts') or ''} KST 조회)", True
+
+
+def view_text(v: dict) -> str:
+    out = [f"한 문장: {v['headline']} (태도: {v['stance_label']})", v["summary"]]
+    out += [f"[{title}]\n{v[k]}" for k, title in ev.SECTIONS if v.get(k)]
+    out += [f"- {p['asset']}: {p['view']} — {p['text']}" for p in v.get("positions") or []]
+    return "\n\n".join(out)
+
+
+def qa_prompt(ex: dict, st: dict, q: str, quotes: list[str], market: list[str], past: list[dict]) -> str:
+    now = ev.now_kst()
+    v = st["views"][-1]
+    before = "\n".join(f"- 질문: {p['q']}\n  답: {(p.get('a') or {}).get('conclusion')}" for p in past) or "(없음)"
+    return f"""당신은 최근 한 달의 공개 발언과 포지션으로 만든 **{ex['name']}의 AI 페르소나**입니다(본인이 아니며 화면에도 그렇게 표시됩니다). 지금은 {now:%Y-%m-%d %H:%M}(KST).
+아래 페르소나의 판단 순서·잣대·습관 그대로 생각해, 사용자의 질문에 **그의 지금 관점에서** 분석적이고 합리적인 의견을 주세요. 대상: {ex['role']}. {ex['identity']}
+
+## 이 사람의 현재 뷰({v['at'][:10]} 정리)
+{view_text(v)}
+
+{ev.material(st, now.date())}
+
+## 지금 시장 숫자
+{chr(10).join(market) or '(받지 못함)'}
+
+## 질문 속 종목의 지금 숫자
+{chr(10).join(quotes) or '(종목이 없거나 받지 못함)'}
+
+## 앞선 질문과 답
+{before}
+
+## 질문
+{q}
+
+규칙:
+1) 질문에 정면으로 답할 것. 살지 말지, 얼마에, 어떻게 나눠서, 비중은 얼마까지, 어디서 멈출지처럼 **실행할 수 있는 전략**까지.
+   사용자가 가격을 말했으면 지금 가격과 견줘 그 가격이 어떤 의미인지(밸류에이션·52주 범위·그가 말한 조건) 분석할 것.
+2) 이 대상을 최근 직접 언급했으면 그 말을 살려 답하고, 없으면 "이 종목을 직접 말한 적은 없지만 제 기준을 대입하면" 처럼 밝힌 뒤 추론할 것.
+3) 웹 검색으로 질문 대상의 최근 사실(실적·수급·뉴스·정책)을 확인해 분석에 쓸 것. 가격은 위 '지금 숫자' 만 쓸 것. 숫자를 지어내지 말 것.
+4) 결론을 질문자가 듣고 싶은 쪽으로 맞추지 말 것 — 그라면 반대했을 일이면 반대하고, 이 관점의 약점이나 지금 상황과 안 맞는 부분은
+   마지막 칸에서 한 걸음 물러나 솔직하게 쓸 것.
+5) 자세히 풀어 쓸 것: 한 칸에 2~4문단, 문단마다 3~5문장. 출처 표기·번호·링크는 넣지 말 것. 쉬운 한국어 존댓말, **1인칭**("저라면", "제가 보는 건").
+   그의 말투와 비유는 살리되, 실제로 하지 않은 발언·경험·보유 종목·매매를 있었던 일처럼 말하거나 따옴표로 지어내지 말 것.
+출력: JSON 하나만(설명·코드펜스 금지).
+{{"verdict": "{'|'.join(VERDICTS)}", "conclusion": "결론 3~4문장",
+ "sections": [{{"title": "소제목", "text": "여러 문단"}}]}}
+sections 는 질문에 맞게 4~6칸. 보통 이런 순서: 제가 보는 이 질문의 핵심 → 지금 상황·가격 분석 → 구체적인 전략(진입·분할·비중·멈출 기준) →
+상황별 대응(오를 때·내릴 때) → 이 의견이 틀릴 수 있는 경우와 확인할 것."""
+
+
+def parse_answer(txt: str) -> dict | None:
+    o = ev.parse_json(txt)
+    if not o:
+        return None
+    secs = [{"title": ev.clean(x.get("title"), 80), "text": ev.paras(x.get("text"), 6000)}
+            for x in (o.get("sections") if isinstance(o.get("sections"), list) else []) if isinstance(x, dict)]
+    a = {"verdict": o.get("verdict") if o.get("verdict") in VERDICTS else "판단 어려움",
+         "conclusion": ev.paras(o.get("conclusion"), 2000), "sections": [x for x in secs if x["text"]][:8]}
+    return a if a["conclusion"] and a["sections"] else None
+
+
+def answer(key: str, qid: str, q: str) -> dict:
+    """질문 하나의 답을 만들어 저장한다. 어떤 실패도 화면에 사유로 남는다."""
+    meter = ev.Meter()
+    try:
+        ex, st = ev.expert(key), ev.load(key)
+        targets = find_targets(q, meter)
+        got = [quote_line(t) for t in targets]
+        quotes = [g[0] for g in got]
+        try:
+            market = ev.market_lines()
+        except Exception as exc:                               # noqa: BLE001
+            log.warning("expert_view_qa: 시장 숫자 실패: %s", exc)
+            market = []
+        past = [r for r in load_qa(key) if r["id"] != qid and r.get("status") == "done"][:3]
+        prompt = qa_prompt(ex, st, q, quotes, market, past)
+        a, why = None, ""
+        for _ in range(2):
+            txt, why = ev.call_ai(prompt, model=ev.MODEL_THINK, meter=meter, search=True, thinking=8192, retries=(20,))
+            a = parse_answer(txt) if txt else None
+            if a or not txt:
+                break
+            why = "AI 답 형식을 읽지 못했습니다"
+        patch = ({"status": "done", "a": a, "quotes": quotes, "tickers": targets, "view_at": st["views"][-1]["at"]} if a
+                 else {"status": "fail", "why": why or "답을 만들지 못했습니다"})
+    except Exception as exc:                                   # noqa: BLE001
+        log.exception("expert_view_qa: %s 답변 실패", qid)
+        patch = {"status": "fail", "why": f"답변 도중 오류({type(exc).__name__})"}
+    patch.update(done=ev.now_kst().isoformat(timespec="seconds"), cost_usd=round(meter.usd, 4))
+    try:
+        _update(key, qid, patch)
+    except Exception:                                          # noqa: BLE001
+        log.exception("expert_view_qa: %s 답 저장 실패", qid)
+    return patch
+
+
+def api_list(key: str) -> dict:
+    """화면이 물어 가는 질문·답 목록 — HTML 은 서버가 그린다(이스케이프를 한 곳에서)."""
+    if not ev.expert(key):
+        return {"ok": False, "error": "모르는 전문가입니다"}
+    from bot.expert_view_page import cost_line, qa_html
+    rows = load_qa(key)
+    return {"ok": True, "running": sum(r.get("status") == "running" and not is_stale(r) for r in rows),
+            "html": "".join(qa_html(r, i == 0) for i, r in enumerate(rows)), "n": len(rows),
+            "cost": cost_line(ev.now_kst())}

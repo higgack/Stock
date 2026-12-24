@@ -1101,7 +1101,7 @@ _HELP_TEXT = """🧠 <b>주식분석 봇</b>
  🌍 <b>Main</b> — 글로벌스냅샷·매크로(금리·물가·환율) · 다가오는 실적(한·미·일·대·중·홍 · 🗓️주간 어닝 캘린더 미국) · 리서치 액션(한국 기업/산업/전략 + 미국 TP) · 관심종목(한글명·시총·현재/예상 PER·등락·★중요표시+중요만 필터·정렬/필터 · 5분 주기 갱신) · 📋DART 공시(40+종 구조화 카드 · 중요 🔥호재/🚨악재/⚖️판단·⚠️미파싱 색상 + 카테고리 필터 · 📊유의 분류 과거통계 · CSV) · 업종등락 + 🏯ASIA(신고저·급등락·거래량상위·장전/장후·NXT) · 🗞️보유종목 News(매일 07:00·19:00 + 자산 기록 변경 시 새 종목 즉시 · 보유 종목 뉴스·텔레그램 → AI Pros/Cons(업종 대조로 동명 기사 제외) · 종목명=종목분석 링크·업종·종가·전일대비(KST 전날 마지막 자산 기록 대비 장종료가 누적 + 장 중 10분 간격 실시간 · 여러 세션이면 'N세션' 표기) 금액(해외=환율 반영 원화)·전체/국내/해외 요약 · 날짜 칸 3(뉴스일·자산 업로드·시세 반영)) · 종목검색·스크롤복원 · 새 데이터 하단알림(1분 체크·반영은 사용자 선택)
  📈 <b>차트보드</b> — 🚦시장타이밍(분산일·FTD·섹터 breadth·VKOSPI/VIX/MOVE) · 🧭Breadth 전략(역추세/회복/비추세/추세 4구간 · 섹터 MA120 상회비율 · 월말 확정) · 🔋Bollinger(볼린저 상단 돌파 종목수 · 5일선 추이 · 에너지 국면) · 📅경제캘린더(CPI·PPI·고용·AHE·실업률·실업수당·소매·ECI·GDP·PCE·FOMC·JOLTS·소비자심리·산업생산 — 5일변동성/정책민감/침체조기경보 분류, 최근발표 대비·1M·3M·6M·1Y) · 🏭PPI · 🛒CPI · 💧유동성
  🌐 <b>국가별</b>(한·미·일·대·중 · TradingView 업종 · 매일 장 마감 3시간 뒤) — 🗺️심리지도(업종×요일 6갈래·칸 누르면 종목) · 섹터혼합(2국 이상 겹치는 업종의 시장 대비 %p·이긴 날·판정) · 📑섹터종목(한·미 Breadth 섹터 ETF 상위 15종목)
- 🗂 <b>그 밖에</b> — 분석 아카이브 · 🧪Alpha-lab(지난 판정 성적표·워크포워드 검증 · ⭐변화 알림) · 자산 · Screener(워치·도메인 목록도 여기) · 레딧 · Daily Byte(🧭공급망 포함) · 🏦Daily 기관매수(시총 대비 기관 순매수 TOP10 · 거래일 20:30 · 개장일 08:00 알림) · 블로그 · 밸류체인 · 🏆Market cap · 부동산(청약 포함) · 수출입
+ 🗂 <b>그 밖에</b> — 분석 아카이브 · 🧪Alpha-lab(판정 성적표·⭐변화 알림) · 👁️전문가뷰(질문) · 자산 · Screener(워치·도메인 목록도 여기) · 레딧 · Daily Byte(🧭공급망 포함) · 🏦Daily 기관매수(시총 대비 기관 순매수 TOP10 · 거래일 20:30 · 개장일 08:00 알림) · 블로그 · 밸류체인 · 🏆Market cap · 부동산(청약 포함) · 수출입
  ★📝⏰ <b>카드 도구</b>(카드형 보드 공통 · 차트보드 제외) — 카드마다 ★중요·📝메모·⏰알람(서버 저장 → 모바일↔PC 동기화). 검색창 옆 필터로 표시한 것만 보기. ⏰=매일(시각) 또는 특정일(MM.DD.HH:MM)·KST 발송, ✅확인 시 종료·미확인 시 다음날 재발송
 
 <b>【종목 상세 탭】</b>
@@ -1525,6 +1525,9 @@ def _build_usage_report() -> str:
     # '보유종목 News' 버킷과 동시갱신(CLAUDE.md 비용합산 규칙).
     month_cost_holdings_news = sum(
         r.get("cost_usd", 0) for r in calls if r.get("subsystem") == "holdings_news")
+    # 전문가뷰(정리 + 질문 답변, 사용자 2026-12-24)
+    month_cost_expert_view = sum(
+        r.get("cost_usd", 0) for r in calls if r.get("subsystem") == "expert_view")
     # 종목분석 밖의 보조 호출(지배구조·기술지표·화면 번역·자산 매칭) — 대시보드 비용카드의 '보조'
     # 버킷과 같은 목록(usage_tracker.AUX_COST_SUBSYSTEMS, #38). 옛 판은 '분석' 에 접었다.
     month_cost_aux = sum(
@@ -1534,11 +1537,12 @@ def _build_usage_report() -> str:
                            - sum(r.get("cost_usd", 0) for r in today_calls
                                  if r.get("subsystem") in ("cheongyak", "realestate",
                                                            "blog", "quarterly_infographic",
-                                                           "holdings_news",
+                                                           "holdings_news", "expert_view",
                                                            *usage_tracker.AUX_COST_SUBSYSTEMS)))
     month_cost_analysis = (month_cost - month_cost_screener - month_cost_daily_byte
                            - month_cost_realestate - month_cost_blog
                            - month_cost_quarterly - month_cost_holdings_news
+                           - month_cost_expert_view
                            - month_cost_aux)
 
     # Standard View 비용 reader 제거 (2026-06-12) — SV 폐기(#148, 타이머
@@ -1635,6 +1639,7 @@ def _build_usage_report() -> str:
         f"  • 부동산:            {krw(month_cost_realestate)}  ← /realestate_cost",
         f"  • 블로그:            {krw(month_cost_blog)}",
         f"  • 보유종목 News:     {krw(month_cost_holdings_news)}",
+        f"  • 전문가뷰:          {krw(month_cost_expert_view)}",
         f"  • {usage_tracker.AUX_COST_LABEL}: {krw(month_cost_aux)}",
         f"  • 관계후보(kg):      {krw(kg_month_usd)}",
         f"  • 한국 수출입:       {krw(tr_month_usd)}",

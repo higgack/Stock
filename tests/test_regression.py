@@ -45634,6 +45634,27 @@ def _daily_byte_board_html(market: str) -> str:
                          "calendar": cal, "liquidity": "예탁금", "notes": {"x": "y"}}, ai)
 
 
+def _expert_view_html() -> str:
+    """👁️ 전문가뷰 — 정리·지난 정리·자료·실패 줄·질문 세 상태가 전부 그려지는 픽스처."""
+    from datetime import datetime as _dt
+    from bot import expert_view as _ev
+    from bot import expert_view_page as _p
+    now = _dt(2026, 12, 24, 18, 0, tzinfo=_ev._KST)
+    v = {"at": "2026-12-24T18:00", "checked": "2026-12-28T09:00", "headline": "h", "stance": -1, "stance_label": "방어적",
+         "summary": "s", "gaps": "g", "n_ev": 1, "newest": "2026-12-20",
+         "positions": [{"asset": "현금", "view": "확대", "text": "t"}], **{k: "글" for k, _ in _ev.SECTIONS}}
+    st = {"evidence": [{"id": "e", "date": "2026-12-20", "src": "뉴스", "source": "s", "title": "t", "url": "https://x", "text": "x"}],
+          "videos": {"a" * 11: {"status": "ok", "date": "2026-12-20", "title": "t", "points": []}}, "filing": None,
+          "views": [v, v], "runs": [{"at": "2026-12-28T09:00", "ok": False, "why": "w", "notes": ["n"]}]}
+    empty = {"evidence": [], "videos": {}, "filing": None, "views": [], "runs": []}
+    qa = [{"id": "1", "at": now.isoformat(), "q": "q", "status": "done", "quotes": ["x"], "view_at": "2026-12-24",
+           "a": {"verdict": "기다림", "conclusion": "c", "sections": [{"title": "t", "text": "x"}]}},
+          {"id": "2", "at": _ev.now_kst().isoformat(), "q": "q", "status": "running"},
+          {"id": "3", "at": now.isoformat(), "q": "q", "status": "fail", "why": "w"}]
+    html = _p.render_page({"yoon_jiho": st, "druckenmiller": empty}, now, "g")
+    return html.replace('<div class="js-xv-list"></div>', "".join(_p.qa_html(r) for r in qa), 1)
+
+
 def _supply_chain_html() -> str:
     from datetime import date as _dd
     from bot import supply_chain_tracker as _sc
@@ -45748,6 +45769,7 @@ def _render_all_pages():
         ("daily_byte_board", _daily_byte_board_html("kr")),
         ("daily_byte_board:us", _daily_byte_board_html("us")),
         ("supply_chain_tracker", _supply_chain_html()),
+        ("expert_view_page", _expert_view_html()),
     ]
 
 
