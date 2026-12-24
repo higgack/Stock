@@ -67,6 +67,11 @@ def excerpt(text: str, names: list[str], n: int = BODY) -> str:
     return " … ".join(out)[:n]
 
 
+def is_talk(title: str, names: list[str]) -> bool:
+    """본인이 나온 대담의 녹취·전문인가 — 이런 글은 자르지 않고 통째로 읽는다."""
+    return _has(title or "", names) and bool(re.search(r"transcript|interview|인터뷰|대담|녹취|전문\s*번역", title or "", re.I))
+
+
 def _has(text: str, names: list[str]) -> bool:
     low = str(text or "").lower()
     return any(a.lower() in low for a in names)
@@ -190,7 +195,8 @@ def find(names: list[str], since: str) -> tuple[list[dict], dict[str, int], list
             if r["date"] < since or sig in seen or (r["url"] and r["url"] in seen):
                 continue
             seen |= {sig, r["url"]} - {""}
-            r["body"] = (r["body"] or text)[:FULL] if "youtu" in r["url"] else excerpt(r["body"] or text, names)
+            r["long"] = is_talk(r["title"], names)
+            r["body"] = (r["body"] or text)[:FULL] if "youtu" in r["url"] or r["long"] else excerpt(r["body"] or text, names)
             got.append(r)
             n += 1
         cnt[lab] = n
