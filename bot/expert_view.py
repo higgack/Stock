@@ -3,6 +3,10 @@
 "전문가들이 '현재' 시장을 어떻게 보고 있는가를 참조하는 대시보드 … 그들의 눈을 빌려서 내가 관심있는 질문에 대한 답".
 주 2회(월 09:00 · 금 18:00 KST) 전문가마다 최근 한 달(`WINDOW_DAYS`)의 공개 발언을 모아 현재 뷰를 정리한다.
 
+비용 원칙(사용자 2026-12-24 "최대한 비용을 줄일 수 있는 방법" · "새로나오는것만 하는거 맞지? Rolling 되는거니까"): 내가 이미 모은 자료
+(`bot.expert_library` — RAG·학습노트·텔레그램·블로그)를 먼저 보고, 한 번 읽은 영상·기사·글은 다시 읽지 않으며, 새 본인 발언·공시가 없으면
+종합 정리도 다시 쓰지 않는다(오래된 말이 한 달 창에서 빠진 것만으로는 다시 안 쓴다).
+
 흐름(전문가별):
   1. 유튜브 — 검색 화면에서 최근 한 달 영상을 찾아 영상마다 **본인이 한 말만** 뽑는다(자막 → 없으면 Gemini 가 영상 주소를
      직접 읽는다). 한 번 읽은 영상은 저장분을 다시 쓴다(영상은 안 바뀐다 — 비용은 새 영상에만).
@@ -47,8 +51,12 @@ KEEP_DAYS = 400                    # 근거 보관 — 원칙·지난 뷰 비교
 KEEP_VIEWS = 120
 MAX_VIDEOS_FIRST = 30              # 첫 정리에서 읽는 영상 상한(전문가당) — 사용자 2026-12-24 "가능한 다 모아서"
 MAX_VIDEOS = 20                    # 그 뒤 한 번에 새로 읽는 영상 상한 — 남은 것은 다음 정리가 잇는다
-MAX_THIRD_FIRST = 8                # 제3자 해설 영상(본인 출연 아님) — 참고만 하므로 적게
-MAX_THIRD = 5
+MAX_HOSTED_FIRST = 4               # 본인이 진행하는 방송 — 대부분 초대손님 말이라 최근 것만(정리마다)
+MAX_HOSTED = 2
+VIEW_MAX_AGE = 13                  # 새 발언이 없어도 이 날수가 지나면 시장 변화를 반영해 다시 쓴다
+WEB_OVERLAP = 3                    # 웹 검색은 지난 검색일부터 — 늦게 색인되는 기사를 위해 겹치는 날수
+MAX_THIRD_FIRST = 4                # 제3자 해설 영상(본인 출연 아님) — 참고만 하므로 적게
+MAX_THIRD = 2
 MAX_THIRD_LINES = 45
 MIN_VIDEO_SEC = 90                 # 이보다 짧은 것은 본편을 자른 조각이라 읽지 않는다
 MAX_VIDEO_SEC = 3 * 3600           # 한 영상에서 읽는 길이 상한
@@ -58,9 +66,9 @@ MAX_NEWS = 80
 MAX_BODIES = 40
 MAX_POINTS = 220                   # 정리에 넘기는 근거 줄 상한
 MODEL_READ = "gemini-2.5-flash"    # 영상·기사에서 본인 말을 옮겨 적는 일
-MODEL_THINK = "gemini-2.5-pro"     # 찾기(검색)·정리·답변
+MODEL_THINK = "gemini-2.5-pro"     # 정리·답변
 THINK_SEARCH = 4096
-THINK_VIEW = 16384
+THINK_VIEW = 8192
 RETRY_WAIT = (45, 120)             # 일시 오류(429·5xx·시간 초과) 뒤 쉬는 초
 
 # 전문가 등록부 — 한 명을 더하려면 여기 한 항목이면 된다(화면·텔레그램·질문란이 여기서 파생된다).
@@ -479,6 +487,21 @@ def video_days(ex: dict, third: bool) -> int:
     return SPARSE_DAYS if ex.get("official") and not third else WINDOW_DAYS
 
 
+def is_hosted(ex: dict, title: str) -> bool:
+    """본인이 진행하는 방송('윤지호의 경제쇼') — 말의 대부분이 초대손님 것."""
+    return any(f"{a}의 " in (title or "") for a in ex["aliases"])
+
+
+def title_key(title: str) -> str:
+    return re.sub(r"[\W_]+", "", str(title or "").lower())[:30]
+
+
+def same_talk(a: dict, b: dict) -> bool:
+    """같은 방송을 다른 채널이 다시 올린 것인가 — 제목 앞머리가 같고 길이가 2분 안쪽으로 같다."""
+    k = title_key(a.get("title"))
+    return len(k) >= 15 and k == title_key(b.get("title")) and abs((a.get("sec") or 0) - (b.get("sec") or 0)) <= 120
+
+
 def find_videos(ex: dict, st: dict, today: _date, extra: list[dict] | None = None) -> tuple[list[dict], list[str]]:
     """(최근 한 달 영상 후보 — 읽을 순서, 실패·제외 사유). 이미 읽은 영상은 뺀다. `extra` = 웹 검색이 찾은 [{url, date}]."""
     cand: dict[str, dict] = {}
@@ -517,10 +540,15 @@ def find_videos(ex: dict, st: dict, today: _date, extra: list[dict] | None = Non
         rec = st["videos"].get(v["id"])
         return not rec or (rec.get("status") == "fail" and rec.get("tries", 0) < MAX_VIDEO_TRIES)
     # 예로 준 영상 → 본인 출연(진행하는 방송은 초대손님 말이 대부분이라 그 뒤) → 해설. 같은 급이면 최근 순.
-    hosted = [f"{a}의 " for a in ex["aliases"]]
-    return sorted(filter(pending, keep.values()), key=lambda k: (
-        not k.get("seed"), bool(k.get("third")), any(h in (k.get("title") or "") for h in hosted),
-        k["days"] if k.get("days") is not None else 15)), why
+    rows = sorted(filter(pending, keep.values()), key=lambda k: (
+        not k.get("seed"), bool(k.get("third")), is_hosted(ex, k.get("title")),
+        k["days"] if k.get("days") is not None else 15))
+    old = [x for x in st["videos"].values() if x.get("status") in ("ok", "absent")]
+    out: list[dict] = []
+    for v in rows:
+        if v.get("seed") or not any(same_talk(v, x) for x in out + old):
+            out.append(v)
+    return out, why
 
 
 def video_prompt(ex: dict, meta: dict) -> str:
@@ -585,15 +613,16 @@ def read_video(ex: dict, v: dict, meter: Meter) -> dict:
     if rec["date"] and not v.get("seed") and rec["date"] < (now_kst().date() - timedelta(days=video_days(ex, rec["third"]))).isoformat():
         return dict(rec, status="skip", why=f"한 달보다 앞선 영상({rec['date']})")
     prompt = (third_prompt if rec["third"] else video_prompt)(ex, rec)
+    cap = v.get("text")                                        # 내 RAG 에 있는 자막
     try:
         from bot.youtube_transcript import fetch_youtube_transcript
-        cap = fetch_youtube_transcript(video_url(v["id"]), lang=ex["yt_lang"])
+        cap = cap or fetch_youtube_transcript(video_url(v["id"]), lang=ex["yt_lang"])
     except Exception:                                          # noqa: BLE001
-        cap = None
+        pass
     if cap and len(cap) > 400:
         txt, why = call_ai(prompt + "\n\n자막(시각 정보 없음 — t 는 빈칸, 화자는 문맥으로 가를 것):\n" + cap[:150_000],
                            model=MODEL_READ, meter=meter, thinking=2048)
-        rec["via"] = "자막"
+        rec["via"] = "내 RAG 자막" if v.get("text") else "자막"
     else:
         txt, why = _ask_video(v["id"], prompt, rec["sec"], meter)
         rec["via"] = "영상 직접 읽기"
@@ -724,7 +753,7 @@ def news_points(ex: dict, items: list[dict], st: dict, meter: Meter) -> tuple[li
     if not new:
         return [], ""
     # 구글 뉴스 중계 주소는 본문으로 이어지지 않는다 — 제목·요약만 쓴다.
-    todo = [it for it in new if "news.google.com" not in it["body_url"]][:MAX_BODIES]
+    todo = [it for it in new if not it.get("body") and "news.google.com" not in it["body_url"]][:MAX_BODIES]
     with ThreadPoolExecutor(max_workers=6) as pool:
         for it, (verdict, body) in zip(todo, pool.map(lambda x: open_page(x["body_url"], ex), todo), strict=True):
             if verdict == "ok":
@@ -740,6 +769,34 @@ def news_points(ex: dict, items: list[dict], st: dict, meter: Meter) -> tuple[li
         done += [it["url"] for it in part]
     st["news_seen"] = (done + list(st.get("news_seen") or []))[:1500]
     return out, why
+
+
+MIN_SCRIPT = 1500                  # 이보다 짧은 유튜브 자료는 자막이 아니라 메모·요약이다
+
+
+def library_items(ex: dict, st: dict, today: _date, cands: list[dict]) -> tuple[list[dict], list[dict], dict, list[str]]:
+    """내 자료(RAG·학습노트·텔레그램·블로그) → (기사처럼 읽을 글, 자막이 있는 영상, 원천별 건수, 사유).
+
+    유튜브 자막이 RAG 에 있으면 영상 소리를 듣지 않고 그 글을 읽는다(한 시간: 소리 ≈ ₩180 → 글 ≈ ₩15, 내용은 같다)."""
+    from bot import expert_library as lib
+    docs, cnt, why = lib.find(ex["aliases"], (today - timedelta(days=SPARSE_DAYS if ex.get("official") else WINDOW_DAYS)).isoformat())
+    by_id = {v["id"]: v for v in cands}
+    items, vids = [], {}
+    for d in docs:
+        vid = video_id(d["url"])
+        if vid:
+            rec = st["videos"].get(vid) or {}
+            if rec.get("status") in ("ok", "absent", "skip") or rec.get("tries", 0) >= MAX_VIDEO_TRIES or vid in vids:
+                continue                                       # 이미 읽은 영상 — 같은 말을 두 번 세지 않는다
+            c = by_id.get(vid) or {"id": vid, "title": d["title"], "channel": "", "rel": "", "sec": None, "days": None, "said": d["date"]}
+            if len(d["body"]) >= max(MIN_SCRIPT, 2 * (c.get("sec") or 0)):
+                vids[vid] = dict(c, text=d["body"])
+                continue
+            if vid in by_id:
+                continue                                       # 짧은 메모뿐이면 영상을 직접 듣는다
+        items.append({"url": d["key"], "link": d["url"], "date": d["date"], "source": d["source"], "title": clean(d["title"], 200), "summary": "",
+                      "body": d["body"][:9000], "body_url": "", "src": d["src"]})
+    return items, list(vids.values()), cnt, why
 
 
 def _news_chunk(ex: dict, new: list[dict], meter: Meter) -> tuple[list[dict], str]:
@@ -773,13 +830,13 @@ def _news_chunk(ex: dict, new: list[dict], meter: Meter) -> tuple[list[dict], st
         if (said and not d) or (d and d > it["date"]):
             continue                                           # 날짜를 모르는 옛 발언은 '최근 뷰' 의 근거가 못 된다
         for q in parse_points({"points": [p]}):
-            out.append(dict(q, date=d or it["date"], src="뉴스", source=it["source"] or "뉴스", title=it["title"],
-                            url=it["url"]))
+            out.append(dict(q, date=d or it["date"], src=it.get("src") or "뉴스", source=it["source"] or "뉴스", title=it["title"],
+                            url=it.get("link", it["url"])))
     return out, ""
 
 
-def web_prompt(ex: dict, today: _date) -> str:
-    lo = today - timedelta(days=WINDOW_DAYS)
+def web_prompt(ex: dict, today: _date, since: _date | None = None) -> str:
+    lo = max(since or _date.min, today - timedelta(days=WINDOW_DAYS))
     return f"""오늘은 {today.isoformat()}(KST) 입니다. **웹 검색**으로 {ex['name']}({', '.join(ex['aliases'])})이(가)
 {lo.isoformat()} ~ {today.isoformat()} 사이에 **직접 한 말**(인터뷰·방송·강연·기고·SNS)과 본인의 포지션을 찾으세요.
 이 사람: {ex['role']}. {ex['identity']}
@@ -793,9 +850,9 @@ def web_prompt(ex: dict, today: _date) -> str:
 points 최대 25개."""
 
 
-def web_points(ex: dict, today: _date, meter: Meter) -> tuple[list[dict], list[dict], str]:
+def web_points(ex: dict, today: _date, meter: Meter, since: _date | None = None) -> tuple[list[dict], list[dict], str]:
     """(확인된 근거 줄, 유튜브 영상들, 실패·버림 사유). 주소가 없는 화면이거나 본인 이름이 없는 화면이면 버린다."""
-    txt, why = call_ai(web_prompt(ex, today), model=MODEL_THINK, meter=meter, search=True, thinking=THINK_SEARCH)
+    txt, why = call_ai(web_prompt(ex, today, since), model=MODEL_READ, meter=meter, search=True, thinking=THINK_SEARCH)
     if not txt:
         return [], [], why
     obj = parse_json(txt)
@@ -1047,15 +1104,21 @@ def ev_line(e: dict) -> str:
     return f"- {' · '.join(b for b in bits if b)}: {a}{e['text']}{q}"
 
 
-def material(st: dict, today: _date) -> str:
-    """정리와 답변이 같이 쓰는 재료 — 최근 한 달 발언 · 공시 · 배경(오래된 원칙)."""
+def material(st: dict, today: _date, limit: int | None = None, terms: tuple | list = ()) -> str:
+    """정리와 답변이 같이 쓰는 재료 — 최근 한 달 발언 · 공시 · 배경(오래된 원칙).
+
+    `limit` = 질문 답변용: `terms`(질문의 종목·주제)가 나온 말을 먼저, 나머지는 최신 순으로 그 줄 수만(정리된 뷰가 따로 들어간다)."""
     cur, old = window(st, today)
+    if limit and len(cur) > limit:
+        hit = lambda e: any(t.lower() in f"{e.get('asset')} {e['text']} {e.get('title')}".lower() for t in terms if t)   # noqa: E731
+        keep = {e["id"] for e in sorted(cur, key=lambda e: not hit(e))[:limit]}
+        cur = [e for e in cur if e["id"] in keep]
     parts = [f"## 최근 {span_days(st, today)}일 본인 발언({len(cur)}건, 최신 순)\n" + ("\n".join(map(ev_line, cur)) or "(없음)")]
     f = filing_lines(st.get("filing"))
     if f:
         parts.append("## 공시(미국 상장 주식·옵션만 — 채권·현금·외환·공매도는 안 보이고, 분기말 뒤 바뀌었을 수 있음)\n"
                      + "\n".join(f"- {x}" for x in f))
-    third = third_lines(st, today)
+    third = third_lines(st, today)[:10 if limit else None]
     if third:
         parts.append("## 제3자 해설이 전한 것(본인 말이 아님 — 참고만. 위 발언·공시와 어긋나면 버리고, 이것만으로 포지션을 단정하지 말 것)\n"
                      + "\n".join(map(ev_line, third)))
@@ -1176,12 +1239,18 @@ def parse_view(txt: str) -> dict | None:
     return v if v["headline"] and v["market"] else None
 
 
-def basis_sig(st: dict, today: _date) -> str:
-    """정리의 재료가 지난번과 같은지 — 같으면 AI 를 다시 부르지 않는다(지시문이 바뀌면 다시 부른다)."""
-    cur, old = window(st, today)
-    ids = [e["id"] for e in cur] + ["|"] + [e["id"] for e in old] + [e["id"] for e in third_lines(st, today)] + [str((st.get("filing") or {}).get("acc"))]
+def basis_sig(st: dict) -> str:
+    """본인 발언 말고 정리를 다시 쓰게 하는 것 — 공시와 지시문."""
     import inspect
-    return hashlib.sha1((" ".join(ids) + inspect.getsource(view_prompt)).encode()).hexdigest()[:12]
+    return hashlib.sha1((str((st.get("filing") or {}).get("acc")) + inspect.getsource(view_prompt)).encode()).hexdigest()[:12]
+
+
+def needs_view(st: dict, cur: list[dict], today: _date) -> bool:
+    """정리를 새로 쓸 이유가 있나 — 새 본인 발언 · 새 공시 · 바뀐 지시문 · 오래된 정리. 옛 말이 창에서 빠진 것만으로는 아니다."""
+    v = st["views"][-1] if st["views"] else None
+    if not v or v.get("sig") != basis_sig(st) or (today - _date.fromisoformat(v["at"][:10])).days >= VIEW_MAX_AGE:
+        return True
+    return bool({e["id"] for e in cur} - set(v.get("ids") or []))
 
 
 def update_expert(ex: dict, now: datetime | None = None) -> dict:
@@ -1204,17 +1273,28 @@ def update_expert(ex: dict, now: datetime | None = None) -> dict:
             return default
 
     first = not st["views"]
-    # 웹 검색을 먼저 — 여기서 찾은 영상 주소도 유튜브 단계가 읽는다.
-    w_rows, w_vids, w_why = step("웹 검색", lambda: web_points(ex, today, meter), ([], [], ""))
+    # 웹 검색을 먼저 — 여기서 찾은 영상 주소도 유튜브 단계가 읽는다. 지난번에 찾은 날부터만 묻는다.
+    since = _date.fromisoformat(st["web_ok"]) - timedelta(days=WEB_OVERLAP) if st.get("web_ok") else None
+    w_rows, w_vids, w_why = step("웹 검색", lambda: web_points(ex, today, meter, since), ([], [], "웹 검색 실패"))
+    if not w_why or w_why.startswith("확인 안 된"):
+        st["web_ok"] = today.isoformat()
     if w_why:
         run["notes"].append(f"웹 검색: {w_why}")
     cands, y_why = step("유튜브 찾기", lambda: find_videos(ex, st, today, w_vids), ([], []))
     if y_why:
         run["notes"].append("유튜브 찾기: " + " / ".join(y_why[:2]))
+    l_items, l_vids, l_cnt, l_why = step("내 자료", lambda: library_items(ex, st, today, cands), ([], [], {}, []))
+    if l_why:
+        run["notes"].append("내 자료 중 못 읽은 것: " + " / ".join(l_why))
+    have = {v["id"] for v in l_vids}
+    cands = [v for v in cands if v["id"] not in have and not any(same_talk(v, x) for x in l_vids)]
     own = [v for v in cands if not v.get("third")]
+    cap = MAX_HOSTED_FIRST if first else MAX_HOSTED
+    host = [v for v in own if is_hosted(ex, v.get("title")) and not v.get("seed")]
+    own = [v for v in own if v not in host[cap:]]
     third = [v for v in cands if v.get("third")]               # 해설은 정해진 수만 — 남은 것을 '못 읽은 것' 으로 세지 않는다
     cap = MAX_VIDEOS_FIRST if first else MAX_VIDEOS
-    batch, left = own[:cap] + third[:MAX_THIRD_FIRST if first else MAX_THIRD], max(0, len(own) - cap)
+    batch, left = l_vids + own[:cap] + third[:MAX_THIRD_FIRST if first else MAX_THIRD], max(0, len(own) - cap)
 
     def one(v):
         try:
@@ -1237,9 +1317,10 @@ def update_expert(ex: dict, now: datetime | None = None) -> dict:
     items, n_why = step("뉴스", lambda: fetch_news(ex, today), ([], []))
     if n_why:
         run["notes"].append("뉴스: " + " / ".join(dict.fromkeys(n_why)))
-    n_rows, why = step("뉴스 읽기", lambda: news_points(ex, items, st, meter), ([], ""))
+    n_rows, why = step("글 읽기", lambda: news_points(ex, l_items + items, st, meter), ([], ""))
+    run["library"] = {"docs": l_cnt, "lines": sum(x["src"] in ("RAG", "학습노트", "텔레그램", "X", "블로그") for x in n_rows), "videos": len(l_vids)}
     if why:
-        run["notes"].append(f"뉴스 읽기: {why}")
+        run["notes"].append(f"글 읽기: {why}")
     run["news"] = len(items)
     run["new"] += add_evidence(st, n_rows + w_rows, today)
     st["filing"], f_why = fetch_filing(ex, st.get("filing"))
@@ -1248,10 +1329,9 @@ def update_expert(ex: dict, now: datetime | None = None) -> dict:
     save(ex["key"], st)                                        # 정리가 실패해도 모은 근거는 남는다
 
     cur, _ = window(st, today)
-    sig = basis_sig(st, today)
     if not cur and not st.get("filing") and not third_lines(st, today):
         run["why"] = f"최근 {WINDOW_DAYS}일 근거를 하나도 모으지 못했습니다"
-    elif st["views"] and st["views"][-1].get("sig") == sig:
+    elif not needs_view(st, cur, today):
         st["views"][-1]["checked"] = run["at"]
         run.update(ok=True, same=True)
     else:
@@ -1265,7 +1345,7 @@ def update_expert(ex: dict, now: datetime | None = None) -> dict:
                 break
             why = "AI 정리 형식을 읽지 못함"
         if view:
-            view.update(at=run["at"], checked=run["at"], sig=sig, market_now=market, n_ev=len(cur), span=span_days(st, today),
+            view.update(at=run["at"], checked=run["at"], sig=basis_sig(st), ids=[e["id"] for e in cur], market_now=market, n_ev=len(cur), span=span_days(st, today),
                         newest=cur[0]["date"] if cur else None)
             st["views"] = (st["views"] + [view])[-KEEP_VIEWS:]
             run["ok"] = True
@@ -1357,6 +1437,9 @@ def check(out=print) -> int:
             rc = rc or 2
             continue
         out(f"  마지막 실행 {r['at']} {'✅' if r['ok'] else '❌ ' + r['why']} · ${r.get('cost_usd', 0):.3f} · {r.get('sec')}초")
+        if r.get("library"):
+            b = r["library"]
+            out(f"  내 자료: {b['docs'] or '없음'} → 발언 {b['lines']}줄 · 영상 {b['videos']}개는 RAG 자막으로")
         for n in r["notes"]:
             out(f"   · {n}")
         for vid, x in list(st["videos"].items())[-12:]:
@@ -1383,6 +1466,10 @@ def probe(out=print) -> int:
         out(f"  유튜브: 최근 {WINDOW_DAYS}일 후보 {len(found)}개 {'✅' if found else '❌'}" + (f" · {why}" if why else ""))
         for v in vids[:6]:
             out(f"   - {v.get('rel') or '날짜 미상'} {v['id']} {'[해설] ' if v.get('third') else ''}{clean(v.get('title'), 60)} · {v.get('channel')}")
+        from bot import expert_library as lib
+        docs, cnt, lw = lib.find(ex["aliases"], (today - timedelta(days=WINDOW_DAYS)).isoformat())
+        out(f"  내 자료(최근 {WINDOW_DAYS}일): {cnt or '없음'} · 유튜브 자막 {sum(bool(video_id(d['url'])) and len(d['body']) >= MIN_SCRIPT for d in docs)}개"
+            + (f" · 못 읽음 {lw}" if lw else ""))
         news, nw = fetch_news(ex, today)
         out(f"  뉴스: {len(news)}건 {'✅' if news else '❌' if nw else '(0건)'}" + (f" · {nw}" if nw else ""))
         if ex.get("cik"):

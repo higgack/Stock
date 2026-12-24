@@ -20,6 +20,8 @@ log = logging.getLogger("bot.expert_view_qa")
 
 MAX_Q = 600                        # 질문 글자 상한
 KEEP_QA = 200
+QA_LINES = 60                      # 답변에 넣는 발언 줄 — 질문과 닿은 것 먼저(정리된 뷰는 통째로 들어간다)
+LIB_DAYS = 45                      # 질문 속 종목·주제의 내 RAG 자료를 보는 기간
 MAX_RUNNING = 3
 STALE_MIN = 15                     # 이보다 오래 '작성 중' 이면 서버가 도중에 재시작된 것
 VERDICTS = ("매수 가능", "나눠서 매수", "기다림", "보유", "줄이기", "피하기", "판단 어려움")
@@ -105,16 +107,20 @@ def delete(key: str, qid: str) -> bool:
 
 
 # ── 재료 ────────────────────────────────────────────────────────────────────────
-def find_targets(q: str, meter: ev.Meter) -> list[dict]:
-    """질문 속 종목 → [{name, ticker}] (최대 3). 이름·티커는 AI 가 짚고, 티커 확정은 레포의 해석기가 한다."""
-    prompt = f"""질문에서 상장 주식·ETF 만 골라 JSON 으로 주세요: {{"items": [{{"name": "정식 종목명(한국 종목은 한글)", "ticker": "야후 티커를 확실히 알 때만"}}]}}
-지수·금리·환율·업종은 넣지 말 것. 없으면 빈 목록. 최대 3개.
+def find_targets(q: str, meter: ev.Meter, topics: list | None = None) -> list[dict]:
+    """질문 속 종목 → [{name, ticker}] (최대 3). `topics` 를 주면 주제 낱말(반도체·금리 등)을 거기 담는다. 이름·티커는 AI 가 짚고, 티커 확정은 레포의 해석기가 한다."""
+    prompt = f"""질문에서 상장 주식·ETF 만 골라 JSON 으로 주세요: {{"items": [{{"name": "정식 종목명(한국 종목은 한글)", "ticker": "야후 티커를 확실히 알 때만"}}],
+ "topics": ["질문의 핵심 업종·주제 낱말(예: 반도체, 금리) 최대 2개"]}}
+지수·금리·환율·업종은 items 에 넣지 말 것. 없으면 빈 목록. items 최대 3개.
 질문: {q}"""
     txt, why = ev.call_ai(prompt, model="gemini-2.5-flash-lite", meter=meter, retries=(5,))
     if why:
         log.warning("expert_view_qa: 종목 찾기 실패: %s", why)
     out, seen = [], set()
-    items = (ev.parse_json(txt) or {}).get("items")
+    obj = ev.parse_json(txt) or {}
+    items = obj.get("items")
+    if topics is not None and isinstance(obj.get("topics"), list):
+        topics += [ev.clean(x, 20) for x in obj["topics"] if isinstance(x, str) and x.strip()][:2]
     for it in items if isinstance(items, list) else []:
         if not isinstance(it, dict):
             continue
@@ -159,7 +165,8 @@ def view_text(v: dict) -> str:
     return "\n\n".join(out)
 
 
-def qa_prompt(ex: dict, st: dict, q: str, quotes: list[str], market: list[str], past: list[dict]) -> str:
+def qa_prompt(ex: dict, st: dict, q: str, quotes: list[str], market: list[str], past: list[dict],
+              terms: list[str] | None = None, mine: list[str] | None = None) -> str:
     now = ev.now_kst()
     v = st["views"][-1]
     before = "\n".join(f"- 질문: {p['q']}\n  답: {(p.get('a') or {}).get('conclusion')}" for p in past) or "(없음)"
@@ -169,13 +176,16 @@ def qa_prompt(ex: dict, st: dict, q: str, quotes: list[str], market: list[str], 
 ## 이 사람의 현재 뷰({v['at'][:10]} 정리)
 {view_text(v)}
 
-{ev.material(st, now.date())}
+{ev.material(st, now.date(), limit=QA_LINES, terms=terms or [])}
 
 ## 지금 시장 숫자
 {chr(10).join(market) or '(받지 못함)'}
 
 ## 질문 속 종목의 지금 숫자
 {chr(10).join(quotes) or '(종목이 없거나 받지 못함)'}
+
+## 질문자가 모아 둔 자료(내 RAG 의 최근 요약 — 이 전문가의 말이 아니라 사실 확인용)
+{chr(10).join(mine or []) or '(없음)'}
 
 ## 앞선 질문과 답
 {before}
@@ -187,7 +197,7 @@ def qa_prompt(ex: dict, st: dict, q: str, quotes: list[str], market: list[str], 
 1) 질문에 정면으로 답할 것. 살지 말지, 얼마에, 어떻게 나눠서, 비중은 얼마까지, 어디서 멈출지처럼 **실행할 수 있는 전략**까지.
    사용자가 가격을 말했으면 지금 가격과 견줘 그 가격이 어떤 의미인지(밸류에이션·52주 범위·그가 말한 조건) 분석할 것.
 2) 이 대상을 최근 직접 언급했으면 그 말을 살려 답하고, 없으면 "이 종목을 직접 말한 적은 없지만 제 기준을 대입하면" 처럼 밝힌 뒤 추론할 것.
-3) 웹 검색으로 질문 대상의 최근 사실(실적·수급·뉴스·정책)을 확인해 분석에 쓸 것. 가격은 위 '지금 숫자' 만 쓸 것. 숫자를 지어내지 말 것.
+3) 위 모아 둔 자료와 웹 검색으로 질문 대상의 최근 사실(실적·수급·뉴스·정책)을 확인해 분석에 쓸 것. 가격은 위 '지금 숫자' 만 쓸 것. 숫자를 지어내지 말 것.
 4) 결론을 질문자가 듣고 싶은 쪽으로 맞추지 말 것 — 그라면 반대했을 일이면 반대하고, 이 관점의 약점이나 지금 상황과 안 맞는 부분은
    마지막 칸에서 한 걸음 물러나 솔직하게 쓸 것.
 5) 자세히 풀어 쓸 것: 한 칸에 2~4문단, 문단마다 3~5문장. 출처 표기·번호·링크는 넣지 말 것. 쉬운 한국어 존댓말, **1인칭**("저라면", "제가 보는 건").
@@ -215,7 +225,11 @@ def answer(key: str, qid: str, q: str) -> dict:
     meter = ev.Meter()
     try:
         ex, st = ev.expert(key), ev.load(key)
-        targets = find_targets(q, meter)
+        topics: list[str] = []
+        targets = find_targets(q, meter, topics)
+        terms = [t["name"] for t in targets] + topics
+        from bot.expert_library import topic_lines
+        mine = topic_lines(terms, (ev.now_kst().date() - timedelta(days=LIB_DAYS)).isoformat())
         got = [quote_line(t) for t in targets]
         quotes = [g[0] for g in got]
         try:
@@ -224,10 +238,10 @@ def answer(key: str, qid: str, q: str) -> dict:
             log.warning("expert_view_qa: 시장 숫자 실패: %s", exc)
             market = []
         past = [r for r in load_qa(key) if r["id"] != qid and r.get("status") == "done"][:3]
-        prompt = qa_prompt(ex, st, q, quotes, market, past)
+        prompt = qa_prompt(ex, st, q, quotes, market, past, terms, mine)
         a, why = None, ""
         for _ in range(2):
-            txt, why = ev.call_ai(prompt, model=ev.MODEL_THINK, meter=meter, search=True, thinking=8192, retries=(20,))
+            txt, why = ev.call_ai(prompt, model=ev.MODEL_THINK, meter=meter, search=True, thinking=6144, retries=(20,))
             a = parse_answer(txt) if txt else None
             if a or not txt:
                 break
