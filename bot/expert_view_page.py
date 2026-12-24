@@ -123,7 +123,7 @@ def _href(url) -> str:
 
 
 def _paras(t: str) -> str:
-    return "".join(f'<p class="xv-p">{_e(p)}</p>' for p in str(t or "").split("\n\n") if p.strip())
+    return "".join(f'<p class="xv-p">{ev.bold_html(p)}</p>' for p in str(t or "").split("\n\n") if p.strip())
 
 
 def _sec(title: str, text: str, tail: str = "") -> str:
@@ -145,7 +145,7 @@ def _status(st: dict) -> str:
     v, r = (st["views"] or [None])[-1], (st["runs"] or [None])[-1]
     out = []
     if v:
-        out.append(f'정리 {_e(v["at"][:16].replace("T", " "))} KST · 최근 {v.get("span") or ev.WINDOW_DAYS}일 발언 {v.get("n_ev", 0)}건을 종합(가장 최근 말 {_e(v.get("newest") or "—")})')
+        out.append(f'정리 {_e(v["at"][:16].replace("T", " "))} KST · 최근 {v.get("span") or ev.WINDOW_DAYS}일 발언 {v.get("n_ev", 0)}건을 종합{f" · 모은 {v["n_all"]}건 중 중요한 순서로" if (v.get("n_all") or 0) > v.get("n_ev", 0) else ""}(가장 최근 말 {_e(v.get("newest") or "—")})')
         if (v.get("span") or 0) > ev.WINDOW_DAYS:
             out.append("최근 한 달 발언이 적어 기간을 넓혔습니다")
         if v.get("checked") and v["checked"] != v["at"]:
@@ -217,6 +217,9 @@ def card(ex: dict, st: dict, now: datetime) -> str:
         return f'<div class="xv-card" id="{_e(ex["key"])}">{head}{body}{_sources(st, now.date()) if st["runs"] else ""}{_ask_box(ex, False)}</div>'
     parts = [head, _scale(v["stance"]), f'<div class="xv-head">{_e(v["headline"])}</div>', _status(st),
              f'<div class="xv-sum">{_paras(v["summary"])}</div>' if v["summary"] else ""]
+    act = v.get("action") or ""
+    if "**" not in act:                                        # 강조 표시 전에 쓴 정리 — 칸 전체를 굵게
+        v = dict(v, action="\n\n".join(f"**{p}**" for p in act.split("\n\n") if p))
     parts += [_sec(title, v.get(k, ""), _positions(v) if k == "position" else "") for k, title in ev.SECTIONS]
     parts.append(_sec("❔ 자료로는 알 수 없는 것", v.get("gaps", "")))
     parts += [_ask_box(ex, True), _history(st), _sources(st, now.date())]
@@ -261,13 +264,14 @@ _GUIDE = f"""<details class="guide"><summary>ℹ️ 이 화면 읽는 법</summa
 앞 정리를 그대로 두고 '다시 확인' 시각만 적습니다.<br>
 <b>어떻게 모으나</b> — 내가 이미 모아 둔 자료(RAG·학습노트·텔레그램 채널·블로그)를 먼저 보고, 거기 없는 것만 새로 읽습니다. 한 번 읽은 것은 다시 읽지 않고,
 새 발언이나 공시가 없으면 정리도 그대로 둡니다. 유튜브는 검색으로 최근 한 달 영상을 찾아 영상마다 본인이 한 말만 뽑습니다(진행자·다른 출연자의 말은 뺍니다).
-본인이 진행하는 방송은 대부분 초대손님 말이라 정리마다 최근 {ev.MAX_HOSTED}개(첫 정리 {ev.MAX_HOSTED_FIRST}개)만 읽습니다. 드러켄밀러처럼 본인 출연보다 해설이 훨씬 많은 경우엔 해설 영상을 참고로만 쓰고, 본인인 척하는 것으로 보이는 영상은 읽지 않습니다. 뉴스는
+몇 해 전 대담을 최근에 다시 올린 것은 말의 내용으로 시기를 대조해 최근 뷰에서 뺍니다. 본인이 진행하는 방송은 대부분 초대손님 말이라 정리마다 최근 {ev.MAX_HOSTED}개(첫 정리 {ev.MAX_HOSTED_FIRST}개)만 읽습니다. 드러켄밀러처럼 본인 출연보다 해설이 훨씬 많은 경우엔 해설 영상을 참고로만 쓰고, 본인인 척하는 것으로 보이는 영상은 읽지 않습니다. 뉴스는
 네이버·구글 뉴스, 그 밖의 웹은 구글 검색으로 찾고 주소를 실제로 열어 본인 이름이 있는지 확인합니다. 드러켄밀러는 미국 증권거래위원회(SEC) 13F
 공시를 직접 받아 직전 분기와 비교합니다.<br>
 <b>13F 의 한계</b> — 분기말 보유를 최대 45일 뒤에 알리는 공시라 이미 바뀌었을 수 있고, 미국 상장 주식·옵션만 보입니다(채권·현금·외환·공매도는 안 보입니다).<br>
 <b>페르소나와 질문란</b> — 정리할 때마다 그가 판단하는 순서·잣대·습관을 최근 발언으로 다시 써서 AI 페르소나를 갱신합니다. 질문하면 그 페르소나가
 현재 뷰에 지금 시세·최신 뉴스와 내 자료(RAG 요약·NOAH 종목분석·최근 DART 공시)를 더해 분석과 전략을 답합니다. 답이 나오면 접어 두니
 질문을 눌러 펼치십시오. 질문마다 든 AI 비용을 옆에 적습니다.<br>
+<b>굵은 글씨</b> — 앞으로 무엇을 어떻게 하라는 말(사고·기다리고·줄이고·섞는 행동과 조건)입니다.<br>
 <b>주의</b> — 전문가 본인이 쓰거나 확인한 내용이 아닙니다. AI 가 말을 잘못 옮길 수 있으니 중요한 판단은 맨 아래 접힌 자료의 원문을 확인하십시오. 투자 권유가 아닙니다.
 </details>"""
 

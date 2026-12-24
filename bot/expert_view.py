@@ -66,7 +66,8 @@ MAX_VIDEO_TRIES = 3
 MAX_NEWS = 80
 MAX_BODIES = 40
 MAX_POINTS = 600                   # 정리에 넣는 발언 줄 — 한 달치가 다 들어가게(220 이면 최근 13일에서 잘렸다, 2026-12-24 실측)
-PER_SOURCE = (24, 18, 14, 10, 7, 5)  # 넘치면 옛것을 버리지 않고 영상·기사마다 덜 중요한 줄부터 줄인다(줄은 중요한 순서)
+PER_SOURCE = (24, 18, 14, 10, 7, 5, 3, 2)  # 넘치면 옛것을 버리지 않고 영상·기사마다 덜 중요한 줄부터 줄인다(줄은 중요한 순서)
+ERA_CHUNK = 150                    # 말한 시기를 한 번에 대조하는 줄 수
 MODEL_READ = "gemini-2.5-flash"    # 영상·기사에서 본인 말을 옮겨 적는 일
 MODEL_THINK = "gemini-2.5-pro"     # 정리·답변
 THINK_SEARCH = 4096
@@ -1203,14 +1204,16 @@ def view_prompt(ex: dict, st: dict, today: _date, market: list[str]) -> str:
 2) 출처 표기·번호·링크를 글에 넣지 말 것. 다만 그가 실제로 한 말과 당신이 이어 붙인 해석은 문장으로 구분되게 쓸 것
    ("~라고 말합니다" / "~로 읽힙니다").
 3) 자료에 없는 숫자·종목·포지션을 만들지 말 것. 자료가 얇은 칸은 짧게 쓰고, 모르는 것은 gaps 에.
-4) 발언이 서로 다르면 더 최근 말이 현재 뷰입니다. 말이 바뀐 흐름과 지난 정리와 달라진 점은 changes 에.
+4) 발언이 서로 다르면 더 최근 말이 현재 뷰입니다. 지금 시장 숫자·정책과 전혀 다른 시기를 말하는 줄은 옛 대담이 다시 올라온 것이니 쓰지 말 것. 말이 바뀐 흐름과 지난 정리와 달라진 점은 changes 에.
 5) 발언 뒤 시장이 크게 움직였으면 그 점을 감안해 지금 시점에서 어떻게 읽어야 하는지 쓸 것.
 6) logic 은 이 사람의 **페르소나**입니다. 질문란이 이 글을 읽고 그처럼 생각해 답하므로, 처음 보는 종목·상황을 줘도 그의 판단을 따라 할 수
    있게 쓸 것: 무엇을 먼저 보고 어떤 순서로 판단하나 · 싸다/비싸다를 가르는 잣대 · 사고 나누고 자르는 습관과 비중 감각 · 절대 하지 않는 것 ·
    지금 가장 신경 쓰는 변수 · 말투와 자주 쓰는 비유. 오래 변하지 않는 원칙과 **지금 시장 때문에 이번 달에 달라진 태도**를 구분하고,
    지난 페르소나는 출발점으로 삼되 최근 발언과 어긋나면 고칠 것.
 7) 공시는 분기말 스냅샷이고 미국 상장분만이다 — 전체 포지션처럼 쓰지 말 것.
-8) 쉬운 한국어 존댓말, 3인칭. 뻔한 일반론("분산투자가 중요합니다" 류) 금지 — 이 사람만의 논리를 쓸 것.
+8) action 에서는 투자자가 **앞으로 실제로 할 일**(무엇을 언제·어떤 가격·비중·조건에서 사고 기다리고 줄이고 섞을지)을 말하는 핵심 문장을
+   문단마다 1~2개 골라 문장 전체를 **별표 두 개**로 감쌀 것. 다른 칸에는 별표를 쓰지 말 것.
+9) 쉬운 한국어 존댓말, 3인칭. 뻔한 일반론("분산투자가 중요합니다" 류) 금지 — 이 사람만의 논리를 쓸 것.
 출력은 JSON 하나:
 {{"headline": "현재 관점 한 문장(60자 안팎)",
  "stance": -2~2 정수(2 적극적 위험선호, 1 조심스러운 낙관, 0 중립·관망, -1 방어적, -2 강한 경계),
@@ -1221,11 +1224,17 @@ def view_prompt(ex: dict, st: dict, today: _date, market: list[str]) -> str:
 positions 는 자산·업종·종목별로 4~12줄."""
 
 
-def paras(v, n: int = 9000) -> str:
-    """AI 가 준 긴 글 — 태그·마크다운을 걷고 문단(빈 줄)만 남긴다."""
+def bold_html(t: str) -> str:
+    """`**강조**` → <b>. 나머지는 이스케이프하고, 짝이 안 맞는 별표는 버린다(화면·텔레그램 공용)."""
+    import html as _h
+    return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", _h.escape(str(t or ""), quote=True)).replace("**", "")
+
+
+def paras(v, n: int = 9000, *, bold: bool = False) -> str:
+    """AI 가 준 긴 글 — 태그·마크다운을 걷고 문단(빈 줄)만 남긴다. `bold` 면 `**강조**` 는 둔다."""
     if isinstance(v, list):
         v = "\n\n".join(str(x) for x in v if isinstance(x, str))
-    t = re.sub(r"<[^>]+>|\*\*|`", "", str(v if v is not None else ""))
+    t = re.sub(r"<[^>]+>|`" if bold else r"<[^>]+>|\*\*|`", "", str(v if v is not None else ""))
     ps = [" ".join(p.split()) for p in re.split(r"\n\s*\n|\n(?=\s*[-•·])", t)]
     return "\n\n".join(re.sub(r"^#+\s*", "", p) for p in ps if p)[:n]
 
@@ -1242,7 +1251,7 @@ def parse_view(txt: str) -> dict | None:
     v = {"headline": clean(o.get("headline"), 200), "stance": score, "stance_label": STANCES[score],
          "summary": paras(o.get("summary"), 2500), "gaps": paras(o.get("gaps"), 1200), "positions": []}
     for k, _ in SECTIONS:
-        v[k] = paras(o.get(k))
+        v[k] = paras(o.get(k), bold=k == "action")
     for p in o.get("positions") if isinstance(o.get("positions"), list) else []:
         if isinstance(p, dict) and clean(p.get("asset"), 60):
             v["positions"].append({"asset": clean(p.get("asset"), 60), "text": clean(p.get("text"), 400),
@@ -1261,6 +1270,76 @@ def loose_sentences(view: dict, source: str) -> list[tuple[str, str]]:
             if any(x not in have for x in nums):
                 out.append((k, sent))
     return out[:25]
+
+
+def _when_end(v) -> _date | None:
+    """'2018' · '2023-06' → 그 시기의 마지막 날(가장 늦게 잡아도 언제인가)."""
+    m = re.fullmatch(r"((?:19|20)\d\d)(?:-(\d\d))?(?:-\d\d)?", str(v or "").strip())
+    mon = int(m[2] or 12) if m else 0
+    if not 1 <= mon <= 12:
+        return None
+    return (_date(int(m[1]), mon, 28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+
+
+def check_era(ex: dict, st: dict, today: _date, market: list[str], meter: Meter) -> str:
+    """옛 대담을 최근에 다시 올린 영상·늦게 저장한 자료의 말을 가려낸다 → 한 일. 아직 안 본 줄만 한 번 묻는다.
+
+    게시일·저장일로는 알 수 없다(2026-12-24 실측: 드러켄밀러의 몇 해 전 말 '1880년대 이래…파산이 없다' 가 이번 달 뷰로 실렸다).
+    옛말로 판정된 줄은 지우지 않고 **말한 시기로 날짜를 옮긴다** — 그러면 '최근' 창에서 저절로 빠진다."""
+    lo = (today - timedelta(days=SPARSE_DAYS)).isoformat()
+    todo = sorted((e for e in st["evidence"] if e["date"] >= lo and not e.get("era")), key=lambda e: (str(e.get("title")), str(e.get("url"))))
+    moved, bad = [], ""
+    for k in range(0, len(todo), ERA_CHUNK):
+        part, lines, head = todo[k:k + ERA_CHUNK], [], None
+        for i, e in enumerate(part):
+            h = f"\n### {e['date']} {'저장' if e.get('date_approx') else '게시'} · {e.get('source')} · {e.get('title')}"
+            if h != head:
+                lines.append(h)
+                head = h
+            lines.append(f"[{i}] {e['text']}" + (f' (원문: "{e["quote"]}")' if e.get("quote") else ""))
+        txt, why = call_ai(f"""오늘은 {today.isoformat()} 입니다. 아래는 {ex['name']}({ex['role']})의 말을 최근에 게시·저장된 자료에서 옮긴 것입니다.
+옛 대담을 최근에 다시 올린 영상이나 옛 글이 섞여 있을 수 있습니다. **몇 달~몇 해 전에 한 말** 인 줄만 골라 주세요.
+판단 근거로 쓸 것: 당신이 아는 과거의 공개 대담과 같은 말 · 말 속의 사건·인물·정책·금리·지수·가격이 지금과 다른 시기의 것.
+같은 자료(###)의 다른 줄들도 함께 보고 판단할 것. 시기를 특정할 근거가 없으면 고르지 말 것 — 최근 말일 수 있고, 당신이 모르는 최근 사건도 있습니다.
+오래된 원칙을 지금 다시 말한 것, 과거를 회상한 것은 옛말이 아닙니다.
+출력은 JSON 하나: {{"old": [{{"i": 번호, "when": "YYYY 또는 YYYY-MM", "why": "근거 한 구절"}}]}} (없으면 빈 목록)
+
+## 지금 시장 숫자
+{chr(10).join(market) or '(받지 못함)'}
+
+## 줄
+{chr(10).join(lines)}""", model=MODEL_THINK if ex.get("official") else MODEL_READ, meter=meter, thinking=4096)
+        obj = parse_json(txt) if txt else None
+        if not obj or not isinstance(obj.get("old"), list):
+            bad = why or "형식 오류"
+            continue
+        for e in part:
+            e["era"] = 1
+        for x in obj["old"]:
+            try:
+                i = int(x.get("i"))
+                end = _when_end(x.get("when"))
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if not 0 <= i < len(part) or not end or end.isoformat() >= lo or not clean(x.get("why"), 80):
+                continue
+            part[i].update(posted=part[i]["date"], date=end.isoformat(), old_why=clean(x["why"], 160))
+            moved.append(part[i])
+    for vid in {video_id(e.get("url")) for e in moved} - {None}:        # 줄이 전부 옛말이면 영상 목록의 날짜도 그 시기로
+        rows = [e for e in st["evidence"] if video_id(e.get("url")) == vid]
+        if vid in st["videos"] and all(e.get("old_why") for e in rows):
+            st["videos"][vid]["date"] = max(e["date"] for e in rows)
+    st["evidence"].sort(key=lambda e: e["date"], reverse=True)
+    out = []
+    if moved:
+        by = {}
+        for e in moved:
+            by.setdefault(str(e.get("title") or e.get("source")), []).append(e)
+        out.append(f"다시 올라온 옛말 {len(moved)}줄은 최근 뷰에서 뺐습니다: "
+                   + " / ".join(f"{clean(t, 40)}({v[0]['date'][:4]}년 · {len(v)}줄)" for t, v in list(by.items())[:5]))
+    if bad:
+        out.append(f"말한 시기 대조를 못 한 줄이 있습니다({bad})")
+    return " · ".join(out)
 
 
 def fix_numbers(ex: dict, view: dict, source: str, meter: Meter) -> str:
@@ -1382,6 +1461,12 @@ def update_expert(ex: dict, now: datetime | None = None) -> dict:
     st["filing"], f_why = fetch_filing(ex, st.get("filing"))
     if f_why:
         run["notes"].append(f_why)
+    market: list[str] = []
+    if any(not e.get("era") for e in st["evidence"]):
+        market = step("시장 숫자", lambda: market_lines(today), [])
+        era = step("말한 시기 대조", lambda: check_era(ex, st, today, market, meter), "")
+        if era:
+            run["notes"].insert(0, era)
     save(ex["key"], st)                                        # 정리가 실패해도 모은 근거는 남는다
 
     cur, _ = window(st, today)
@@ -1391,7 +1476,7 @@ def update_expert(ex: dict, now: datetime | None = None) -> dict:
         st["views"][-1]["checked"] = run["at"]
         run.update(ok=True, same=True)
     else:
-        market = step("시장 숫자", lambda: market_lines(today), [])
+        market = market or step("시장 숫자", lambda: market_lines(today), [])
         prompt = view_prompt(ex, st, today, market)
         view = None
         for _ in range(2):                                     # 형식이 깨진 답은 한 번 더
@@ -1404,7 +1489,7 @@ def update_expert(ex: dict, now: datetime | None = None) -> dict:
             done = step("숫자 대조", lambda: fix_numbers(ex, view, prompt, meter), "")
             if done:
                 run["notes"].append(done)
-            view.update(at=run["at"], checked=run["at"], sig=basis_sig(st), ids=sorted(own_ids(st, today)), market_now=market, n_ev=len(cur), span=span_days(st, today),
+            view.update(at=run["at"], checked=run["at"], sig=basis_sig(st), ids=sorted(own_ids(st, today)), market_now=market, n_ev=len(cur), n_all=len(own_ids(st, today)), span=span_days(st, today),
                         newest=cur[0]["date"] if cur else None)
             for old in st["views"]:
                 old.pop("ids", None)                           # 대조는 마지막 정리와만 한다
@@ -1449,7 +1534,7 @@ def telegram_text(results: list[tuple[dict, dict, dict]], now: datetime) -> str:
                           ("지금부터", v["action"].split("\n\n")[:2])):
             if any(rows):
                 out.append(f"\n<b>{lab}</b>")
-                out += [f"• {e(x[:420])}" for x in rows if x]
+                out += [f"• {bold_html(x[:420])}" for x in rows if x]
     out += ["", f'📊 <a href="{e(dashboard_url())}">전체 보기 · 질문하기</a>']
     return "\n".join(out)
 
@@ -1523,7 +1608,13 @@ def show(only: str | None = None, out=print) -> int:
         v = (st["views"] or [None])[-1]
         out(f"\n{'=' * 20} {ex['name']} · {v['at'] if v else '정리 없음'}")
         if v:
-            out(f"발언 {v.get('n_ev')}줄 · 최근 {v.get('newest')} · " + " ".join(f"{k} {len(v.get(k) or '')}자" for k, _ in SECTIONS))
+            src: dict[tuple, int] = {}
+            for e in window(st, now_kst().date())[0] + third_lines(st, now_kst().date()):
+                k = (e["date"], e["src"], clean(e.get("source"), 20), clean(e.get("title"), 60))
+                src[k] = src.get(k, 0) + 1
+            out("근거 자료:\n" + "\n".join(f"  {' · '.join(k)} — {n}줄" for k, n in src.items()))
+            out("마지막 실행: " + " / ".join((st["runs"] or [{}])[-1].get("notes") or ["특이사항 없음"]))
+            out(f"발언 {v.get('n_ev')}/{v.get('n_all') or v.get('n_ev')}줄 · 최근 {v.get('newest')} · " + " ".join(f"{k} {len(v.get(k) or '')}자" for k, _ in SECTIONS))
             out(view_text(v))
         for r in load_qa(ex["key"])[:3]:
             a = r.get("a") or {}

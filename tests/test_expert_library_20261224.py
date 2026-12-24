@@ -102,6 +102,8 @@ def wired(home, monkeypatch):
     monkeypatch.setattr(ev, "market_lines", lambda *a: [])
 
     def ai(p, **k):
+        if "옛 대담을 최근에" in p:
+            return '{"old": []}', ""
         if "아래 기사들에서" in p:
             S["news"].append(p)
             n = p.count("\n\n[")

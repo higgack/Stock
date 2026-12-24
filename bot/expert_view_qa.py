@@ -216,7 +216,7 @@ def qa_prompt(ex: dict, st: dict, q: str, quotes: list[str], market: list[str], 
               terms: list[str] | None = None, mine: list[str] | None = None) -> str:
     now = ev.now_kst()
     v = st["views"][-1]
-    before = "\n".join(f"- 질문: {p['q']}\n  답: {(p.get('a') or {}).get('conclusion')}" for p in past) or "(없음)"
+    before = "\n".join(f"- 질문: {p['q']}\n  답: {ev.clean((p.get('a') or {}).get('conclusion'), 2000)}" for p in past) or "(없음)"
     return f"""당신은 최근 한 달의 공개 발언과 포지션으로 만든 **{ex['name']}의 AI 페르소나**입니다(본인이 아니며 화면에도 그렇게 표시됩니다). 지금은 {now:%Y-%m-%d %H:%M}(KST).
 아래 페르소나의 판단 순서·잣대·습관 그대로 생각해, 사용자의 질문에 **그의 지금 관점에서** 분석적이고 합리적인 의견을 주세요. 대상: {ex['role']}. {ex['identity']}
 
@@ -250,6 +250,9 @@ def qa_prompt(ex: dict, st: dict, q: str, quotes: list[str], market: list[str], 
    마지막 칸에서 한 걸음 물러나 솔직하게 쓸 것.
 5) 자세히 풀어 쓸 것: 한 칸에 2~4문단, 문단마다 3~5문장. 출처 표기·번호·링크는 넣지 말 것. 쉬운 한국어 존댓말, **1인칭**("저라면", "제가 보는 건").
    그의 말투와 비유는 살리되, 실제로 하지 않은 발언·경험·보유 종목·매매를 있었던 일처럼 말하거나 따옴표로 지어내지 말 것.
+6) verdict·conclusion·전략은 서로 어긋나지 않을 것 — 지금 할 일과 기다렸다 할 일을 나누고, 지금 산다면 얼마나, 안 산다면 무엇을 기다리는지
+   한 가지로 말할 것('지금은 사지 말라' 와 '지금 20%를 사라' 를 같이 쓰지 말 것).
+7) 앞으로 어떻게 할지를 말하는 핵심 문장은 문장 전체를 **별표 두 개**로 감쌀 것(conclusion 1개, 전략·상황별 대응 칸은 문단마다 1개. 나머지는 쓰지 말 것).
 출력: JSON 하나만(설명·코드펜스 금지).
 {{"verdict": "{'|'.join(VERDICTS)}", "conclusion": "결론 3~4문장",
  "sections": [{{"title": "소제목", "text": "여러 문단"}}]}}
@@ -261,10 +264,10 @@ def parse_answer(txt: str) -> dict | None:
     o = ev.parse_json(txt)
     if not o:
         return None
-    secs = [{"title": ev.clean(x.get("title"), 80), "text": ev.paras(x.get("text"), 6000)}
+    secs = [{"title": ev.clean(x.get("title"), 80), "text": ev.paras(x.get("text"), 6000, bold=True)}
             for x in (o.get("sections") if isinstance(o.get("sections"), list) else []) if isinstance(x, dict)]
     a = {"verdict": o.get("verdict") if o.get("verdict") in VERDICTS else "판단 어려움",
-         "conclusion": ev.paras(o.get("conclusion"), 2000), "sections": [x for x in secs if x["text"]][:8]}
+         "conclusion": ev.paras(o.get("conclusion"), 2000, bold=True), "sections": [x for x in secs if x["text"]][:8]}
     return a if a["conclusion"] and a["sections"] else None
 
 
