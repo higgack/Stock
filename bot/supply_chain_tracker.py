@@ -4,7 +4,7 @@
 방산·조선·드론 / 에너지·전력 / 의약품·바이오시큐어) · 다가오는 정책 절벽(D-N) · 버킷별 주별 추이 · 일별·주별
 신규 이벤트 · 버킷·신호 유형 분포 · 모니터링 키워드 사전 · 누적 기록 목록.
 
-흐름: Gemini Pro + Google 검색(grounding)이 버킷별 키워드로 **최근 며칠의 실제 보도·공시·정부 발표**를 찾아 JSON 으로
+흐름: Claude(구독)가 — 못 쓰면 Gemini Pro + Google 검색이 —  버킷별 키워드로 **최근 며칠의 실제 보도·공시·정부 발표**를 찾아 JSON 으로
 돌려주면 → 이미 있는 기록과 겹치는 것(원문 주소·제목)을 빼고 누적 저장 → 페이지(`supply_chain.html`)를 다시 그리고
 → 텔레그램 채널에 그날 새 기록과 가까운 절벽을 보낸다. 기록·절벽은 **AI 가 웹 검색으로 찾은 것**이라 화면이
 그렇게 밝힌다(원문 링크로 확인 — 재지 않은 것을 단정하지 않는다, #165). 미래 날짜 기록은 버리고, 지난 절벽은
@@ -395,7 +395,8 @@ def cost_stats(runs: list[dict], today: _date) -> dict:
     return {"today": sum(_c(r) for r in rs if r.get("date") == d),
             "month": sum(_c(r) for r in rs if str(r.get("date") or "").startswith(m)),
             "total": sum(_c(r) for r in rs), "n": len(rs),
-            "last": max((str(r.get("ts") or "") for r in rs), default="")}
+            "last": max((str(r.get("ts") or "") for r in rs), default=""),
+            "engine": str(max(rs, key=lambda r: str(r.get("ts") or "")).get("engine") or "") if rs else ""}
 
 
 def _load_runs() -> list[dict]:
@@ -419,7 +420,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
     span = f"{min(e['date'] for e in evs)} ~ {max(e['date'] for e in evs)}" if evs else "—"
     P = ['<div class="sc-head"><div><h1 style="margin:0">전략 공급망·정책 통제 트래커</h1>'
          f'<div class="sc-sub">기준 {today.isoformat()}(KST) · 수록 기간 {_e(span)} · 5개 버킷</div>'
-         '<div class="sc-sub">AI(Gemini)가 웹 검색으로 찾은 실제 보도·공시·정부 발표를 매일 08:30 에 누적합니다 — '
+         '<div class="sc-sub">AI가 웹 검색으로 찾은 실제 보도·공시·정부 발표를 매일 08:30 에 누적합니다 — '
          '사실 여부는 각 기록의 원문 링크로 확인하십시오.</div></div>'
          f'<div class="sc-total">{total}건<small>누적</small></div></div>']
     # 비용 — 다른 대시보드와 같은 오늘/이번 달/누적(KST). 기록을 못 읽으면 ₩0 대신 사유를 적는다(#43).
@@ -435,7 +436,8 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
                  f'<div class="stat"><div class="stat-v">{cs["n"]}회</div><div class="stat-l">수집 실행</div></div>'
                  f'<div class="stat"><div class="stat-v">{_e(last)}</div><div class="stat-l">마지막 수집 (KST)</div></div>'
                  '</div>'
-                 '<div class="sc-sub">비용 = Gemini 2.5 Pro + Google 검색 호출(기록이 남은 실행 기준) · Daily Byte 비용에 합산됩니다.</div>')
+                 '<div class="sc-sub">비용 = Gemini 로 돌린 실행만(Claude 구독으로 돌린 실행은 ₩0) · Daily Byte 비용에 합산됩니다.'
+                 + (f' 마지막 수집: {_e(cs["engine"])}' if cs.get("engine") else "") + '</div>')
     P.append('<div class="sc-pills"><div class="sc-pill sc-pill-all">전체<b>' + str(total) + '건</b></div>' + "".join(
         f'<div class="sc-pill"><span class="sc-dot" style="background:{b["color"]}"></span>{_e(b["name"])}'
         f'<b>{by_b.get(b["key"], 0)}건</b></div>' for b in BUCKETS) + '</div>')
@@ -521,7 +523,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
             f'<div class="sc-src">{src}</div></div>')
     P.append(f'<div class="sc-card"><h2>기록 목록 {total}건</h2>'
              + ("".join(items) or '<div class="sc-sub">아직 기록이 없습니다 — 매일 08:30 KST 에 수집합니다.</div>') + '</div>')
-    P.append('<div class="sc-foot">수집: Gemini 2.5 Pro + Google 검색(웹 검색 근거). 날짜는 각국 관보·보도 기준이며 연장·유예 여부는 '
+    P.append('<div class="sc-foot">수집: Claude(구독) 또는 Gemini 2.5 Pro 의 웹 검색. 날짜는 각국 관보·보도 기준이며 연장·유예 여부는 '
              '수시로 바뀔 수 있습니다. 투자 권유가 아닙니다.</div>')
     head = _SCREENER_CSS.replace("<title>Screener — Archive</title>", "<title>공급망·정책 통제 트래커</title>", 1)
     # Daily Byte 목록과 같은 nav(사용자 2026-12-23 "Daily bite 와 같게") + 돌아갈 Daily Byte 링크
@@ -553,15 +555,18 @@ def generate(*, archive: bool = True) -> tuple[str, float] | None:
     if store.get("_read_failed"):
         return None
     prompt, oldest = build_prompt(store, today)
-    from bot.screener import _call_pro, _USD_TO_KRW
+    from bot import brief_ai
+    from bot.screener import _USD_TO_KRW
     try:
-        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True, thinking_budget=THINKING_BUDGET)
+        raw, pt, ot, engine = brief_ai.write(prompt, api_key=api_key, label="supply_chain", thinking_budget=THINKING_BUDGET,
+                                             ok=lambda t: parse_ai(t, today, oldest=oldest) is not None)
     except Exception as exc:                                    # noqa: BLE001
-        log.exception("supply_chain: Pro call failed: %s", exc)
+        log.exception("supply_chain: AI call failed: %s", exc)
         return None
     cost_krw = (pt * 1.25 + ot * 10.0) / 1e6 * _USD_TO_KRW
     from bot.us_market_daily import _log_usage
-    _log_usage(pt, ot, cost_krw)
+    if pt or ot:                                               # Claude 구독으로 썼으면 요금이 없다
+        _log_usage(pt, ot, cost_krw)
     got = parse_ai(raw, today, oldest=oldest)
     if got is None:
         log.warning("supply_chain: AI 답을 JSON 으로 읽지 못했습니다 — 기록 없이 끝냅니다(머리 200자: %r)", (raw or "")[:200])
@@ -572,7 +577,7 @@ def generate(*, archive: bool = True) -> tuple[str, float] | None:
         regenerate_page(store, new_keys={event_key(a) for a in added})
     text = telegram_text(store, added, today)
     if archive:
-        _save_archive(text, cost_krw, _time.monotonic() - t0, len(added))
+        _save_archive(text, cost_krw, _time.monotonic() - t0, len(added), engine)
         try:
             from bot.dashboard import regenerate_daily_byte_index
             regenerate_daily_byte_index()
@@ -581,7 +586,7 @@ def generate(*, archive: bool = True) -> tuple[str, float] | None:
     return text, cost_krw
 
 
-def _save_archive(body: str, cost_krw: float, elapsed: float, n_new: int) -> None:
+def _save_archive(body: str, cost_krw: float, elapsed: float, n_new: int, engine: str = "") -> None:
     """Daily Byte 목록에 한 카드로(kind=supply_chain) — 비용·시각이 다른 브리프와 같은 자리에 남는다."""
     from bot.us_market_daily import _ARCHIVE_DIR
     now = datetime.now(_KST)
@@ -590,7 +595,7 @@ def _save_archive(body: str, cost_krw: float, elapsed: float, n_new: int) -> Non
         d.mkdir(parents=True, exist_ok=True)
         (d / f"{now:%H%M%S}_supply_chain.json").write_text(json.dumps({
             "ts": now.isoformat(timespec="seconds"), "date": now.date().isoformat(), "kind": "supply_chain",
-            "body": body, "cost_krw": round(cost_krw, 4), "elapsed_sec": round(elapsed, 1), "new": n_new},
+            "body": body, "cost_krw": round(cost_krw, 4), "elapsed_sec": round(elapsed, 1), "new": n_new, "engine": engine},
             ensure_ascii=False), encoding="utf-8")
     except OSError as exc:
         log.warning("supply_chain: archive write failed: %s", exc)

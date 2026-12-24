@@ -13310,6 +13310,7 @@ def _render_daily_byte_page(runs: list[dict]) -> str:
                 ts = _html.escape(ts_clock)
                 cost = r.get("cost_krw", 0) or 0
                 elapsed = r.get("elapsed_sec", 0) or 0
+                eng = f" · {_html.escape(str(r['engine']))}" if r.get("engine") else ""      # 쓴 AI(Claude 구독이면 ₩0)
                 kind = r.get("kind", "daily")
                 is_weekly = kind == "weekly"
                 is_us = kind == "us_daily"
@@ -13382,7 +13383,7 @@ def _render_daily_byte_page(runs: list[dict]) -> str:
       <details class="card"{card_open_attr} id="{card_id}" data-date="{_html.escape(r.get('_date',''))}" data-filename="{filename}" data-search="{search_attr}" data-lines="{lines_attr}" data-default-open="{'true' if card_default_open else 'false'}">
         <summary class="card-h">
           <span class="card-toggle">▸</span>
-          <span class="domain">{title} ({ts} · ₩{cost:,.1f} · {elapsed:.0f}s)</span>
+          <span class="domain">{title} ({ts} · ₩{cost:,.1f}{eng} · {elapsed:.0f}s)</span>
           <button class="del-btn" type="button" title="이 Daily Byte 기록 삭제">🗑️</button>
         </summary>
         <div class="card-body">

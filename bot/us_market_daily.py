@@ -1,6 +1,6 @@
 """US Market Daily — 미국 장 마감 후 시장 브리프 (07:30 KST, 텔레그램 + 대시보드).
 
-yfinance 주요 지수/섹터 데이터 + Gemini Pro (web search grounding) 내러티브.
+yfinance 주요 지수/섹터 데이터 + Claude(구독 — 못 쓰면 Gemini Pro) 웹 검색 내러티브.
 KR Daily Byte 와 동일 아카이브(daily_byte_archive)에 저장, daily_byte.html 에
 함께 표시. market.html 에서 Daily Byte 로 연결.
 
@@ -492,7 +492,7 @@ def _log_usage(pt: int, ot: int, cost_krw: float) -> None:
 
 
 def _save_archive(body: str, cost_krw: float, elapsed_sec: float = 0.0, *,
-                  board: dict | None = None, ai: dict | None = None) -> str | None:
+                  board: dict | None = None, ai: dict | None = None, engine: str = "") -> str | None:
     """Write → ~/.tradingagents/daily_byte_archive/YYYY-MM-DD/HHMMSS_us_daily_byte.json"""
     import json as _json
     try:
@@ -507,7 +507,7 @@ def _save_archive(body: str, cost_krw: float, elapsed_sec: float = 0.0, *,
             "kind": "us_daily",
             "body": body,
             "cost_krw": round(cost_krw, 4),
-            "elapsed_sec": round(elapsed_sec, 1),
+            "elapsed_sec": round(elapsed_sec, 1), "engine": engine,
         }
         # 시황판(사용자 2026-12-23) — 데이터와 AI 답을 저장, 화면은 렌더 때(#18).
         # session_date = 미국 정규장 날짜(한국 실행 날짜가 아니다 — 12/22 장을 '12/23 미국 증시' 로 적던 결함).
@@ -577,13 +577,19 @@ def generate() -> tuple[str, float] | None:
     except Exception as exc:                                    # noqa: BLE001
         log.warning("us_market_daily: 시황판 데이터 수집 실패 — 옛 글 형식으로: %s", exc)
 
-    from bot.screener import _call_pro, _USD_TO_KRW
+    from bot import brief_ai
+    from bot.screener import _USD_TO_KRW
     _PRO_IN, _PRO_OUT = 1.25, 10.00
     prompt = build_board_prompt(data, board) if board else build_prompt(data)
+    if board:
+        _codes, _day = _dbb.board_codes(board), _now_kst().date().isoformat()
+        def _ok(t: str) -> bool: return _dbb.parse_ai(t, _codes, session_date=_day) is not None
+    else:
+        _ok = brief_ai.has_heads("📊")
     try:
-        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True)
+        raw, pt, ot, engine = brief_ai.write(prompt, api_key=api_key, ok=_ok, label="us_market_daily")
     except Exception as exc:
-        log.exception("us_market_daily: Pro call failed: %s", exc)
+        log.exception("us_market_daily: AI call failed: %s", exc)
         return None
     if not raw:
         return None
@@ -595,10 +601,11 @@ def generate() -> tuple[str, float] | None:
             log.warning("us_market_daily: AI 답을 JSON 으로 읽지 못했습니다 — 글 형식으로 저장(숫자 칸은 그대로)")
     body = _dbb.telegram_text("us", board, ai) if ai else _post_process(raw)
     cost_krw = (pt * _PRO_IN + ot * _PRO_OUT) / 1e6 * _USD_TO_KRW
-    _log_usage(pt, ot, cost_krw)
+    if pt or ot:                                               # Claude 구독으로 썼으면 요금이 없다
+        _log_usage(pt, ot, cost_krw)
 
     elapsed = _time.monotonic() - _t0
-    _save_archive(body, cost_krw, elapsed_sec=elapsed, board=board, ai=ai)
+    _save_archive(body, cost_krw, elapsed_sec=elapsed, board=board, ai=ai, engine=engine)
 
     try:
         from bot.dashboard import regenerate_daily_byte_index, regenerate_market_index

@@ -2,7 +2,7 @@
 
 설계 (사용자 결정 2026-05-29):
  • A=pykrx 단일 (무료·안정, KIS 종목별 fan-out 회피)
- • B=Gemini Pro + google_search grounding ON (catalyst / 공시 맥락)
+ • B=Claude(구독) 먼저, 못 쓰면 Gemini Pro — 둘 다 웹 검색 ON (catalyst / 공시 맥락)
  • C=시총 상위 universe (KOSPI+KOSDAQ 전체에서 net-buy 랭킹 추출)
  • D=기존 NOAH 채널 push (SV pusher 패턴 mirror)
  • E=구조화 long-form (예시 수준: 시장 총평 / 강세 / 로테이션 / TOP / 패턴 / 주목종목 / 경고)
@@ -521,7 +521,7 @@ def _log_daily_byte_usage(pt: int, ot: int, cost_krw: float) -> None:
 def _save_daily_byte_archive(body: str, cost_krw: float, date_yyyymmdd: str,
                              elapsed_sec: float = 0.0, kind: str = "daily",
                              png_rel: str | None = None, board: dict | None = None,
-                             ai: dict | None = None) -> str | None:
+                             ai: dict | None = None, engine: str = "") -> str | None:
     """Write run → ~/.tradingagents/daily_byte_archive/YYYY-MM-DD/HHMMSS_
     daily_byte[_weekly].json (screener archive mirror) → regenerate
     daily_byte.html. body = post-processed 브리프 (Python 제목/부제 제외 —
@@ -538,7 +538,7 @@ def _save_daily_byte_archive(body: str, cost_krw: float, date_yyyymmdd: str,
         rec = {
             "ts": now.isoformat(timespec="seconds"), "date": date_iso,
             "kind": kind, "body": body, "cost_krw": round(cost_krw, 4),
-            "elapsed_sec": round(elapsed_sec, 1), "png": png_rel,
+            "elapsed_sec": round(elapsed_sec, 1), "png": png_rel, "engine": engine,
         }
         # 시황판(사용자 2026-12-23) — 데이터와 AI 답을 같이 저장하고 화면은 렌더 때 만든다(#18).
         if board:
@@ -608,18 +608,24 @@ def generate(*, archive: bool = True) -> tuple[str, float, str | None] | None:
     except Exception as exc:                                    # noqa: BLE001
         log.warning("daily_byte: 시황판 데이터 수집 실패 — 옛 글 형식으로: %s", exc)
 
-    from bot.screener import _call_pro, _USD_TO_KRW
+    from bot import brief_ai
+    from bot.screener import _USD_TO_KRW
     _PRO_IN, _PRO_OUT = 1.25, 10.00
     prompt = build_board_prompt(data, board) if board else build_prompt(data)
+    date_iso = _iso_dot(date).replace(".", "-")
+    if board:
+        _codes = _dbb.board_codes(board)
+        def _ok(t: str) -> bool: return _dbb.parse_ai(t, _codes, session_date=date_iso) is not None
+    else:
+        _ok = brief_ai.has_heads("📊")
     try:
-        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True)
+        raw, pt, ot, engine = brief_ai.write(prompt, api_key=api_key, ok=_ok, label="daily_byte")
     except Exception as exc:
-        log.exception("daily_byte: Pro call failed: %s", exc)
+        log.exception("daily_byte: AI call failed: %s", exc)
         return None
     if not raw:
         return None
 
-    date_iso = _iso_dot(date).replace(".", "-")
     ai = None
     if board:
         ai = _dbb.parse_ai(raw, _dbb.board_codes(board), session_date=date_iso)
@@ -628,7 +634,8 @@ def generate(*, archive: bool = True) -> tuple[str, float, str | None] | None:
     body = (_dbb.telegram_text("kr", board, ai) if ai
             else _post_process(raw, date_iso))
     cost_krw = (pt * _PRO_IN + ot * _PRO_OUT) / 1e6 * _USD_TO_KRW
-    _log_daily_byte_usage(pt, ot, cost_krw)
+    if pt or ot:                                               # Claude 구독으로 썼으면 요금이 없다
+        _log_daily_byte_usage(pt, ot, cost_krw)
 
     # 인포그래픽 PNG (수급 데이터 = pykrx 정확값 직접 주입, 환각 0).
     # 대시보드가 서빙하는 archive/daily_byte_img/ 에 저장 → 카드 <img> 임베드
@@ -660,7 +667,7 @@ def generate(*, archive: bool = True) -> tuple[str, float, str | None] | None:
     if archive:
         _save_daily_byte_archive(body, cost_krw, date,
                                  elapsed_sec=_time.monotonic() - _t0,
-                                 kind="daily", png_rel=png_rel, board=board, ai=ai)
+                                 kind="daily", png_rel=png_rel, board=board, ai=ai, engine=engine)
 
     title = f"📰 <b>한국 Daily Byte - {_iso_dot(date)}</b>"
     full = f"{title}\n<i>장 마감 후 KR 수급 브리프 · 생성 {_now_kst():%H:%M} KST</i>\n\n{body}"
@@ -841,7 +848,7 @@ def dry_run() -> int:
 
     print(f"[Daily Byte KR dry-run v{_WHY_VER}]")
     print(f"① 인터프리터: {sys.executable}")
-    print("   ⚠️ LLM 을 실제로 부릅니다(요금 발생) · 텔레그램 푸시는 **안 합니다**")
+    print("   ⚠️ AI 를 실제로 부릅니다(Claude 구독 먼저 — 못 쓰면 Gemini 요금 발생) · 텔레그램 푸시는 **안 합니다**")
     print("   ⚠️ 브리프 아카이브·인포그래픽은 **안 남깁니다** — 진단이 자기가 "
           "읽을 신호를 오염시키면 안 된다(#264)")
     print("   ⚠️ 단 **실제 과금된 비용은 사용량 로그에 기록**됩니다(대시보드 "
