@@ -77,6 +77,10 @@ RETRY_WAIT = (45, 120)             # 일시 오류(429·5xx·시간 초과) 뒤 
 # 전문가 등록부 — 한 명을 더하려면 여기 한 항목이면 된다(화면·텔레그램·질문란이 여기서 파생된다).
 # `seeds` 는 사용자가 예로 준 영상일 뿐이다("그걸로만 하라는게 아니야") — 수집 범위는 최근 한 달 전체다.
 # `identity` 는 동명이인·진행자 역할을 가르는 사실이다(AI 가 남의 말을 본인 말로 싣지 않게).
+# 본인이 직접 나오는 방송·행사 채널(해외 공용). 여기 없는 채널은 '제3자 해설' 로 읽는다.
+_HOSTS = (r"Morgan Stanley|CNBC|Bloomberg|Yahoo Finance|Fox Business|Goldman Sachs|Norges Bank|NBIM|Reuters|Wall Street Journal|\bWSJ\b|"
+          r"Financial Times|Economic Club|Hoover|Stanford|\bUSC\b|Universit|Sohn|Invest Like the Best|All-In Podcast|Real Vision|Barron|"
+          r"Council on Foreign|World Economic Forum")
 EXPERTS: list[dict] = [
     {"key": "yoon_jiho", "region": "KR", "name": "윤지호", "aliases": ["윤지호", "윤쎈"],
      "role": "경제평론가 · 전 LS증권 리서치센터장·리테일사업부 대표",
@@ -99,10 +103,26 @@ EXPERTS: list[dict] = [
              "Druckenmiller Duquesne portfolio 13F latest quarter", "드러켄밀러 최근 발언"],
      # 이 이름으로 검색하면 최근 한 달 78개 중 본인 출연은 두어 개뿐이고(2026-12-24 실측) 나머지는 해설이거나, 이름을 서명처럼 붙여
      # 매일 올리는 사칭 의심 영상이다. 아래 채널에서만 '본인 말' 로 읽고 나머지는 '제3자 해설' 로 따로 읽는다.
-     "official": r"Morgan Stanley|iConnections|CNBC|Bloomberg|Yahoo Finance|Fox Business|Goldman Sachs|Norges Bank|NBIM|Reuters|"
-                 r"Wall Street Journal|\bWSJ\b|Financial Times|Economic Club|Hoover|Stanford|\bUSC\b|Universit|Sohn|Invest Like the Best|"
-                 r"All-In Podcast|Real Vision|Barron|MOI Global|Council on Foreign|World Economic Forum",
+     "official": _HOSTS + r"|iConnections|MOI Global", "sparse": True,     # 본인 출연이 드물다 — 말한 기간을 SPARSE_DAYS 까지 넓혀 모은다
      "seeds": ["https://www.youtube.com/watch?v=dUq_EQDVusA"], "cik": "0001536411"},
+    {"key": "ackman", "region": "GL", "name": "빌 애크먼",
+     "aliases": ["Bill Ackman", "Ackman", "빌 애크먼", "애크먼", "빌 애크만", "애크만"],
+     "role": "퍼싱스퀘어(Pershing Square) 설립자 겸 CEO · 집중투자 가치투자자",
+     "identity": "Bill (William) Ackman — founder and CEO of Pershing Square. 본인이 X(트위터)에 쓴 글과 주주서한·실적 발표에서 한 말은 본인 말이다. "
+                 "기자·해설자가 그의 13F 나 매매를 풀이한 말은 본인 발언이 아니다. 옛 인터뷰를 다시 올린 영상은 녹화 시점이 근거 날짜다.",
+     "yt": ["Bill Ackman interview", "Bill Ackman 2026", "Ackman Pershing Square market outlook", "Bill Ackman podcast stocks", "빌 애크먼 인터뷰",
+            "빌 애크먼 포트폴리오"], "yt_lang": "en",
+     "news": ["Bill Ackman", "Ackman Pershing Square", "Ackman says stocks"], "news_market": "US",
+     "web": ["Bill Ackman interview latest market stocks cheap", "Bill Ackman X post market December", "Pershing Square shareholder letter investor call Ackman latest",
+             "Ackman portfolio Uber Amazon Microsoft why bought", "빌 애크먼 최근 발언"],
+     # 2026-12-24 실측: 석 달 안 112개 중 본인 출연은 20개 안팎(CNBC·씨티·하버드·Semafor·NBIM·Master Investor …), 나머지는 해설·짜깁기.
+     "official": _HOSTS + r"|Semafor|\bCiti\b|Harvard|Master Investor Podcast|Money Rehab|Equity Mates|Knowledge Project|CAZ Investments|Tony Robbins|"
+                 r"Lex Fridman|Milken|Pershing Square|Turning Point|David Rubenstein|Economist",
+     "seeds": ["https://www.youtube.com/watch?v=AIS-T5hHNZk"],
+     # 상장(2026) 뒤로 옛 제출자(0001336528)는 '모회사가 제출' 통지(13F-NT)만 낸다 — 보유표는 모회사 PERSHING SQUARE INC. 가 낸다(SEC 실측).
+     "cik": "0002026053",
+     "filing_note": "Pershing Square Inc·Pershing Square USA·Howard Hughes Holdings 는 자기 회사·계열사 지분이다(Pershing Square Inc 는 상장으로 새로 "
+                    "잡힌 것이지 산 것이 아니다) — 투자 판단으로 읽지 말고, 나머지 종목의 실제 비중은 표시된 것보다 크다"},
 ]
 REGIONS = (("KR", "🇰🇷 국내"), ("GL", "🌍 해외"))
 STANCES = {2: "적극적 위험선호", 1: "조심스러운 낙관", 0: "중립·관망", -1: "방어적", -2: "강한 경계"}
@@ -480,14 +500,14 @@ def is_third(ex: dict, channel: str) -> bool:
 
 
 def is_fake(ex: dict, title: str, channel: str) -> bool:
-    """이름을 서명처럼 끝에 붙인 제3자 영상("… | Stanley Druckenmiller") — 본인인 척하는 합성 영상의 모양이라 아예 안 읽는다."""
+    """이름을 서명처럼 끝에 붙인 제3자 영상("… | Stanley Druckenmiller", "… MUST WATCH | Bill Ackman | Stock Market") — 본인인 척하는 합성 영상의 모양이라 아예 안 읽는다."""
     names = "|".join(re.escape(a) for a in ex["aliases"])
-    return is_third(ex, channel) and bool(re.search(rf"[|｜]\s*(?:stan(?:ley)?\s+)?(?:{names})\s*$", (title or "").strip(), re.I))
+    return is_third(ex, channel) and bool(re.search(rf"[|｜]\s*(?:stan(?:ley)?\s+)?(?:{names})\s*(?:$|[|｜])", (title or "").strip(), re.I))
 
 
 def video_days(ex: dict, third: bool) -> int:
-    """이 영상을 며칠 전 것까지 읽나 — 본인 출연이 드문 사람(`official` 을 둔 전문가)의 본인 대담만 더 길게."""
-    return SPARSE_DAYS if ex.get("official") and not third else WINDOW_DAYS
+    """이 영상을 며칠 전 것까지 읽나 — 본인 출연이 드문 사람(`sparse`)의 본인 대담만 더 길게."""
+    return SPARSE_DAYS if ex.get("sparse") and not third else WINDOW_DAYS
 
 
 def is_hosted(ex: dict, title: str) -> bool:
@@ -783,7 +803,7 @@ def library_items(ex: dict, st: dict, today: _date, cands: list[dict]) -> tuple[
 
     유튜브 자막이 RAG 에 있으면 영상 소리를 듣지 않고 그 글을 읽는다(한 시간: 소리 ≈ ₩180 → 글 ≈ ₩15, 내용은 같다)."""
     from bot import expert_library as lib
-    docs, cnt, why = lib.find(ex["aliases"], (today - timedelta(days=SPARSE_DAYS if ex.get("official") else WINDOW_DAYS)).isoformat())
+    docs, cnt, why = lib.find(ex["aliases"], (today - timedelta(days=SPARSE_DAYS if ex.get("sparse") else WINDOW_DAYS)).isoformat())
     by_id = {v["id"]: v for v in cands}
     items, vids = [], {}
     for d in docs:
@@ -995,12 +1015,14 @@ def fetch_filing(ex: dict, old: dict | None) -> tuple[dict | None, str]:
         if len(order) < 2:
             return old, "13F 제출 이력을 못 받음"
         cur, prv = per[order[0]], per[order[1]]
+        nt = max((r[2] for r in rows if r[0] == "13F-NT"), default="")
+        moved = f"13F 제출자가 바뀌었습니다 — {nt} 분부터 다른 회사가 대신 제출(보유는 {cur[2]} 까지만)" if nt > cur[2] else ""
         amended = any(r[0] == "13F-HR/A" and r[2] == cur[2] for r in rows)
         if old and old.get("acc") == cur[3]:
-            return dict(old, amended=amended), ""
+            return dict(old, amended=amended), moved
         d = diff_13f(_filing_rows(ex["cik"], prv[3]), _filing_rows(ex["cik"], cur[3]))
-        return dict(d, acc=cur[3], filed=cur[1], period=cur[2], prev_period=prv[2], amended=amended,
-                    url=f"https://www.sec.gov/Archives/edgar/data/{int(ex['cik'])}/{cur[3].replace('-', '')}/"), ""
+        return dict(d, note=ex.get("filing_note") or "", acc=cur[3], filed=cur[1], period=cur[2], prev_period=prv[2], amended=amended,
+                    url=f"https://www.sec.gov/Archives/edgar/data/{int(ex['cik'])}/{cur[3].replace('-', '')}/"), moved
     except Exception as exc:                                   # noqa: BLE001
         log.warning("expert_view: 13F 실패 %s: %s", ex["key"], exc)
         return old, f"13F 조회 실패({type(exc).__name__}: {clean(exc, 80)})"
@@ -1029,6 +1051,8 @@ def filing_lines(f: dict | None) -> list[str]:
         out.append(f"비중 늘림 {f['n_up']}종목 중 큰 것(주식 수): " + ", ".join(f"{_pos_name(r)} +{r['pct']}%" for r in f["up"]))
     if f["down"]:
         out.append(f"비중 줄임 {f['n_down']}종목 중 큰 것(주식 수): " + ", ".join(f"{_pos_name(r)} {r['pct']}%" for r in f["down"]))
+    if f.get("note"):
+        out.append(f["note"])
     return out
 
 

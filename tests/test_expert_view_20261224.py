@@ -689,3 +689,35 @@ def test_more_sources_than_the_cap_keep_every_day(ev):
                          for v in range(250) for k in range(10)], TODAY)
     cur, _ = ev.window(st, TODAY)
     assert len(cur) <= ev.MAX_POINTS and len({e["url"] for e in cur}) == 250 and {f"건{v} 말0" for v in range(250)} <= {e["text"] for e in cur}
+
+
+def test_ackman_channels_filing_and_window(ev, monkeypatch):
+    """2026-12-24 실측 — 본인 출연 채널 / 해설 / 이름을 끼운 짜깁기, 그리고 13F 제출자가 모회사로 바뀐 것."""
+    ex = ev.expert("ackman")
+    for ch in ("Citi", "Semafor", "Harvard Business School", "CNBC Television", "The Master Investor Podcast with Wilfred Frost", "Norges Bank Investment Management"):
+        assert not ev.is_third(ex, ch), ch
+    for ch in ("머니네버슬립", "Win With Ryan", "Weiss Ratings", "WallStreetZen"):
+        assert ev.is_third(ex, ch), ch
+    assert ev.is_fake(ex, "How to Survive the AI Bubble - MUST WATCH | Bill Ackman | Stock Market", "fud")
+    assert not ev.is_fake(ex, "Bill Ackman Just Rebuilt His 15 Stock Portfolio", "WallStreetZen") and not ev.is_fake(ex, "x | Bill Ackman", "Citi")
+    assert ev.video_days(ex, False) == ev.WINDOW_DAYS and ev.video_days(ev.expert("druckenmiller"), False) == ev.SPARSE_DAYS
+    subs = [("13F-NT", "2026-11-16", "2026-09-30", "n"), ("13F-HR", "2026-05-15", "2026-03-31", "b"), ("13F-HR", "2026-02-17", "2025-12-31", "a")]
+
+    def feed(rows):
+        f, d, r, a = zip(*rows, strict=True)
+        return {"filings": {"recent": {"form": f, "filingDate": d, "reportDate": r, "accessionNumber": a}}}
+    monkeypatch.setattr("bot.edgar_client._submissions", lambda cik: feed(subs))
+    monkeypatch.setattr(ev, "_filing_rows", lambda cik, acc: [{"issuer": "PERSHING SQUARE INC", "cls": "", "cusip": "1", "pc": "", "value": 9e9, "shares": 1e8}])
+    f, why = ev.fetch_filing(ex, None)
+    assert "제출자가 바뀌" in why and "2026-03-31" in why and "자기 회사" in ev.filing_lines(f)[-1]
+    assert "제출자가 바뀌" in ev.fetch_filing(ex, f)[1]
+    subs[0] = ("13F-HR", "2026-11-16", "2026-09-30", "n")
+    assert ev.fetch_filing(ex, None)[1] == ""
+
+
+def test_new_expert_waits_without_breaking_the_page(ev):
+    import bot.expert_view_page as page
+    h = page.render_page({x["key"]: ev.load(x["key"]) for x in ev.EXPERTS}, NOW, "g")
+    for ex in ev.EXPERTS:
+        assert "첫 정리를 기다리는 중" in page.card(ex, ev.load(ex["key"]), NOW)
+    assert "빌 애크먼" in h
