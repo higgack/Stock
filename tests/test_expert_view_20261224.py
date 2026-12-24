@@ -301,7 +301,7 @@ def wired(ev, monkeypatch):
         "status": "ok", "title": "영상", "channel": "채널", "date": "2026-12-14", "sec": 900,
         "points": [{"t": "01:00", "kind": "전망", "asset": "반도체", "text": S["text"], "quote": "q"}]})
     monkeypatch.setattr(ev, "fetch_news", lambda ex, t: ([], ["뉴스 막힘"]))
-    monkeypatch.setattr(ev, "web_points", lambda ex, t, m: ([], [], ""))
+    monkeypatch.setattr(ev, "web_points", lambda ex, t, m, since=None: (S.setdefault("since", []).append(since), ([], [], ""))[1])
     monkeypatch.setattr(ev, "market_lines", lambda *a: ["코스피 5,000 (2026-12-24)"])
 
     def ai(p, **k):
@@ -386,7 +386,7 @@ def qa(ev, yoon, wired, monkeypatch):
     import bot.expert_view_qa as q
     ev.update_expert(yoon, NOW)
     monkeypatch.setattr("bot.genai_factory.llm_ready", lambda: True)
-    monkeypatch.setattr(q, "find_targets", lambda s, m: [{"name": "삼성전자", "ticker": "005930.KS"}])
+    monkeypatch.setattr(q, "find_targets", lambda s, m, topics=None: [{"name": "삼성전자", "ticker": "005930.KS"}])
     monkeypatch.setattr("bot.dashboard.build_live_quote", lambda t: {"fmt": {"price": "₩90,000", "trailingPE": "12.00x"}, "meta": {"ts": "15:30"}})
     wired["view"] = json.dumps({"verdict": "나눠서 매수", "conclusion": "결론 <script>x</script>",
                                 "sections": [{"title": "전략", "text": "하나.\n\n둘."}, {"title": "빈칸", "text": ""}]}, ensure_ascii=False)
