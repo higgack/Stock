@@ -2242,11 +2242,11 @@ MOVE=채권 변동성(ICE BofA, bp 단위). 종가 기반 카드는 '현재' 칸
 def regenerate_market_timing() -> None:
     """market_timing.html 재생성 — 자정/3시간 주기 + startup. 실패해도 기존
     파일 유지(graceful). ⚠️ 네트워크 다수콜 — to_thread 필수(이벤트루프 차단 금지)."""
-    from bot.dashboard import ARCHIVE_ROOT, _inject_update_banner
+    from bot.dashboard import ARCHIVE_ROOT, _inject_update_banner, _publish_page
     try:
         data = _load_market_timing()
         html = _inject_update_banner(render_market_timing_page(data))
-        (ARCHIVE_ROOT / "market_timing.html").write_text(html, encoding="utf-8")
+        _publish_page(ARCHIVE_ROOT / "market_timing.html", html)
         log.info("market_timing: market_timing.html regenerated")
     except Exception:
         log.exception("market_timing: regen failed")
