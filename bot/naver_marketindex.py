@@ -10,6 +10,7 @@ fluctuationsType:{code:'2'상승|'5'하락}}]. 두바이유(DCB)·니켈(NI) 등
 from __future__ import annotations
 
 import logging
+import time
 
 log = logging.getLogger("bot.naver_marketindex")
 
@@ -114,6 +115,9 @@ def fetch_naver_commodity_history(category: str, reuters_code: str,
     if naver_paused():
         s = _cached(ck, ttl=86400)
         return s if isinstance(s, list) else []
+    if _hist_cooling(f"com:{reuters_code}"):
+        s = _cached(ck, ttl=86400)
+        return s if isinstance(s, list) else []
     import requests
     _PS = 30                               # 네이버 캡 — 30씩 페이지(ps260 빈 응답)
     rows: list = []
@@ -146,14 +150,36 @@ def fetch_naver_commodity_history(category: str, reuters_code: str,
 # 없이 [] 였다 — 화면도 결산도 "왜" 를 못 말했다(#43·#82).
 _HIST_WHY: dict[str, str] = {}
 
+# 실패한 이력은 한동안 다시 묻지 않는다(사용자 2026-12-24 "재시도 줄이고"). 매크로 갱신은
+# 최소 30초 간격인데 실패는 캐시에 안 굽혀, 거절된 13종(지수 404·선물 401)을 갱신마다 다시
+# 두드렸다(#303·#346). 거절(4xx)·빈 응답은 다시 물어도 같은 답이라 1시간, 타임아웃·5xx 는
+# 곧 풀릴 수 있어 10분. 프로세스 메모리라 재시작하면 곧바로 다시 묻고, 별도 프로세스인
+# `--hist` 는 늘 지금 답을 잰다.
+_HIST_RETRY_REFUSED = 3600.0
+_HIST_RETRY_TRANSIENT = 600.0
+_HIST_FAIL: dict[str, tuple[float, float]] = {}      # tag → (실패 시각, 냉각 초)
+
+
+def _hist_cooling(tag: str, asked_after=None) -> bool:
+    """이 이력이 방금 실패해 아직 다시 물을 때가 아닌가. `asked_after` = 새 주소 탐색이
+    끝난 시각 — 실패 뒤에 탐색이 끝났으면 냉각을 기다리지 않고 바로 다시 묻는다."""
+    at, hold = _HIST_FAIL.get(tag, (0.0, 0.0))
+    if asked_after and float(asked_after) > at:
+        return False
+    return 0 <= time.time() - at < hold
+
 
 def _hist_settle(tag: str, ck: str, series: list, why: str) -> list:
     """방금 받은 이력을 굽거나(성공) 사유를 남기고 24시간 사본으로 물러선다."""
     from bot.finviz_client import _cache_write, _cached
     if series:
         _HIST_WHY.pop(tag, None)
+        _HIST_FAIL.pop(tag, None)
         _cache_write(ck, series)
         return series
+    transient = "요청 실패" in why or "HTTP 5" in why   # 새 주소 쪽 사유는 뒤에 붙는다
+    _HIST_FAIL[tag] = (time.time(), _HIST_RETRY_TRANSIENT if transient
+                       else _HIST_RETRY_REFUSED)
     s = _cached(ck, ttl=86400)
     _HIST_WHY[tag] = (why or "빈 응답") + (" · 24시간 안 사본으로 대체" if s else "")
     if not s:
@@ -206,6 +232,9 @@ def fetch_naver_index_history(reuters_code: str, count: int = 30) -> list[float]
     if isinstance(c, list) and c:
         return c
     if naver_paused():
+        s = _cached(ck, ttl=86400)
+        return s if isinstance(s, list) else []
+    if _hist_cooling(f"idx:{reuters_code}", asked_after=_idx_route_memo().get("at")):
         s = _cached(ck, ttl=86400)
         return s if isinstance(s, list) else []
     # 1순위 = 탐색이 실호출로 검증해 메모한 새 주소(옛 주소는 2026-12 부터 404).

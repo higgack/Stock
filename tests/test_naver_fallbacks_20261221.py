@@ -14,6 +14,12 @@ from datetime import date, timedelta
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _no_hist_cooldown(monkeypatch):
+    from bot import naver_marketindex as nm
+    monkeypatch.setattr(nm, "_HIST_FAIL", {})
+
+
 class _R:
     def __init__(self, status, body):
         self.status_code, self._b = status, body
@@ -35,6 +41,7 @@ def test_index_history_records_http_reason_and_clears_on_success(tmp_path, monke
     assert nm.hist_why("idx:.INX").startswith("HTTP 404")
     rows = [{"closePrice": f"{100 + i}"} for i in range(5)]
     monkeypatch.setattr(requests, "get", lambda *a, **k: _R(200, rows))
+    nm._HIST_FAIL.clear()                 # 냉각이 지난 뒤(재시도 간격은 아래 별도 테스트)
     assert nm.fetch_naver_index_history(".INX", 30) == [104.0, 103.0, 102.0, 101.0, 100.0]
     assert nm.hist_why("idx:.INX") == ""
 
@@ -396,3 +403,86 @@ def test_spark_missing_note_says_fred_too():
                                {"label": "SOX", "why": "HTTP 404", "fred": False}])
     assert "야후 일봉도 비어 있음(FRED 예비가 있는 1장은 FRED 도 비어 있음)" in n
     assert ms._fred_daily_fallback("^SOX") == []               # FRED 에 없는 지수는 묻지 않는다
+
+
+def _hist_env(tmp_path, monkeypatch, reply):
+    """이력 조회를 태우고 요청 수를 센다 — `reply()` 가 매 요청의 답."""
+    import requests
+    from bot import finviz_client as fc, naver_marketindex as nm
+    monkeypatch.setattr(fc, "_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(fc, "naver_paused", lambda: False)
+    monkeypatch.setattr(nm, "_maybe_discover_index_route", lambda: None)
+    monkeypatch.setattr(nm, "_HIST_WHY", {})
+    clock, calls = [1_800_000_000.0], []
+    monkeypatch.setattr(nm, "time", type("T", (), {"time": staticmethod(lambda: clock[0])}))
+
+    def _get(url, **k):
+        calls.append(url)
+        r = reply()
+        if isinstance(r, Exception):
+            raise r
+        return r
+    monkeypatch.setattr(requests, "get", _get)
+    return nm, clock, calls
+
+
+@pytest.mark.parametrize("what", ["com", "idx"])
+def test_refused_history_is_asked_once_an_hour(tmp_path, monkeypatch, what):
+    ans = [_R(401 if what == "com" else 404, {})]
+    nm, clock, calls = _hist_env(tmp_path, monkeypatch, lambda: ans[0])
+    ask = ((lambda: nm.fetch_naver_commodity_history("metals", "GCcv1", 30)) if what == "com"
+           else (lambda: nm.fetch_naver_index_history(".INX", 30)))
+    tag = "com:GCcv1" if what == "com" else "idx:.INX"
+    for _ in range(5):
+        assert ask() == []
+        clock[0] += 30
+    assert len(calls) == 1
+    assert "HTTP 40" in nm.hist_why(tag)          # 안 묻는 동안에도 화면은 사유를 말한다
+    ans[0] = _R(200, [{"closePrice": "2"}, {"closePrice": "1"}])
+    clock[0] += 3300
+    assert ask() == []                            # 3450초 — 아직 1시간 전
+    clock[0] += 200
+    assert ask() == [1.0, 2.0]                    # 풀리면 저절로 네이버로 돌아온다
+    assert nm.hist_why(tag) == "" and nm._HIST_FAIL == {}
+
+
+def test_transient_history_failure_retries_after_ten_minutes(tmp_path, monkeypatch):
+    import requests
+    nm, clock, calls = _hist_env(tmp_path, monkeypatch, lambda: _R(404, {}))
+    monkeypatch.setattr(nm, "_fetch_idx_via_memo", lambda rc, n: ([], "요청 실패 ReadTimeout"))
+    nm.fetch_naver_index_history(".INX", 30)      # 옛 주소 404 + 새 주소 타임아웃
+    assert nm._HIST_FAIL["idx:.INX"][1] == 600
+    for i, bad in enumerate((requests.Timeout("t"), _R(503, {}))):
+        nm, clock, calls = _hist_env(tmp_path, monkeypatch, lambda: bad)
+        rc = f"SI{i}"
+        nm.fetch_naver_commodity_history("metals", rc, 30)
+        clock[0] += 590
+        nm.fetch_naver_commodity_history("metals", rc, 30)
+        assert len(calls) == 1
+        clock[0] += 20
+        nm.fetch_naver_commodity_history("metals", rc, 30)
+        assert len(calls) == 2
+
+
+def test_cooling_history_still_serves_the_day_old_copy(tmp_path, monkeypatch):
+    import json
+    import os
+    nm, clock, calls = _hist_env(tmp_path, monkeypatch, lambda: _R(401, {}))
+    for ck in ("naver_comhist_metals_GCcv1_30.json", "naver_idxhist_.INX_30.json"):
+        f = tmp_path / ck
+        f.write_text(json.dumps([1.0, 2.0]))
+        old = f.stat().st_mtime - 7200
+        os.utime(f, (old, old))
+    for _ in range(2):
+        assert nm.fetch_naver_commodity_history("metals", "GCcv1", 30) == [1.0, 2.0]
+        assert nm.fetch_naver_index_history(".INX", 30) == [1.0, 2.0]
+    assert len(calls) == 2
+
+
+def test_found_index_route_is_used_without_waiting_for_the_cooldown(tmp_path, monkeypatch):
+    nm, clock, calls = _hist_env(tmp_path, monkeypatch, lambda: _R(404, {}))
+    nm.fetch_naver_index_history(".INX", 30)
+    monkeypatch.setattr(nm, "_idx_route_memo", lambda: {"tmpl": "https://x/{rc}", "at": clock[0] + 5})
+    monkeypatch.setattr(nm, "_get_json", lambda u, p: ([{"closePrice": 2}, {"closePrice": 1}], ""))
+    clock[0] += 30
+    assert nm.fetch_naver_index_history(".INX", 30) == [1.0, 2.0]
