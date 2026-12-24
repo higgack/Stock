@@ -11,5 +11,5 @@ EnvironmentFile=/home/higgack/stock/.env
 ExecStart=/home/higgack/stock/.venv/bin/python -m bot.expert_view
 StandardOutput=journal
 StandardError=journal
-# 첫 정리는 전문가마다 영상 최대 30개를 읽는다(동시 4개) — 여섯 명을 차례로 정리하므로 넉넉히 3시간.
-TimeoutStartSec=10800
+# 첫 정리는 전문가마다 영상 최대 30개를 읽는다(동시 4개) — 여섯 명을 차례로 정리하고 읽기·점검도 Claude 한 줄로 하므로 넉넉히 5시간.
+TimeoutStartSec=18000
