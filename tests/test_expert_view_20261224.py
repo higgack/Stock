@@ -1092,3 +1092,58 @@ def test_page_opens_one_expert_at_a_time(ev, yoon, wired):
         k, here = ex["key"], kr if ex["region"] == "KR" else gl
         assert here.count(f'data-xv-open="{k}"') == 1 and f'id="{k}" hidden>' in here
         assert here.index(f'data-xv-open="{k}"') < here.index('class="xv-card"')           # 카드 줄이 먼저, 펼친 내용은 그 아래
+
+
+def test_set_token_joins_wrapped_lines_and_saves_only_what_works(claude, tmp_path, monkeypatch):
+    """2026-12-24: 줄이 나뉘어 복사된 토큰의 앞부분만 저장돼 401 이 났다."""
+    import bot.claude_sub as cs
+    env = tmp_path / ".env"
+    env.write_text("A=1\nCLAUDE_CODE_OAUTH_TOKEN=old\nB='x y'\nCLAUDE_CODE_OAUTH_TOKEN=old2\n", encoding="utf-8")
+    env.chmod(0o640)
+    before = env.read_text(encoding="utf-8")
+    monkeypatch.setenv(cs.TOKEN, "old")
+    tok = "sk-ant-" + "oat01-" + "Ab_-" * 24
+
+    def go(*lines):
+        out = []
+        rc = cs.set_token(out.append, lambda: list(lines), env)
+        assert tok not in "\n".join(out) and tok[20:60] not in "\n".join(out)
+        return rc, "\n".join(out)
+    claude["reply"](opus=_fail("Invalid bearer token", 401))
+    assert go(tok[:50])[0] == 1 and claude["calls"]() == []                       # 잘린 것은 부르지도 않는다
+    assert go(tok)[0] == 1 and env.read_text(encoding="utf-8") == before and cs.os.environ[cs.TOKEN] == "old"
+    monkeypatch.setattr(cs, "token", lambda: cs.os.environ[cs.TOKEN])
+    claude["reply"](opus=_ok('{"ok": true}'))
+    rc, txt = go(tok[:70] + " ", tok[70:])
+    assert rc == 0 and "✅" in txt and claude["calls"]()[-1]["env"][cs.TOKEN] == tok
+    assert env.read_text(encoding="utf-8") == f"A=1\nB='x y'\nCLAUDE_CODE_OAUTH_TOKEN={tok}\n" and env.stat().st_mode & 0o777 == 0o640
+    assert [p.name for p in tmp_path.glob(".env*")] == [".env"]
+
+
+def test_hidden_input_keeps_a_second_pasted_line(tmp_path):
+    """진짜 터미널(pty)로 — 두 줄을 한꺼번에 붙여 넣어도 다 읽고, 화면에 되비치지 않는다."""
+    import os
+    import pty
+    import sys
+    root = str(Path(__file__).resolve().parents[1])
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.chdir(root)
+        os.execv(sys.executable, [sys.executable, "-c", "from bot.claude_sub import _hidden_lines as h\nimport sys,termios\n"
+                                  "a=termios.tcgetattr(0)\n_r=sys.stdin.readline\nprint('READY',flush=True)\nx=h()\n"
+                                  "print('LEN',[len(i) for i in x],termios.tcgetattr(0)==a,flush=True)"])
+    buf = b""
+    while b"READY" not in buf:
+        buf += os.read(fd, 1024)
+    import time
+    for _ in range(100):                                                       # 되비침이 꺼진 뒤에 붙여 넣는다
+        import termios
+        if not termios.tcgetattr(fd)[3] & termios.ECHO:
+            break
+        time.sleep(0.05)
+    os.write(fd, b"SECRETONE\nSECRETSECOND\n\n")
+    while b"LEN" not in buf or b"\n" not in buf[buf.index(b"LEN"):]:
+        buf += os.read(fd, 1024)
+    os.waitpid(pid, 0)
+    os.close(fd)
+    assert b"LEN [9, 12] True" in buf and b"SECRET" not in buf

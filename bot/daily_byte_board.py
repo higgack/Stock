@@ -740,9 +740,9 @@ BOARD_CSS = """<style>
 .db-bar-num{width:90px;text-align:right;font-size:13px;font-variant-numeric:tabular-nums}
 .db-temp{height:12px;border-radius:6px;overflow:hidden;display:flex;margin-top:6px}
 .db-temp-up{background:var(--pos)}.db-temp-flat{background:var(--neu)}.db-temp-down{background:var(--neg)}
-.db-heat{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:6px}
-.db-heat-cell{border-radius:6px;padding:8px 9px;font-size:12px;color:#111}
-.db-heat-cell b{display:block;font-size:15px;margin-top:3px;font-variant-numeric:tabular-nums}
+.db-heat{display:grid;grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:6px}
+.db-heat-cell{border-radius:6px;padding:9px 10px;font-size:13.5px;font-weight:600;color:var(--text)}
+.db-heat-cell b{display:block;font-size:17px;font-weight:700;margin-top:3px;font-variant-numeric:tabular-nums}
 .db-tbl{width:100%;border-collapse:collapse;font-size:13px}
 .db-tbl th{text-align:right;color:var(--muted);font-weight:500;border-bottom:2px solid var(--border);padding:6px}
 .db-tbl th:first-child,.db-tbl td:first-child{text-align:left}
@@ -771,9 +771,10 @@ def _pct_span(v, d: int = 2) -> str:
 
 
 def _heat_bg(pct) -> str:
-    """등락 크기 → 배경색(±4% 에서 최대). 글로벌 관습(상승 초록·하락 빨강, DESIGN.md)."""
+    """등락 크기 → 배경색(±4% 에서 최대). 글로벌 관습(상승 초록·하락 빨강, DESIGN.md).
+    글씨는 테마 글자색(`--text`)이라 농도 상한 0.5 는 두 테마 모두 명암비 4.5 를 넘게 잡은 값이다(회귀가 잰다)."""
     p = _num(pct) or 0.0
-    a = min(abs(p) / 4.0, 1.0) * 0.55 + 0.12
+    a = min(abs(p) / 4.0, 1.0) * 0.38 + 0.12
     return f"rgba(16,185,129,{a:.2f})" if p > 0 else (f"rgba(240,77,77,{a:.2f})" if p < 0 else "rgba(138,143,152,.25)")
 
 

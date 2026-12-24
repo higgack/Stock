@@ -1665,6 +1665,7 @@ KRX 1콜, 못 구한 결과는 30분만 기억 · 날짜 10개까지)으로 바�
   질문 목록은 펼칠 때 받는다. `expert_view.html#<key>` 로 바로 펼칠 수 있다.
 - 녹화일(`set_recorded`): AI 가 영상에서 읽은 연도는 자주 틀린다(이번 달 영상 9개를 2023년으로 읽어 최근 뷰에서 빠졌다). 게시일과 120일 안일 때만 믿고, 멀면
   월·일만 살리거나 게시일을 쓰며 `claimed` 로 표시해 웹 검색 대조(`talk_dates`)에 넘긴다. 이미 저장된 것은 `repair_dates` 가 다음 정리 때 되돌린다(재과금 없음).
+- 토큰은 `python -m bot.claude_sub --set-token` 으로 넣는다 — 줄이 나뉜 붙여넣기를 잇고, 실제 답을 받은 토큰만 `.env` 에 저장한다(잘린 토큰이 저장돼 401, 2026-12-24).
 - 질문란도 Claude 구독 먼저(웹 검색 도구만 켬, 4분 상한, 한 번에 하나), 안 되면 Gemini. 답마다 쓴 AI 를 적는다.
 - 정리 글은 Claude 구독으로(2026-12-24, 사용자 Pro 요금제 · "뷰정리만 옮겨줘"): `bot/claude_sub.py` 가 `claude -p` 를 도구·설정·CLAUDE.md 없이 한 번
   부른다. `.env` 의 `CLAUDE_CODE_OAUTH_TOKEN`(`claude setup-token`, 1년)과 `~/.local/bin/claude` 가 있을 때만. 로그인 실패·한도 초과·형식 오류면 Gemini 가

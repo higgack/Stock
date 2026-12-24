@@ -288,3 +288,23 @@ def test_us_generate_uses_session_date(monkeypatch):
     full, _c = u.generate()
     assert saved["board"]["session_date"] == "2026-12-22"
     assert "2026.12.22 장 마감" in full and "daily_byte_board/us_2026-12-22.html" in full
+
+
+def test_sector_heat_text_is_readable_in_both_themes():
+    """2026-12-24 실측: 글씨가 `#111` 고정이라 어두운 테마에서 업종 이름이 안 보였다. 실제 렌더의 글씨색·칸 배경·카드색으로 명암비를 잰다."""
+    import re
+
+    from bot.css_contrast import contrast_ratio, palette_blocks
+    html = B.render_kr({"market": "kr", "session_date": "2026-12-24", "sectors": {"KOSPI": [
+        {"name": f"업종{p}", "pct": p} for p in (9.0, 3.04, 0.07, 0.0, -0.04, -2.92, -9.0)]}}, {})
+    col = re.search(r"\.db-heat-cell\{[^}]*?[;{]color:([^;}]+)", html)[1]
+    cells = re.findall(r'class="db-heat-cell" style="background:rgba\((\d+),(\d+),(\d+),([\d.]+)\)"', html)
+    pals = [v for _, v in palette_blocks(html) if "--text" in v and "--card" in v]
+    assert len(cells) == 7 and len(pals) >= 2                      # 밝은·어두운 테마
+    for pal in pals:
+        fg = pal[col[4:-1]].strip() if col.startswith("var(") else col
+        card = pal["--card"].strip()
+        base = [int(card.lstrip("#").ljust(6, card[-1])[i:i + 2], 16) for i in (0, 2, 4)]
+        for *rgb, a in cells:
+            bg = "#" + "".join(f"{round(int(c) * float(a) + b * (1 - float(a))):02x}" for c, b in zip(rgb, base))
+            assert contrast_ratio(fg, bg) >= 4.5, (fg, bg)
