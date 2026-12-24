@@ -76,12 +76,12 @@ def _run(prompt: str, system: str, model: str, timeout: int, search: bool = Fals
     return text, ""
 
 
-def ask(prompt: str, *, system: str, timeout: int = TIMEOUT, search: bool = False) -> tuple[str, str, str]:
+def ask(prompt: str, *, system: str, timeout: int = TIMEOUT, search: bool = False, models: tuple[str, ...] = MODELS) -> tuple[str, str, str]:
     """(글, 실패 사유, 쓴 모델). 모델 탓으로 막혔을 때만 다음 모델을 부른다 — 로그인·전체 한도 문제는 바꿔 불러도 같다."""
     from bot.env_keys import remember_secret
     remember_secret(token())
     whys = []
-    for m in MODELS:
+    for m in models:
         text, why = _run(prompt, system, m, timeout, search)
         if text:
             return text, "", m

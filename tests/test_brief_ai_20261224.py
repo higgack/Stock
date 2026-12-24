@@ -17,7 +17,7 @@ LONG = "📊 총평\n" + "가" * 500 + "\n🎯 결론"
 @pytest.fixture
 def ai(monkeypatch):
     """(기록, Claude 답 설정) — Gemini 는 늘 'G' 를 준다."""
-    log = {"claude": [], "gemini": [], "reply": (LONG, "", "opus")}
+    log = {"claude": [], "gemini": [], "reply": (LONG, "", "sonnet")}
     monkeypatch.setattr(claude_sub, "ready", lambda: True)
 
     def ask(prompt, **kw):
@@ -40,11 +40,11 @@ def _w(**kw):
 
 
 def test_claude_first_costs_nothing(ai):
-    assert _w() == (LONG, 0, 0, "Claude Opus")
+    assert _w() == (LONG, 0, 0, "Claude Sonnet")
     assert not ai["gemini"] and ai["claude"][0][1]["search"] is True
 
 
-@pytest.mark.parametrize("reply", [("", "한도 초과", ""), ("짧은 글", "", "opus"), ("🎯" + "가" * 900, "", "opus"), RuntimeError("x")])
+@pytest.mark.parametrize("reply", [("", "한도 초과", ""), ("짧은 글", "", "sonnet"), ("🎯" + "가" * 900, "", "sonnet"), RuntimeError("x")])
 def test_falls_back_to_gemini_with_reason(ai, caplog, reply):
     ai["reply"] = reply
     with caplog.at_level("WARNING"):
@@ -63,7 +63,33 @@ def test_busy_claude_goes_to_gemini(ai, monkeypatch):
     with brief_ai._turn(0) as mine:
         assert mine is True
         assert _w()[3] == brief_ai.GEMINI and not ai["claude"]
-    assert _w()[3] == "Claude Opus"                                # 풀리면 다시 Claude
+    assert _w()[3] == "Claude Sonnet"                                # 풀리면 다시 Claude
+
+
+def test_a_note_before_the_first_heading_is_not_published(ai):
+    """Sonnet 이 본문 앞에 '발행 전 확인 필요' 메모를 붙였다(2026-12-24 실호출) — 텔레그램으로 그대로 나갈 글이다. 제목 한 줄은 된다."""
+    ai["reply"] = ("⚠️ **발행 전 확인 필요:** " + "브리프 수치가 보도와 다릅니다. " * 10 + "\n\n" + LONG, "", "sonnet")
+    assert _w()[3] == brief_ai.GEMINI
+    ai["reply"] = ("2026.12.24(목) 한국 증시 데일리 브리프\n\n" + LONG, "", "sonnet")
+    assert _w()[3] == "Claude Sonnet"
+
+
+@pytest.mark.parametrize("answer", [{"result": LONG}, {"result": "You've hit your Sonnet limit", "is_error": True, "api_error_status": 429}])
+def test_briefs_call_sonnet_once_and_never_opus(monkeypatch, tmp_path, answer):
+    """실제 명령줄까지 — 요약은 Sonnet, 막히면 Opus 를 부르지 않고 바로 Gemini."""
+    import sys
+    exe, seen = tmp_path / "claude", tmp_path / "models"
+    exe.write_text(f"""#!{sys.executable}
+import sys
+open({str(seen)!r}, "a").write(sys.argv[sys.argv.index("--model") + 1] + "\\n")
+print({json.dumps(answer)!r})
+""", encoding="utf-8")
+    exe.chmod(0o755)
+    monkeypatch.setattr(claude_sub, "binary", lambda: str(exe))
+    monkeypatch.setattr(claude_sub, "token", lambda: "tok-" + "x" * 30)
+    monkeypatch.setattr(scr, "_call_pro", lambda *a, **k: ("G", 100, 50))
+    assert _w()[3] == (brief_ai.GEMINI if answer.get("is_error") else "Claude Sonnet")
+    assert seen.read_text().split() == ["sonnet"]
 
 
 def test_sources_tail_is_removed_but_body_is_kept():
@@ -107,7 +133,7 @@ def _weekly(monkeypatch, tmp_path, kr):
 @pytest.mark.parametrize("kr", [True, False])
 def test_weekly_records_engine_and_no_charge(ai, monkeypatch, tmp_path, kr):
     (_, cost), rec, logged = _weekly(monkeypatch, tmp_path, kr)
-    assert cost == 0 and rec["cost_krw"] == 0 and rec["engine"] == "Claude Opus" and not logged
+    assert cost == 0 and rec["cost_krw"] == 0 and rec["engine"] == "Claude Sonnet" and not logged
 
 
 @pytest.mark.parametrize("kr", [True, False])
@@ -122,7 +148,7 @@ def test_supply_chain_on_claude(ai, monkeypatch, tmp_path):
     T = date(2026, 12, 23)
     good = {"events": [{"date": "2026-12-22", "bucket": sc.BUCKETS[0]["key"], "type": "규제", "title": "제목", "summary": "s"}],
             "cliffs": [], "watching": ""}
-    ai["reply"] = (json.dumps(good, ensure_ascii=False), "", "opus")
+    ai["reply"] = (json.dumps(good, ensure_ascii=False), "", "sonnet")
     logged = []
     monkeypatch.setattr(dash, "ARCHIVE_ROOT", tmp_path)
     monkeypatch.setattr(dash, "regenerate_daily_byte_index", lambda: None)
@@ -134,10 +160,10 @@ def test_supply_chain_on_claude(ai, monkeypatch, tmp_path):
     monkeypatch.setattr(sc, "load_store", lambda: {"events": [], "cliffs": [], "watching": ""})
     text, cost = sc.generate()
     rec = json.loads(next((tmp_path / "arch").rglob("*_supply_chain.json")).read_text())
-    assert cost == 0 and rec["engine"] == "Claude Opus" and "새 기록 1건" in text and not logged
+    assert cost == 0 and rec["engine"] == "Claude Sonnet" and "새 기록 1건" in text and not logged
     html = sc.render_page({"events": [], "cliffs": [], "watching": ""}, T, runs=[rec])
-    assert "마지막 수집: Claude Opus" in html
-    ai["reply"] = ("JSON 이 아닌 글", "", "opus")                    # 형식이 깨지면 Gemini
+    assert "마지막 수집: Claude Sonnet" in html
+    ai["reply"] = ("JSON 이 아닌 글", "", "sonnet")                    # 형식이 깨지면 Gemini
     sc.generate()
     assert ai["gemini"][0][3] == {"thinking_budget": sc.THINKING_BUDGET}
 
@@ -145,6 +171,6 @@ def test_supply_chain_on_claude(ai, monkeypatch, tmp_path):
 def test_daily_byte_card_names_the_engine(tmp_path, monkeypatch):
     from bot import dashboard as dash
     r = {"ts": "2026-12-23T19:00:00+09:00", "date": "2026-12-23", "_date": "2026-12-23", "_filename": "a.json",
-         "kind": "daily", "body": "본문", "cost_krw": 0, "elapsed_sec": 60, "engine": "Claude Opus"}
-    assert "₩0.0 · Claude Opus · 60s" in dash._render_daily_byte_page([r])
+         "kind": "daily", "body": "본문", "cost_krw": 0, "elapsed_sec": 60, "engine": "Claude Sonnet"}
+    assert "₩0.0 · Claude Sonnet · 60s" in dash._render_daily_byte_page([r])
     assert "₩0.0 · 60s" in dash._render_daily_byte_page([{k: v for k, v in r.items() if k != "engine"}])

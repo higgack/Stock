@@ -16,9 +16,12 @@ log = logging.getLogger("bot.brief_ai")
 
 CLAUDE_SEC = 420          # Claude 한 번의 상한
 WAIT_SEC = 420            # 다른 브리프가 Claude 를 쓰는 중이면 기다리는 상한(일요일 22:00 한국·미국 주간이 겹친다)
+PREFACE = 100             # 첫 머리 앞에 올 수 있는 글자 수 — 제목 한 줄이면 충분하다
 GEMINI = "Gemini Pro"
+MODELS = ("sonnet",)      # 요약·시황은 Sonnet(사용자 2026-12-24). 못 쓰면 Opus 가 아니라 바로 Gemini — 아끼려던 Pro 한도를 Opus 가 다시 쓴다
 SYSTEM = ("당신은 요청받은 글만 출력하는 작성자입니다. 필요하면 WebSearch 로 확인하고, 확인하지 못한 사실·수치·주소는 쓰지 않습니다. "
-          "검색 과정·인사말·설명 없이 요청이 정한 형식의 결과만 한국어로 출력합니다. 'Sources' 목록을 따로 붙이지 않습니다.")
+          "검색 과정·인사말·설명 없이 요청이 정한 형식의 결과만 한국어로 출력합니다. 'Sources' 목록을 따로 붙이지 않습니다. "
+          "받은 글이 그대로 독자에게 발송되므로 요청한 사람에게 남기는 확인 요청·주의 메모를 본문 앞뒤에 쓰지 않습니다.")
 
 
 @contextmanager
@@ -46,8 +49,8 @@ def trim(raw: str) -> str:
 
 
 def has_heads(*heads: str, least: int = 400):
-    """글 형식 판정 — 정해진 머리 이모지가 다 있고 너무 짧지 않다."""
-    return lambda t: len(t) >= least and all(h in t for h in heads)
+    """글 형식 판정 — 정해진 머리 이모지가 다 있고 너무 짧지 않다. 첫 머리 앞에는 제목 한 줄까지만(발송 전 메모가 붙은 글은 안 쓴다)."""
+    return lambda t: len(t) >= least and all(h in t for h in heads) and t.find(heads[0]) <= PREFACE
 
 
 def write(prompt: str, *, api_key: str, ok, label: str, thinking_budget: int | None = None) -> tuple[str, int, int, str]:
@@ -58,7 +61,7 @@ def write(prompt: str, *, api_key: str, ok, label: str, thinking_budget: int | N
         try:
             with _turn(WAIT_SEC) as mine:
                 if mine:
-                    txt, miss, model = claude_sub.ask(prompt, system=SYSTEM, timeout=CLAUDE_SEC, search=True)
+                    txt, miss, model = claude_sub.ask(prompt, system=SYSTEM, timeout=CLAUDE_SEC, search=True, models=MODELS)
                 else:
                     txt, miss, model = "", "다른 브리프가 Claude 를 쓰는 중", ""
             if txt:
