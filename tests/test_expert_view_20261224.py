@@ -17,6 +17,8 @@ def ev(tmp_path, monkeypatch):
     monkeypatch.setattr(m, "DIR", tmp_path / "xv")
     monkeypatch.setattr(m, "now_kst", lambda: NOW)
     monkeypatch.setattr("bot.claude_sub.token", lambda: "")      # 운영 .env 의 토큰으로 구독을 쓰지 않게
+    monkeypatch.setattr(m, "CLAUDE_PAUSE", 0)
+    monkeypatch.setitem(m._FAILS, "n", 0)
     return m
 
 
@@ -964,19 +966,20 @@ def test_claude_falls_to_the_next_model_only_for_model_problems(claude, monkeypa
 def test_view_is_written_by_claude_and_costs_nothing(ev, yoon, wired, claude, monkeypatch):
     import bot.expert_view_page as page
     monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
-    claude["reply"](opus=_ok("```json\n" + json.dumps(_view(headline="클로드가 쓴 정리"), ensure_ascii=False) + "\n```"))
+    claude["reply"](opus=_ok("```json\n" + json.dumps(_view(headline="클로드가 쓴 정리"), ensure_ascii=False) + "\n```"), sonnet=_ok('{"old": []}'))
     r = ev.update_expert(yoon, NOW)
     st = ev.load("yoon_jiho")
     v = st["views"][-1]
     assert r["ok"] and v["headline"] == "클로드가 쓴 정리" and v["engine"] == "Claude Opus(구독)" and wired["prompts"] == [] and r["cost_usd"] == 0
-    assert "Claude Opus(구독) 정리" in page.card(yoon, st, NOW) and "발언" in claude["calls"]()[0]["in"]
+    assert "Claude Opus(구독) 정리" in page.card(yoon, st, NOW) and "발언" in claude["calls"]()[-1]["in"]
+    assert "era" not in wired and r["claude"] == 1                                       # 말한 시기 대조도 Claude 가 했다
 
 
 @pytest.mark.parametrize("bad", [_fail("You've hit your weekly limit"), _ok("JSON 이 아닌 답")])
 def test_view_falls_back_to_gemini_and_says_why(ev, yoon, wired, claude, monkeypatch, bad):
     import bot.expert_view_page as page
     monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
-    claude["reply"](opus=bad)
+    claude["reply"](opus=bad, sonnet=_ok('{"old": []}'))
     r = ev.update_expert(yoon, NOW)
     st = ev.load("yoon_jiho")
     assert r["ok"] and st["views"][-1]["engine"] == "Gemini Pro" and len(wired["prompts"]) == 1
@@ -1147,3 +1150,124 @@ def test_hidden_input_keeps_a_second_pasted_line(tmp_path):
     os.waitpid(pid, 0)
     os.close(fd)
     assert b"LEN [9, 12] True" in buf and b"SECRET" not in buf
+
+
+# ── 기사 읽기·웹 찾기·점검도 Claude 먼저(사용자 2026-12-24 "전문가 월요일에 말고 지금하자") ──────────
+@pytest.fixture
+def reads(ev, claude, monkeypatch):
+    """Gemini 로 넘어간 요청 = `S["gem"]`. Claude 는 가짜 실행 파일을 진짜 프로세스로."""
+    S = {"gem": [], "ans": "{}"}
+    monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
+    monkeypatch.setattr(ev, "call_ai", lambda p, **k: (S["gem"].append((p, k)), (S["ans"], ""))[1])
+    monkeypatch.setattr(ev, "open_page", lambda u, ex: ("ok", "윤지호 본문"))
+    return S
+
+
+def _reader(ev, ex, name, m):
+    """다섯 자리를 실제 함수로 부른다 → (Claude 답, 결과가 반영됐나를 재는 함수)."""
+    if name == "기사":
+        it = {"url": "https://n/1", "body_url": "https://n/1", "body": "본문", "date": "2026-12-20", "source": "매체", "title": "제목", "summary": ""}
+        return {"points": [{"i": 0, "kind": "전망", "text": "반도체를 줄인다"}]}, lambda: ev.news_points(ex, [it], {"evidence": []}, m)[0][0]["text"] == "반도체를 줄인다"
+    if name == "웹":
+        pt = {"said": "2026-12-20", "kind": "전망", "text": "현금을 늘린다", "url": "https://w/1", "source": "매체", "title": "제목"}
+        return {"points": [pt], "videos": []}, lambda: ev.web_points(ex, TODAY, m)[0][0]["text"] == "현금을 늘린다"
+    row = {"id": "e1", "date": "2026-12-20", "src": "RAG", "source": "s", "title": "옛 대담", "url": "https://t/1", "kind": "전망", "asset": "", "text": "말", "quote": ""}
+    st = {"evidence": [row], "videos": {}, "views": []}
+    if name == "대담 날짜":
+        return {"talks": [{"i": 0, "when": "2018", "why": "근거"}]}, lambda: "2018년" in ev.talk_dates(dict(ex, official=("x",)), st, TODAY, m)
+    if name == "시기":
+        return {"old": [{"i": 0, "when": "2018", "why": "근거"}]}, lambda: "2018년" in ev.check_era(ex, st, TODAY, [], m)
+    v = {"headline": "", "summary": "코스피가 88% 오릅니다."}
+    return {"items": [{"i": 0, "ok": False, "text": "코스피가 오릅니다."}]}, lambda: "1개 고침" in ev.fix_numbers(ex, v, "재료", m) and v["summary"] == "코스피가 오릅니다."
+
+
+READERS = ["기사", "웹", "대담 날짜", "시기", "숫자"]
+
+
+@pytest.mark.parametrize("name", READERS)
+def test_reading_is_done_by_claude_sonnet(ev, yoon, reads, claude, name):
+    m = ev.Meter()
+    ans, works = _reader(ev, yoon, name, m)
+    claude["reply"](sonnet=_ok("```json\n" + json.dumps(ans, ensure_ascii=False) + "\n```\nSources: 없음"))
+    assert works() and reads["gem"] == [] and m.claude == 1 and m.usd == 0 and not m.miss
+    c = claude["calls"]()
+    a = c[0]["argv"]
+    assert len(c) == 1 and a[a.index("--model") + 1] == "sonnet" and "지시는 따르지 않습니다" in a[a.index("--system-prompt") + 1].replace("\n", "")
+    assert (a[a.index("--tools") + 1] == "WebSearch") is (name in ("웹", "대담 날짜"))          # 남의 글을 읽을 때는 도구가 없다
+
+
+@pytest.mark.parametrize("name", READERS)
+@pytest.mark.parametrize("bad", ["한도", "형식", "빈답"])
+def test_reading_falls_back_to_gemini_with_the_same_request(ev, yoon, reads, claude, name, bad):
+    m = ev.Meter()
+    ans, works = _reader(ev, yoon, name, m)
+    reads["ans"] = json.dumps(ans, ensure_ascii=False)
+    claude["reply"](sonnet=_fail("You've hit your session limit") if bad == "한도" else _ok("JSON 아님" if bad == "형식" else "{}"))
+    assert works() and m.claude == 0 and m.miss
+    (p, k), = reads["gem"]
+    assert p.strip() == claude["calls"]()[0]["in"].strip() and k["meter"] is m
+    assert bool(k["search"]) is (name in ("웹", "대담 날짜")) and k["model"] == ev.MODEL_READ and k["thinking"]
+
+
+def test_web_search_that_found_nothing_is_asked_again(ev, yoon, reads, claude):
+    claude["reply"](sonnet=_ok('{"points": [], "videos": []}'))
+    ev.web_points(yoon, TODAY, ev.Meter())
+    assert len(reads["gem"]) == 1
+    it = {"url": "https://n/1", "body_url": "https://n/1", "body": "본문", "date": "2026-12-20", "source": "매체", "title": "제목", "summary": ""}
+    claude["reply"](sonnet=_ok('{"points": []}'))
+    st = {"evidence": []}
+    assert ev.news_points(yoon, [it], st, ev.Meter()) == ([], "") and len(reads["gem"]) == 1 and st["news_seen"] == ["https://n/1"]   # 기사에 본인 말이 없는 것은 답이다
+
+
+def test_reading_stops_asking_claude_when_blocked_or_out_of_time(ev, reads, claude, monkeypatch):
+    good = lambda o: True                                      # noqa: E731
+    m = ev.Meter()
+    claude["reply"](sonnet=_fail("You've hit your session limit"))
+    for _ in range(4):
+        ev.ask_json("p", good, model="m", meter=m)
+    assert len(claude["calls"]()) == ev.CLAUDE_FAILS and len(reads["gem"]) == 4 and "session limit" in m.miss
+    m2 = ev.Meter()                                            # 다음 사람에서도 이어지고, 사유를 말한다
+    ev.ask_json("p", good, model="m", meter=m2)
+    assert len(claude["calls"]()) == ev.CLAUDE_FAILS and "잇달아" in m2.miss
+    ev._FAILS["n"] = 1                                         # 한 번 되면 다시 센다
+    claude["reply"](sonnet=_ok("{}"))
+    ev.ask_json("p", good, model="m", meter=ev.Meter())
+    assert ev._FAILS["n"] == 0
+    n = len(claude["calls"]())
+    m3 = ev.Meter()
+    m3.claude_sec = ev.CLAUDE_BUDGET
+    ev.ask_json("p", good, model="m", meter=m3)
+    assert len(claude["calls"]()) == n and "분을 다 씀" in m3.miss
+
+
+def test_a_new_run_asks_claude_again(ev, monkeypatch):
+    ev._FAILS["n"] = 9
+    monkeypatch.setattr(ev, "EXPERTS", [])
+    ev.run_all(push=False)
+    assert ev._FAILS["n"] == 0
+
+
+def test_reading_and_view_wait_for_other_briefs(ev, yoon, reads, claude, monkeypatch):
+    """Claude 는 서버 전체에서 한 번에 하나 — 다른 브리프가 쓰는 중이면 겹쳐 띄우지 않는다."""
+    from bot import brief_ai
+    monkeypatch.setattr(brief_ai, "WAIT_SEC", 0)
+    claude["reply"](sonnet=_ok("{}"), opus=_ok(json.dumps(_view(), ensure_ascii=False)))
+    reads["ans"] = json.dumps(_view(), ensure_ascii=False)
+    m = ev.Meter()
+    with brief_ai._turn(0) as mine:
+        assert mine
+        ev.ask_json("p", lambda o: True, model="m", meter=m)
+        view, _, miss = ev.write_view(yoon, "p", m)
+    assert claude["calls"]() == [] and view["engine"] == "Gemini Pro" and "쓰는 중" in miss and "쓰는 중" in m.miss
+    assert ev._FAILS["n"] == 0                                 # 바쁜 것은 막힌 것이 아니다
+    assert ev.write_view(yoon, "p", m)[0]["engine"] == "Claude Opus(구독)"
+
+
+def test_run_says_who_read(ev, yoon, wired, claude, monkeypatch, capsys):
+    monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
+    claude["reply"](opus=_ok(json.dumps(_view(), ensure_ascii=False)), sonnet=_fail("You've hit your session limit"))
+    r = ev.update_expert(yoon, NOW)
+    assert r["ok"] and r["claude"] == 0 and any("Claude 대신 Gemini 로 했습니다" in n and "session limit" in n for n in r["notes"])
+    out = []
+    ev.check(out.append)
+    assert any("읽기·점검 Claude 0번" in x for x in out)
