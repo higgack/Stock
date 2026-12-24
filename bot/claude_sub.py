@@ -1,0 +1,109 @@
+"""Claude 구독(Pro)으로 글 한 편을 받는다 — 서버의 Claude Code 를 한 번 부른다(사용자 2026-12-24 "Gemini 요금대신 클로드토큰" · "뷰정리만 옮겨줘").
+
+`claude -p` 는 구독으로 로그인돼 있으면 구독 사용 한도를 쓴다(support.claude.com 15036540). 준비는 두 가지: Claude Code 설치와, `claude setup-token`
+이 준 토큰을 `.env` 의 `CLAUDE_CODE_OAUTH_TOKEN` 에 넣는 것. 둘 중 하나라도 없으면 `ready()` 가 거짓이고 부르는 쪽은 쓰던 AI 를 쓴다.
+
+도구·설정·CLAUDE.md·MCP 를 모두 끈 순수한 글 요청이다: 재료(남의 글)에 지시가 섞여 있어도 할 수 있는 일이 없고, 레포의 긴 지시서가 한도를 먹지
+않는다. `--bare` 는 쓸 수 없다 — 구독 로그인을 읽지 않는다(문서·`--help`). 자식 환경은 필요한 것만 넘긴다: `ANTHROPIC_API_KEY` 가 섞이면
+구독보다 먼저 쓰여 API 요금이 나간다.
+
+점검: `python -m bot.claude_sub --check`(짧은 요청 한 번 — 구독 한도를 조금 쓴다).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+log = logging.getLogger("bot.claude_sub")
+
+TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
+MODELS = ("opus", "sonnet")        # 앞에서부터. Opus 를 못 쓰거나 Opus 한도만 찼으면 다음 모델로
+TIMEOUT = 900
+_PASS = ("LANG", "LC_ALL", "TZ", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE")
+
+
+def binary() -> str | None:
+    """설치된 `claude` — systemd 의 PATH 에는 `~/.local/bin`(공식 설치 자리)이 없어 직접 본다."""
+    p = Path.home() / ".local" / "bin" / "claude"
+    return shutil.which("claude") or (str(p) if os.access(p, os.X_OK) else None)
+
+
+def token() -> str:
+    from bot.env_keys import env_key
+    return env_key(TOKEN)
+
+
+def ready() -> bool:
+    return bool(token() and binary())
+
+
+def _run(prompt: str, system: str, model: str, timeout: int) -> tuple[str, str]:
+    """(글, 실패 사유)."""
+    exe = binary()
+    if not exe:
+        return "", "Claude Code 가 설치돼 있지 않음"
+    with tempfile.TemporaryDirectory(prefix="claude_sub_") as home:      # 빈 집 — 개인 설정·지시서·기록이 섞이지 않는다
+        env = {k: os.environ[k] for k in _PASS if os.environ.get(k)}
+        env |= {"HOME": home, "PATH": f"{Path(exe).parent}:/usr/local/bin:/usr/bin:/bin", TOKEN: token(),
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}
+        cmd = [exe, "-p", "--output-format", "json", "--model", model, "--effort", "medium", "--tools", "", "--strict-mcp-config",
+               "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system]
+        try:
+            r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=home, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            return "", f"{timeout // 60}분 안에 답이 없음"
+        except OSError as exc:
+            return "", f"실행 실패({type(exc).__name__})"
+    try:
+        d = json.loads(r.stdout)
+        if not isinstance(d, dict):
+            raise ValueError
+    except ValueError:
+        return "", f"답을 읽지 못함(종료 코드 {r.returncode}: {(r.stderr or r.stdout).strip()[:160]})"
+    text = str(d.get("result") or "").strip()
+    if d.get("is_error") or r.returncode or not text:                    # 실패해도 `subtype` 은 success 다(문서·실측)
+        code = d.get("api_error_status")
+        return "", (text[:200] or "빈 답") + (f" (HTTP {code})" if code else "")
+    return text, ""
+
+
+def ask(prompt: str, *, system: str, timeout: int = TIMEOUT) -> tuple[str, str, str]:
+    """(글, 실패 사유, 쓴 모델). 모델 탓으로 막혔을 때만 다음 모델을 부른다 — 로그인·전체 한도 문제는 바꿔 불러도 같다."""
+    from bot.env_keys import remember_secret
+    remember_secret(token())
+    whys = []
+    for m in MODELS:
+        text, why = _run(prompt, system, m, timeout)
+        if text:
+            return text, "", m
+        log.warning("claude_sub: %s 실패: %s", m, why)
+        whys.append(f"{m}: {why}")
+        if not re.search(rf"\b{m}\b|model", why, re.I):
+            break
+    return "", " / ".join(whys), ""
+
+
+def check(out=print) -> int:
+    out(f"# claude_sub --check · {sys.executable}")
+    exe, tok = binary(), token()
+    out(f"설치: {exe or '❌ 없음 — curl -fsSL https://claude.ai/install.sh | bash'}")
+    out(f"토큰({TOKEN}): {'있음' if tok else '❌ 없음 — claude setup-token 으로 받아 ~/stock/.env 에 넣기'}")
+    if not (exe and tok):
+        return 1
+    text, why, model = ask('다음만 출력하세요: {"ok": true}', system="요청한 JSON 만 출력합니다.", timeout=120)
+    out(f"✅ 구독으로 답을 받았습니다(모델 {model})" if text else f"❌ {why}")
+    return 0 if text else 1
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.ERROR)
+    if sys.argv[1:] != ["--check"]:
+        sys.exit("사용법: python -m bot.claude_sub --check")
+    sys.exit(check())

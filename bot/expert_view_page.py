@@ -147,7 +147,7 @@ def _status(st: dict) -> str:
     if v:
         n_all, n_ev = v.get("n_all") or 0, v.get("n_ev", 0)
         more = f" · 모은 {n_all}건 중 중요한 순서로" if n_all > n_ev else ""
-        out.append(f'정리 {_e(v["at"][:16].replace("T", " "))} KST · 최근 {v.get("span") or ev.WINDOW_DAYS}일 발언 {v.get("n_ev", 0)}건을 종합{more}(가장 최근 말 {_e(v.get("newest") or "—")})')
+        out.append(f'정리 {_e(v["at"][:16].replace("T", " "))} KST · 최근 {v.get("span") or ev.WINDOW_DAYS}일 발언 {v.get("n_ev", 0)}건을 종합{more}(가장 최근 말 {_e(v.get("newest") or "—")}) · {_e(v.get("engine") or "Gemini Pro")} 정리')
         if (v.get("span") or 0) > ev.WINDOW_DAYS:
             out.append("회견 간격이 6주 안팎이라 기간을 넓게 봅니다" if st.get("wide") else "최근 한 달 발언이 적어 기간을 넓혔습니다")
         if v.get("checked") and v["checked"] != v["at"]:
@@ -271,6 +271,7 @@ _GUIDE = f"""<details class="guide"><summary>ℹ️ 이 화면 읽는 법</summa
 공시를 직접 받아 직전 분기와 비교합니다.<br>
 <b>중앙은행 총재</b> — 미국 연준 의장과 한국은행 총재는 투자자가 아니라 정책 결정자라, 포지션 대신 정책 방향(완화↔긴축)을 정리합니다. '투자자는 어떻게 읽어야 하나'는 본인의 조언이 아니라 AI 의 해석입니다. 회견 간격이 6주 안팎이라 최근 {ev.SPARSE_DAYS}일을 봅니다.<br>
 <b>13F 의 한계</b> — 분기말 보유를 최대 45일 뒤에 알리는 공시라 이미 바뀌었을 수 있고, 미국 상장 주식·옵션만 보입니다(채권·현금·외환·공매도는 안 보입니다).<br>
+<b>누가 쓰나</b> — 정리 글은 Claude 구독으로 쓰고(따로 요금 없음), 구독 한도가 찼거나 실패하면 Gemini 가 대신 씁니다. 어느 쪽이 썼는지는 정리 시각 옆에 적습니다. 영상·기사 읽기와 질문 답변은 Gemini 이고, 비용 칸은 Gemini 요금입니다.<br>
 <b>페르소나와 질문란</b> — 정리할 때마다 그가 판단하는 순서·잣대·습관을 최근 발언으로 다시 써서 AI 페르소나를 갱신합니다. 질문하면 그 페르소나가
 현재 뷰에 지금 시세·최신 뉴스와 내 자료(RAG 요약·NOAH 종목분석·최근 DART 공시)를 더해 분석과 전략을 답합니다. 답이 나오면 접어 두니
 질문을 눌러 펼치십시오. 질문마다 든 AI 비용을 옆에 적습니다.<br>

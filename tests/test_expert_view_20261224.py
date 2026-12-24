@@ -16,6 +16,7 @@ def ev(tmp_path, monkeypatch):
     import bot.expert_view as m
     monkeypatch.setattr(m, "DIR", tmp_path / "xv")
     monkeypatch.setattr(m, "now_kst", lambda: NOW)
+    monkeypatch.setattr("bot.claude_sub.token", lambda: "")      # 운영 .env 의 토큰으로 구독을 쓰지 않게
     return m
 
 
@@ -892,3 +893,98 @@ def test_policy_words_survive_the_whole_run_and_a_question(ev, qa, wired):
     r = qa.ask(ex["key"], "금리를 더 올리면 반도체주는?", start=False)
     qa.answer(ex["key"], r["id"], "금리를 더 올리면 반도체주는?")
     assert qa.load_qa(ex["key"])[0]["a"]["verdict"] == "부담되는 환경"
+
+
+# ── 정리 글은 Claude 구독으로 ─────────────────────────────────────────────────────
+@pytest.fixture
+def claude(tmp_path, monkeypatch):
+    """가짜 `claude` 실행 파일을 진짜 프로세스로 태운다 — 인자·환경·작업 폴더·입력을 그대로 본다. `S["out"]` = 모델별 답."""
+    import sys
+
+    import bot.claude_sub as cs
+    exe, S = tmp_path / "bin" / "claude", {"out": {}, "log": tmp_path / "calls.jsonl"}
+    exe.parent.mkdir()
+
+    def reply(**by_model):
+        exe.write_text(f"""#!{sys.executable}
+import json, os, sys
+a = sys.argv[1:]
+m = a[a.index("--model") + 1]
+with open({str(S["log"])!r}, "a") as f:
+    f.write(json.dumps({{"argv": a, "env": dict(os.environ), "cwd": os.getcwd(), "in": sys.stdin.read()}}) + "\\n")
+o = json.loads({json.dumps(json.dumps(by_model))})[m]
+print(json.dumps(o) if isinstance(o, dict) else o)
+sys.exit(1 if isinstance(o, dict) and o.get("is_error") else 0)
+""", encoding="utf-8")
+        exe.chmod(0o755)
+    S["reply"] = reply
+    S["calls"] = lambda: [json.loads(x) for x in S["log"].read_text().splitlines()] if S["log"].exists() else []
+    monkeypatch.setattr(cs, "binary", lambda: str(exe))
+    return S
+
+
+def _ok(text):
+    return {"is_error": False, "subtype": "success", "result": text}
+
+
+def _fail(text, code=429):
+    return {"is_error": True, "subtype": "success", "api_error_status": code, "result": text}
+
+
+def test_claude_call_is_isolated_and_never_uses_an_api_key(claude, monkeypatch):
+    import bot.claude_sub as cs
+    monkeypatch.setattr(cs, "token", lambda: "tok-" + "x" * 30)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "t")
+    claude["reply"](opus=_ok("답"))
+    assert cs.ask("긴 재료", system="지시") == ("답", "", "opus")
+    c = claude["calls"]()[0]
+    assert c["in"] == "긴 재료" and "긴 재료" not in " ".join(c["argv"])                 # 재료는 명령줄이 아니라 입력으로
+    assert "ANTHROPIC_API_KEY" not in c["env"] and "TELEGRAM_BOT_TOKEN" not in c["env"] and c["env"][cs.TOKEN].startswith("tok-")
+    assert c["env"]["HOME"] == c["cwd"] and not Path(c["cwd"]).exists() and "--bare" not in c["argv"]
+    assert c["argv"][c["argv"].index("--tools") + 1] == "" and c["argv"][c["argv"].index("--setting-sources") + 1] == "" and "--strict-mcp-config" in c["argv"]
+
+
+def test_claude_falls_to_the_next_model_only_for_model_problems(claude, monkeypatch):
+    import bot.claude_sub as cs
+    monkeypatch.setattr(cs, "token", lambda: "tok-" + "x" * 30)
+    for text in ("Claude Opus is not available with the Claude Pro plan", "You've hit your Opus limit · resets 3:45pm"):
+        claude["reply"](opus=_fail(text), sonnet=_ok("답"))
+        assert cs.ask("x", system="s")[2] == "sonnet", text
+    claude["log"].unlink()
+    for text, code in (("You've hit your session limit · resets 3:45pm", 429), ("Not logged in · Please run /login", 401)):
+        claude["reply"](opus=_fail(text, code), sonnet=_ok("답"))
+        got, why, _ = cs.ask("x", system="s")
+        assert not got and text in why and str(code) in why
+    assert len(claude["calls"]()) == 2                                                  # 다시 불러도 같은 실패는 한 번만
+    claude["reply"](opus="깨진 출력")
+    assert "읽지 못함" in cs.ask("x", system="s")[1]
+
+
+def test_view_is_written_by_claude_and_costs_nothing(ev, yoon, wired, claude, monkeypatch):
+    import bot.expert_view_page as page
+    monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
+    claude["reply"](opus=_ok("```json\n" + json.dumps(_view(headline="클로드가 쓴 정리"), ensure_ascii=False) + "\n```"))
+    r = ev.update_expert(yoon, NOW)
+    st = ev.load("yoon_jiho")
+    v = st["views"][-1]
+    assert r["ok"] and v["headline"] == "클로드가 쓴 정리" and v["engine"] == "Claude Opus(구독)" and wired["prompts"] == [] and r["cost_usd"] == 0
+    assert "Claude Opus(구독) 정리" in page.card(yoon, st, NOW) and "발언" in claude["calls"]()[0]["in"]
+
+
+@pytest.mark.parametrize("bad", [_fail("You've hit your weekly limit"), _ok("JSON 이 아닌 답")])
+def test_view_falls_back_to_gemini_and_says_why(ev, yoon, wired, claude, monkeypatch, bad):
+    import bot.expert_view_page as page
+    monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
+    claude["reply"](opus=bad)
+    r = ev.update_expert(yoon, NOW)
+    st = ev.load("yoon_jiho")
+    assert r["ok"] and st["views"][-1]["engine"] == "Gemini Pro" and len(wired["prompts"]) == 1
+    assert "Claude 로 정리하지 못해 Gemini 로" in r["notes"][0] and ("weekly limit" in r["notes"][0] or "형식" in r["notes"][0])
+    assert "Gemini Pro 정리" in page.card(yoon, st, NOW) and "Claude 로 정리하지 못해" in page.card(yoon, st, NOW)
+
+
+def test_without_a_token_claude_is_never_called(ev, yoon, wired, claude):
+    claude["reply"](opus=_ok("x"))
+    r = ev.update_expert(yoon, NOW)
+    assert r["ok"] and claude["calls"]() == [] and not any("Claude" in n for n in r["notes"])
