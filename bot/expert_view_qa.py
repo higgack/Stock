@@ -83,7 +83,7 @@ def ask(key: str, question: str, *, start=True) -> dict:
         return {"ok": False, "error": "AI 키(GOOGLE_API_KEY)가 없어 답을 만들 수 없습니다"}
     st = ev.load(key)
     if not st["views"]:
-        return {"ok": False, "error": "아직 이 전문가의 뷰 정리가 없습니다 — 첫 정리(매주 " + ev.SCHEDULE + ") 뒤에 물어봐 주십시오"}
+        return {"ok": False, "error": "아직 이 전문가의 뷰 정리가 없습니다 — 첫 정리(" + ev.schedule() + ") 뒤에 물어봐 주십시오"}
     with _LOCK, ev.flock(f"qa_{key}"):
         rows = load_qa(key)
         live = [r for r in rows if r.get("status") == "running" and not is_stale(r)]

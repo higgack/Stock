@@ -245,7 +245,7 @@ def card(ex: dict, st: dict, now: datetime) -> str:
     if st.get("_read_failed"):
         return f'<div class="xv-card" id="{_e(ex["key"])}" hidden>{head}<div class="xv-p">⚠️ 저장된 정리를 읽지 못했습니다(파일 손상 의심).</div></div>'
     if not v:
-        body = _status(st) or f'<div class="xv-p">첫 정리를 기다리는 중입니다 — 매주 {ev.SCHEDULE}에 정리합니다.</div>'
+        body = _status(st) or f'<div class="xv-p">첫 정리를 기다리는 중입니다 — {ev.schedule()}에 정리합니다.</div>'
         return f'<div class="xv-card" id="{_e(ex["key"])}" hidden>{head}{body}{_sources(st, now.date()) if st["runs"] else ""}{_ask_box(ex, False)}</div>'
     parts = [head, _scale(v["stance"], ex), f'<div class="xv-head">{_e(v["headline"])}</div>', _status(st),
              f'<div class="xv-sum">{_paras(v["summary"])}</div>' if v["summary"] else ""]
@@ -292,7 +292,7 @@ def qa_html(r: dict) -> str:
 _GUIDE = f"""<details class="guide"><summary>ℹ️ 이 화면 읽는 법</summary>
 <b>무엇인가</b> — 전문가마다 최근 {ev.WINDOW_DAYS}일의 유튜브·뉴스·기고·인터뷰·공시를 모아 '지금 시장을 어떻게 보고, 어떤 포지션이며, 앞으로
 어떻게 하라고 하는지'를 정리하고, 그 관점으로 내 질문에 답하는 화면입니다.<br>
-<b>언제 갱신되나</b> — 매주 {ev.SCHEDULE}에 수집을 시작하고, 끝나는 대로 이 화면과 텔레그램에 올립니다. 새 자료가 하나도 없으면
+<b>언제 갱신되나</b> — {ev.schedule()}에 수집을 시작하고, 끝나는 대로 이 화면과 텔레그램에 올립니다. 새 자료가 하나도 없으면
 앞 정리를 그대로 두고 '다시 확인' 시각만 적습니다.<br>
 <b>어떻게 모으나</b> — 내가 이미 모아 둔 자료(RAG·학습노트·텔레그램 채널·블로그)를 먼저 보고, 거기 없는 것만 새로 읽습니다. 한 번 읽은 것은 다시 읽지 않고,
 새 발언이나 공시가 없으면 정리도 그대로 둡니다. 유튜브는 검색으로 최근 한 달 영상을 찾아 영상마다 본인이 한 말만 뽑습니다(진행자·다른 출연자의 말은 뺍니다).
@@ -339,7 +339,7 @@ def render_page(stores: dict[str, dict], now: datetime, gen: str = "") -> str:
 </head><body><div class="wrap">
 <div class="nav"><a href="market.html">🌍 홈</a> · <a href="index.html">🦉 종목분석</a> · <a href="daily_byte.html">📰 Daily Byte</a> · <a href="market_timing.html">🚦 시장타이밍</a></div>
 <h1>👁️ 전문가뷰</h1>
-<div class="sub">전문가의 눈으로 본 지금 시장 · 최근 {ev.WINDOW_DAYS}일 공개 발언과 공시를 AI 가 정리 · 매주 {ev.SCHEDULE} 갱신 ·
+<div class="sub">전문가의 눈으로 본 지금 시장 · 최근 {ev.WINDOW_DAYS}일 공개 발언과 공시를 AI 가 정리 · {ev.schedule(now)} 갱신 ·
 {_e(_note(ev.FEED))} · 비용 오늘/이번 달/누적 <span id="xv-cost">{_e(cost_line(now))}</span></div>
 {_GUIDE}
 {body}
