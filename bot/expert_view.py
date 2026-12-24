@@ -1,7 +1,7 @@
 """👁️ 전문가뷰 — 전문가가 **지금** 시장을 어떻게 보는지(사용자 2026-12-24).
 
 "전문가들이 '현재' 시장을 어떻게 보고 있는가를 참조하는 대시보드 … 그들의 눈을 빌려서 내가 관심있는 질문에 대한 답".
-주 2회(월 09:00 · 금 18:00 KST) 전문가마다 최근 한 달(`WINDOW_DAYS`)의 공개 발언을 모아 현재 뷰를 정리한다.
+주 1회(월 07:00 KST — 사용자 2026-12-24 "일주일에 한번만 하자. 매주 월요일 오전 7시로") 전문가마다 최근 한 달(`WINDOW_DAYS`)의 공개 발언을 모아 현재 뷰를 정리한다.
 
 비용 원칙(사용자 2026-12-24 "최대한 비용을 줄일 수 있는 방법" · "새로나오는것만 하는거 맞지? Rolling 되는거니까"): 내가 이미 모은 자료
 (`bot.expert_library` — RAG·학습노트·텔레그램·블로그)를 먼저 보고, 한 번 읽은 영상·기사·글은 다시 읽지 않으며, 새 본인 발언·공시가 없으면
@@ -41,6 +41,7 @@ log = logging.getLogger("bot.expert_view")
 _KST = timezone(timedelta(hours=9))
 DIR = Path.home() / ".tradingagents" / "expert_view"
 PAGE = "expert_view.html"
+SCHEDULE = "월요일 07:00(KST)"     # 화면 문구 — 실제 시각은 deploy/expert-view.timer(회귀가 맞춘다)
 FEED = "expert_view"               # feed_health 도장
 SUBSYSTEM = "expert_view"          # usage.jsonl 태그 — 비용 카드·/usage 버킷
 

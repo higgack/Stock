@@ -1,5 +1,5 @@
 [Unit]
-Description=전문가뷰 — 전문가별 최근 한 달 발언·공시 수집 → 현재 시장 뷰 정리·텔레그램 푸시 (월 09:00 · 금 18:00 KST)
+Description=전문가뷰 — 전문가별 최근 한 달 발언·공시 수집 → 현재 시장 뷰 정리·텔레그램 푸시 (월 07:00 KST)
 After=network-online.target
 Wants=network-online.target
 

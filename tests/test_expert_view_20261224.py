@@ -494,7 +494,9 @@ def test_cost_bucket_and_usage_line(monkeypatch):
 def test_timer_twice_a_week_and_installed():
     root = Path(__file__).resolve().parents[1]
     t = (root / "deploy/expert-view.timer").read_text(encoding="utf-8")
-    assert re.findall(r"^OnCalendar=(.+)$", t, re.M) == ["Mon *-*-* 09:00:00 Asia/Seoul", "Fri *-*-* 18:00:00 Asia/Seoul"]
+    assert re.findall(r"^OnCalendar=(.+)$", t, re.M) == ["Mon *-*-* 07:00:00 Asia/Seoul"]
+    from bot import expert_view as _ev, feed_health
+    assert _ev.SCHEDULE == "월요일 07:00(KST)" and feed_health._MAX_GAP_H["expert_view"] > 168
     inst = (root / "deploy/install.sh").read_text(encoding="utf-8")
     assert "expert-view.service" in inst and "enable --now expert-view.timer" in inst
 
@@ -542,3 +544,29 @@ def test_one_month_ago_gets_exact_date_and_rare_speaker_keeps_older_talk(ev, yoo
     monkeypatch.setattr(ev, "yt_search", lambda q, lang: (rows, ""))
     got, _ = ev.find_videos(ev.expert("druckenmiller"), {"videos": {}}, TODAY)
     assert [g["id"][0] for g in got if not g.get("seed")] == ["a"]
+
+
+def test_answers_fold_and_show_cost(ev, qa, wired, monkeypatch):
+    """답이 나온 질문은 접혀 있고(진행 중만 펼침) 접힌 줄에 비용이 보인다 — 사용자 2026-12-24."""
+    from bot.usage_tracker import KRW_PER_USD
+    a = qa.ask("yoon_jiho", "첫 질문입니다", start=False)["id"]
+    qa.ask("yoon_jiho", "둘째 질문입니다", start=False)
+    qa.answer("yoon_jiho", a, "첫 질문입니다")
+    h = qa.api_list("yoon_jiho")["html"]
+    run, done = h.split("</details>")[:2]
+    assert " open>" in run and "data-done" not in run
+    head = done.split("</summary>")[0]
+    assert " open" not in head and "data-done" in head and f"₩{round(0.1 * KRW_PER_USD):,}" in head
+    from bot.expert_view_page import qa_cost
+    assert qa_cost({}) == "" and "₩0" in qa_cost({"cost_usd": 0})
+
+
+def test_kr_quote_has_multiples_at_current_price(ev, monkeypatch):
+    """이오테크닉스 화면(2026-12-24)에 PER·PBR 이 빠져 있었다 — 국내는 네이버 EPS·BPS 를 지금 가격에서 나눈다."""
+    import bot.expert_view_qa as q
+    monkeypatch.setattr("bot.dashboard.build_live_quote", lambda t: {"fmt": {"price": "₩294,000", "w52_pos_label": "현재가 (16%)"}, "meta": {}})
+    monkeypatch.setattr("bot.naver_finance_client.get_naver_valuation", lambda t: {"eps": 5880.0, "cns_eps": 9800.0, "bps": 58800.0})
+    ln, ok = q.quote_line({"name": "이오테크닉스", "ticker": "039030.KQ"})
+    assert ok and "PER(후행) 50.00x" in ln and "PER(선행) 30.00x" in ln and "PBR 5.00x" in ln and "52주 범위 위치 16%" in ln
+    monkeypatch.setattr("bot.naver_finance_client.get_naver_valuation", lambda t: {"eps": -10.0})
+    assert "PER(후행) 적자" in q.quote_line({"name": "x", "ticker": "039030.KQ"})[0] and q.kr_multiples("NVDA", "$1") == {}

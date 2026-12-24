@@ -78,7 +78,7 @@ def ask(key: str, question: str, *, start=True) -> dict:
         return {"ok": False, "error": "AI 키(GOOGLE_API_KEY)가 없어 답을 만들 수 없습니다"}
     st = ev.load(key)
     if not st["views"]:
-        return {"ok": False, "error": "아직 이 전문가의 뷰 정리가 없습니다 — 첫 정리(월 09:00 · 금 18:00) 뒤에 물어봐 주십시오"}
+        return {"ok": False, "error": "아직 이 전문가의 뷰 정리가 없습니다 — 첫 정리(매주 " + ev.SCHEDULE + ") 뒤에 물어봐 주십시오"}
     with _LOCK, ev.flock(f"qa_{key}"):
         rows = load_qa(key)
         live = [r for r in rows if r.get("status") == "running" and not is_stale(r)]
@@ -143,6 +143,24 @@ _FMT = (("price", "현재가"), ("mcap", "시가총액"), ("trailingPE", "PER(�
         ("dividendYield", "배당수익률"))
 
 
+def kr_multiples(ticker: str, price: str) -> dict:
+    """국내 종목의 PER·PBR — 시세 경로가 안 준다. 네이버의 EPS·추정 EPS·BPS 로 지금 가격에서 나눈다."""
+    from bot.krx_code import is_krx_code
+    if not is_krx_code(ticker.split(".")[0]):
+        return {}
+    try:
+        from bot.naver_finance_client import get_naver_valuation
+        nv = get_naver_valuation(ticker) or {}
+        px = float(re.sub(r"[^\d.]", "", price))
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("expert_view_qa: %s PER 재료 실패: %s", ticker, exc)
+        return {}
+    out = {k: f"{px / nv[src]:.2f}x" for k, src in (("trailingPE", "eps"), ("forwardPE", "cns_eps"), ("priceToBook", "bps")) if (nv.get(src) or 0) > 0}
+    if (nv.get("eps") or 0) < 0:
+        out["trailingPE"] = "적자"
+    return out
+
+
 def quote_line(t: dict) -> tuple[str, bool]:
     """종목 하나의 지금 숫자 한 줄 — 종목분석 화면과 같은 함수(`build_live_quote`)가 준 값."""
     try:
@@ -154,6 +172,8 @@ def quote_line(t: dict) -> tuple[str, bool]:
     f = (d or {}).get("fmt") or {}
     if not f.get("price"):
         return f"{t['name']}({t['ticker']}): 시세를 받지 못함", False
+    f = dict(f, **{k: v for k, v in kr_multiples(t["ticker"], f["price"]).items() if not f.get(k)})
+    f["w52_pos_label"] = str(f.get("w52_pos_label") or "").replace("현재가 ", "").strip("()")
     body = " · ".join(f"{lab} {f[k]}" for k, lab in _FMT if f.get(k))
     return f"{t['name']}({t['ticker']}): {body} ({(d.get('meta') or {}).get('ts') or ''} KST 조회)", True
 
@@ -266,5 +286,5 @@ def api_list(key: str) -> dict:
     from bot.expert_view_page import cost_line, qa_html
     rows = load_qa(key)
     return {"ok": True, "running": sum(r.get("status") == "running" and not is_stale(r) for r in rows),
-            "html": "".join(qa_html(r, i == 0) for i, r in enumerate(rows)), "n": len(rows),
+            "html": "".join(qa_html(r) for r in rows), "n": len(rows),
             "cost": cost_line(ev.now_kst())}
