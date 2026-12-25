@@ -1,0 +1,16 @@
+[Unit]
+Description=소비재 부문별 성장 — SEC 10-Q·10-K + DART 정기보고서 원본(XBRL) → consumer_growth.html
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# 무료 공시, AI 0. 새 보고서만 읽는다. 처음에는 회사마다 9건씩이라 25분씩 나눠 여러 번에 채운다.
+Type=oneshot
+User=higgack
+WorkingDirectory=/home/higgack/stock
+EnvironmentFile=/home/higgack/stock/.env
+Nice=10
+ExecStart=/home/higgack/stock/.venv/bin/python -m bot.consumer_growth --sync
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=2700

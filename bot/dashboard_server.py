@@ -1205,6 +1205,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_expert_qa_get()
         if raw == "/api/tw_revenue":
             return self._handle_tw_revenue()
+        if raw == "/api/watch":
+            return self._handle_watch(None)
         return self._serve_static_with_gzip("GET")
 
     def do_HEAD(self):
@@ -1289,6 +1291,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_run()
         if self.path in ("/api/expert_ask", "/api/expert_qa_delete"):
             return self._handle_expert_post()
+        if self.path in ("/api/watch_add", "/api/watch_del", "/api/watch_auto"):
+            return self._handle_watch(self.path)
         if self.path != "/api/delete":
             self.send_error(404, "Not Found")
             return
@@ -2830,6 +2834,23 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._reply_json(200, api({k: v[0][:60] for k, v in q.items()}))
         except Exception as exc:                                # noqa: BLE001
             log.exception("tw_revenue: 조회 실패")
+            self._reply_json(200, {"ok": False, "why": f"처리 중 오류가 났습니다({type(exc).__name__})."})
+
+    def _handle_watch(self, path: str | None) -> None:
+        """🔔 조건 알림 — GET 은 목록, POST 는 걸기·지우기·자동 요약 켜고 끄기. 사유는 `why` 에 사람 말로."""
+        from bot import alerts_page as _ap
+        try:
+            if path is None:
+                return self._reply_json(200, _ap.api_list())
+            n = int(self.headers.get("Content-Length", 0))
+            p = json.loads(self.rfile.read(n)) if 0 < n <= 4096 else None
+            if not isinstance(p, dict):
+                raise ValueError("요청 형식이 다릅니다")
+            self._reply_json(200, _ap.api_post(path, p))
+        except ValueError as exc:
+            self._reply_json(200, {"ok": False, "why": str(exc)})
+        except Exception as exc:                                # noqa: BLE001
+            log.exception("watch: 요청 실패")
             self._reply_json(200, {"ok": False, "why": f"처리 중 오류가 났습니다({type(exc).__name__})."})
 
     def _handle_expert_qa_get(self) -> None:

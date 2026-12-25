@@ -45777,6 +45777,8 @@ def _render_all_pages():
         ("daily_byte_board:us", _daily_byte_board_html("us")),
         ("supply_chain_tracker", _supply_chain_html()),
         ("tw_revenue_page", _tw_revenue_html()),
+        ("alerts_page", __import__("bot.alerts_page", fromlist=["render"]).render()),
+        ("consumer_growth_page", __import__("bot.consumer_growth_page", fromlist=["render"]).render({"rows": [], "dead": "SEC 막힘"})),
         ("expert_view_page", _expert_view_html()),
     ]
 

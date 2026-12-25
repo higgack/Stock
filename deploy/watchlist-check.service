@@ -1,5 +1,5 @@
 [Unit]
-Description=Watchlist 조건 알림 체크 (rsi/price/sma/52w/earnings — LLM 0)
+Description=조건 알림 체크 + 자료 자동 요약(대만 월매출·한국 수출) — LLM 0
 After=network-online.target
 Wants=network-online.target
 
@@ -11,4 +11,4 @@ EnvironmentFile=/home/higgack/stock/.env
 ExecStart=/home/higgack/stock/.venv/bin/python -m bot.watchlist
 StandardOutput=journal
 StandardError=journal
-TimeoutStartSec=300
+TimeoutStartSec=600

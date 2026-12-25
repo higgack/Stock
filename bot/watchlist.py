@@ -16,6 +16,7 @@ Conditions (space/comma separated):
                           Credit Suisse Fibonacci 방법론, 2026-07-29)
   52whigh  52wlow      — price at/near 52-week high/low
   earnings             — next earnings within 5 days (best-effort)
+  그 밖에는 한국어 문장 — "SK하이닉스 영업이익률 70% 아래" (`bot.watch_data`, w["data"])
 
 Storage: ~/.tradingagents/watchlist.json  (atomic writes).
 Cost: ₩0 (yfinance only). LLM only when the user later runs /<TICKER>.
@@ -27,6 +28,7 @@ import logging
 import os
 import re
 import secrets
+from contextlib import contextmanager
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
@@ -69,7 +71,7 @@ def parse_conditions(text: str) -> tuple[list[str], list[str]]:
     return valid[:MAX_CONDITIONS], invalid
 
 
-# ── storage ──────────────────────────────────────────────────────────────
+# ── storage ─ 봇·대시보드·타이머 세 프로세스가 같은 파일을 쓴다 — 고치는 쪽은 `_edit` 로 잠그고 다시 읽는다 ──────────────────────────────────────────────────────────────
 def _load() -> list[dict]:
     try:
         if WATCHLIST_PATH.exists():
@@ -92,12 +94,46 @@ def _save(watches: list[dict]) -> None:
         log.warning("watchlist: save failed: %s", exc)
 
 
+@contextmanager
+def _edit():
+    """잠그고 지금 목록을 읽어 넘긴 뒤 저장한다. 검사가 몇 분 걸리는 사이 등록·삭제된 것을 옛 목록으로 덮지 않게(실수 #436)."""
+    import fcntl
+    WATCHLIST_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(WATCHLIST_PATH.with_suffix(".lock"), "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        # 못 읽은 것을 '빈 목록' 으로 접어 저장하면 전부 사라진다 — 파일이 있는데 깨졌으면 고치지 않고 알린다
+        watches = json.loads(WATCHLIST_PATH.read_text(encoding="utf-8")) if WATCHLIST_PATH.exists() else []
+        yield watches
+        _save(watches)
+
+
+def add_sentence(text: str, chat_id) -> dict:
+    """한국어 한 문장 조건을 등록하고 지금 값을 바로 잰다. 못 알아들으면 ValueError(사용자에게 보일 문장)."""
+    from bot import watch_data as wd
+    c = wd.parse(text)
+    now = datetime.now(_KST)
+    w = {"id": secrets.token_hex(3), "ticker": "", "chat_id": str(chat_id), "conditions": [c["text"]], "data": c,
+         "added": now.isoformat(timespec="seconds"), "fired": {}}
+    w["state"] = wd.check(w, now)
+    with _edit() as watches:
+        mine = [x for x in watches if str(x.get("chat_id")) == str(chat_id)]
+        if any((x.get("data") or {}).get("text") == c["text"] for x in mine):
+            raise ValueError(f"이미 감시 중입니다: {c['text']}")
+        if len(mine) >= MAX_WATCHES_PER_CHAT:
+            raise ValueError(f"워치 한도 초과 (최대 {MAX_WATCHES_PER_CHAT}개)")
+        watches.append(w)
+    return w
+
+
 def add_watch(ticker: str, chat_id, conditions: list[str]) -> dict:
     """Add (or extend) a watch for (chat_id, ticker). If one exists, merge
     conditions. Returns the resulting watch dict."""
     ticker = ticker.strip().upper()
-    chat_id = str(chat_id)
-    watches = _load()
+    with _edit() as watches:
+        return _add(watches, ticker, str(chat_id), conditions)
+
+
+def _add(watches: list[dict], ticker: str, chat_id: str, conditions: list[str]) -> dict:
     existing = next(
         (w for w in watches
          if str(w.get("chat_id")) == chat_id and w.get("ticker") == ticker),
@@ -106,7 +142,6 @@ def add_watch(ticker: str, chat_id, conditions: list[str]) -> dict:
     if existing is not None:
         merged = list(dict.fromkeys((existing.get("conditions") or []) + conditions))
         existing["conditions"] = merged[:MAX_CONDITIONS]
-        _save(watches)
         return existing
     # cap per chat
     chat_count = sum(1 for w in watches if str(w.get("chat_id")) == chat_id)
@@ -121,7 +156,6 @@ def add_watch(ticker: str, chat_id, conditions: list[str]) -> dict:
         "fired": {},   # condition -> last fired ts (edge-trigger state)
     }
     watches.append(w)
-    _save(watches)
     return w
 
 
@@ -130,8 +164,8 @@ def remove_watch(chat_id, key: str) -> int:
     key='all' removes every watch for the chat."""
     chat_id = str(chat_id)
     key = (key or "").strip()
-    watches = _load()
-    before = len(watches)
+    if not key:
+        return 0
 
     def keep(w):
         if str(w.get("chat_id")) != chat_id:
@@ -140,14 +174,41 @@ def remove_watch(chat_id, key: str) -> int:
             return False
         return not (w.get("id") == key or w.get("ticker") == key.upper())
 
-    kept = [w for w in watches if keep(w)]
-    _save(kept)
-    return before - len(kept)
+    with _edit() as watches:
+        before = len(watches)
+        watches[:] = [w for w in watches if keep(w)]
+        return before - len(watches)
 
 
 def list_watches(chat_id) -> list[dict]:
     chat_id = str(chat_id)
     return [w for w in _load() if str(w.get("chat_id")) == chat_id]
+
+
+def register(args: list[str], chat_id) -> str:
+    """`/watch` 의 인자 → 등록하고 답(HTML). 개인 대화와 채널이 같이 쓴다. 못 알아들으면 ValueError."""
+    from html import escape
+    first = args[0].strip().upper() if args else ""
+    valid, invalid = parse_conditions(" ".join(args[1:]))
+    if valid and re.fullmatch(r"[A-Z0-9][A-Z0-9.\-]{0,9}", first):
+        w = add_watch(first, chat_id, valid)
+        out = f"✅ <b>{escape(first)}</b> 감시 등록\n조건: <code>{escape(' '.join(w['conditions']))}</code>"
+        return out + (f"\n⚠️ 무시된 조건: <code>{escape(' '.join(invalid))}</code>" if invalid else "")
+    from bot.watch_data import added_text
+    return added_text(add_sentence(" ".join(args), chat_id))
+
+
+def lines(watches: list[dict]) -> str:
+    """`/watchlist` 의 목록(HTML)."""
+    from html import escape
+    from bot import watch_data as wd
+    out = ["🔔 <b>워치리스트</b>"]
+    for w in watches:
+        st = w.get("state") or {}
+        now = f" — 지금 {wd.show(w['data'], st['v'])}" if w.get("data") and st.get("v") is not None else ""
+        conds = escape(" ".join(w.get("conditions") or []))
+        out.append(("• " + (f"{conds}{escape(now)}" if w.get("data") else f"<b>{escape(w['ticker'])}</b> <code>{conds}</code>")) + f"  (id {w['id']})")
+    return "\n".join(out) + "\n\n삭제: /unwatch TICKER (또는 id) · 전체 /unwatch all"
 
 
 # ── evaluation ───────────────────────────────────────────────────────────
@@ -342,7 +403,8 @@ def check_all() -> int:
     for w in watches:
         by_ticker.setdefault(w.get("ticker", ""), []).append(w)
 
-    fired_total = 0
+    fired_total = _check_sentences([w for w in watches if w.get("data")])
+    states: dict[str, dict] = {}
     now = datetime.now(_KST).isoformat(timespec="seconds")
     for ticker, group in by_ticker.items():
         if not ticker:
@@ -355,8 +417,8 @@ def check_all() -> int:
         if not results:
             continue
         for w in group:
-            fired = w.setdefault("fired", {})
-            hits = []
+            fired = dict(w.get("fired") or {})
+            hits, new = [], {}
             for cond in (w.get("conditions") or []):
                 res = results.get(cond)
                 if not res:
@@ -364,17 +426,23 @@ def check_all() -> int:
                 met, detail = res
                 if met and cond not in fired:
                     hits.append(detail or cond)
-                    fired[cond] = now
+                    new[cond] = now
                 elif not met and cond in fired:
                     # reset — edge trigger so it can fire again next time
                     del fired[cond]
             if hits:
                 body = "\n".join("• " + h for h in hits)
                 msg = (f"🔔 <b>{ticker}</b> 조건 충족\n{body}\n\n분석: /{ticker}")
-                _log_alert(ticker, w.get("chat_id"), hits)
-                if _push(w.get("chat_id"), msg):
+                if _push(w.get("chat_id"), msg):               # 전달된 뒤에만 '알렸다' 로 적는다(#410) — 실패는 다음 검사가 다시
                     fired_total += 1
-    _save(watches)
+                    fired.update(new)
+                    _log_alert(ticker, w.get("chat_id"), hits)
+            states[w.get("id", "")] = fired
+    if states:
+        with _edit() as cur:
+            for w in cur:
+                if w.get("id") in states:
+                    w["fired"] = states[w["id"]]
     # 대시보드 갱신 (알림 이력 / fired state 반영) — best-effort.
     try:
         from bot.dashboard import regenerate_watchlist_index
@@ -384,6 +452,28 @@ def check_all() -> int:
     log.info("watchlist: checked %d ticker(s), fired %d alert(s)",
              len(by_ticker), fired_total)
     return fired_total
+
+
+def _check_sentences(watches: list[dict]) -> int:
+    """한국어 조건들 — 잰 값은 화면이 보게 늘 저장하고, 알림은 전달된 것만 '알렸다' 로 남긴다."""
+    from bot import watch_data as wd
+    now, sent, states = datetime.now(_KST), 0, {}
+    for w in watches:
+        old = w.get("state") or {}
+        st = wd.check(w, now)
+        if st.get("fired") and not old.get("fired"):
+            if _push(w["chat_id"], wd.alert_text(w, st)):
+                sent += 1
+                _log_alert("", w["chat_id"], [f"{w['data']['text']} — 지금 {wd.show(w['data'], st['v'])}"])
+            else:
+                st["fired"] = ""
+        states[w["id"]] = st
+    if states:
+        with _edit() as cur:
+            for w in cur:
+                if w.get("id") in states:
+                    w["state"] = states[w["id"]]
+    return sent
 
 
 def main() -> int:
@@ -398,6 +488,11 @@ def main() -> int:
     except Exception:
         pass
     check_all()
+    try:
+        from bot.data_digest import run
+        run()
+    except Exception:                                           # noqa: BLE001 — 자동 요약 실패가 조건 검사를 막지 않게
+        log.exception("watchlist: 자동 요약 실패")
     return 0
 
 

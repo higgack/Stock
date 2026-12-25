@@ -536,23 +536,13 @@ async def on_channel_post(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
             if len(rest) < 2:
                 await _wsend(_WATCH_HELP)
                 return
-            from bot.watchlist import add_watch, parse_conditions
-            ticker = rest[0].strip().upper()
-            if not TICKER_RE.match(ticker):
-                await _wsend(f"⚠️ 잘못된 티커: {ticker}\n\n{_WATCH_HELP}")
-                return
-            valid, invalid = parse_conditions(" ".join(rest[1:]))
-            if not valid:
-                await _wsend("⚠️ 유효한 조건이 없습니다.\n\n" + _WATCH_HELP)
-                return
+            from bot.watchlist import register
             try:
-                w = add_watch(ticker, chat_id, valid)
+                # 이름·실적 조회가 몇 초 걸릴 수 있어 루프 밖에서(getUpdates 가 멈추지 않게)
+                msg = await asyncio.to_thread(register, rest, chat_id)
             except ValueError as exc:
-                await _wsend(f"⚠️ {exc}")
+                await _wsend(f"⚠️ {_html.escape(str(exc))}\n\n{_WATCH_HELP}")
                 return
-            msg = f"✅ <b>{ticker}</b> 감시 등록\n조건: <code>{' '.join(w['conditions'])}</code>"
-            if invalid:
-                msg += f"\n⚠️ 무시된 조건: <code>{' '.join(invalid)}</code>"
             await _wsend(msg)
             try:
                 from bot.dashboard import regenerate_watchlist_index
@@ -561,18 +551,12 @@ async def on_channel_post(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
                 pass
             return
         if first_word == "watchlist":
-            from bot.watchlist import list_watches
+            from bot.watchlist import lines as _wl_lines, list_watches
             watches = list_watches(chat_id)
             if not watches:
                 await _wsend("감시 중인 종목 없음.\n\n" + _WATCH_HELP)
                 return
-            lines = ["🔔 <b>워치리스트</b>"]
-            for w in watches:
-                lines.append(
-                    f"• <b>{w['ticker']}</b> <code>{' '.join(w.get('conditions') or [])}</code>"
-                    f"  (id {w['id']})")
-            lines.append("\n삭제: /unwatch TICKER (또는 id) · 전체 /unwatch all")
-            await _wsend("\n".join(lines))
+            await _wsend(_wl_lines(watches))
             return
         # unwatch
         if not rest:
@@ -1101,7 +1085,7 @@ _HELP_TEXT = """🧠 <b>주식분석 봇</b>
  🌍 <b>Main</b> — 글로벌스냅샷·매크로(금리·물가·환율) · 다가오는 실적(한·미·일·대·중·홍 · 🗓️주간 어닝 캘린더 미국) · 리서치 액션(한국 기업/산업/전략 + 미국 TP) · 관심종목(한글명·시총·현재/예상 PER·등락·★중요표시+중요만 필터·정렬/필터 · 5분 주기 갱신) · 📋DART 공시(40+종 구조화 카드 · 중요 🔥호재/🚨악재/⚖️판단·⚠️미파싱 색상 + 카테고리 필터 · 📊유의 분류 과거통계 · CSV) · 업종등락 + 🏯ASIA(신고저·급등락·거래량상위·장전/장후·NXT) · 🗞️보유종목 News(매일 07:00·19:00 + 자산 기록 변경 시 새 종목 즉시 · 보유 종목 뉴스·텔레그램 → AI Pros/Cons(업종 대조로 동명 기사 제외) · 종목명=종목분석 링크·업종·종가·전일대비(KST 전날 마지막 자산 기록 대비 장종료가 누적 + 장 중 10분 간격 실시간 · 여러 세션이면 'N세션' 표기) 금액(해외=환율 반영 원화)·전체/국내/해외 요약 · 날짜 칸 3(뉴스일·자산 업로드·시세 반영)) · 종목검색 · 새 글·공시 하단알림(시세는 30분 자동반영)
  📈 <b>차트보드</b> — 🚦시장타이밍(분산일·FTD·섹터 breadth·VKOSPI/VIX/MOVE) · 🧭Breadth 전략(역추세/회복/비추세/추세 4구간 · 섹터 MA120 상회비율 · 월말 확정) · 🔋Bollinger(볼린저 상단 돌파 종목수 · 5일선 추이 · 에너지 국면) · 📅경제캘린더(CPI·PPI·고용·AHE·실업률·실업수당·소매·ECI·GDP·PCE·FOMC·JOLTS·소비자심리·산업생산 — 5일변동성/정책민감/침체조기경보 분류, 최근발표 대비·1M·3M·6M·1Y) · 🏭PPI · 🛒CPI · 💧유동성
  🌐 <b>국가별</b>(한·미·일·대·중 · TradingView 업종 · 매일 장 마감 3시간 뒤) — 🗺️심리지도(업종×요일 6갈래·칸 누르면 종목) · 섹터혼합(2국 이상 겹치는 업종의 시장 대비 %p·이긴 날·판정) · 📑섹터종목(한·미 Breadth 섹터 ETF 상위 15종목)
- 🗂 <b>그 밖에</b> — 분석 아카이브 · 🧪Alpha-lab(판정 성적표·⭐변화 알림) · 👁️전문가뷰(질문) · 자산 · Screener(워치·도메인 목록) · 레딧 · Daily Byte(🧭공급망 포함) · 🏦Daily 기관매수(시총 대비 순매수 TOP10 · 거래일 20:30 · 개장일 08:00 알림) · 블로그 · 밸류체인 · 🏆Market cap · 부동산(청약) · 수출입 · 💹대만 월매출
+ 🗂 <b>그 밖에</b> — 분석 아카이브 · 🧪Alpha-lab(판정 성적표·⭐변화 알림) · 👁️전문가뷰(질문) · 자산 · Screener(워치·도메인 목록) · 레딧 · Daily Byte(🧭공급망 포함) · 🏦Daily 기관매수(순매수 TOP10 · 거래일 20:30 · 개장일 08:00 알림) · 블로그 · 밸류체인 · 🏆Market cap · 부동산(청약) · 수출입 · 💹대만 월매출 · 🛍️소비재 · 🔔조건 알림
  ★📝⏰ <b>카드 도구</b>(카드형 보드 공통 · 차트보드 제외) — 카드마다 ★중요·📝메모·⏰알람(서버 저장 → 모바일↔PC 동기화). 검색창 옆 필터로 표시한 것만 보기. ⏰=매일(시각) 또는 특정일(MM.DD.HH:MM)·KST 발송, ✅확인 시 종료·미확인 시 다음날 재발송
 
 <b>【종목 상세 탭】</b>
@@ -1118,7 +1102,7 @@ _HELP_TEXT = """🧠 <b>주식분석 봇</b>
 /compare NVDA AMD — 두 종목 비교
 /screen [us|jp|hk|cn|tw] [조건 | 프리셋] [fresh] — 조건부 스크리너 (KR/US/JP/HK/CN/TW, ₩0) · 프리셋 minervini/valueup · fresh=캐시무시 · /screen list
 /screener [도메인 | 자유어] — Bottleneck (67도메인+L4세분+자유어) · 전체 /screener_list
-/watch NVDA rsi&lt;30 price&gt;950 — 조건 알림 (rsi/price/sma/52w/earnings·KR수급) · /watchlist · /unwatch
+/watch D램 수출 증가율 100% 아래 · NVDA rsi&lt;30 — 🔔조건 알림(주가·이익률·수출·대만매출·환율) · /watchlist · /unwatch
 /dart_alert on|off — 관심종목(KR) 새 DART 공시 알림
 /gov 종목 — 거버넌스 브리핑 (KR·DART: 대주주·임원지분·주총/활동주의 공시 + AI요약) · 자연어 OK("하이닉스 거버넌스")
 /paper — 페이퍼 모의매매(돈0) · 전체 /paper help · /backtest_review — 청산이력 5축평가(Deploy/Refine/Abandon)
@@ -2224,7 +2208,13 @@ async def cmd_valuechain(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 _WATCH_HELP = (
     "🔔 <b>워치리스트 — 조건 충족 시 자동 알림</b> (LLM 0 · 비용 ₩0)\n"
     "\n"
-    "<b>등록</b>: <code>/watch TICKER 조건1 조건2 …</code>\n"
+    "<b>한 문장으로</b>: <code>/watch SK하이닉스 영업이익률 70% 아래</code>\n"
+    "• 주가·PER·영업이익률 — <code>/watch 삼성전자 주가 100000 위</code>\n"
+    "• 한국 수출 — <code>/watch D램 수출 증가율 100% 아래</code> · <code>/watch D램 수출 2개월 연속 감소</code>\n"
+    "• 대만 월매출 — <code>/watch TSMC 월매출 증가율 20% 아래</code>\n"
+    "• 매크로 — <code>/watch 환율 1500 위</code> · <code>/watch WTI 60 아래</code>\n"
+    "\n"
+    "<b>기호로 등록</b>: <code>/watch TICKER 조건1 조건2 …</code>\n"
     "한 종목에 조건 여러 개(최대 8개) 가능. 같은 종목 다시 /watch 하면 조건 병합.\n"
     "\n"
     "<b>📋 조건 종류</b>\n"
@@ -2242,12 +2232,12 @@ _WATCH_HELP = (
     "• <code>/watch AAPL &lt;sma200 52wlow</code> (200일선 이탈 + 신저가)\n"
     "\n"
     "<b>⚙️ 작동</b>\n"
-    "• 30분마다 yfinance로 자동 체크 (LLM 안 씀)\n"
+    "• 30분마다 자동 체크 (LLM 안 씀)\n"
     "• 조건이 <b>거짓→참으로 바뀌는 순간 1회만</b> 알림 (계속 참이어도 도배 안 함; 다시 거짓 됐다 참 되면 재알림)\n"
     "• 충족 시 알림 + <code>/TICKER</code> 정밀 분석 권유\n"
     "\n"
     "<b>📌 관리</b>: 목록 <code>/watchlist</code> · 삭제 <code>/unwatch TICKER</code> (또는 id, 또는 <code>all</code>)\n"
-    "대시보드(활성 워치 + 알림 이력): 주식분석 아카이브 → 🔔 워치리스트"
+    "대시보드: 메인 → 🔔 조건 알림"
 )
 
 
@@ -2259,26 +2249,12 @@ async def cmd_watch(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if len(args) < 2:
         await update.message.reply_text(_WATCH_HELP, parse_mode=ParseMode.HTML)
         return
-    from bot.watchlist import add_watch, parse_conditions
-    ticker = args[0].strip().upper()
-    if not TICKER_RE.match(ticker):
-        await update.message.reply_text(f"⚠️ 잘못된 티커: {ticker}")
-        return
-    valid, invalid = parse_conditions(" ".join(args[1:]))
-    if not valid:
-        await update.message.reply_text(
-            "⚠️ 유효한 조건이 없습니다.\n\n" + _WATCH_HELP,
-            parse_mode=ParseMode.HTML,
-        )
-        return
+    from bot.watchlist import register
     try:
-        w = add_watch(ticker, update.effective_chat.id, valid)
+        msg = await asyncio.to_thread(register, list(args), update.effective_chat.id)
     except ValueError as exc:
-        await update.message.reply_text(f"⚠️ {exc}")
+        await update.message.reply_text(f"⚠️ {_html.escape(str(exc))}\n\n{_WATCH_HELP}", parse_mode=ParseMode.HTML)
         return
-    msg = f"✅ <b>{ticker}</b> 감시 등록\n조건: <code>{' '.join(w['conditions'])}</code>"
-    if invalid:
-        msg += f"\n⚠️ 무시된 조건: <code>{' '.join(invalid)}</code>"
     await update.message.reply_text(msg, parse_mode=ParseMode.HTML)
     try:
         from bot.dashboard import regenerate_watchlist_index
@@ -2291,21 +2267,13 @@ async def cmd_watchlist(update: Update, _: ContextTypes.DEFAULT_TYPE) -> None:
     """/watchlist — list this chat's active watches."""
     if update.message is None:
         return
-    from bot.watchlist import list_watches
+    from bot.watchlist import lines as _wl_lines, list_watches
     watches = list_watches(update.effective_chat.id)
     if not watches:
         await update.message.reply_text(
             "감시 중인 종목 없음.\n\n" + _WATCH_HELP, parse_mode=ParseMode.HTML)
         return
-    lines = ["🔔 <b>워치리스트</b>"]
-    for w in watches:
-        lines.append(
-            f"• <b>{w['ticker']}</b> "
-            f"<code>{' '.join(w.get('conditions') or [])}</code>"
-            f"  (id {w['id']})"
-        )
-    lines.append("\n삭제: /unwatch TICKER (또는 id) · 전체 /unwatch all")
-    await update.message.reply_text("\n".join(lines), parse_mode=ParseMode.HTML)
+    await update.message.reply_text(_wl_lines(watches), parse_mode=ParseMode.HTML)
 
 
 async def cmd_unwatch(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -3877,7 +3845,7 @@ def _static_command_registry() -> dict:
         "sites": (cmd_sites, "참고 사이트"),
         "blog": (cmd_blog, "감시 블로그 목록 (네이버 자동 수집 — 현재 8곳)"),
         "valuechain": (cmd_valuechain, "밸류체인 조회/스크리너 (/valuechain 회사·품목·업종 — 공급사·고객·수출품목·동종사)"),
-        "watch": (cmd_watch, "종목 조건 감시 알림 (rsi/price/sma/52w/earnings)"),
+        "watch": (cmd_watch, "조건 알림 (환율 1500 위 · SK하이닉스 영업이익률 70% 아래 · NVDA rsi<30)"),
         "watchlist": (cmd_watchlist, "감시 목록 보기"),
         "unwatch": (cmd_unwatch, "감시 삭제 (TICKER/id/all)"),
         "dart_alert": (cmd_dart_alert, "관심종목 DART 공시 알림 (on/off)"),
@@ -4703,7 +4671,7 @@ async def _periodic_dashboard_refresh(application=None) -> None:
                                        regenerate_reddit_insider_index,
                                        regenerate_blog_index,
                                        regenerate_watchlist_index,
-                                       regenerate_paper_index,
+                                       regenerate_paper_index, regenerate_alerts_index,
                                        regenerate_market_index,
                                        regenerate_dart_feed_index,
                                        regenerate_valuechain_index)
@@ -4714,7 +4682,7 @@ async def _periodic_dashboard_refresh(application=None) -> None:
                 for _fn in (regenerate_index, regenerate_daily_byte_index,
                             regenerate_realestate_index, regenerate_gics_candidates_index,
                             regenerate_reddit_insider_index, regenerate_blog_index,
-                            regenerate_watchlist_index, regenerate_market_index,
+                            regenerate_watchlist_index, regenerate_alerts_index, regenerate_market_index,
                             regenerate_dart_feed_index, regenerate_valuechain_index):
                     try:
                         _fn()
@@ -4847,6 +4815,8 @@ async def _on_startup(application) -> None:
             from bot.dashboard import regenerate_watchlist_index
             regenerate_watchlist_index()
             log.info("startup: watchlist.html regenerated with current code")
+            from bot.dashboard import regenerate_alerts_index
+            regenerate_alerts_index()
         except Exception as exc:
             log.warning("startup: watchlist.html regen failed: %s", exc)
         try:

@@ -1,0 +1,14 @@
+[Unit]
+Description=소비재 부문별 성장 — 하루 네 번(새 보고서가 없으면 목록만 확인하고 끝난다)
+
+[Timer]
+OnActiveSec=6min
+OnCalendar=*-*-* 03:40:00 UTC
+OnCalendar=*-*-* 09:40:00 UTC
+OnCalendar=*-*-* 15:40:00 UTC
+OnCalendar=*-*-* 21:40:00 UTC
+Persistent=true
+Unit=consumer-growth.service
+
+[Install]
+WantedBy=timers.target

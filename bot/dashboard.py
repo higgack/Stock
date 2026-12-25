@@ -2278,6 +2278,8 @@ def _render_index(records: list[dict]) -> tuple[str, dict[str, str]]:
         ' · <a href="valuechain.html">🔗 밸류체인</a>'
         f' · <a href="trade/">🌏 수출입</a>'
         ' · <a href="tw_revenue.html">💹 대만 월매출</a>'
+        ' · <a href="consumer_growth.html">🛍️ 소비재 성장</a>'
+        ' · <a href="alerts.html">🔔 조건 알림</a>'
         ' · <a href="daily_byte.html">📰 Daily Byte</a>'
         ' · <a href="supply_chain.html">🧭 공급망 트래커</a>'
         ' · <a href="daily_inst.html">🏦 Daily 기관매수</a>'
@@ -14950,6 +14952,12 @@ def regenerate_watchlist_index() -> None:
     regenerate_paper_index()
 
 
+def regenerate_alerts_index() -> None:
+    """🔔 조건 알림(alerts.html) — 껍데기만 굽는다. 목록은 화면이 API 로 읽는다."""
+    from bot.alerts_page import regenerate
+    regenerate()
+
+
 # ── 페이퍼 트레이딩 대시보드 (E0, 2026-06-05) — paper.html ──────────────────
 # bot/paper_trading.py 의 모의 계좌(포지션·P&L)를 읽어 렌더. 명령(/paper*) 시
 # + startup + 자정 regen. 실거래 실행 골격의 read-only surface (docs/execution_
@@ -20003,6 +20011,8 @@ def _render_market_page(data: dict) -> str:
     &middot; <a href="blog.html">📝 블로그</a>
     &middot; <a href="trade/">🌏 수출입</a>
     &middot; <a href="tw_revenue.html">💹 대만 월매출</a>
+    &middot; <a href="consumer_growth.html">🛍️ 소비재 성장</a>
+    &middot; <a href="alerts.html">🔔 조건 알림</a>
     <span style="white-space:nowrap">&nbsp;|&nbsp;<a href="realestate.html">🏠 부동산</a></span>
     {_ext_nav}
   </div>
