@@ -1006,19 +1006,19 @@ def _ask(qa, q="삼성전자를 지금 사도 되나?"):
 
 def test_question_is_answered_by_claude_with_only_web_search(ev, qa, wired, claude, monkeypatch):
     monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
-    claude["reply"](opus=_ok("답입니다.\n" + _ANS))
+    claude["reply"](sonnet=_ok("답입니다.\n" + _ANS))
     n = len(wired["prompts"])
     p = _ask(qa)
     a = claude["calls"]()[-1]["argv"]
     assert a[a.index("--tools") + 1] == "WebSearch" == a[a.index("--allowedTools") + 1]
-    assert p["a"]["conclusion"] == "클로드 결론" and p["engine"] == "Claude Opus(구독)" and len(wired["prompts"]) == n
-    assert "Claude Opus(구독) 답변" in qa.api_list("yoon_jiho")["html"]
+    assert p["a"]["conclusion"] == "클로드 결론" and p["engine"] == "Claude Sonnet(구독)" and len(wired["prompts"]) == n
+    assert "Claude Sonnet(구독) 답변" in qa.api_list("yoon_jiho")["html"]
 
 
 @pytest.mark.parametrize("case", ["한도", "형식", "바쁨"])
 def test_question_falls_back_to_gemini(ev, qa, wired, claude, monkeypatch, case):
     monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
-    claude["reply"](opus=_fail("You've hit your session limit", 429) if case == "한도" else _ok("형식 아님"))
+    claude["reply"](sonnet=_fail("You've hit your session limit", 429) if case == "한도" else _ok("형식 아님"))
     if case == "바쁨":
         with qa._CLAUDE:
             p = _ask(qa)

@@ -16,7 +16,7 @@
   5. 정리 — 모은 말을 통째로 Claude(구독, `bot.claude_sub`)에 주고 — 준비가 안 됐거나 실패하면 Gemini Pro — **종합한 해설**을 받는다. 줄마다 출처를 달지 않는다(사용자 2026-12-24
      "굳이 모든것에 출처를 따져서 보여줄필요없이 그것들을 종합한 의견을 최대한 자세히 풀어내면돼") — 자료 목록은 맨 아래 접어 둔다.
 
-누가 하나: 영상 듣기만 Gemini 이고, 기사 읽기·웹 찾기·시기와 숫자 점검은 `ask_json`(Claude Sonnet 구독 → 막히면 Gemini), 정리도 Sonnet 이다(Opus 는 질문란만).
+누가 하나: 영상 듣기만 Gemini 이고, 기사 읽기·웹 찾기·시기와 숫자 점검은 `ask_json`(Claude Sonnet 구독 → 막히면 Gemini), 정리와 질문란도 Sonnet 이다.
 
 판단은 전부 **공개 발언으로 AI 가 정리한 것**이고 본인의 확인을 받은 것이 아니다 — 화면·텔레그램·답변이 그렇게 말한다.
 질문란은 `bot.expert_view_qa`, 화면은 `bot.expert_view_page`.
@@ -75,7 +75,7 @@ MODEL_READ = "gemini-2.5-flash"    # 영상·기사에서 본인 말을 옮겨 �
 MODEL_THINK = "gemini-2.5-pro"     # 정리·답변
 THINK_SEARCH = 4096
 THINK_VIEW = 8192
-CLAUDE_MODELS = ("sonnet",)        # 읽기·점검·정리 모두 Sonnet(사용자 2026-12-25 "오퍼스로 전문가하니까 토큰사용이 엄청나네") — Opus 는 질문란만
+CLAUDE_MODELS = ("sonnet",)        # 읽기·점검·정리·질문 모두 Sonnet(사용자 2026-12-25 "오퍼스로 전문가하니까 토큰사용이 엄청나네")
 CLAUDE_SEC = 480                   # 읽기·점검 한 번의 상한
 CLAUDE_BUDGET = 900                # 전문가 한 명의 읽기·점검에 Claude 를 쓰는 시간(기다림 포함) — 넘으면 Gemini. 여섯 명이 서비스 시간 상한 안에 끝나게
 CLAUDE_FAILS = 2                   # 한 실행에서 이만큼 연달아 막히면(한도·로그인) 남은 읽기는 묻지 않고 Gemini
