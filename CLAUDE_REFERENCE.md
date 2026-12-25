@@ -1351,6 +1351,12 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 설치가 google-cloud-aiplatform 를 끌어와 **protobuf 7→6 다운그레이드**(양 venv)
 — Gemini 외 이상 동작 시 1순위 의심.
 
+## 🔗 대만 ↔ 한국·미국 연결 (2026-12-27)
+
+`bot/tw_links.py` → 대만 월매출 화면의 '한국·미국 연결' 탭과 회사·단계 상세의 '이 매출로 볼 종목'. 표는 사람이 적은 고정 목록이고 AI·새 수집은 없다. 점검은 `cd ~/stock && .venv/bin/python -m bot.tw_links`(근거 글이 열리는지·한국 종목명이 맞는지).
+- 관계: 고객·지분·장기계약은 근거 주소 필수, 같은 제품은 거래가 있다는 뜻이 아니다.
+- 상관: 최근 60달 전년비, 어긋남 −3~+3달을 **같은 달들**로 재고 36달이 안 되면 만들지 않는다. 가장 높은 어긋남은 일곱 개 중 고른 값이라 좋게 보인다(가이드에 적음).
+
 ## 🔁 메모리 사이클 한 장 (2026-12-27)
 
 `bot/memory_cycle.py` · `memory_cycle_page.py` → `memory_cycle.html`. 이미 모으는 자료(관세청 확정·잠정, 대만 월매출)를 읽기만 하고, 새로 받는 것은 메모리 회사 여섯 곳의 분기 매출·영업이익·재고뿐(주 1회, `~/.tradingagents/memory_cycle.db`). AI·비용 0. `consumer-growth.service` 뒤에 붙어 하루 네 번 다시 판정한다.

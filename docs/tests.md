@@ -3221,6 +3221,15 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 
 못 보는 것: 회사 티커가 지금도 거래되는지 — `python -m bot.consumer_trends --tickers` 로 본다.
 
+## 🔗 대만 ↔ 한국·미국 연결 (`tests/test_tw_links_20261227.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 거래 관계(고객·지분·장기계약)는 근거 주소가 있어야 한다 · 종목마다 이름 하나 | `test_the_table_is_well_formed` |
+| 먼저 움직인 달을 찾고, 모든 어긋남을 같은 달들로 잰다 | `test_the_lag_is_found` · `test_every_lag_…` |
+| 탭·검색·회사와 단계 상세에서 이어진 종목이 나온다 | `test_the_tab_…` · `test_a_company_and_a_stage_…` · `test_a_korean_name_…` |
+| 상관을 못 재도 화면은 나온다 | `test_a_broken_side_table_…` |
+
 ## 🔁 메모리 사이클 (`tests/test_memory_cycle_20261227.py`)
 
 | 계약 | 테스트 |
