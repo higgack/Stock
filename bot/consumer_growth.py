@@ -48,10 +48,44 @@ KO = dict(x.split(" ", 1) for x in (
     "PII 폴라리스|BC 브런즈윅|HOG 할리데이비슨|YETI 예티|HAS 해즈브로|MAT 마텔|PTON 펠로톤|GOLF 아쿠쉬네트(타이틀리스트)|FOXF 폭스 팩토리|THO 토르|WGO 위네바고|SONO 소노스|MHK 모호크|WHR 월풀|WMG 워너뮤직").split("|"))
 
 
+NO_10Q = {"LKNCY", "BUD", "DOLE", "ONON", "AS", "BIRK", "MNSO", "NVO", "BTI", "HLN"}      # 미국에 분기 보고서(10-Q)를 내지 않는 해외 회사
+
+
+def _trend_companies() -> list[tuple[str, str, str, str]]:
+    """(나라, 티커 또는 회사명, 이름, 갈래)."""
+    from bot.trend_catalog import TRENDS
+    out = []
+    for t in TRENDS:
+        for n, tk, _d in t.cos:
+            if tk.endswith((".KS", ".KQ")):
+                out.append(("KR", n, n, t.group))
+            elif "." not in tk and tk not in NO_10Q:
+                out.append(("US", tk, n, t.group))
+    return out
+
+
+def _codes() -> dict[str, str]:
+    from bot.trend_catalog import TRENDS
+    return {n: tk[:6] for t in TRENDS for n, tk, _d in t.cos if tk.endswith((".KS", ".KQ"))}
+
+
+TREND_CO = _trend_companies()
+CODE = _codes()
+for _a, _k, _n, _c in TREND_CO:
+    if _a == "US":
+        KO.setdefault(_k, _n)
+
+
 def universe() -> list[tuple[str, str, str]]:
     """(나라, 티커 또는 회사명, 갈래)."""
     kr = [(("JYP Ent." if n == "JYP" else n), cat) for cat, s in KR.items() for n in s.split() if n != "Ent."]
-    return [("US", t, cat) for cat, s in US.items() for t in s.split()] + [("KR", n, cat) for n, cat in kr]
+    base = [("US", t, cat) for cat, s in US.items() for t in s.split()] + [("KR", n, cat) for n, cat in kr]
+    seen = {(a, k) for a, k, _c in base}
+    for a, k, _n, cat in TREND_CO:                               # 트렌드 화면에 적힌 한국·미국 회사는 실적도 받는다
+        if (a, k) not in seen:
+            seen.add((a, k))
+            base.append((a, k, cat))
+    return base
 
 
 def db_path() -> Path:
@@ -139,6 +173,11 @@ class DART:
         self.key = self.dart.api_key
 
     def ident(self, name: str) -> tuple[str, str]:
+        if name in CODE:                                         # 종목코드를 아는 회사는 이름 표기가 달라도 찾는다
+            corp = self.dart.stock_code_to_corp_code(CODE[name])
+            if not corp:
+                raise LookupError("DART 회사 목록에 그 종목코드가 없습니다")
+            return corp, CODE[name]
         hit = [h for h in self.dart.find_by_name(name) if h.get("stock_code") and h["name"].replace(" ", "").lower() == name.replace(" ", "").lower()]
         if len(hit) != 1:
             raise LookupError("DART 회사 목록에서 같은 이름을 못 찾았습니다")
@@ -381,6 +420,9 @@ def main(argv: list[str] | None = None) -> int:
         return check()
     from bot.consumer_growth_page import regenerate
     regenerate()                                                 # 첫 실행이 끝나기 전에도 화면이 열리게
+    from bot import consumer_trends
+    consumer_trends.sync(out=lambda s: print("트렌드:", s, flush=True))
+    regenerate()
     sync(out=lambda s: print(s, flush=True))
     print("화면:", "다시 그렸습니다" if regenerate() else "바뀐 것이 없습니다", flush=True)
     return 0

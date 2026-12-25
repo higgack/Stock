@@ -253,6 +253,21 @@ def test_check_says_what_is_missing(db, monkeypatch):
     assert any("레저용품" in x and "전년비" in x for x in out)
 
 
+def test_a_known_code_wins_over_the_name():
+    d = cg.DART.__new__(cg.DART)
+
+    class X:
+        def stock_code_to_corp_code(self, c):
+            return {"003380": "00100"}.get(c)
+
+        def find_by_name(self, n):
+            return []
+    d.dart = X()
+    assert d.ident("하림지주") == ("00100", "003380")
+    with pytest.raises(LookupError):
+        d.ident("오에스피")
+
+
 def test_the_dart_key_never_reaches_an_error(monkeypatch):
     import requests
     d = cg.DART.__new__(cg.DART)
@@ -307,7 +322,7 @@ global.document={getElementById:el,querySelector:el,addEventListener(t,f){L[t]=f
 %s
 %s
 console.log(JSON.stringify({main:el('#main').innerHTML,hits:el('#hits').innerHTML}));
-""" % (json.dumps(json.dumps(d if rows is None else {"rows": rows})), json.dumps(hash_), js, extra), encoding="utf-8")
+""" % (json.dumps(json.dumps(d if rows is None else {"rows": rows})), json.dumps(hash_), js, "if(!location.hash){F.t='up';home()}" + extra), encoding="utf-8")
         p = subprocess.run(["node", str(h)], capture_output=True, text=True, timeout=30)
         assert p.returncode == 0, p.stderr[-800:]
         return json.loads(p.stdout)
@@ -359,7 +374,7 @@ def test_the_previous_quarter_is_three_months_back_when_it_exists(db):
 
 def test_every_us_company_has_a_name():
     us = {k for a, k, _c in cg.universe() if a == "US"}
-    assert set(cg.KO) == us
+    assert set(cg.KO) == us and not us & cg.NO_10Q and {"삼양식품", "하림지주", "JYP Ent."} <= {k for a, k, _c in cg.universe() if a == "KR"}
 
 
 def test_it_is_scheduled_and_linked():

@@ -3208,3 +3208,15 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 | 인증키가 오류 문구에 안 실린다 | `test_the_dart_key_never_…` |
 
 못 보는 것: 실제 SEC·DART 원본(개발 환경에서 막혀 규격대로 만든 표본이다) — 서버의 `python -m bot.consumer_growth --why FIVE` 로 본다.
+
+## 🌍 글로벌 소비 트렌드 (`tests/test_consumer_trends_20261225.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 덜 받은 달·늦게 내는 나라가 '감소' 로 읽히지 않는다 | `test_a_half_read_month_…` · `test_a_country_that_has_not_reported_…` · `test_a_year_ago_gap_…` · `test_too_few_countries_…` |
+| 판정은 소비재 평균과 견준다 · 물량은 짝이 맞는 것만 | `test_the_verdict_…` · `test_volume_needs_…` |
+| 고쳐 낸 달만 다시 받고 500행 잘림은 나눠 묻는다 | `test_months_are_read_once_…` · `test_a_full_answer_is_split` |
+| 새 후보는 근거 두 곳·상장사가 있어야 · 주 1회 · 구독 한도만 | `test_only_backed_…` · `test_the_weekly_search_…` |
+| 관심도는 판정에 안 쓴다 · 한쪽이 깨져도 화면은 나온다 | `test_interest_is_a_side_signal` · `test_a_broken_trend_side_…` |
+
+못 보는 것: 회사 티커가 지금도 거래되는지 — `python -m bot.consumer_trends --tickers` 로 본다.
