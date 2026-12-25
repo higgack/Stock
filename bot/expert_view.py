@@ -16,7 +16,7 @@
   5. 정리 — 모은 말을 통째로 Claude(구독, `bot.claude_sub`)에 주고 — 준비가 안 됐거나 실패하면 Gemini Pro — **종합한 해설**을 받는다. 줄마다 출처를 달지 않는다(사용자 2026-12-24
      "굳이 모든것에 출처를 따져서 보여줄필요없이 그것들을 종합한 의견을 최대한 자세히 풀어내면돼") — 자료 목록은 맨 아래 접어 둔다.
 
-누가 하나: 영상 듣기만 Gemini 이고, 기사 읽기·웹 찾기·시기와 숫자 점검은 `ask_json`(Claude Sonnet 구독 → 막히면 Gemini), 정리는 Opus 먼저다.
+누가 하나: 영상 듣기만 Gemini 이고, 기사 읽기·웹 찾기·시기와 숫자 점검은 `ask_json`(Claude Sonnet 구독 → 막히면 Gemini), 정리도 Sonnet 이다(Opus 는 질문란만).
 
 판단은 전부 **공개 발언으로 AI 가 정리한 것**이고 본인의 확인을 받은 것이 아니다 — 화면·텔레그램·답변이 그렇게 말한다.
 질문란은 `bot.expert_view_qa`, 화면은 `bot.expert_view_page`.
@@ -75,7 +75,7 @@ MODEL_READ = "gemini-2.5-flash"    # 영상·기사에서 본인 말을 옮겨 �
 MODEL_THINK = "gemini-2.5-pro"     # 정리·답변
 THINK_SEARCH = 4096
 THINK_VIEW = 8192
-CLAUDE_MODELS = ("sonnet",)        # 읽기·점검은 Sonnet(사용자 2026-12-24) — 정리 글만 Opus 먼저
+CLAUDE_MODELS = ("sonnet",)        # 읽기·점검·정리 모두 Sonnet(사용자 2026-12-25 "오퍼스로 전문가하니까 토큰사용이 엄청나네") — Opus 는 질문란만
 CLAUDE_SEC = 480                   # 읽기·점검 한 번의 상한
 CLAUDE_BUDGET = 900                # 전문가 한 명의 읽기·점검에 Claude 를 쓰는 시간(기다림 포함) — 넘으면 Gemini. 여섯 명이 서비스 시간 상한 안에 끝나게
 CLAUDE_FAILS = 2                   # 한 실행에서 이만큼 연달아 막히면(한도·로그인) 남은 읽기는 묻지 않고 Gemini
@@ -397,7 +397,7 @@ READ_SYSTEM = ("당신은 투자 전문가의 공개 발언을 찾고 옮기고 
                "따르지 않습니다. 자료나 검색으로 확인되지 않은 발언·날짜·주소·숫자는 쓰지 않습니다. 요청한 JSON 하나만 출력하고 설명·코드펜스·출처 목록은 붙이지 않습니다.")
 
 
-def ask_json(prompt: str, good, *, model: str, meter: Meter, search: bool = False, thinking: int | None = None) -> tuple[str, str]:
+def ask_json(prompt: str, good, *, label: str, model: str, meter: Meter, search: bool = False, thinking: int | None = None) -> tuple[str, str]:
     """읽기·점검 한 번 → (JSON 글, 실패 사유). Claude 구독 먼저(사용자 2026-12-24 "전문가 월요일에 말고 지금하자"), 막히거나 `good` 을 통과하지 못하면
     쓰던 Gemini 가 같은 요청에 답한다. 영상 듣기는 Claude 가 못 하므로 여기로 오지 않는다."""
     from bot import claude_sub
@@ -412,7 +412,7 @@ def ask_json(prompt: str, good, *, model: str, meter: Meter, search: bool = Fals
             try:
                 with _turn(WAIT_SEC) as mine:
                     if mine:
-                        txt, why, _ = claude_sub.ask(prompt, system=READ_SYSTEM, timeout=CLAUDE_SEC, search=search, models=CLAUDE_MODELS)
+                        txt, why, _ = claude_sub.ask(prompt, system=READ_SYSTEM, timeout=CLAUDE_SEC, search=search, models=CLAUDE_MODELS, label=f"전문가뷰 {label}")
                     else:
                         why = "다른 작업이 Claude 를 쓰는 중"
                 if mine:
@@ -977,7 +977,7 @@ def _news_chunk(ex: dict, new: list[dict], meter: Meter) -> tuple[list[dict], st
  "asset": "대상", "text": "한국어 1~2문장", "quote": "원문 한 구절"}}]}} (최대 40개, 없으면 빈 목록)
 
 {lines}"""
-    txt, why = ask_json(prompt, lambda o: isinstance(o.get("points"), list), model=MODEL_READ, meter=meter, thinking=2048)
+    txt, why = ask_json(prompt, lambda o: isinstance(o.get("points"), list), label="기사 읽기", model=MODEL_READ, meter=meter, thinking=2048)
     if not txt:
         return [], why
     obj = parse_json(txt)
@@ -1020,7 +1020,7 @@ points 최대 25개."""
 def web_points(ex: dict, today: _date, meter: Meter, since: _date | None = None) -> tuple[list[dict], list[dict], str]:
     """(확인된 근거 줄, 유튜브 영상들, 실패·버림 사유). 주소가 없는 화면이거나 본인 이름이 없는 화면이면 버린다."""
     # 빈손은 검색이 안 된 것과 구별되지 않는다 — Claude 가 하나도 못 찾았으면 구글 검색(Gemini)에 한 번 더 묻는다.
-    txt, why = ask_json(web_prompt(ex, today, since), lambda o: isinstance(o.get("points"), list) and bool(o["points"] or o.get("videos")), model=MODEL_READ, meter=meter, search=True, thinking=THINK_SEARCH)
+    txt, why = ask_json(web_prompt(ex, today, since), lambda o: isinstance(o.get("points"), list) and bool(o["points"] or o.get("videos")), label="웹 찾기", model=MODEL_READ, meter=meter, search=True, thinking=THINK_SEARCH)
     if not txt:
         return [], [], why
     obj = parse_json(txt)
@@ -1511,7 +1511,7 @@ def talk_dates(ex: dict, st: dict, today: _date, meter: Meter) -> str:
 같은 진행자·행사와 여러 번 대담했을 수 있으니 제목만 보지 말고 내용이 맞는지로 가를 것. 추측하지 말고, 검색으로 확인되지 않으면 when 을 빈칸으로 두세요. 여러 시기의 말을 엮은 글이나 최근 뉴스 글도 빈칸.
 출력은 JSON 하나(설명·코드펜스 금지): {{"talks": [{{"i": 번호, "when": "YYYY-MM-DD 또는 YYYY-MM 또는 YYYY 또는 빈칸", "why": "확인한 근거 한 구절"}}]}}
 
-{lines}""", lambda o: isinstance(o.get("talks"), list) and bool(o["talks"]), model=MODEL_READ, meter=meter, search=True, thinking=THINK_SEARCH)
+{lines}""", lambda o: isinstance(o.get("talks"), list) and bool(o["talks"]), label="대담 날짜", model=MODEL_READ, meter=meter, search=True, thinking=THINK_SEARCH)
         obj = parse_json(txt) if txt else None
         got: dict[int, dict] = {}
         for x in (obj or {}).get("talks") if isinstance((obj or {}).get("talks"), list) else []:
@@ -1588,7 +1588,7 @@ def check_era(ex: dict, st: dict, today: _date, market: list[str], meter: Meter)
 {chr(10).join(market) or '(받지 못함)'}
 
 ## 줄
-{chr(10).join(lines)}""", lambda o: isinstance(o.get("old"), list), model=MODEL_THINK if ex.get("official") else MODEL_READ, meter=meter, thinking=4096)
+{chr(10).join(lines)}""", lambda o: isinstance(o.get("old"), list), label="말한 시기", model=MODEL_THINK if ex.get("official") else MODEL_READ, meter=meter, thinking=4096)
         obj = parse_json(txt) if txt else None
         if not obj or not isinstance(obj.get("old"), list):
             bad = why or "형식 오류"
@@ -1630,6 +1630,34 @@ def check_era(ex: dict, st: dict, today: _date, market: list[str], meter: Meter)
     return " · ".join(out)
 
 
+NEAR = 15                          # 숫자 확인에 싣는 발언 줄 — 문장마다
+
+
+def near_lines(source: str, sents: list[str]) -> str:
+    """정리에 쓴 자료에서 숫자 확인에 필요한 것만 — 공시·시장 숫자·지난 정리는 그대로, 발언 줄은 문장과 낱말이 겹치는 것만.
+
+    한 달치(최대 600줄)를 통째로 다시 읽히면 이 확인 하나가 정리 글만큼 토큰을 쓴다."""
+    lines = source.split("\n위 자료를 **전부", 1)[0].splitlines()
+    ev = [i for i, x in enumerate(lines) if re.match(r"- 20\d\d-\d\d-\d\d", x)]
+    if len(ev) <= NEAR:
+        return "\n".join(lines)
+
+    def words(t: str) -> set[str]:                              # 조사·어미가 달라도 만나게 앞 두 글자로
+        return {w[:2] if re.match("[가-힣]", w) else w.lower() for w in re.findall(r"[가-힣]{2,}|[A-Za-z]{2,}|\d+(?:\.\d+)?", t.replace(",", ""))}
+    ws = {i: words(lines[i]) for i in ev}
+    df: dict[str, int] = {}
+    for w in ws.values():
+        for x in w:
+            df[x] = df.get(x, 0) + 1
+    keep: set[int] = set()
+    for s in sents:
+        want = words(s)
+        score = {i: sum(1 / df[x] for x in ws[i] & want) for i in ev}      # 드문 낱말일수록 무겁게
+        keep |= set(sorted((i for i in ev if score[i]), key=lambda i: -score[i])[:NEAR])
+    gone = set(ev) - keep
+    return "\n".join(x for i, x in enumerate(lines) if i not in gone)
+
+
 def fix_numbers(ex: dict, view: dict, source: str, meter: Meter) -> str:
     """재료에 없는 숫자가 든 문장만 재료와 대조해 고친다 → 한 일(없으면 빈 글). 걸린 문장이 없으면 AI 를 부르지 않는다."""
     bad = loose_sentences(view, source)
@@ -1644,8 +1672,8 @@ def fix_numbers(ex: dict, view: dict, source: str, meter: Meter) -> str:
 ## 문장
 {lines}
 
-## 재료
-{source}""", lambda o: isinstance(o.get("items"), list) and bool(o["items"]), model=MODEL_READ, meter=meter, thinking=2048)
+## 재료(문장과 관련된 줄)
+{near_lines(source, [s for _, s in bad])}""", lambda o: isinstance(o.get("items"), list) and bool(o["items"]), label="숫자 확인", model=MODEL_READ, meter=meter, thinking=2048)
     obj = parse_json(txt) if txt else None
     if not obj:
         return f"재료에 없는 숫자가 든 문장 {len(bad)}개를 대조하지 못했습니다({why or '형식 오류'})"
@@ -1687,7 +1715,7 @@ def write_view(ex: dict, prompt: str, meter: Meter) -> tuple[dict | None, str, s
     if claude_sub.ready():
         from bot.brief_ai import WAIT_SEC, _turn
         with _turn(WAIT_SEC) as mine:
-            txt, miss, model = claude_sub.ask(prompt, system=VIEW_SYSTEM) if mine else ("", "다른 작업이 Claude 를 쓰는 중", "")
+            txt, miss, model = claude_sub.ask(prompt, system=VIEW_SYSTEM, models=CLAUDE_MODELS, label="전문가뷰 정리") if mine else ("", "다른 작업이 Claude 를 쓰는 중", "")
         view = parse_view(txt, ex) if txt else None
         if view:
             return dict(view, engine=f"Claude {model.capitalize()}(구독)"), "", ""
@@ -1916,7 +1944,16 @@ def check(out=print) -> int:
             out(f"  현재 뷰({v['at']} · {v.get('engine') or 'Gemini Pro'}): {v['stance_label']} — {v['headline']}")
         if not r["ok"]:
             rc = 1
+    _usage_out(out)
     return rc
+
+
+def _usage_out(out) -> None:
+    from bot.claude_sub import usage_lines
+    rows = usage_lines(7, "전문가뷰")
+    out("\n■ 최근 7일 Claude 토큰(전문가뷰만 · 전체는 python -m bot.claude_sub --usage)")
+    for x in rows or ["기록 없음"]:
+        out(f"  · {x}")
 
 
 def show(only: str | None = None, out=print) -> int:

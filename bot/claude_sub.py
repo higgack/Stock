@@ -7,6 +7,8 @@
 않는다. `--bare` 는 쓸 수 없다 — 구독 로그인을 읽지 않는다(문서·`--help`). 자식 환경은 필요한 것만 넘긴다: `ANTHROPIC_API_KEY` 가 섞이면
 구독보다 먼저 쓰여 API 요금이 나간다.
 
+쓴 토큰은 부를 때마다 `claude_usage.jsonl` 에 적는다(어떤 작업이 한도를 쓰는지) — `python -m bot.claude_sub --usage [일수]`.
+
 토큰 넣기: `python -m bot.claude_sub --set-token`(확인된 것만 저장). 점검: `python -m bot.claude_sub --check`(짧은 요청 한 번 — 구독 한도를 조금 쓴다).
 """
 from __future__ import annotations
@@ -19,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 log = logging.getLogger("bot.claude_sub")
@@ -27,6 +30,46 @@ TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
 MODELS = ("opus", "sonnet")        # 앞에서부터. Opus 를 못 쓰거나 Opus 한도만 찼으면 다음 모델로
 TIMEOUT = 900
 _PASS = ("LANG", "LC_ALL", "TZ", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE")
+
+
+def _ledger() -> Path:
+    return Path.home() / ".tradingagents" / "claude_usage.jsonl"
+
+
+def _note(label: str, model: str, d: dict, sec: float) -> None:
+    """이번 호출이 쓴 토큰 한 줄. 기록이 안 돼도 글은 나가야 한다."""
+    u = d.get("usage") if isinstance(d.get("usage"), dict) else {}
+    try:
+        n = {k: int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")}
+        row = {"ts": round(time.time()), "label": label or "기타", "model": model, "in": n["input_tokens"] + n["cache_creation_input_tokens"],
+               "cached": n["cache_read_input_tokens"], "out": n["output_tokens"], "sec": round(sec), "ok": not d.get("is_error"), "known": bool(u)}
+        p = _ledger()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with p.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except (OSError, TypeError, ValueError) as exc:
+        log.warning("claude_sub: 토큰 기록 실패: %s", exc)
+
+
+def usage_lines(days: float = 7, prefix: str = "") -> list[str]:
+    """작업·모델별 합계 — 많이 쓴 순. 입력은 새로 읽은 것이고, 같은 요청 안에서 다시 읽은 것(캐시)은 따로 적는다."""
+    try:
+        raw = _ledger().read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    lo, tot = time.time() - days * 86400, {}
+    for x in raw:
+        try:
+            r = json.loads(x)
+            if r["ts"] < lo or not r["label"].startswith(prefix):
+                continue
+            t = tot.setdefault((r["label"], r["model"]), [0, 0, 0, 0, 0])
+            for i, v in enumerate((1, r["in"], r["cached"], r["out"], not r.get("known", True))):
+                t[i] += v
+        except (ValueError, KeyError, TypeError, AttributeError):
+            continue
+    return [f"{lb} · {m.capitalize()} {n}번 · 입력 {i:,} · 출력 {o:,} · 다시 읽은 입력 {c:,} 토큰" + (f" ({u}번은 토큰을 알 수 없음)" if u else "")
+            for (lb, m), (n, i, c, o, u) in sorted(tot.items(), key=lambda kv: -(kv[1][1] + 5 * kv[1][3]))]
 
 
 def binary() -> str | None:
@@ -44,7 +87,7 @@ def ready() -> bool:
     return bool(token() and binary())
 
 
-def _run(prompt: str, system: str, model: str, timeout: int, search: bool = False) -> tuple[str, str]:
+def _run(prompt: str, system: str, model: str, timeout: int, search: bool = False, label: str = "") -> tuple[str, str]:
     """(글, 실패 사유). `search` 면 웹 검색 도구 하나만 켠다(파일·명령은 여전히 못 쓴다)."""
     exe = binary()
     if not exe:
@@ -57,6 +100,7 @@ def _run(prompt: str, system: str, model: str, timeout: int, search: bool = Fals
                "--setting-sources", "", "--disable-slash-commands", "--no-session-persistence", "--system-prompt", system]
         if search:
             cmd += ["--allowedTools", "WebSearch"]
+        t0 = time.monotonic()
         try:
             r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=home, timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -69,6 +113,7 @@ def _run(prompt: str, system: str, model: str, timeout: int, search: bool = Fals
             raise ValueError
     except ValueError:
         return "", f"답을 읽지 못함(종료 코드 {r.returncode}: {(r.stderr or r.stdout).strip()[:160]})"
+    _note(label, model, d, time.monotonic() - t0)
     text = str(d.get("result") or "").strip()
     if d.get("is_error") or r.returncode or not text:                    # 실패해도 `subtype` 은 success 다(문서·실측)
         code = d.get("api_error_status")
@@ -76,13 +121,13 @@ def _run(prompt: str, system: str, model: str, timeout: int, search: bool = Fals
     return text, ""
 
 
-def ask(prompt: str, *, system: str, timeout: int = TIMEOUT, search: bool = False, models: tuple[str, ...] = MODELS) -> tuple[str, str, str]:
+def ask(prompt: str, *, system: str, timeout: int = TIMEOUT, search: bool = False, models: tuple[str, ...] = MODELS, label: str = "") -> tuple[str, str, str]:
     """(글, 실패 사유, 쓴 모델). 모델 탓으로 막혔을 때만 다음 모델을 부른다 — 로그인·전체 한도 문제는 바꿔 불러도 같다."""
     from bot.env_keys import remember_secret
     remember_secret(token())
     whys = []
     for m in models:
-        text, why = _run(prompt, system, m, timeout, search)
+        text, why = _run(prompt, system, m, timeout, search, label)
         if text:
             return text, "", m
         log.warning("claude_sub: %s 실패: %s", m, why)
@@ -163,8 +208,18 @@ def check(out=print) -> int:
     return 0 if text else 1
 
 
+def usage(days: float, out=print) -> int:
+    rows = usage_lines(days)
+    out(f"# claude_sub --usage · 최근 {days:g}일 · 이 봇의 Claude 호출만(텔레그램 봇·직접 쓴 Claude 는 빠집니다)")
+    for x in rows or ["기록이 없습니다 — 아직 Claude 를 부르지 않았거나 기록을 시작하기 전입니다."]:
+        out("· " + x)
+    return 0
+
+
 if __name__ == "__main__":
     logging.basicConfig(level=logging.ERROR)
+    if sys.argv[1:2] == ["--usage"] and re.fullmatch(r"\d+", (sys.argv[2:] or ["7"])[0]):
+        sys.exit(usage(int((sys.argv[2:] or ["7"])[0])))
     if sys.argv[1:] not in (["--check"], ["--set-token"]):
-        sys.exit("사용법: python -m bot.claude_sub --check | --set-token")
+        sys.exit("사용법: python -m bot.claude_sub --check | --set-token | --usage [일수]")
     sys.exit(check() if sys.argv[1] == "--check" else set_token())
