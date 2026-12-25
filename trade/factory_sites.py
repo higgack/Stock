@@ -127,6 +127,90 @@ def companies() -> dict[str, str]:
     return kr_codes(dict.fromkeys(c for i in ITEMS for c in i.companies))
 
 
+# ── 전 상장사의 본사·업종 ──────────────────────────────────────────────
+# 후보 회사를 품목마다 손으로 적은 것만으로는 이름이 안 붙는 지역이 남는다. 기업개황(회사당 1콜)은 가벼우므로 전 상장사를
+# 받아 두고, 후보 회사와 **같은 업종**(표준산업분류 앞 4자리)인 상장사가 그 지역에 있으면 따로 표시한다.
+def listed_path() -> Path:
+    return path().with_name("listed.json")
+
+
+def listed() -> dict[str, dict]:
+    """{종목코드: {name, ind, hq, at}}."""
+    try:
+        d = json.loads(listed_path().read_text("utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def sync_listed(out=print, *, budget_sec: float = 900, info=None, codes: dict[str, str] | None = None) -> int:
+    """후보 회사부터 전 상장사의 기업개황. 한 번 받은 것은 90일 믿는다. 돌려주는 값은 이번에 받은 수."""
+    from trade.dart_revenue import dart_key
+    if not dart_key():
+        out("상장사 본사: DART_API_KEY 가 없어 건너뜁니다")
+        return 0
+    if info is None:
+        from bot.dart_client import get_dart
+        dart = get_dart()
+
+        def info(code):
+            """기업개황. DART 에 없는 종목(ETF·우선주)은 {}, 잠깐 실패는 None."""
+            return dart.get_company_info(code) if dart.stock_code_to_corp_code(code) else {}
+    if codes is None:
+        from trade.price_provider import _load_krx_master
+        codes = _load_krx_master()
+    first = set(companies().values())
+    have, now, t0 = listed(), datetime.now(KST), time.time()
+    old = (now - timedelta(days=90)).isoformat()
+    todo = sorted({str(c) for c in codes.values() if (have.get(str(c)) or {}).get("at", "") < old}, key=lambda c: (c not in first, c))
+    if not codes:
+        out("상장사 본사: KRX 상장 목록이 없어 건너뜁니다")
+        return 0
+    n = miss = 0
+
+    def save():
+        tmp = listed_path().with_suffix(".tmp")
+        listed_path().parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(have, ensure_ascii=False), "utf-8")
+        os.replace(tmp, listed_path())
+    for code in todo:
+        if time.time() - t0 > budget_sec:
+            break
+        d = info(code)
+        if d is None:                                           # 잠깐 실패 — 적지 않고 다음에. 이어지면 원천이 막힌 것이다
+            miss += 1
+            if miss >= 10:
+                out("  이어서 10번 실패해 멈춥니다. 다음 실행이 이어서 받습니다")
+                break
+            continue
+        miss = 0
+        have[code] = {"name": (d.get("stock_name") or "").strip(), "ind": str(d.get("induty_code") or ""), "hq": region_id(d.get("adres") or "") or "",
+                      "at": now.isoformat(timespec="seconds")}
+        n += 1
+        if n % 200 == 0:
+            save()
+    if n:
+        save()
+    out(f"상장사 본사: 받을 것 {len(todo):,}곳 중 {n:,}곳 · {time.time() - t0:.0f}초")
+    return n
+
+
+def peers(names, have: dict[str, dict]) -> dict[str, str]:
+    """후보 회사들과 같은 제조업종(분류 앞 4자리)인 다른 상장사 → {이름: 종목코드}."""
+    from trade.stock_link import kr_codes
+    mine = set(kr_codes(list(names)).values())
+    inds = {i for c in mine if len(i := have.get(c, {}).get("ind", "")[:4]) >= 3 and "10" <= i[:2] <= "33"}
+    return {e["name"]: c for c, e in have.items() if e.get("name") and c not in mine and e.get("ind", "")[:4] in inds}
+
+
+def all_peers() -> dict[str, str]:
+    have, out = listed(), {}
+    for i in ITEMS:
+        out |= peers(i.companies, have)
+    mine = set(companies().values())
+    return {n: c for n, c in out.items() if c not in mine}
+
+
 def _due(e: dict | None, now: datetime) -> bool:
     if not e or e.get("sig") != sig():
         return True
@@ -143,7 +227,8 @@ def sync(out=print, *, budget_sec: float = 900, get=fetch) -> int:
     if not key:
         out("공장 위치: DART_API_KEY 가 없어 건너뜁니다")
         return 0
-    codes, have, now, t0 = companies(), load(), datetime.now(KST), time.time()
+    codes = companies()
+    codes, have, now, t0 = codes | {n: c for n, c in all_peers().items() if n not in codes}, load(), datetime.now(KST), time.time()
     if not codes:
         out("공장 위치: KRX 상장 목록이 없어 건너뜁니다")
         return 0
@@ -180,17 +265,34 @@ def _save(d: dict) -> None:
     os.replace(tmp, p)
 
 
-def link(names, sites: dict[str, dict]) -> dict[str, dict]:
-    """품목의 후보 회사들 → {지역: {f: [공장이 있는 회사], h: [본사만 있는 회사]}}."""
+def link(names, sites: dict[str, dict], have: dict[str, dict] | None = None) -> dict[str, dict]:
+    """품목의 후보 회사들 → {지역: {f: 공장이 있는 회사, h: 본사만 있는 회사, s: 같은 업종 상장사(공장이나 본사)}}."""
+    from trade.stock_link import kr_codes
+    have = have or {}
+    codes = kr_codes(list(names)) if have else {}
     out: dict[str, dict] = {}
+
+    def put(rid, k, n):
+        r = out.setdefault(rid, {"f": [], "h": [], "s": []})
+        if rid and n not in r[k]:
+            r[k].append(n)
     for n in names:
         e = sites.get(n) or {}
         for rid in e.get("sites") or {}:
-            out.setdefault(rid, {"f": [], "h": []})["f"].append(n)
-        hq = e.get("hq")
+            put(rid, "f", n)
+        hq = e.get("hq") or have.get(codes.get(n, ""), {}).get("hq")
         if hq and hq not in (e.get("sites") or {}):
-            out.setdefault(hq, {"f": [], "h": []})["h"].append(n)
+            put(hq, "h", n)
+    for n, c in (peers(names, have) if have else {}).items():
+        for rid in {*((sites.get(n) or {}).get("sites") or {}), have[c].get("hq") or ""} - {""}:
+            put(rid, "s", n)
     return out
+
+
+def unread(names, sites: dict[str, dict]) -> int:
+    """후보 회사 가운데 사업보고서를 아직 한 번도 안 읽은 수. 상장 목록에 없는 이름은 읽을 수 없으니 세지 않는다."""
+    from trade.stock_link import kr_codes
+    return sum(n not in sites for n in kr_codes(list(names)))
 
 
 def why(name: str, out=print) -> int:
@@ -214,9 +316,22 @@ def why(name: str, out=print) -> int:
     return 0
 
 
+def coverage(sites: dict[str, dict], have: dict[str, dict]) -> list[str]:
+    """품목마다 회사 이름이 붙을 재료가 있는지 — 상장 목록이 모르는 후보, 위치를 하나도 모르는 품목을 이름으로 댄다."""
+    ok = companies()
+    lost = sorted({c for i in ITEMS for c in i.companies} - set(ok))
+    bare = [i.name for i in ITEMS if not link(i.companies, sites, have)]
+    read = sum(n in sites for n in ok)
+    return [f"상장사 본사·업종 {len(have):,}곳 {'✅' if have else '⏳ 아직 받지 않았습니다'}",
+            f"후보 회사 {len(ok)}곳 가운데 사업보고서를 읽은 곳 {read}곳 {'✅' if ok and read == len(ok) else '⏳'}",
+            f"회사 위치를 아는 품목 {len(ITEMS) - len(bare)}/{len(ITEMS)}개" + (" · 없는 품목: " + ", ".join(bare) if bare else " ✅"),
+            "상장 목록에 없는 후보: " + (", ".join(lost) or "없음 ✅")]
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="상장사 공장 위치(사업보고서)")
     ap.add_argument("--sync", action="store_true")
+    ap.add_argument("--hq", action="store_true", help="전 상장사 본사·업종만(가볍다)")
     ap.add_argument("--why", metavar="회사")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO)
@@ -224,10 +339,15 @@ def main(argv: list[str] | None = None) -> int:
     env_key("DART_API_KEY")                                     # 손으로 돌릴 때 .env 값을 환경변수로 올린다(DART 클라이언트는 환경변수만 본다)
     if a.why:
         return why(a.why)
+    if a.hq:
+        sync_listed(out=lambda s: print(s, flush=True))
+        return 0
     if a.sync:
         sync(out=lambda s: print(s, flush=True))
         return 0
     d = load()
+    for line in coverage(d, listed()):
+        print(line)
     print(f"저장된 회사 {len(d)}곳 · 공장 지역이 있는 곳 {sum(bool(e.get('sites')) for e in d.values())}곳 · 실패 "
           f"{sum(bool(e.get('why')) for e in d.values())}곳")
     return 0

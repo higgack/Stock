@@ -216,7 +216,7 @@ def test_headquarters_with_a_factory_is_a_factory():
 def test_a_region_says_factory_or_headquarters():
     sites = {"가": {"sites": {"경남 밀양시": {}}, "hq": "서울 성북구"}, "나": {"sites": {"경남 밀양시": {}}, "hq": "경남 밀양시"}}
     got = fs.link(["가", "나", "없는회사"], sites)
-    assert got["경남 밀양시"] == {"f": ["가", "나"], "h": []} and got["서울 성북구"] == {"f": [], "h": ["가"]}
+    assert got["경남 밀양시"] == {"f": ["가", "나"], "h": [], "s": []} and got["서울 성북구"] == {"f": [], "h": ["가"], "s": []}
 
 
 def test_a_brief_failure_does_not_erase_known_factories(src, monkeypatch):
@@ -344,3 +344,73 @@ def test_the_api_answers_on_both_addresses(src, monkeypatch):
         srv.shutdown()
         srv.server_close()
     assert got[0] == got[1] and got[0]["rows"][0]["hs"] == RAMEN
+
+
+# ── 회사 이름 넓히기(사용자 2026-12-25 "어떤 회사인지도 추가할수 있지 않아?") ──
+LISTED = {"000001": {"name": "가전기", "ind": "28112", "hq": "경기 성남시", "at": "2099"}, "000002": {"name": "나중공업", "ind": "2811", "hq": "서울 마포구", "at": "2099"},
+          "000003": {"name": "다일렉", "ind": "28119", "hq": "경기 안산시", "at": "2099"}, "000004": {"name": "라식품", "ind": "10730", "hq": "경기 안산시", "at": "2099"},
+          "000005": {"name": "마투자", "ind": "64201", "hq": "부산 강서구", "at": "2099"}}
+
+
+def _codes(monkeypatch, table):
+    monkeypatch.setattr("trade.stock_link.kr_codes", lambda names: {n: table[n] for n in names if n in table})
+
+
+def test_companies_in_the_same_trade_are_named_separately(monkeypatch):
+    _codes(monkeypatch, {"가전기": "000001", "나중공업": "000002", "마투자": "000005"})
+    sites = {"나중공업": {"sites": {"경남 창원시": {}}, "hq": "서울 마포구"}, "다일렉": {"sites": {"충북 음성군": {}}, "hq": "경기 안산시"}}
+    got = fs.link(["가전기", "나중공업", "마투자"], sites, LISTED)
+    assert got["경남 창원시"]["f"] == ["나중공업"] and got["서울 마포구"]["h"] == ["나중공업"]
+    assert got["경기 성남시"]["h"] == ["가전기"]                          # 보고서를 읽기 전에도 본사는 안다
+    assert got["경기 안산시"]["s"] == ["다일렉"] and got["충북 음성군"]["s"] == ["다일렉"]      # 업종이 다른 라식품은 없다
+    assert fs.unread(["가전기", "나중공업", "상장 목록에 없는 곳"], sites) == 1
+
+
+def test_headquarters_are_fetched_once_candidates_first(src, monkeypatch):
+    monkeypatch.setattr("trade.dart_revenue.dart_key", lambda: "K")
+    monkeypatch.setattr(fs, "companies", lambda: {"가전기": "000009"})
+    asked = []
+
+    def info(code):
+        asked.append(code)
+        return None if code == "000003" else {} if code == "000002" else {"stock_name": "가전기 ", "induty_code": "28112", "adres": "경기도 성남시 분당구 1"}
+    codes = {"a": "000001", "b": "000002", "c": "000003", "d": "000009"}
+    assert fs.sync_listed(lambda *_: None, info=info, codes=codes) == 3 and asked[0] == "000009"
+    assert fs.listed()["000009"] | {"at": ""} == {"name": "가전기", "ind": "28112", "hq": "경기 성남시", "at": ""}
+    asked.clear()
+    fs.sync_listed(lambda *_: None, info=info, codes=codes)
+    assert asked == ["000003"]                                      # 잠깐 실패한 곳만 다시
+
+
+def test_a_blocked_source_stops_early(src, monkeypatch):
+    monkeypatch.setattr("trade.dart_revenue.dart_key", lambda: "K")
+    monkeypatch.setattr(fs, "companies", lambda: {})
+    n = []
+    fs.sync_listed(lambda *_: None, info=lambda c: n.append(c), codes={str(i): f"{i:06d}" for i in range(50)})
+    assert len(n) == 10 and fs.listed() == {}
+
+
+def test_the_browser_names_companies_and_says_when_it_is_still_reading(src, tmp_path, monkeypatch):
+    _sync(RAMEN)
+    html = page.regenerate(tmp_path / "d").read_text("utf-8")
+    fs._save({"삼양식품": {"sites": {"경남 밀양시": {"n": 3, "why": ""}}, "hq": "서울 성북구"}})
+    _codes(monkeypatch, {"삼양식품": "000001"})
+    monkeypatch.setattr(fs, "listed", lambda: {"000001": {"name": "삼양식품", "ind": "10730", "hq": "서울 성북구"}, "000007": {"name": "바푸드", "ind": "10730", "hq": "강원 원주시"}})
+    d = page.api_item(RAMEN)
+    got = _run(html, {"api/export_item": d, "kr_regions.json": _small_map()}, "#item=" + RAMEN)
+    assert "🔎 같은 업종: 바푸드" in got["regs"] and "🏢 삼양식품 본사" in got["regs"] and "아직 읽는 중" not in got["regs"]
+    got2 = _run(html, {"api/export_item": d | {"unread": 2}, "kr_regions.json": _small_map()}, "#item=" + RAMEN)
+    assert "아직 읽는 중입니다" in got2["regs"] and "2곳 남음" in got2["regs"]
+    assert '<tspan class="co"' in got["map"] and "삼양식품" in got["map"]
+
+
+def test_the_check_names_items_without_any_company(monkeypatch):
+    table = {c: f"{n:06d}" for n, c in enumerate(dict.fromkeys(c for i in fs.ITEMS for c in i.companies), 1)}
+    lost = next(iter(table))
+    del table[lost]
+    _codes(monkeypatch, table)
+    got = fs.coverage({n: {"sites": {"경남 밀양시": {}}, "hq": ""} for n in table}, {})
+    assert "⏳ 아직" in got[0] and f"{len(table)}곳 가운데 사업보고서를 읽은 곳 {len(table)}곳 ✅" in got[1]
+    empty = [i.name for i in fs.ITEMS if not set(i.companies) & set(table)]
+    assert empty and all(n in got[2] for n in empty) and f"{len(fs.ITEMS) - len(empty)}/{len(fs.ITEMS)}개" in got[2]
+    assert lost in got[3]

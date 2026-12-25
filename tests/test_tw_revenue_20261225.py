@@ -380,7 +380,8 @@ def test_page_defines_every_class_and_waits_politely(src, tmp_path, monkeypatch)
 def test_the_main_dashboard_links_here_and_the_server_answers():
     root = Path(__file__).resolve().parent.parent
     src_ = (root / "bot/dashboard.py").read_text("utf-8")
-    assert src_.count('<a href="tw_revenue.html">🇹🇼 대만 월매출</a>') == 2      # 메인 · 종목분석
+    assert len(re.findall(r'<a href="trade/">🌏 수출입</a>[^<]*<a href="tw_revenue.html">💹 대만 월매출</a>', src_)) == 2      # 메인 · 종목분석
+    assert src_.count("tw_revenue.html\">") == 2                  # 국기 이모지는 윈도에서 'TW' 글자로 나와 쓰지 않는다
     assert "tw-revenue.timer" in (root / "deploy/install.sh").read_text("utf-8")
     from bot import dashboard_server as ds
     sent = []
@@ -415,3 +416,20 @@ def test_order_unlisted_and_unknown_streaks(src):
     _cos, rv = tr.load(con)
     assert d["all"]["v"] == sum(v["2026-11"] for c, v in rv.items() if c[0] != "P")
     con.close()
+
+
+def test_the_page_exists_before_the_first_run_is_over(src, tmp_path, monkeypatch):
+    """첫 수집이 끝나야 파일이 생겨 메뉴를 누르면 404 였다(사용자 2026-12-25). 시작할 때 한 번, 전 회사 표를 받으면 또 한 번 그린다."""
+    import bot.dashboard as db
+    monkeypatch.setattr(db, "ARCHIVE_ROOT", tmp_path / "arch")
+    f, seen = tmp_path / "arch" / page.PAGE, []
+
+    def get(url, params=None):
+        t = f.read_text("utf-8") if f.exists() else ""
+        seen.append((url == tr.FINMIND, "첫 수집을 기다리는 중 · 단위" in t, "台積電" in t))
+        return src(url, params)
+    real = tr.sync
+    monkeypatch.setattr(tr, "sync", lambda **k: real(get=get, now=NOW, limit=2, pause=0, **k))
+    assert tr.main(["--sync"]) == 0
+    assert seen[0] == (False, True, False)                          # 원천에 묻기도 전에 화면이 있다
+    assert [s for s in seen if s[0]][0] == (True, False, True)      # 회사별 과거를 받기 전에 전 회사 숫자가 있다

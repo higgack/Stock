@@ -98,11 +98,12 @@ def api_item(key: str) -> dict:
     def fn(con, ym):
         d = ef.detail(con, it, ym)
         names = d["companies"] or _guess(it)
-        near = factory_sites.link(names, factory_sites.load())
+        sites = factory_sites.load()
+        near = factory_sites.link(names, sites, factory_sites.listed())
         for r in d["region"]["rows"]:
             hit = near.get(r["id"]) or {}
-            r["f"], r["h"] = hit.get("f", []), hit.get("h", [])
-        return d | {"companies": names, "pending": st["pending"], "note": st["why"]}
+            r["f"], r["h"], r["s"] = hit.get("f", []), hit.get("h", []), hit.get("s", [])
+        return d | {"unread": factory_sites.unread(names, sites), "companies": names, "pending": st["pending"], "note": st["why"]}
     return _read(fn)
 
 
@@ -165,7 +166,8 @@ GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary
 <li><b>나라</b>는 도착지 기준입니다. 비교는 모두 전년 같은 기간입니다.</li>
 <li><b>지역</b>은 수출신고서의 <b>제조장소 우편번호</b> 기준입니다. HS 6자리까지만 나와 품목보다 넓은 묶음일 수 있고, 그때는 화면이 무엇이 함께 들어 있는지 적습니다.</li>
 <li><b>회사</b>는 사업보고서에 적힌 공장 주소와 지역을 이은 <b>추정</b>입니다. 그 지역 금액에는 비상장사·협력사 물량도 들어 있어 회사 매출과 같지 않습니다. 방향을 먼저 보는 용도로 쓰십시오.</li>
-<li>🏭 확인된 상장사 공장이 한 곳 · 🏘 여러 곳 · 🏢 공장은 못 찾고 본사만 있는 지역(본사 주소로 신고된 물량일 수 있음)입니다.</li>
+<li>🏭 후보 회사의 공장이 한 곳 · 🏘 여러 곳 · 🏢 공장은 못 찾고 본사만 있는 지역 · 🔎 후보 회사와 <b>업종이 같은</b> 다른 상장사가 있는 지역(그 품목을 만드는지는 확인하지 않았습니다)입니다.</li>
+<li>공장이 다른 곳에 있어도 <b>본사 주소로 잡히기도 합니다</b>. 그래서 공장이 없는 도시가 위에 올 수 있습니다.</li>
 <li>인천 중구·동구와 서구는 2026년 7월 행정구역이 나뉘어 전년과 비교할 수 있게 묶어서 보여 줍니다. 광주·전남은 옛 이름으로 이었습니다.</li>
 <li>목록에 없는 품목은 HS코드나 품명으로 찾으면 그 자리에서 관세청에 물어 옵니다. 지역까지 1분 안쪽입니다.</li></ul></details>"""
 
@@ -224,6 +226,7 @@ tr.pick{cursor:pointer}tr.pick:hover,tr.hov{background:var(--sel)}
 .map path{fill:var(--land);stroke:var(--line);stroke-width:.45}
 .map path.has{cursor:pointer}.map path.hov{stroke:var(--strong);stroke-width:1.2}
 .map text{font-size:13.5px;fill:var(--strong);paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round;pointer-events:none}
+.map .co{font-size:11.5px;fill:var(--hot)}
 .map .py{fill:var(--accent);opacity:.55;pointer-events:none}.map .add{fill:var(--hot);opacity:.95;pointer-events:none}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin:6px 0}
 .dot{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:0}
@@ -310,8 +313,8 @@ function ctry(d){
   if(n>12)h+='<button type="button" class="more" data-more="call">'+(S.call?'줄이기':n+'개 나라 모두 보기')+'</button>';
   if(st.s==='old')h+='<p class="note warn">나라별 자료가 아직 '+ymk(d.ym)+'까지 오지 않았습니다.'+(st.why?' '+esc(st.why):'')+'</p>'}
  $('#ctry').innerHTML=h}
-function kind(r){return r.f.length>1?'🏘':r.f.length?'🏭':r.h.length?'🏢':''}
-function who(r){return r.f.length?r.f.slice(0,2).join(', ')+(r.f.length>2?' 외 '+(r.f.length-2)+'곳':''):r.h.length?r.h.slice(0,2).join(', ')+' 본사':''}
+function few(a,n){return a.slice(0,n).join(', ')+(a.length>n?' 외 '+(a.length-n)+'곳':'')}
+function who(r){var o=[];if(r.f.length)o.push((r.f.length>1?'🏘 ':'🏭 ')+few(r.f,3));if(r.h.length)o.push('🏢 '+few(r.h,3)+' 본사');if(!o.length&&r.s.length)o.push('🔎 같은 업종: '+few(r.s,3));return o.map(esc).join('<br>')}
 function regs(d){
  var g=d.region,t=S.rterm,box=$('#regs'),mp=$('#mapc'),h='<div class="hd"><h2>지역별</h2>'+seg('rterm',[['y','12개월'],['m',(+d.ym.slice(5))+'월']],t)+'</div>';
  mp.hidden=true;
@@ -320,10 +323,11 @@ function regs(d){
  if(!g.rows.length){box.innerHTML=h+'<p class="empty">'+(g.state.why?'지역별 자료를 받지 못했습니다: '+esc(g.state.why):g.state.s==='ok'?'이 품목은 지역별 수출이 없습니다.':'지역별 자료를 아직 받지 않았습니다.')+'</p>';return}
  var rows=g.rows.map(function(r){var v=term(r,t);return {r:r,a:v[0],b:v[1]}}).filter(function(x){return x.a||x.b});rows.sort(function(x,y){return y.a-x.a});
  var n=rows.length,show=S.rall?rows:rows.slice(0,12);
- h+='<div class="scroll"><table><tr><th>지역</th><th>수출액</th><th>증감</th><th>전년비</th></tr>'+show.map(function(x){var k=kind(x.r);return '<tr data-rid="'+esc(x.r.id)+'"><td>'+esc(x.r.id)+(k?'<small>'+k+' '+esc(who(x.r))+'</small>':'')+'</td><td>'+money(x.a)+'</td><td class="'+sgn(x.a-x.b)+'">'+plus(x.a-x.b)+'</td><td>'+pct(rate(x.a,x.b),x.a>0)+'</td></tr>'}).join('')+'</table></div>';
+ h+='<div class="scroll"><table><tr><th>지역</th><th>수출액</th><th>증감</th><th>전년비</th></tr>'+show.map(function(x){var k=who(x.r);return '<tr data-rid="'+esc(x.r.id)+'"><td>'+esc(x.r.id)+(k?'<small>'+k+'</small>':'')+'</td><td>'+money(x.a)+'</td><td class="'+sgn(x.a-x.b)+'">'+plus(x.a-x.b)+'</td><td>'+pct(rate(x.a,x.b),x.a>0)+'</td></tr>'}).join('')+'</table></div>';
  if(n>12)h+='<button type="button" class="more" data-more="rall">'+(S.rall?'줄이기':n+'개 지역 모두 보기')+'</button>';
  h+='<p class="note">HS 6자리 기준: '+g.hs6.map(function(x){return esc(x[0]+(x[1]?' '+(x[1].length>24?x[1].slice(0,24)+'…':x[1]):''))}).join(' · ')+(g.exact?'':' — 이 품목보다 넓은 묶음입니다')+'. 이 품목 금액의 '+Math.round(g.share*100)+'%를 덮습니다'+(g.cover!=null?' · 지역 합은 전국의 '+Math.round(g.cover*100)+'%입니다':'')+'.</p>';
  if(g.state.s==='old')h+='<p class="note warn">지역별 자료가 아직 '+ymk(d.ym)+'까지 오지 않았습니다.'+(g.state.why?' '+esc(g.state.why):'')+'</p>';
+ if(d.unread)h+='<p class="note warn">회사 공장 위치를 아직 읽는 중입니다(후보 '+d.companies.length+'곳 가운데 '+d.unread+'곳 남음). 이름은 읽는 대로 붙습니다.</p>';
  box.innerHTML=h;mp.hidden=false;map(rows,mp,d)}
 function map(rows,box,d){
  if(!MAP){box.innerHTML='<p class="empty">지도를 불러오는 중입니다.</p>';fetch('kr_regions.json',{credentials:'include'}).then(function(r){if(!r.ok)throw new Error('HTTP '+r.status);return r.json()}).then(function(j){MAP=j;if(CUR===d)map(rows,box,d)}).catch(function(e){box.innerHTML='<p class="empty">지도를 불러오지 못했습니다('+esc(e.message)+').</p>'});return}
@@ -334,10 +338,10 @@ function map(rows,box,d){
  var top=rows.filter(function(x){return MAP.regions[x.r.id]&&x.a>0}).slice(0,10);
  top.slice().sort(function(x,y){return MAP.regions[x.r.id].y-MAP.regions[y.r.id].y}).forEach(function(x){var g=MAP.regions[x.r.id],b=Math.min(x.a,x.b)/mx*T,c=Math.max(0,x.a-x.b)/mx*T;
   o+='<rect class="py" x="'+(g.x-5)+'" y="'+(g.y-b).toFixed(1)+'" width="10" height="'+b.toFixed(1)+'" rx="1.5"/><rect class="add" x="'+(g.x-5)+'" y="'+(g.y-b-c).toFixed(1)+'" width="10" height="'+c.toFixed(1)+'" rx="1.5"/>'});
- var used=[];top.slice(0,8).forEach(function(x){var g=MAP.regions[x.r.id],hh=Math.max(x.a,0)/mx*T,p=rate(x.a,x.b),nm=x.r.id.split(' ').pop()+' '+money(x.a)+(p==null?'':' '+(p>0?'+':'−')+Math.abs(p).toFixed(0)+'%'),w=nm.length*9.4,tx=g.x+9,ty=g.y-hh+9,anc='start';
+ var used=[];top.slice(0,8).forEach(function(x){var g=MAP.regions[x.r.id],hh=Math.max(x.a,0)/mx*T,p=rate(x.a,x.b),nm=x.r.id.split(' ').pop()+' '+money(x.a)+(p==null?'':' '+(p>0?'+':'−')+Math.abs(p).toFixed(0)+'%'),sub=x.r.f.length?few(x.r.f,1):x.r.h.length?few(x.r.h,1)+' 본사':'',w=Math.max(nm.length*9.4,sub.length*12),hh2=sub?14:0,tx=g.x+9,ty=g.y-hh+9,anc='start';
   if(tx+w>MAP.w-4){tx=g.x-9;anc='end'}
-  var l=anc==='end'?tx-w:tx,k=0;while(k++<14&&used.some(function(u){return l<u[1]&&l+w>u[0]&&Math.abs(ty-u[2])<15}))ty+=15;
-  used.push([l,l+w,ty]);o+='<text x="'+tx+'" y="'+ty.toFixed(1)+'" text-anchor="'+anc+'">'+esc(nm)+'</text>'});
+  var l=anc==='end'?tx-w:tx,k=0;while(k++<40&&used.some(function(u){return l<u[1]&&l+w>u[0]&&ty-13<u[3]&&ty+hh2>u[2]-13}))ty+=8;
+  used.push([l,l+w,ty,ty+hh2]);o+='<text x="'+tx+'" y="'+ty.toFixed(1)+'" text-anchor="'+anc+'">'+esc(nm)+(sub?'<tspan class="co" x="'+tx+'" dy="14">'+esc(sub)+'</tspan>':'')+'</text>'});
  box.innerHTML='<div class="hd"><h2>어느 지역에서 나갔나 · '+(S.rterm==='y'?'최근 12개월':ymk(d.ym))+'</h2></div><div class="legend"><span><i class="dot a"></i>작년만큼</span><span><i class="dot b"></i>작년보다 늘어난 만큼</span><span>기둥은 상위 10곳</span></div><svg class="map" viewBox="0 0 '+MAP.w+' '+MAP.h+'" role="img" aria-label="시군구별 수출 지도">'+h+o+'</svg>'}
 
 /* 나라·회사 화면 */
