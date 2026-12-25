@@ -3233,6 +3233,7 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 | 한 층이 실패해도 나머지는 돌고, 못 한 조사는 오후에 잇는다 | `test_one_broken_layer_…` · `test_the_afternoon_…` |
 | 첫 화면 근거는 한국·미국만 · 회사 매출은 한 곳에만 | `test_the_front_page_…` · `test_revenue_is_kept_…` |
 | 알림은 한 통, 층별로 어디까지 알렸는지 기억한다 | `test_the_digest_…` |
+| 첫 월요일 전에도 화면이 있다 | `test_the_pages_exist_…` |
 | 화면이 실제로 눌린다(node) | `test_the_layer_page_…` |
 
 못 보는 것: 첫 목록의 원문·티커가 실제로 열리는지 — 서버에서 `python -m bot.ai_stack --check`.

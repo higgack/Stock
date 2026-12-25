@@ -4819,6 +4819,11 @@ async def _on_startup(application) -> None:
             regenerate_alerts_index()
         except Exception as exc:
             log.warning("startup: watchlist.html regen failed: %s", exc)
+        try:                                                     # 첫 월요일 수집 전에도 화면이 열리게
+            from bot.ai_stack_page import regenerate_all as regenerate_chain_pages
+            log.info("startup: 휴머노이드·AI 5단 화면 %d장", regenerate_chain_pages())
+        except Exception as exc:
+            log.warning("startup: 휴머노이드·AI 5단 regen failed: %s", exc)
         try:
             from bot.dashboard import regenerate_reddit_insider_index
             regenerate_reddit_insider_index()

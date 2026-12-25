@@ -83,3 +83,9 @@ def regenerate(save: bool = False) -> int:
     for y in LAYERS:
         n += cp.save(f"ai_layer{y.no}.html", cp.render(pay[y.no], y.topic, sub="누가 무엇을 맡고, 계약과 매출이 어디까지 왔나", market=y.market, hint=HINT[y.no], nav=nav(y.no), lead=y.lead, bands=y.bands))
     return n
+
+
+def regenerate_all() -> int:
+    """🤖 휴머노이드까지 저장된 자료만으로 다시 그린다(외부 호출 0). 봇이 시작할 때 부른다 — 수집은 월요일 타이머가 한다."""
+    from bot.humanoid_page import regenerate as humanoid
+    return humanoid() + regenerate()
