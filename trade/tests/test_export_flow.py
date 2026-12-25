@@ -402,3 +402,15 @@ def test_the_browser_names_companies_and_says_when_it_is_still_reading(src, tmp_
     got2 = _run(html, {"api/export_item": d | {"unread": 2}, "kr_regions.json": _small_map()}, "#item=" + RAMEN)
     assert "아직 읽는 중입니다" in got2["regs"] and "2곳 남음" in got2["regs"]
     assert '<tspan class="co"' in got["map"] and "삼양식품" in got["map"]
+
+
+def test_the_check_names_items_without_any_company(monkeypatch):
+    table = {c: f"{n:06d}" for n, c in enumerate(dict.fromkeys(c for i in fs.ITEMS for c in i.companies), 1)}
+    lost = next(iter(table))
+    del table[lost]
+    _codes(monkeypatch, table)
+    got = fs.coverage({n: {"sites": {"경남 밀양시": {}}, "hq": ""} for n in table}, {})
+    assert "⏳ 아직" in got[0] and f"{len(table)}곳 가운데 사업보고서를 읽은 곳 {len(table)}곳 ✅" in got[1]
+    empty = [i.name for i in fs.ITEMS if not set(i.companies) & set(table)]
+    assert empty and all(n in got[2] for n in empty) and f"{len(fs.ITEMS) - len(empty)}/{len(fs.ITEMS)}개" in got[2]
+    assert lost in got[3]

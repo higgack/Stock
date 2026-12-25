@@ -316,6 +316,18 @@ def why(name: str, out=print) -> int:
     return 0
 
 
+def coverage(sites: dict[str, dict], have: dict[str, dict]) -> list[str]:
+    """품목마다 회사 이름이 붙을 재료가 있는지 — 상장 목록이 모르는 후보, 위치를 하나도 모르는 품목을 이름으로 댄다."""
+    ok = companies()
+    lost = sorted({c for i in ITEMS for c in i.companies} - set(ok))
+    bare = [i.name for i in ITEMS if not link(i.companies, sites, have)]
+    read = sum(n in sites for n in ok)
+    return [f"상장사 본사·업종 {len(have):,}곳 {'✅' if have else '⏳ 아직 받지 않았습니다'}",
+            f"후보 회사 {len(ok)}곳 가운데 사업보고서를 읽은 곳 {read}곳 {'✅' if ok and read == len(ok) else '⏳'}",
+            f"회사 위치를 아는 품목 {len(ITEMS) - len(bare)}/{len(ITEMS)}개" + (" · 없는 품목: " + ", ".join(bare) if bare else " ✅"),
+            "상장 목록에 없는 후보: " + (", ".join(lost) or "없음 ✅")]
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="상장사 공장 위치(사업보고서)")
     ap.add_argument("--sync", action="store_true")
@@ -334,6 +346,8 @@ def main(argv: list[str] | None = None) -> int:
         sync(out=lambda s: print(s, flush=True))
         return 0
     d = load()
+    for line in coverage(d, listed()):
+        print(line)
     print(f"저장된 회사 {len(d)}곳 · 공장 지역이 있는 곳 {sum(bool(e.get('sites')) for e in d.values())}곳 · 실패 "
           f"{sum(bool(e.get('why')) for e in d.values())}곳")
     return 0
