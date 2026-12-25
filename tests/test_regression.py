@@ -45781,6 +45781,7 @@ def _render_all_pages():
         ("consumer_growth_page", __import__("bot.consumer_growth_page", fromlist=["render"]).render({"rows": [], "dead": "SEC 막힘"})),
         ("humanoid_page", _humanoid_html()),
         *_ai_stack_html(),
+        ("memory_cycle_page", _memory_cycle_html()),
         ("expert_view_page", _expert_view_html()),
     ]
 
@@ -45793,6 +45794,21 @@ def _humanoid_html() -> str:
     from bot.humanoid import MAP
     with tempfile.TemporaryDirectory() as d, patch.object(MAP, "db_path", lambda: Path(d) / "h.db"), patch.object(MAP, "num_path", lambda: Path(d) / "n.db"):
         return hp.render(MAP.payload())
+
+
+def _memory_cycle_html() -> str:
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    from bot import memory_cycle as mc, memory_cycle_page as pg
+    s = {mc.back("2026-11", i): 100.0 * (1.02 ** (60 - i)) for i in range(60)}
+    q = [(mc.back("2026-09", 3 * i), "26.3Q", 100.0, 40.0, 50.0) for i in range(6)]
+    with tempfile.TemporaryDirectory() as d, patch.object(mc, "db_path", lambda: Path(d) / "m.db"), patch.object(mc, "exports", lambda: {n: {"usd": s, "price": s} for _k, n in mc.EXPORTS}), \
+            patch.object(mc, "taiwan", lambda: {"대만 메모리": s}), patch.object(mc, "places", lambda: [{"n": "대만", "v": 7e9, "y": 1.0, "sh": 27.1, "was": 14.9}]), patch.object(mc, "early", lambda: None):
+        con = mc.connect()
+        mc.pull(con, now=__import__("datetime").datetime.now(mc.KST), get=lambda t: q)
+        con.close()
+        return pg.render(mc.payload())
 
 
 def _ai_stack_html() -> list[tuple[str, str]]:

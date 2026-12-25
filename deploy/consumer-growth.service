@@ -1,5 +1,5 @@
 [Unit]
-Description=소비 트렌드 — UN 월별 수입 통계 + SEC·DART 분기 공시 → consumer_growth.html
+Description=소비 트렌드 + 메모리 사이클 → consumer_growth.html · memory_cycle.html
 After=network-online.target
 Wants=network-online.target
 
@@ -10,7 +10,9 @@ User=higgack
 WorkingDirectory=/home/higgack/stock
 EnvironmentFile=/home/higgack/stock/.env
 Nice=10
-ExecStart=/home/higgack/stock/.venv/bin/python -m bot.consumer_growth --sync
+ExecStart=-/home/higgack/stock/.venv/bin/python -m bot.consumer_growth --sync
+# 이미 받아 둔 수출·대만 자료로 다시 판정(회사 분기 실적만 주 1회 새로 받는다)
+ExecStart=/home/higgack/stock/.venv/bin/python -m bot.memory_cycle --sync
 StandardOutput=journal
 StandardError=journal
 TimeoutStartSec=3900

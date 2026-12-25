@@ -3221,6 +3221,18 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 
 못 보는 것: 회사 티커가 지금도 거래되는지 — `python -m bot.consumer_trends --tickers` 로 본다.
 
+## 🔁 메모리 사이클 (`tests/test_memory_cycle_20261227.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 국면은 높이(전년비 부호)와 방향(석 달 전과의 차)만으로 | `test_the_phase_is_…` |
+| 한 달이라도 비면 판정하지 않는다 · 3분의 2가 모여야 이름을 붙인다 | `test_a_missing_month_…` · `test_the_verdict_…` |
+| 지난 구간은 두 달 끊김을 잇고 짧은 것을 뺀다 | `test_past_upturns_…` |
+| 결산월이 달라도 1년 전 분기를 찾는다 · 못 받은 회사만 이튿날 다시 | `test_company_phase_…` |
+| 원천 하나가 막혀도 나머지는 나오고 사유를 적는다 | `test_one_source_down_…` |
+| 실제 저장소(관세청·대만·잠정치)를 읽는다 | `test_the_real_stores_…` |
+| 국면이 바뀔 때만 알린다 | `test_an_alert_only_…` |
+
 ## 🎂 AI 5단 (`tests/test_ai_stack_20261227.py`)
 
 | 계약 | 테스트 |

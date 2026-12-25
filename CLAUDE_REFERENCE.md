@@ -1351,6 +1351,13 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 설치가 google-cloud-aiplatform 를 끌어와 **protobuf 7→6 다운그레이드**(양 venv)
 — Gemini 외 이상 동작 시 1순위 의심.
 
+## 🔁 메모리 사이클 한 장 (2026-12-27)
+
+`bot/memory_cycle.py` · `memory_cycle_page.py` → `memory_cycle.html`. 이미 모으는 자료(관세청 확정·잠정, 대만 월매출)를 읽기만 하고, 새로 받는 것은 메모리 회사 여섯 곳의 분기 매출·영업이익·재고뿐(주 1회, `~/.tradingagents/memory_cycle.db`). AI·비용 0. `consumer-growth.service` 뒤에 붙어 하루 네 번 다시 판정한다.
+- **국면** = 전년비의 부호 × 최근 석 달 전년비가 그 앞 석 달보다 빨라졌나(±3%p 는 유지, 회사는 영업이익률 ±1%p). 확장·둔화·위축·회복. 판정 신호 8개 중 3분의 2가 모여야 이름을 붙인다.
+- **한계**: 단가는 금액÷무게라 계약가가 아니고 HBM 비중이 늘어도 오른다. D램 현물가는 자동 수집이 허용되는 무료 원천을 찾지 못해 없다. 삼성전자는 전사 숫자라 판정에서 뺐다.
+- 관세청 품목 키는 이름이 아니라 HS 코드다(`item(name)` 으로 찾는다).
+
 ## 🎂 AI 5단 (2026-12-27)
 
 사용자: "각 층을 휴머노이드한것처럼 만들거야. 1~5층까지". 층 구분은 젠슨 황의 5-layer cake(에너지·칩·인프라·모델·응용)이고 에이전트는 5층이다. `bot/ai_layers.py`(층별 분야·상장사·첫 근거) · `ai_stack.py`(다섯 `Chain` + 설비투자 + 층 비교) · `ai_stack_page.py`.
