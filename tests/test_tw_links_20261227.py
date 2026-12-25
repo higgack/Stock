@@ -98,8 +98,7 @@ def test_a_broken_side_table_does_not_stop_the_page(src, monkeypatch):  # noqa: 
 
 
 def test_check_judges_only_what_it_read(monkeypatch):
-    from bot import chain_map
-    from bot import dart_client
+    from bot import chain_map, dart_client, tw_links_check
     monkeypatch.setattr(dart_client, "get_dart", lambda: None)
 
     def get(u):
@@ -108,5 +107,5 @@ def test_check_judges_only_what_it_read(monkeypatch):
         return "Nvidia Micron AWS Google SK hynix Nike SanDisk" + ("" if "taipeitimes" in u else " lululemon")
     monkeypatch.setattr(chain_map, "fetch", get)
     out = []
-    assert tl.check(out.append) == 1
+    assert tw_links_check.check(out.append) == 1
     assert sum(x.startswith("❌") for x in out) == 1 and "룰루레몬" in next(x for x in out if x.startswith("❌")) and any(x.startswith("❓") for x in out)

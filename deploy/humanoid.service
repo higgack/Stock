@@ -1,5 +1,5 @@
 [Unit]
-Description=휴머노이드·AI 5단 — 근거 원문 대조 + 공시 + 회사 매출 → humanoid.html · ai_stack.html
+Description=휴머노이드·AI 5단 — 근거 원문 대조 + 공시 + 회사 매출 → humanoid.html · ai_stack.html · agents.html
 After=network-online.target
 Wants=network-online.target
 
@@ -10,9 +10,10 @@ User=higgack
 WorkingDirectory=/home/higgack/stock
 EnvironmentFile=/home/higgack/stock/.env
 Nice=10
-# 앞의 - : 한쪽이 실패해도 다른 쪽은 돈다
+# 앞의 - : 하나가 실패해도 다음 것은 돈다
 ExecStart=-/home/higgack/stock/.venv/bin/python -m bot.humanoid --sync
-ExecStart=/home/higgack/stock/.venv/bin/python -m bot.ai_stack --sync
+ExecStart=-/home/higgack/stock/.venv/bin/python -m bot.ai_stack --sync
+ExecStart=/home/higgack/stock/.venv/bin/python -m bot.agents --sync
 StandardOutput=journal
 StandardError=journal
 TimeoutStartSec=14400

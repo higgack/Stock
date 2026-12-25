@@ -163,4 +163,5 @@ ITEMS: tuple[Item, ...] = tuple(
     Item("+".join(hs.split()), sector, name, tuple(hs.split()), tuple(c for c in cos.split(",") if c))
     for sector, name, hs, cos in _RAW)
 BY_KEY: dict[str, Item] = {i.key: i for i in ITEMS}
+BY_NAME: dict[str, Item] = {i.name: i for i in ITEMS}
 SECTORS: tuple[str, ...] = tuple(dict.fromkeys(i.sector for i in ITEMS))

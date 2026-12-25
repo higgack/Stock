@@ -40,6 +40,7 @@ _MAX_GAP_H: dict[str, float] = {
     "expert_view": 200.0,   # 매주 월 07:00 = 168시간 간격
     "humanoid": 200.0,      # 매주 월 07:30
     "ai_stack": 200.0,
+    "agents": 200.0,
 }
 
 

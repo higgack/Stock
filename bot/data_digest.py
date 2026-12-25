@@ -16,7 +16,7 @@ from pathlib import Path
 log = logging.getLogger("bot.data_digest")
 KST = timezone(timedelta(hours=9))
 STATE = Path.home() / ".tradingagents" / "data_digest.json"
-KINDS = {"tw": "대만 월매출 발표", "stage": "대만 공급망 변화", "ex": "한국 수출 확정치", "hm": "휴머노이드 공급망 새 소식", "ai": "AI 5단 새 소식", "mc": "메모리 사이클 국면 변화"}
+KINDS = {"tw": "대만 월매출 발표", "stage": "대만 공급망 변화", "ex": "한국 수출 확정치", "hm": "휴머노이드 공급망 새 소식", "ai": "AI 5단 새 소식", "ag": "에이전트 새 연결", "mc": "메모리 사이클 국면 변화"}
 # 늘 알릴 대만 회사 — AI 공급망의 길목. 관심종목·보유종목·직접 건 조건의 대만 회사는 저절로 더해진다.
 CORE = ("2330", "2317", "3711", "2454", "2303", "2382", "3231", "6669", "2308", "3037", "2408", "3131", "3443", "3661")
 TURN_PP = 15.0                    # 단계 전년비가 한 달 새 이만큼 움직이면 '변화'

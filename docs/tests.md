@@ -3221,6 +3221,17 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 
 못 보는 것: 회사 티커가 지금도 거래되는지 — `python -m bot.consumer_trends --tickers` 로 본다.
 
+## 🕸️ 에이전트 겹침 (`tests/test_agents_20261227.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 여러 이름(오픈AI·ChatGPT)을 에이전트 하나로 모으고 비공개는 세지 않는다 | `test_agent_names_are_joined` |
+| 서로 다른 에이전트만 세고, 중단된 연결과 자기 에이전트는 뺀다 | `test_overlap_counts_…` |
+| '쓰는 중' 은 인용문이 말할 때만 · 다른 주제의 단계 뜻은 그대로 | `test_in_use_needs_…` · `test_other_topics_…` |
+| 주간 조사도 원문 대조를 거친다 · 공시는 읽지 않는다 | `test_the_weekly_scan_…` · `test_the_run_reads_no_filings` |
+
+못 보는 것: 첫 목록의 원문이 실제로 열리는지 — 서버에서 `python -m bot.agents --check`.
+
 ## 🔗 대만 ↔ 한국·미국 연결 (`tests/test_tw_links_20261227.py`)
 
 | 계약 | 테스트 |

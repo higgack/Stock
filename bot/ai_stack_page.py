@@ -88,7 +88,8 @@ def regenerate(save: bool = False) -> int:
 
 
 def regenerate_all() -> int:
-    """🤖 휴머노이드·🔁 메모리 사이클까지 저장된 자료만으로 다시 그린다(외부 호출 0). 봇이 시작할 때 부른다 — 수집은 월요일 타이머가 한다."""
+    """🤖 휴머노이드·🔁 메모리 사이클·🕸️ 에이전트 겹침까지 저장된 자료만으로 다시 그린다(외부 호출 0). 봇이 시작할 때 부른다 — 수집은 월요일 타이머가 한다."""
     from bot.humanoid_page import regenerate as humanoid
     from bot.memory_cycle_page import regenerate as memory
-    return humanoid() + regenerate() + memory()
+    from bot.agents_page import regenerate as agents
+    return humanoid() + regenerate() + memory() + agents()

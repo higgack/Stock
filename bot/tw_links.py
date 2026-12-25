@@ -169,8 +169,8 @@ def together(tw: dict[str, float], kr: dict[str, float], add) -> dict | None:
 
 def pairs(cos: dict, rev: dict, ym: str) -> list[dict]:
     from bot import tw_revenue as tr
-    from bot.memory_cycle import item
     from trade import export_flow as ef
+    from trade.export_catalog import BY_NAME
     if not ef.db_path().exists():
         return []
     out, con = [], tr.sqlite3.connect(f"file:{ef.db_path()}?mode=ro", uri=True, timeout=5)
@@ -180,12 +180,12 @@ def pairs(cos: dict, rev: dict, ym: str) -> list[dict]:
                 continue
             tw = {m: y for m, _v, y in tr.series([c for c in s.codes if c in cos], rev, ym) if y is not None}
             for name in PAIRS[s.key]:
-                k = {m: u for m, (u, _k) in ef.series(con, item(name)).items()}
+                k = {m: u for m, (u, _k) in ef.series(con, BY_NAME[name]).items()}
                 ky = {m: p for m, v in k.items() if (p := tr.pct(v, k.get(tr.add_months(m, -12)))) is not None}
                 t = together(tw, ky, tr.add_months)
                 if t:
                     last = max(ky)
-                    out.append({"s": s.key, "sn": s.name, "k": name, "hs": item(name).key, "ty": tw[max(tw)], "tm": max(tw), "ky": ky[last], "km": last} | t)
+                    out.append({"s": s.key, "sn": s.name, "k": name, "hs": BY_NAME[name].key, "ty": tw[max(tw)], "tm": max(tw), "ky": ky[last], "km": last} | t)
     finally:
         con.close()
     return sorted(out, key=lambda x: -x["r"])
@@ -198,30 +198,3 @@ def table() -> list[dict]:
         r = out.setdefault(x.tk, {"t": x.tk, "n": x.name, "m": "KR" if x.tk.endswith((".KS", ".KQ")) else "US", "l": []})
         r["l"].append([x.src, x.rel, x.what, x.url])
     return list(out.values())
-
-
-def check(out=print) -> int:
-    """근거 글이 열리고 그 회사 이름이 있는지, 한국 종목명이 DART 와 맞는지. 화면은 바꾸지 않는다."""
-    from bot.chain_map import fetch, squash
-    from bot.dart_client import get_dart
-    bad, dart = 0, get_dart()
-    en = {"NVDA": "nvidia", "000660.KS": "hynix", "AMZN": "a", "GOOGL": "google", "MU": "micron", "SNDK": "sandisk", "NKE": "nike", "LULU": "lululemon", "000150.KS": "doosan"}
-    en["AMZN"] = "aws"
-    for x in dict.fromkeys((i.tk, i.name, i.url) for i in LINKS if i.url):
-        try:
-            hit = en[x[0]] in squash(fetch(x[2])) or (x[0] == "AMZN" and "amazon" in squash(fetch(x[2])))
-            out(f"{'✅' if hit else '❌ 원문에 그 회사 이름이 없습니다'} {x[1]} {x[2]}")
-            bad += not hit
-        except Exception as exc:                                # noqa: BLE001 — 막힌 언론사는 판정 불가
-            out(f"❓ 원문을 열지 못했습니다({type(exc).__name__}) {x[1]} {x[2]}")
-    for tk, name in dict.fromkeys((i.tk, i.name) for i in LINKS if i.tk.endswith((".KS", ".KQ"))):
-        real = dart.stock_code_to_name(tk[:6]) if dart else None
-        if real and squash(name) not in squash(real) and squash(real) not in squash(name):
-            bad += 1
-            out(f"❌ {tk} 목록 {name} ↔ DART {real}")
-    out(f"연결 {len(LINKS)}줄 · 한국·미국 종목 {len(table())}곳 · 어긋남 {bad}")
-    return int(bool(bad))
-
-
-if __name__ == "__main__":
-    raise SystemExit(check())

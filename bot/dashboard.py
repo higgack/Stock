@@ -2279,7 +2279,7 @@ def _render_index(records: list[dict]) -> tuple[str, dict[str, str]]:
         f' · <a href="trade/">🌏 수출입</a>'
         ' · <a href="tw_revenue.html">💹 대만 월매출</a>'
         ' · <a href="consumer_growth.html">🛍️ 소비 트렌드</a>'
-        ' · <a href="humanoid.html">🤖 휴머노이드</a> &middot; <a href="ai_stack.html">🎂 AI 5단</a> &middot; <a href="memory_cycle.html">🔁 메모리 사이클</a>'
+        ' · <a href="humanoid.html">🤖 휴머노이드</a> &middot; <a href="ai_stack.html">🎂 AI 5단</a> &middot; <a href="agents.html">🕸️ 에이전트 겹침</a> &middot; <a href="memory_cycle.html">🔁 메모리 사이클</a>'
         ' · <a href="alerts.html">🔔 조건 알림</a>'
         ' · <a href="daily_byte.html">📰 Daily Byte</a>'
         ' · <a href="supply_chain.html">🧭 공급망 트래커</a>'
@@ -20013,7 +20013,7 @@ def _render_market_page(data: dict) -> str:
     &middot; <a href="trade/">🌏 수출입</a>
     &middot; <a href="tw_revenue.html">💹 대만 월매출</a>
     &middot; <a href="consumer_growth.html">🛍️ 소비 트렌드</a>
-    &middot; <a href="humanoid.html">🤖 휴머노이드</a> &middot; <a href="ai_stack.html">🎂 AI 5단</a> &middot; <a href="memory_cycle.html">🔁 메모리 사이클</a>
+    &middot; <a href="humanoid.html">🤖 휴머노이드</a> &middot; <a href="ai_stack.html">🎂 AI 5단</a> &middot; <a href="agents.html">🕸️ 에이전트 겹침</a> &middot; <a href="memory_cycle.html">🔁 메모리 사이클</a>
     &middot; <a href="alerts.html">🔔 조건 알림</a>
     <span style="white-space:nowrap">&nbsp;|&nbsp;<a href="realestate.html">🏠 부동산</a></span>
     {_ext_nav}

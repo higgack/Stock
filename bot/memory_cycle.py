@@ -125,8 +125,8 @@ def _ro(p: Path) -> sqlite3.Connection:
 
 
 def item(name: str):
-    from trade.export_catalog import ITEMS
-    return next(i for i in ITEMS if i.name == name)
+    from trade.export_catalog import BY_NAME
+    return BY_NAME[name]
 
 
 def exports() -> dict[str, dict]:

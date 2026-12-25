@@ -45782,6 +45782,7 @@ def _render_all_pages():
         ("humanoid_page", _humanoid_html()),
         *_ai_stack_html(),
         ("memory_cycle_page", _memory_cycle_html()),
+        ("agents_page", _agents_html()),
         ("expert_view_page", _expert_view_html()),
     ]
 
@@ -45794,6 +45795,15 @@ def _humanoid_html() -> str:
     from bot.humanoid import MAP
     with tempfile.TemporaryDirectory() as d, patch.object(MAP, "db_path", lambda: Path(d) / "h.db"), patch.object(MAP, "num_path", lambda: Path(d) / "n.db"):
         return hp.render(MAP.payload())
+
+
+def _agents_html() -> str:
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    from bot import agents as ag, agents_page as pg
+    with tempfile.TemporaryDirectory() as d, patch.object(ag.Agents, "db_path", lambda s: Path(d) / "a.db"), patch.object(ag.Agents, "num_path", lambda s: Path(d) / "n.db"), patch.object(ag.Agents, "taiwan", lambda s: {}):
+        return pg.render(ag.MAP.payload())
 
 
 def _memory_cycle_html() -> str:
