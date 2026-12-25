@@ -61,7 +61,7 @@ def write(prompt: str, *, api_key: str, ok, label: str, thinking_budget: int | N
         try:
             with _turn(WAIT_SEC) as mine:
                 if mine:
-                    txt, miss, model = claude_sub.ask(prompt, system=SYSTEM, timeout=CLAUDE_SEC, search=True, models=MODELS)
+                    txt, miss, model = claude_sub.ask(prompt, system=SYSTEM, timeout=CLAUDE_SEC, search=True, models=MODELS, label=label)
                 else:
                     txt, miss, model = "", "다른 브리프가 Claude 를 쓰는 중", ""
             if txt:

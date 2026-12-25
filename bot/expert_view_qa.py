@@ -298,7 +298,7 @@ def write_answer(ex: dict, prompt: str, meter: ev.Meter) -> tuple[dict | None, s
     if claude_sub.ready():
         if _CLAUDE.acquire(blocking=False):
             try:
-                txt, miss, model = claude_sub.ask(prompt, system=QA_SYSTEM, timeout=CLAUDE_SEC, search=True)
+                txt, miss, model = claude_sub.ask(prompt, system=QA_SYSTEM, timeout=CLAUDE_SEC, search=True, models=ev.CLAUDE_MODELS, label="전문가뷰 질문")
             finally:
                 _CLAUDE.release()
             a = parse_answer(txt, ex) if txt else None
