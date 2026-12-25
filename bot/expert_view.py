@@ -223,6 +223,8 @@ def load(key: str) -> dict:
     base = {"evidence": [], "videos": {}, "filing": None, "views": [], "runs": []}
     if (expert(key) or {}).get("policy"):
         base["wide"] = True                                    # 회견이 6주 간격 — 한 달만 보면 지난 회견이 빠진다(`span_days`)
+    elif (expert(key) or {}).get("sparse"):
+        base["rare"] = True                                    # 본인 출연이 드문 사람 — 한 달만 보면 그 대담이 빠지고 기사 몇 줄만 남는다
     try:
         d = json.loads(_path(key).read_text(encoding="utf-8"))
         if isinstance(d, dict):
@@ -613,9 +615,13 @@ def title_key(title: str) -> str:
 
 
 def same_talk(a: dict, b: dict) -> bool:
-    """같은 방송을 다른 채널이 다시 올린 것인가 — 제목 앞머리가 같고 길이가 2분 안쪽으로 같다."""
+    """같은 방송을 다른 채널이 다시 올린 것인가 — 제목 앞머리가 같고 길이가 2분 안쪽으로 같다. 길이를 모르면 제목 전체가 같아야 한다."""
     k = title_key(a.get("title"))
-    return len(k) >= 15 and k == title_key(b.get("title")) and abs((a.get("sec") or 0) - (b.get("sec") or 0)) <= 120
+    if len(k) < 15 or k != title_key(b.get("title")):
+        return False
+    if not a.get("sec") or not b.get("sec"):
+        return re.sub(r"[\W_]+", "", a["title"].lower()) == re.sub(r"[\W_]+", "", b["title"].lower())
+    return abs(a["sec"] - b["sec"]) <= 120
 
 
 def find_videos(ex: dict, st: dict, today: _date, extra: list[dict] | None = None) -> tuple[list[dict], list[str]]:
@@ -791,6 +797,8 @@ def read_video(ex: dict, v: dict, meter: Meter) -> dict:
         txt, why = _ask_video(v["id"], prompt, rec["sec"], meter)
         rec["via"] = "영상 직접 읽기"
     if not txt:
+        if "PERMISSION_DENIED" in why:
+            why = "구글이 이 영상을 열 수 없다고 답함(비공개·삭제·연령 제한 등으로 보임)"
         return dict(rec, status="fail", why=why)
     obj = parse_json(txt)
     if obj is None:
@@ -1242,24 +1250,41 @@ def video_rows(vid: str, rec: dict) -> list[dict]:
 
 
 def span_days(st: dict, today: _date) -> int:
-    """'현재 뷰' 로 읽는 기간 — 보통 한 달, 본인 발언이 드물거나 정책 결정자(`wide`)면 `SPARSE_DAYS`."""
-    if st.get("wide"):
+    """'현재 뷰' 로 읽는 기간 — 보통 한 달, 본인 출연이 드문 사람(`rare`)·정책 결정자(`wide`)·본인 발언이 적으면 `SPARSE_DAYS`."""
+    if st.get("wide") or st.get("rare"):
         return SPARSE_DAYS
     lo = (today - timedelta(days=WINDOW_DAYS)).isoformat()
     n = sum(e["date"] >= lo and e["src"] != "해설" for e in st["evidence"])
     return WINDOW_DAYS if n >= SPARSE_LINES else SPARSE_DAYS
 
 
+def _again(st: dict) -> set[str]:
+    """이미 읽어 둔 영상 가운데 같은 방송의 재업로드(먼저 올라온 것만 남긴다) — 같은 말을 두 번 세지 않게."""
+    keep: list[dict] = []
+    out = set()
+    for vid, rec in sorted(((k, x) for k, x in st["videos"].items() if x.get("status") == "ok"), key=lambda kv: str(kv[1].get("date"))):
+        if any(same_talk(rec, x) for x in keep):
+            out.add(vid)
+        else:
+            keep.append(rec)
+    return out
+
+
+def _own(st: dict, today: _date) -> list[dict]:
+    """창 안 본인 발언 — 재업로드한 영상은 뺀다."""
+    lo, dup = (today - timedelta(days=span_days(st, today))).isoformat(), _again(st)
+    return [e for e in st["evidence"] if e["date"] >= lo and e["src"] != "해설" and video_id(e.get("url")) not in dup]
+
+
 def own_ids(st: dict, today: _date) -> set[str]:
     """창 안 본인 발언의 id 전부(줄 수 상한 전) — '새 말이 있나' 는 이걸로 잰다."""
-    lo = (today - timedelta(days=span_days(st, today))).isoformat()
-    return {e["id"] for e in st["evidence"] if e["date"] >= lo and e["src"] != "해설"}
+    return {e["id"] for e in _own(st, today)}
 
 
 def window(st: dict, today: _date) -> tuple[list[dict], list[dict]]:
     """(최근 한 달 근거 — 최신 순, 그보다 오래된 근거 중 원칙·직접 준 영상). 뒤엣것은 '배경' 으로만 쓴다."""
     lo = (today - timedelta(days=span_days(st, today))).isoformat()
-    cur = [e for e in st["evidence"] if e["date"] >= lo and e["src"] != "해설"]
+    cur = _own(st, today)
     # 한 영상·한 매체가 목록을 다 차지하지 않게 날짜 순으로 자르되 출처마다 상한을 둔다.
     for cap in PER_SOURCE:
         per: dict[str, int] = {}
@@ -1561,6 +1586,44 @@ def talk_dates(ex: dict, st: dict, today: _date, meter: Meter) -> str:
     return " · ".join(out)
 
 
+_DAY = r"(20\d\d)\s*[-./년]\s*(\d{1,2})\s*[-./월]\s*(\d{1,2})\s*일?|\b(2\d)[./]?([01]\d)[./]?([0-3]\d)\b"
+_TITLE_DAY = re.compile(rf"(?:촬영|녹화|방송)일?\s*:?\s*(?:{_DAY})|(?:{_DAY})\s*(?:방송|촬영|녹화)|\(\s*(?:{_DAY})\s*\)")
+
+
+def title_day(title: str, posted: str) -> str | None:
+    """제목이 스스로 밝힌 방송·촬영일("… KBS 261204 방송" · "2026년 11월 3일 방송" · "(2026.10.22)") — 올린 날보다 앞선 것만."""
+    for m in _TITLE_DAY.finditer(str(title or "")):
+        y, mon, d = [x for x in m.groups() if x]
+        day = iso_day(f"{y if len(y) == 4 else '20' + y}-{int(mon):02d}-{int(d):02d}")
+        if day and 0 < (_date.fromisoformat(posted) - _date.fromisoformat(day)).days <= RECORD_GAP:
+            return day
+    return None
+
+
+def settle_dates(st: dict) -> int:
+    """확인된 날짜로 맞춘다 → 옮긴 대담·글 수. 늦게 올라온 최근 대담(9월 말을 12월에 게시)이 '이번 달 말' 로 세어지지 않게 한다.
+
+    `talk_dates` 는 `SPARSE_DAYS` 보다 오래된 것만 옛말로 뺀다 — 그 안쪽은 검색으로 확인한 날(`st["talks"]`)이나 제목이 밝힌 날로 옮기기만 한다."""
+    moved = set()
+    for e in st["evidence"]:
+        if e["src"] == "해설" or e.get("old_why"):
+            continue
+        vid = video_id(e.get("url"))
+        key = vid or str(e.get("url") or e.get("title") or "")
+        when = (st.get("talks") or {}).get(key)
+        end = _when_end(when)
+        day = iso_day(when) or end.isoformat() if end else title_day(e.get("title"), e["date"]) if vid else None
+        if not day or day >= e["date"]:
+            continue
+        e.update(posted=e.get("posted") or e["date"], date=day)
+        moved.add(key)
+        rec = st["videos"].get(vid or "")
+        if rec and str(rec.get("date")) > day:
+            rec.update(posted=rec.get("posted") or rec["date"], date=day)
+    st["evidence"].sort(key=lambda e: e["date"], reverse=True)
+    return len(moved)
+
+
 def check_era(ex: dict, st: dict, today: _date, market: list[str], meter: Meter) -> str:
     """옛 대담을 최근에 다시 올린 영상·늦게 저장한 자료의 말을 가려낸다 → 한 일. 아직 안 본 줄만 한 번 묻는다.
 
@@ -1792,7 +1855,7 @@ def update_expert(ex: dict, now: datetime | None = None) -> dict:
     run["videos"] = {"read": sum(st["videos"][v["id"]]["status"] == "ok" for v in batch), "tried": len(batch), "left": left}
     bad = [st["videos"][v["id"]] for v in batch if st["videos"][v["id"]]["status"] == "fail"]
     if bad:
-        run["notes"].append(f"영상 {len(bad)}개를 읽지 못함(예: {clean(bad[0].get('title'), 40)} — {clean(bad[0].get('why'), 120)})")
+        run["notes"].append(f"영상 {len(bad)}개를 읽지 못함(예: {clean(bad[0].get('title'), 40) or '제목 모름'} — {clean(bad[0].get('why'), 120)})")
     if left:
         run["notes"].append(f"새 영상 {left}개는 다음 정리에서 읽습니다")
     items, n_why = step("뉴스", lambda: fetch_news(ex, today), ([], []))
@@ -1816,6 +1879,9 @@ def update_expert(ex: dict, now: datetime | None = None) -> dict:
         era = step("말한 시기 대조", lambda: check_era(ex, st, today, market, meter), "")
         if era:
             run["notes"].insert(0, era)
+    late = step("말한 날 맞추기", lambda: settle_dates(st), 0)
+    if late:
+        run["notes"].append(f"올린 날보다 먼저 한 말 {late}건은 실제로 말한 날로 옮겼습니다")
     save(ex["key"], st)                                        # 정리가 실패해도 모은 근거는 남는다
 
     cur, _ = window(st, today)

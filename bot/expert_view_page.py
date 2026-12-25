@@ -179,7 +179,7 @@ def _status(st: dict) -> str:
         more = f" · 모은 {n_all}건 중 중요한 순서로" if n_all > n_ev else ""
         out.append(f'정리 {_e(v["at"][:16].replace("T", " "))} KST · 최근 {v.get("span") or ev.WINDOW_DAYS}일 발언 {v.get("n_ev", 0)}건을 종합{more}(가장 최근 말 {_e(v.get("newest") or "—")}) · {_e(v.get("engine") or "Gemini Pro")} 정리')
         if (v.get("span") or 0) > ev.WINDOW_DAYS:
-            out.append("회견 간격이 6주 안팎이라 기간을 넓게 봅니다" if st.get("wide") else "최근 한 달 발언이 적어 기간을 넓혔습니다")
+            out.append("회견 간격이 6주 안팎이라 기간을 넓게 봅니다" if st.get("wide") else "본인 출연이 드물어 기간을 넓게 봅니다" if st.get("rare") else "최근 한 달 발언이 적어 기간을 넓혔습니다")
         if v.get("checked") and v["checked"] != v["at"]:
             out.append(f'{_e(v["checked"][:16].replace("T", " "))} 다시 확인 — 새 발언·공시 없음')
     line = " · ".join(out)
