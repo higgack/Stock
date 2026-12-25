@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from bot import consumer_growth as cg
-from bot.trend_catalog import BY_HS, IMPORTERS, KOREA, PRODUCTS, TRENDS
+from bot.trend_catalog import BY_HS, IMPORTERS, KOREA, KOREAN, PRODUCTS, TRENDS
 
 log = logging.getLogger("bot.consumer_trends")
 KST = cg.KST
@@ -242,15 +242,17 @@ class Board:
                     out[c] += (x.get((ym, c)) or (0, 0, 0))[i] or 0
         return out
 
-    def measure(self, hs) -> dict | None:
+    def measure(self, hs, korean: bool = False) -> dict | None:
+        """korean=True 면 금액·나라·추이를 모두 한국산 수입으로 잰다(비중만 전체 대비)."""
+        ix = 2 if korean else 0
         if not self.end:
             return None
-        now, py = self._sum(hs, self.cs, 0), self._sum(hs, self.cs, 12)
+        now, py = self._sum(hs, self.cs, 0, ix), self._sum(hs, self.cs, 12, ix)
         a, b = sum(now.values()), sum(py.values())
         g = cg.pct(a, b)
         if g is None or b < 5e6:
             return None
-        a3, b3 = sum(self._sum(hs, self.cs2, 3).values()), sum(self._sum(hs, self.cs2, 15).values())
+        a3, b3 = sum(self._sum(hs, self.cs2, 3, ix).values()), sum(self._sum(hs, self.cs2, 15, ix).values())
         g2 = cg.pct(sum(now[c] for c in self.cs2), sum(py[c] for c in self.cs2))
         gp = cg.pct(a3, b3)
         big = [c for c in self.cs if py[c] >= max(3e5, b * .002)]
@@ -264,27 +266,30 @@ class Board:
                     k1 += sum(v[1] for v in m[:3])
                     k0 += sum(v[1] for v in m[3:])
                     cov += sum(v[0] for v in m[:3])
+        all1, all0 = (sum(self._sum(hs, self.cs, o).values()) for o in (0, 12))
         kr1, kr0 = sum(self._sum(hs, self.cs, 0, 2).values()), sum(self._sum(hs, self.cs, 12, 2).values())
         top = sorted(big, key=lambda c: now[c] - py[c], reverse=g >= 0)[:4]
         ser = []
         for ym in sorted(self.av):
             if ym <= self.end and self.cs <= self.av[ym]:
-                ser.append([ym, round(sum((self.d.get(h, {}).get((ym, c)) or (0,))[0] for h in hs for c in self.cs) / 1e6, 1)])
+                ser.append([ym, round(sum((self.d.get(h, {}).get((ym, c)) or (0, 0, 0))[ix] or 0 for h in hs for c in self.cs) / 1e6, 1)])
         return {"v": a, "g": g, "turn": round(g2 - gp, 1) if None not in (g2, gp) else None, "up": sum(now[c] > py[c] for c in big), "of": len(big),
-                "kg": cg.pct(k1, k0) if cov >= a * .5 else None, "kr": round(kr1 / a * 100, 1), "krp": round(kr0 / b * 100, 1), "krg": cg.pct(kr1, kr0) if kr0 >= 1e6 else None,
+                "kg": cg.pct(k1, k0) if cov >= a * .5 and not korean else None, "own": korean, "kr": round(kr1 / all1 * 100, 1), "krp": round(kr0 / all0 * 100, 1), "krg": cg.pct(kr1, kr0) if kr0 >= 1e6 else None,
                 "top": [[IMPORTERS[c], cg.pct(now[c], py[c])] for c in top if (now[c] > py[c]) == (g >= 0)], "ser": ser}
 
 
 def verdict(m: dict | None, base: float | None) -> str:
-    """hot 넓게 확산 · up 성장 · flat 제자리 · down 줄어듦 · '' 통계 없음. 달러 가치와 물가가 모든 품목을 같이 밀어서 소비재 평균과 견준다."""
+    """hot 넓게 확산 · up 성장 · price 금액은 느는데 물량은 준다(값 위주) · flat 제자리 · down 줄어듦 · '' 통계 없음. 달러 가치와 물가가 모든 품목을 같이 밀어서 소비재 평균과 견준다."""
     if not m or base is None:
         return ""
     ex = m["g"] - base
+    if m["g"] > 0 and ex >= 2 and (m.get("kg") or 0) <= -2:
+        return "price"
     if m["g"] >= 10 and ex >= 8 and m["of"] and m["up"] / m["of"] >= .6:
         return "hot"
     if m["g"] > 0 and ex >= 2:
         return "up"
-    return "down" if m["g"] < 0 or ex <= -8 else "flat"
+    return "down" if m["g"] <= -2 else "flat"
 
 
 def companies(path: Path | None = None) -> dict[str, dict]:
@@ -306,10 +311,53 @@ def companies(path: Path | None = None) -> dict[str, dict]:
         con.close()
 
 
+def korea(path: Path | None = None) -> list[tuple[str, tuple[str, ...], dict[str, int]]]:
+    """관세청 한국 수출(`trade.export_flow` 가 받아 둔 것) — (품목 이름, HS 접두어, {달: 달러}). 없으면 빈 목록."""
+    from trade import export_flow as ef
+    p = path or ef.db_path()
+    if not p.exists():
+        return []
+    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    try:
+        d: dict[str, dict[str, int]] = {}
+        for h, ym, u in con.execute("SELECT hs, ym, usd FROM item WHERE ym>='2023-01'"):
+            d.setdefault(h, {})[ym] = u
+        return [(i.name, i.hs, {h: d[h] for h in i.hs if h in d}) for i in ef.ITEMS if any(h in d for h in i.hs)]
+    finally:
+        con.close()
+
+
+def korea_of(ex: list, hs) -> dict | None:
+    """트렌드 품목과 겹치는 한국 수출 — 최근 석 달 ÷ 1년 전 같은 석 달."""
+    use, names = {}, []
+    for name, _all, d in ex:
+        got = {h: v for h, v in d.items() if len(h) >= 6 and h[:6] in hs}
+        if got:
+            use |= got
+            names.append(name)
+    end = min((max(v) for v in use.values() if v), default="")
+    if not end:
+        return None
+    a, b = (sum(v.get(cg.back(end, o + i), 0) for v in use.values() for i in range(3)) for o in (0, 12))
+    a3, b3 = (sum(v.get(cg.back(end, o + i), 0) for v in use.values() for i in range(3)) for o in (3, 15))
+    g, gp = cg.pct(a, b), cg.pct(a3, b3)
+    return {"end": end, "v": a, "g": g, "turn": round(g - gp, 1) if None not in (g, gp) else None, "n": names} if g is not None and b >= 1e6 else None
+
+
+def market(tk: str) -> int:
+    """화면 차례 — 한국 0 · 미국 1 · 그 밖 2."""
+    return 0 if tk.endswith((".KS", ".KQ")) else 1 if "." not in tk else 2
+
+
 def payload() -> dict:
     con = connect()
     try:
         b, co = Board(con), companies()
+        try:
+            ex = korea()
+        except (sqlite3.Error, ImportError) as exc:              # 곁들이 — 트렌드 화면을 막지 않는다
+            log.warning("consumer_trends: 한국 수출을 못 읽었습니다(%s)", exc)
+            ex = []
         base = b.base["g"] if b.base else None
         wiki: dict[str, dict[str, int]] = {}
         for t, ym, v in con.execute("SELECT title, ym, v FROM wiki"):
@@ -319,11 +367,11 @@ def payload() -> dict:
             return [c[0], c[1], c[2], co.get(c[1].split(".")[0]) or None]
 
         def row(key, group, name, fit, hs, cos, trait, risk, w="", **more):
-            m = b.measure(hs) if hs else None
+            m = b.measure(hs, key in KOREAN) if hs else None
             q = wiki.get(w) or {}
             e = max(q, default="")
             iv = [sum(q.get(cg.back(e, o + i), 0) for i in range(3)) if all(cg.back(e, o + i) in q for i in range(3)) else None for o in (0, 12)] if e else [None, None]
-            return {"k": key, "g": group, "n": name, "fit": fit, "hs": [[h, BY_HS[h].name if h in BY_HS else ""] for h in hs], "m": m, "s": verdict(m, base), "cos": [firm(c) for c in cos], "tr": trait, "rk": risk,
+            return {"k": key, "g": group, "n": name, "fit": fit, "hs": [[h, BY_HS[h].name if h in BY_HS else ""] for h in hs], "m": m, "s": verdict(m, base), "cos": [firm(c) for c in sorted(cos, key=lambda c: market(c[1]))], "kx": korea_of(ex, hs), "tr": trait, "rk": risk,
                     "w": cg.pct(*iv), "wym": e} | more
         ts = [row(t.key, t.group, t.name, t.fit, t.hs, t.cos, t.trait, t.risk, t.wiki) for t in TRENDS]
         cs = [row("", "새 후보", x["name"], "~", x["hs"], x["cos"], x["trait"], x["risk"], url=x["url"], at=at) for js, at in con.execute("SELECT js, at FROM cand ORDER BY at DESC, name") for x in [json.loads(js)]]
@@ -344,7 +392,7 @@ def scan_prompt(ps: list[dict], today: str) -> str:
     hot = ", ".join(f"{p['n']} {p['m']['g']:+.0f}%" for p in sorted(ps, key=lambda p: -p["m"]["g"])[:15])
     return (f"오늘은 {today} 입니다. 지금 여러 나라에서 새로 뜨는 소비재 유행을 웹에서 찾아 최대 6개만 고르십시오.\n"
             f"이미 다루는 것(제외): {', '.join(t.name for t in TRENDS)}\n참고 — 최근 수입이 빠르게 느는 품목: {hot or '없음'}\n"
-            "조건: ① 최근 6개월 안의 신뢰할 만한 근거(회사 공시·통계 기관·주요 언론·시장조사 회사) 2곳 이상, 서로 다른 사이트 ② 관련 상장사 1곳 이상 ③ 한 나라의 짧은 유행이 아니라 두 나라 이상. 조건에 맞는 것이 없으면 빈 배열.\n"
+            "조건: ① 최근 6개월 안의 신뢰할 만한 근거(회사 공시·통계 기관·주요 언론·시장조사 회사) 2곳 이상, 서로 다른 사이트 ② 관련 상장사 1곳 이상(한국·미국 상장사가 있으면 반드시 넣을 것) ③ 한 나라의 짧은 유행이 아니라 두 나라 이상. 조건에 맞는 것이 없으면 빈 배열.\n"
             '형식: [{"name":"한국어 이름(20자 이내)","trait":"특징 — 왜·누가 사나(2문장)","risk":"주의할 점(1문장)","hs":["가장 가까운 HS 2022 6자리 코드, 최대 2개, 모르면 빈 배열"],'
             '"cos":[["회사명","야후 티커(예: 7936.T, 278470.KS)","하는 일(15자)"]],"url":["https://근거","https://근거"]}]')
 
@@ -364,7 +412,7 @@ def parse_scan(text: str) -> list[dict]:
         cos = [[str(v).strip()[:40] for v in c] for c in x.get("cos") or [] if isinstance(c, list) and len(c) == 3 and re.fullmatch(r"[A-Z0-9&-]{1,10}(?:\.[A-Z]{1,3})?", str(c[1]).strip())]
         if not all(s.values()) or not cos or len({urlparse(u).hostname.removeprefix("www.") for u in url}) < 2 or any(s["name"] == t.name for t in TRENDS):
             continue
-        out.append({"name": s["name"][:30], "trait": s["trait"][:300], "risk": s["risk"][:200], "hs": [h for h in x.get("hs") or [] if re.fullmatch(r"\d{6}", str(h))][:2], "cos": cos[:6], "url": url[:4]})
+        out.append({"name": s["name"][:30], "trait": s["trait"][:300], "risk": s["risk"][:200], "hs": [h for h in x.get("hs") or [] if re.fullmatch(r"(?:0[1-9]|[1-9]\d)\d{4}", str(h))][:2], "cos": cos[:6], "url": url[:4]})
     return out[:6]
 
 

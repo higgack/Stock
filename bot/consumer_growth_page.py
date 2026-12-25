@@ -17,6 +17,7 @@ CSS = """
 .vd{display:inline-block;border-radius:6px;padding:1px 7px;font-size:12px;font-weight:600;white-space:nowrap}
 .vd.hot{background:#e5484d22;color:var(--up)}
 .vd.up{background:#e0a03022;color:var(--hot)}
+.vd.price{background:#8b5cf622;color:var(--accent)}
 .vd.flat,.vd.none{background:#8882;color:var(--muted)}
 .vd.down{background:#3b82f622;color:var(--down)}
 .trs{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:12px;margin-bottom:14px}
@@ -33,7 +34,8 @@ td.nm{white-space:normal;min-width:120px}
 
 GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary><ul>
 <li><b>트렌드</b>의 성장률은 UN 무역통계(각국 세관 신고)의 최근 석 달 수입을 1년 전 같은 석 달과 견준 값입니다. 두 기간을 모두 낸 나라만 셉니다. 보통 두세 달 늦습니다.</li>
-<li>판정은 소비재 전체 평균과 견줍니다. <b>넓게 확산</b>은 10% 넘게 늘고 평균보다 8%p 빠르며 나라 열에 여섯 이상이 늘린 것입니다. <b>성장</b>은 평균보다 2%p 넘게 빠른 것, <b>줄어듦</b>은 줄었거나 평균보다 8%p 넘게 느린 것입니다.</li>
+<li>판정은 소비재 전체 평균과 견줍니다. <b>넓게 확산</b>은 10% 넘게 늘고 평균보다 8%p 빠르며 나라 열에 여섯 이상이 늘린 것입니다. <b>성장</b>은 평균보다 2%p 넘게 빠른 것, <b>값 위주</b>는 금액은 늘었지만 물량이 2% 넘게 준 것, <b>줄어듦</b>은 2% 넘게 준 것, 나머지는 <b>제자리</b>입니다. K뷰티·K라면·K푸드·김은 각국이 사들인 <b>한국산</b>으로 판정합니다.</li>
+<li><b>한국 수출</b>은 관세청 확정치(매월 15일 무렵 전월분)라 각국 수입 통계보다 한두 달 빠릅니다. 회사는 한국, 미국 순으로 적습니다.</li>
 <li>금액은 달러라 물가와 환율이 섞입니다. <b>물량</b>이 같이 늘었는지 보십시오. 자기 나라에서 만들어 파는 것은 수입에 안 잡혀 <b>회사 실적</b>으로 봅니다.</li>
 <li>특징과 주의 글은 미리 적어 둔 설명이고, 성장 판정은 통계만 씁니다. <b>새 후보</b>는 AI가 매주 웹에서 찾은 것이라 통계가 붙기 전에는 미확인입니다.</li>
 <li><b>회사 부문</b>은 회사가 분기 공시에 직접 적은 <b>부문·제품·지역별 매출</b>입니다. 순위는 성장률이 아니라 <b>성장률이 직전 분기보다 몇 %p 움직였나</b>로 매깁니다. 20%에서 45%로 뛰면 +25%p 입니다.</li>
@@ -58,22 +60,22 @@ function pick(){return R.filter(function(r){return(!F.mk||r.mk===F.mk)&&(!F.cat|
 function tr(r,why){return '<tr class="pick" data-i="'+R.indexOf(r)+'"><td class="nm">'+nm(r)+(r.how?'<span class="tag">계산</span>':'')+'<small>'+esc(r.tk||'')+' · '+esc(r.cat)+' · '+AX[r.axis]+' · '+per(r)+'</small></td><td class="l">'+spark(r)+'</td><td>'+money(r.v,r.mk)+'</td><td>'+pc(r.y)+'</td><td>'+(why==='all'?pc(r.yp):pp(r.turn))+'</td></tr>'}
 function table(rs,h,why){return '<div class="scroll"><table><thead><tr><th>브랜드·부문</th><th class="l">전년비 추이</th><th>분기 매출</th><th>전년비</th><th>'+h+'</th></tr></thead><tbody>'+rs.map(function(r){return tr(r,why)}).join('')+'</tbody></table></div>'}
 function seg(k,o){return '<span class="seg">'+o.map(function(x){return '<button data-f="'+k+'" data-v="'+x[0]+'"'+(F[k]===x[0]?' class="on"':'')+'>'+x[1]+'</button>'}).join('')+'</span>'}
-var VD={hot:'넓게 확산',up:'성장',flat:'제자리',down:'줄어듦','':'통계 없음'},VS=['hot','up','flat','down',''];
+var VD={hot:'넓게 확산',up:'성장',price:'값 위주',flat:'제자리',down:'줄어듦','':'통계 없음'},VS=['hot','up','price','flat','down',''];
 function vd(s){return '<span class="vd '+(s||'none')+'">'+VD[s]+'</span>'}
 function lk(c){return '<a class="link" href="lookup/'+encodeURIComponent(c[1])+'">'+esc(c[0])+'</a>'}
 function mon(y){return y?y.slice(2,4)+'년 '+(+y.slice(5))+'월':''}
 function win(e){if(!e)return '';var m=+e.slice(5),a=(m+9)%12+1;return e.slice(2,4)+'년 '+a+'~'+m+'월'}
 function co1(t){var a=t.cos.filter(function(c){return c[3]&&c[3].y!=null}).sort(function(x,y){return y[3].y-x[3].y})[0];return a?esc(a[0])+' '+pc(a[3].y):''}
-function tcard(t,i,c){var m=t.m,a=m?['수입 '+pc(m.g),m.of?m.up+'/'+m.of+'개국 증가':'']:[],b=co1(t);if(b)a.push(b);if(t.w!=null)a.push('관심 '+pc(t.w));
+function tcard(t,i,c){var m=t.m,a=m?[(m.own?'한국산 수입 ':'수입 ')+pc(m.g),m.kg==null?'':'물량 '+pc(m.kg),m.of?m.up+'/'+m.of+'개국 증가':'']:[],b=co1(t);if(t.kx)a.push('한국 수출 '+pc(t.kx.g));if(b)a.push(b);if(t.w!=null)a.push('관심 '+pc(t.w));
  return '<div class="tr" data-tr="'+(c?'c':'')+i+'"><h3><span>'+esc(t.n)+'</span>'+(c&&!m?'<span class="vd none">미확인</span>':vd(t.s))+'</h3><div class="nums">'+(a.filter(Boolean).join(' · ')||'<span class="flat">확인된 숫자가 아직 없습니다</span>')+'</div><p>'+esc(t.tr)+'</p><div class="cs">'+t.cos.slice(0,5).map(function(c){return esc(c[0])}).join(' · ')+(t.cos.length>5?' 외 '+(t.cos.length-5):'')+'</div></div>'}
 function why(){return [T.why&&T.why.trade,T.why&&T.why.wiki].filter(Boolean).map(function(x){return '<p class="warn">⚠️ '+esc(x)+'</p>'}).join('')}
 function trends(){
  var gs=[];T.tr.forEach(function(t){if(gs.indexOf(t.g)<0)gs.push(t.g)});
- var a=T.tr.map(function(t,i){return [t,i]}).filter(function(x){return(!F.g||x[0].g===F.g)&&(!F.s||x[0].s===F.s)}).sort(function(x,y){return VS.indexOf(x[0].s)-VS.indexOf(y[0].s)||((y[0].m||{}).g||-1e9)-((x[0].m||{}).g||-1e9)});
- var h='<div class="hd"><span class="segs">'+seg('s',[['','전체']].concat(VS.slice(0,4).map(function(s){return [s,VD[s]]})))+'</span><select id="tg" aria-label="분야"><option value="">모든 분야</option>'+gs.map(function(g){return '<option'+(F.g===g?' selected':'')+'>'+esc(g)+'</option>'}).join('')+'</select></div>';
+ var a=T.tr.map(function(t,i){return [t,i]}).filter(function(x){return(!F.g||x[0].g===F.g)&&(!F.s||x[0].s===F.s)&&(!F.mk||x[0].cos.some(function(c){return F.mk==='KR'?/\.K[SQ]$/.test(c[1]):c[1].indexOf('.')<0}))}).sort(function(x,y){return VS.indexOf(x[0].s)-VS.indexOf(y[0].s)||((y[0].m||{}).g||-1e9)-((x[0].m||{}).g||-1e9)});
+ var h='<div class="hd"><span class="segs">'+seg('s',[['','전체']].concat(VS.slice(0,5).map(function(s){return [s,VD[s]]})))+seg('mk',[['','모든 회사'],['KR','한국 회사'],['US','미국 회사']])+'</span><select id="tg" aria-label="분야"><option value="">모든 분야</option>'+gs.map(function(g){return '<option'+(F.g===g?' selected':'')+'>'+esc(g)+'</option>'}).join('')+'</select></div>';
  h+='<p class="note">'+(T.end?'기준 '+win(T.end)+' · '+T.ccs.length+'개국 수입 · 1년 전 같은 석 달과 비교 · 소비재 전체 평균 '+pc(T.base):'교역 통계를 처음 받는 중입니다. 숫자는 받는 대로 채워집니다.')+'</p>'+why();
  h+='<div class="trs">'+a.map(function(x){return tcard(x[0],x[1])}).join('')+'</div>'+(a.length?'':'<div class="card"><p class="empty">해당하는 트렌드가 없습니다.</p></div>');
- if(!F.g&&!F.s)h+='<div class="hd"><h2>새 후보</h2><small class="flat">'+esc((T.why&&T.why.scan)||'매주 한 번 찾습니다')+'</small></div>'+(T.cand.length?'<p class="note">AI가 웹에서 찾아 근거를 붙인 후보입니다. 수입 통계가 붙기 전에는 미확인으로 둡니다.</p><div class="trs">'+T.cand.map(function(t,i){return tcard(t,i,1)}).join('')+'</div>':'<div class="card"><p class="empty">아직 찾은 후보가 없습니다.</p></div>');
+ if(!F.g&&!F.s&&!F.mk)h+='<div class="hd"><h2>새 후보</h2><small class="flat">'+esc((T.why&&T.why.scan)||'매주 한 번 찾습니다')+'</small></div>'+(T.cand.length?'<p class="note">AI가 웹에서 찾아 근거를 붙인 후보입니다. 수입 통계가 붙기 전에는 미확인으로 둡니다.</p><div class="trs">'+T.cand.map(function(t,i){return tcard(t,i,1)}).join('')+'</div>':'<div class="card"><p class="empty">아직 찾은 후보가 없습니다.</p></div>');
  return h}
 function prods(){var gs=[];T.pr.forEach(function(p){if(gs.indexOf(p.g)<0)gs.push(p.g)});
  var a=T.pr.filter(function(p){return !F.g||p.g===F.g}).sort(function(x,y){return y.m.g-x.m.g});
@@ -86,10 +88,11 @@ function tchart(s){var W=640,H=210,n=s.length,bw=W/n,mx=Math.max.apply(0,s.map(f
  return '<svg class="chart" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="월별 수입액">'+o+'</svg>'}
 function tdetail(k){var c=k[0]==='c',t=c?T.cand[+k.slice(1)]:T.tr[+k];if(!t)return home();var m=t.m;
  var h='<div class="card"><div class="top"><div><button class="link" data-home="1">← 목록</button><h2>'+esc(t.n)+' '+(c&&!m?'<span class="vd none">미확인</span>':vd(t.s))+'</h2><small>'+esc(t.g)+(c?' · '+esc(t.at)+' 발굴':'')+'</small></div></div>';
- if(m)h+='<div class="stats"><div><small>'+win(T.end)+' 수입</small>'+money(m.v,'US')+'</div><div><small>전년비</small>'+pc(m.g)+'</div><div><small>직전 석 달보다</small>'+pp(m.turn)+'</div><div><small>물량</small>'+pc(m.kg)+'</div><div><small>증가한 나라</small>'+m.up+'/'+m.of+'</div><div><small>한국산 비중</small>'+m.kr.toFixed(1)+'% <small>1년 전 '+m.krp.toFixed(1)+'%</small></div></div>';
+ if(m)h+='<div class="stats"><div><small>'+win(T.end)+(m.own?' 한국산 수입':' 수입')+'</small>'+money(m.v,'US')+'</div><div><small>전년비</small>'+pc(m.g)+'</div><div><small>직전 석 달보다</small>'+pp(m.turn)+'</div>'+(m.own?'':'<div><small>물량</small>'+pc(m.kg)+'</div>')+'<div><small>증가한 나라</small>'+m.up+'/'+m.of+'</div><div><small>한국산 비중</small>'+m.kr.toFixed(1)+'% <small>1년 전 '+m.krp.toFixed(1)+'%</small></div></div>';
+ if(t.kx)h+='<div class="stats"><div><small>한국 수출 '+win(t.kx.end)+'</small>'+money(t.kx.v,'US')+'</div><div><small>전년비</small>'+pc(t.kx.g)+'</div><div><small>직전 석 달보다</small>'+pp(t.kx.turn)+'</div></div><p class="note">관세청 확정치 · '+esc(t.kx.n.join(', '))+'</p>';
  h+='<p><b>특징</b> '+esc(t.tr)+'</p><p><b>주의</b> '+esc(t.rk)+'</p>'+(t.url?'<p><b>근거</b> '+t.url.map(function(u,i){return '<a class="link" target="_blank" rel="noopener noreferrer" href="'+esc(u)+'">'+esc(u.split('/')[2])+'</a>'}).join(' · ')+'</p>':'')+'</div>';
- h+='<div class="card"><div class="hd"><h2>관련 회사</h2><small class="flat">최근 분기 매출 · 전년비</small></div><div class="scroll"><table><thead><tr><th>회사</th><th class="l">하는 일</th><th>매출 전년비</th><th>변화 폭</th><th class="l">가장 빠른 부문</th></tr></thead><tbody>'+t.cos.map(function(c){var x=c[3]||{};return '<tr><td class="nm">'+lk(c)+'<small>'+esc(c[1])+(x.ym?' · '+mon(x.ym)+' 끝난 분기':'')+'</small></td><td class="l">'+esc(c[2])+'</td><td>'+pc(x.y)+'</td><td>'+pp(x.turn)+'</td><td class="l">'+(x.seg?esc(x.seg[0])+' '+pc(x.seg[1]):'<span class="flat">—</span>')+'</td></tr>'}).join('')+'</tbody></table></div></div>';
- if(m){h+='<div class="card"><div class="hd"><h2>월별 수입액</h2><small class="flat">'+T.ccs.length+'개국 합계</small></div>'+tchart(m.ser)+(m.top.length?'<p class="note">'+(m.g>=0?'가장 많이 늘린 나라':'가장 많이 줄인 나라')+': '+m.top.map(function(x){return esc(x[0])+' '+pc(x[1])}).join(' · ')+'</p>':'')+(m.krg!=null?'<p class="note">한국산 수입 '+pc(m.krg)+'</p>':'')+'</div>'}
+ h+='<div class="card"><div class="hd"><h2>관련 회사</h2><small class="flat">최근 분기 매출 · 전년비</small></div><div class="scroll"><table><thead><tr><th>회사</th><th>매출 전년비</th><th>변화 폭</th><th class="l">가장 빠른 부문</th></tr></thead><tbody>'+t.cos.map(function(c){var x=c[3]||{};return '<tr><td class="nm">'+lk(c)+'<small>'+esc(c[2])+'</small><small>'+esc(c[1])+(x.ym?' · '+mon(x.ym)+' 끝난 분기':'')+'</small></td><td>'+pc(x.y)+'</td><td>'+pp(x.turn)+'</td><td class="l">'+(x.seg?esc(x.seg[0])+' '+pc(x.seg[1]):'<span class="flat">—</span>')+'</td></tr>'}).join('')+'</tbody></table></div></div>';
+ if(m){h+='<div class="card"><div class="hd"><h2>'+(m.own?'월별 한국산 수입액':'월별 수입액')+'</h2><small class="flat">'+T.ccs.length+'개국 합계</small></div>'+tchart(m.ser)+(m.top.length?'<p class="note">'+(m.g>=0?'가장 많이 늘린 나라':'가장 많이 줄인 나라')+': '+m.top.map(function(x){return esc(x[0])+' '+pc(x[1])}).join(' · ')+'</p>':'')+(m.krg!=null&&!m.own?'<p class="note">이 나라들의 한국산 수입 '+pc(m.krg)+'</p>':'')+'</div>'}
  h+='<div class="card"><p class="note">'+(t.hs.length?'본 품목: '+t.hs.map(function(x){return esc(x[1]||'HS '+x[0])+' ('+x[0]+')'}).join(', ')+(t.fit==='~'?' — 이 트렌드보다 <b>넓은 품목</b>이라 방향만 참고하십시오.':''):'수입 통계로 볼 수 없는 트렌드라 회사 실적으로만 봅니다.')+(t.w!=null?' · 위키백과 조회수 '+pc(t.w)+' (최근 석 달)':'')+'</p></div>';
  $('#main').innerHTML=h}
 function bar(){var c=[];R.forEach(function(r){if(c.indexOf(r.cat)<0)c.push(r.cat)});

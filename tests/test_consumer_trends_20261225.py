@@ -149,8 +149,18 @@ def test_growth_volume_breadth_and_korean_share(db):
     assert (m["g"], m["kg"], m["up"], m["of"], m["turn"], m["v"]) == (50.0, 0.0, 3, 3, 0.0, 135e6)
     p = b.measure(["330300"])
     assert (p["g"], p["kr"], p["krp"], p["krg"]) == (0.0, 10.0, 20.0, -50.0)
-    assert b.base["g"] == 15.0 and [ct.verdict(b.measure([h]), 15.0) for h in ("090220", "330300", "950440")] == ["hot", "down", "down"]
+    assert b.base["g"] == 15.0 and [ct.verdict(b.measure([h]), 15.0) for h in ("090220", "330300", "950440")] == ["hot", "flat", "down"]
     assert len(m["ser"]) == len([x for x in ct.order(NOW) if x <= "2026-10"])
+
+
+def test_korean_trends_are_judged_by_korean_goods(db, monkeypatch):
+    """스킨케어 전체는 제자리인데 한국산만 두 배 — K뷰티를 '제자리' 로 적으면 안 된다."""
+    f = lambda h, ym, c: (10e6, 1e6, 3e6 if ym >= "2026-01" else 1.5e6)                                    # noqa: E731
+    pull(UN(f))
+    b = board()
+    a, k = b.measure(["330300"]), b.measure(["330300"], True)
+    assert (a["g"], a["own"]) == (0.0, False) and (k["g"], k["own"], k["up"], k["kr"], k["krp"], k["kg"]) == (100.0, True, 3, 30.0, 15.0, None)
+    assert ct.verdict(k, 0.0) == "hot" and k["ser"][-1][1] == 9.0 and cat.KOREAN <= set(cat.BY_KEY)
 
 
 def test_a_country_that_has_not_reported_is_left_out_of_both_years(db):
@@ -199,10 +209,34 @@ def test_a_half_read_month_is_not_counted_as_zero(db):
     assert board().end == "2026-09"
 
 
-@pytest.mark.parametrize("g,up,want", [(30, 7, "hot"), (30, 3, "up"), (9, 9, "up"), (5, 5, "flat"), (-1, 5, "down"), (-6, 2, "down")])
+@pytest.mark.parametrize("g,up,want", [(30, 7, "hot"), (30, 3, "up"), (9, 9, "up"), (5, 5, "flat"), (-1, 5, "flat"), (-6, 2, "down")])
 def test_the_verdict_is_measured_against_the_average(g, up, want):
     assert ct.verdict({"g": g, "up": up, "of": 10}, 4) == want
-    assert ct.verdict({"g": 3, "up": 9, "of": 10}, 12) == "down" and ct.verdict(None, 4) == "" and ct.verdict({"g": 30, "up": 9, "of": 10}, 25) == "up"
+    assert ct.verdict({"g": 3, "up": 9, "of": 10}, 12) == "flat" and ct.verdict(None, 4) == "" and ct.verdict({"g": g, "up": up, "of": 10, "kg": -5}, 4) == ("price" if want in ("hot", "up") else want) and ct.verdict({"g": 30, "up": 9, "of": 10}, 25) == "up"
+
+
+# ── 한국 ─────────────────────────────────────────────────────────────
+def test_most_trends_have_a_korean_and_a_us_company():
+    kr = [t.name for t in cat.TRENDS if not any(ct.market(c[1]) == 0 for c in t.cos)]
+    us = [t.name for t in cat.TRENDS if not any(ct.market(c[1]) == 1 for c in t.cos)]
+    assert len(kr) <= 12 and len(us) <= 8, (kr, us)
+
+
+def test_korean_exports_are_attached_by_product(db, tmp_path, monkeypatch):
+    from trade import export_flow as ef
+    p = tmp_path / "x.db"
+    monkeypatch.setattr(ef, "db_path", lambda: p)
+    con = ef.connect(p)
+    with con:
+        for ym in [cg.back("2026-11", i) for i in range(20)]:
+            g = 1.3 if ym >= "2026-09" else 1.1 if ym >= "2026-06" else 1
+            con.executemany("INSERT INTO item VALUES(?,?,?,?)", [("1902301010", ym, int(1e8 * g), 1), ("8542321010", ym, 10 ** 10, 1)])
+    con.close()
+    t = {t["k"]: t for t in ct.payload()["tr"]}
+    assert t["kramen"]["kx"] == {"end": "2026-11", "v": 390000000, "g": 30.0, "turn": 20.0, "n": ["라면"]} and t["matcha"]["kx"] is None
+    assert [ct.market(c[1]) for c in t["kbeauty"]["cos"]] == sorted(ct.market(c[1]) for c in t["kbeauty"]["cos"])
+    p.write_bytes(b"broken" * 500)
+    assert ct.payload()["tr"][0]["kx"] is None
 
 
 # ── 새 후보 ──────────────────────────────────────────────────────────
@@ -330,7 +364,7 @@ console.log(JSON.stringify({main:el('#main').innerHTML,hits:el('#hits').innerHTM
     pr = run(extra=click % ("data-t", "data-t", "pr", ""))["main"]
     assert "한국산 비중" in pr and pr.index("녹차(") < pr.index("향수") < pr.index("트레이딩 카드")
     dn = run(extra=click % ("data-f", "data-f", "s", "down"))["main"]
-    assert "<span>향수</span>" in dn and "<span>말차</span>" not in dn and "새 후보" not in dn
+    assert "<span>트레이딩 카드</span>" in dn and "<span>말차</span>" not in dn and "새 후보" not in dn
     assert run(extra=click % ("data-tr", "data-tr", str(i), ""))["hash"] == f"t={i}"
     assert "말차" in run(extra="el('#q').value='이토엔';L['#qinput'].call(el('#q'));")["hits"]
     empty = dict(d, T=dict(d["T"], end="", base=None, pr=[], cand=[], tr=[dict(t, m=None, s="") for t in d["T"]["tr"]], why={"trade": "막힘"}))
