@@ -3185,3 +3185,26 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 | 종목 상세의 단위(억 대만달러)와 매출 월 | `test_stock_detail_says_hundred_millions_…` |
 
 못 보는 것: 단계 분류가 알맞은지(사람이 정한 표다) · 명부에서 빠진 회사(`python -m bot.tw_revenue --check` 가 말한다).
+
+## 🔔 조건 알림 (`tests/test_cond_alerts_20261225.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 한 문장을 조건으로 · 못 알아들으면 지어내지 않고 말한다 | `test_a_sentence_…` · `test_what_it_cannot_understand_…` |
+| 발표가 덜 찬 달로 판정하지 않는다 · 빠진 달에서 연속이 끊긴다 | `test_a_stage_is_judged_…` · `test_a_missing_month_…` |
+| 닿을 때 한 번, 벗어났다 다시 닿으면 또 한 번 · 값이 없는 것은 변화가 아니다 | `test_it_rings_once_…` · `test_a_missing_value_…` |
+| 전달된 뒤에만 알렸다고 적는다 | `test_an_undelivered_…` · `test_symbol_alerts_also_…` |
+| 검사하는 사이 바꾼 목록을 되돌리지 않는다 · 깨진 파일을 빈 목록으로 덮지 않는다 | `test_a_change_made_while_checking_…` · `test_a_broken_file_…` |
+| 자동 요약: 처음엔 기준점만 · 자료가 찬 뒤 한 번 · 보유·관심이 맨 위 | `test_first_run_…` · `test_stage_turns_…` · `test_export_digest_…` |
+
+## 🛍️ 소비재 성장 (`tests/test_consumer_growth_20261225.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 한 축으로만 쪼갠 매출만 · 별도·내부거래 제외 · 축마다 계정 하나 | `test_only_one_dimension_…` · `test_the_account_is_chosen_…` · `test_korean_original_…` |
+| 같은 보고서의 1년 전과 견준다 · 나중 보고서가 옛 전년비를 지우지 않는다 | `test_a_quarter_is_paired_…` · `test_a_later_report_…` |
+| 4분기 = 연간 − 앞 세 분기, 빠진 분기·부문 개편이면 만들지 않는다 | `test_the_fourth_quarter_…` · `test_uneven_quarters_…` · `test_a_reshuffled_year_…` |
+| 보고서는 한 번만 읽고 실패만 다시 · 막히면 멈추고 다른 나라는 계속 | `test_a_report_is_read_once_…` · `test_a_blocked_source_…` |
+| 인증키가 오류 문구에 안 실린다 | `test_the_dart_key_never_…` |
+
+못 보는 것: 실제 SEC·DART 원본(개발 환경에서 막혀 규격대로 만든 표본이다) — 서버의 `python -m bot.consumer_growth --why FIVE` 로 본다.
