@@ -307,7 +307,7 @@ global.document={getElementById:el,querySelector:el,addEventListener(t,f){L[t]=f
 %s
 %s
 console.log(JSON.stringify({main:el('#main').innerHTML,hits:el('#hits').innerHTML}));
-""" % (json.dumps(json.dumps(d if rows is None else {"rows": rows})), json.dumps(hash_), js, extra), encoding="utf-8")
+""" % (json.dumps(json.dumps(d if rows is None else {"rows": rows})), json.dumps(hash_), js, "if(!location.hash){F.t='up';home()}" + extra), encoding="utf-8")
         p = subprocess.run(["node", str(h)], capture_output=True, text=True, timeout=30)
         assert p.returncode == 0, p.stderr[-800:]
         return json.loads(p.stdout)

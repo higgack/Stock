@@ -381,6 +381,9 @@ def main(argv: list[str] | None = None) -> int:
         return check()
     from bot.consumer_growth_page import regenerate
     regenerate()                                                 # 첫 실행이 끝나기 전에도 화면이 열리게
+    from bot import consumer_trends
+    consumer_trends.sync(out=lambda s: print("트렌드:", s, flush=True))
+    regenerate()
     sync(out=lambda s: print(s, flush=True))
     print("화면:", "다시 그렸습니다" if regenerate() else "바뀐 것이 없습니다", flush=True)
     return 0
