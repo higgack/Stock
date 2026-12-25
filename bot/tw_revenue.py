@@ -2,9 +2,10 @@
 
 원천 셋:
 - **거래소 공개 API**(TWSE·TPEx) — 네 시장의 '매월 영업수입 요약표'. 한 번에 전 회사, 회사마다 그 달·전월·작년 같은 달·누적과 변동 사유.
-  최신 달만 준다. 회사가 지난 숫자를 고치면 다음 달 표의 전월·작년 칸에 고친 값이 오므로 **거래소 값이 늘 이긴다**.
+  최신 달만 준다. **한 달에 한 번 모아서** 나온다(2026-11월치 네 장 모두 작성일 12-17) — 회사별 속보가 아니다. 회사가 지난 숫자를 고치면 다음 달 표의 전월·작년 칸에 고친 값이 오므로 **거래소 값이 늘 이긴다**.
 - **회사 명부**(같은 API) — 공식 영문 약칭.
 - **FinMind** — 회사별 과거 매출(원 단위). 한 번 물으면 전 기간이 온다. 무료 한도(시간당 300번쯤)를 나눠 써 매시간 조금씩 채운다.
+  회사마다 **발표한 날 무렵** 올라온다(실측 11월치: 폭스콘 12-05 · VIS 12-09 · TSMC·ASE 12-10) — 새 달의 속보는 여기서 받는다.
   저장 전에 거래소 값과 겹치는 달을 견줘 단위가 맞는지 본다.
 
 금액은 전부 천 대만달러(千元)로 저장한다. 공시 시스템(MOPS) 화면은 자동 조회를 막고 있어 쓰지 않는다.
@@ -35,7 +36,9 @@ REV_URL = {"L": f"{_TWSE}/t187ap05_L", "O": f"{_TPEX}/mopsfin_t187ap05_O", "R": 
 CO_URL = {"L": f"{_TWSE}/t187ap03_L", "O": f"{_TPEX}/mopsfin_t187ap03_O", "R": f"{_TPEX}/mopsfin_t187ap03_R", "P": f"{_TWSE}/t187ap03_P"}
 MIN_ROWS = {"L": 800, "O": 650, "R": 200, "P": 100}      # 이보다 적으면 잘린 응답으로 본다
 FINMIND = "https://api.finmindtrade.com/api/v4/data"
-HIST_PER_RUN = 200                  # 시간당 한도 300 중 종목 상세가 쓸 몫을 남긴다
+HIST_PER_RUN = 240                  # 시간당 한도 300 중 종목 상세가 쓸 몫을 남긴다
+FAST_PER_RUN = 160                  # 그 가운데 공급망·큰 회사 몫(나머지는 그 밖의 회사)
+FAST_TOP = 300                      # 단계표에 없어도 매출이 이 순위 안이면 자주 묻는다
 RETRY_DAYS = 30                     # FinMind 에 없던 회사는 이만큼 뒤에 다시
 CONSTRUCTION = "建材營造"             # 준공 때 매출이 한꺼번에 잡힌다 — 급증·급감 순위에서 뺀다
 
@@ -51,6 +54,7 @@ CREATE TABLE IF NOT EXISTS cum(code TEXT, ym TEXT, v INTEGER, py INTEGER, PRIMAR
 CREATE TABLE IF NOT EXISTS note(code TEXT, ym TEXT, text TEXT, PRIMARY KEY(code, ym)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS seen(code TEXT, ym TEXT, at TEXT, PRIMARY KEY(code, ym)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS hist(code TEXT PRIMARY KEY, at TEXT, ok INTEGER, why TEXT);
+CREATE TABLE IF NOT EXISTS ask(code TEXT PRIMARY KEY, at TEXT);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 """
 
@@ -205,6 +209,39 @@ def pull_history(con: sqlite3.Connection, code: str, *, get=get_json, now: datet
     return why
 
 
+def expected(now: datetime) -> str:
+    """지금 발표되고 있는 달 — 지난달."""
+    return add_months(f"{now:%Y-%m}", -1)
+
+
+def pending(con: sqlite3.Connection, now: datetime) -> tuple[list[str], list[str]]:
+    """새 달을 아직 안 낸 회사 — (공급망·큰 회사, 그 밖). 각각 물어본 지 오래된 순, 같으면 단계표 회사·큰 순."""
+    ym = expected(now)
+    size = dict(con.execute("SELECT code, v FROM rev WHERE ym=?", (add_months(ym, -1),)))
+    top = set(sorted(size, key=lambda c: -(size[c] or 0))[:FAST_TOP])
+    rows = con.execute("""SELECT c.code, COALESCE(a.at, '') FROM co c LEFT JOIN ask a ON a.code=c.code LEFT JOIN hist h ON h.code=c.code
+        WHERE c.mk<>'P' AND COALESCE(h.ok, 1)=1 AND NOT EXISTS (SELECT 1 FROM rev r WHERE r.code=c.code AND r.ym=?)""", (ym,)).fetchall()
+    rows.sort(key=lambda r: (r[1], r[0] not in OF, -(size.get(r[0]) or 0)))
+    fast = [c for c, _a in rows if c in OF or c in top]
+    return fast, [c for c, _a in rows if not (c in OF or c in top)]
+
+
+def pull_fresh(con: sqlite3.Connection, code: str, *, get=get_json, now: datetime) -> bool:
+    """한 회사의 새 달 매출이 나왔나. 나왔으면 넣고 True. 거래소 표가 나오면 그 값이 덮는다."""
+    ym = expected(now)
+    d = get(FINMIND, {"dataset": "TaiwanStockMonthRevenue", "data_id": code, "start_date": f"{now:%Y-%m}-01"})
+    v = next((r.get("revenue") for r in (d or {}).get("data") or []
+              if f"{r.get('revenue_year')}-{int(r.get('revenue_month') or 0):02d}" == ym), None)
+    at = now.isoformat(timespec="minutes")
+    with con:
+        con.execute("INSERT OR REPLACE INTO ask VALUES(?,?)", (code, at))
+        if v is None:
+            return False
+        con.execute("INSERT OR IGNORE INTO rev VALUES(?,?,?,'f')", (code, ym, int(round(float(v) / 1000))))
+        con.execute("INSERT OR IGNORE INTO seen VALUES(?,?,?)", (code, ym, at))
+    return True
+
+
 def _meta(con: sqlite3.Connection, k: str, v: str) -> None:
     con.execute("INSERT OR REPLACE INTO meta VALUES(?,?)", (k, v))
 
@@ -218,7 +255,7 @@ def history_queue(con: sqlite3.Connection, now: datetime) -> list[str]:
     """아직 과거를 안 받은 회사 — 공급망 단계 회사 먼저, 그다음 매출이 큰 순. 비상장은 맨 뒤.
     받은 뒤 최근 1년에 빈 달이 생긴 회사(서버가 한 달 넘게 멈췄던 경우)도 다시 받는다."""
     old = (now - timedelta(days=RETRY_DAYS)).isoformat(timespec="minutes")
-    ym = newest(con)
+    ym = table_month(con)                                       # 거래소 표의 달 — 발표가 덜 된 새 달을 '빈 달' 로 보지 않게
     if not ym:
         return []
     back = add_months(ym, -11)
@@ -236,8 +273,8 @@ def sync(*, out=print, get=get_json, now: datetime | None = None, limit: int = H
     t0 = time.time()
     try:
         last = min((meta(con, f"at_{m}") for m in MARKETS), default="")
-        # 매달 1~16일은 발표가 이어진다 — 시간마다. 그 밖은 하루 한 번이면 고친 값까지 잡는다.
-        if now.day <= 16 or not last or datetime.fromisoformat(last) < now - timedelta(hours=20):
+        # 거래소 표는 한 달에 한 번 나온다. 새 표가 나올 때가 됐는데(10일부터) 아직이면 시간마다, 그 밖은 하루 한 번.
+        if (now.day >= 10 and table_month(con) < expected(now)) or not last or datetime.fromisoformat(last) < now - timedelta(hours=20):
             why = pull_official(con, get=get, now=now)
             out("요약표: " + " · ".join(f"{MARKETS[m]} {'✅' if not w else '⚠️ ' + w}" for m, w in why.items()))
         if not meta(con, "names") or datetime.fromisoformat(meta(con, "names")) < now - timedelta(days=7):
@@ -246,8 +283,27 @@ def sync(*, out=print, get=get_json, now: datetime | None = None, limit: int = H
                 with con:
                     _meta(con, "names", now.isoformat(timespec="minutes"))
             out(f"영문 약칭 {n}곳")
-        q, done, bad, stop = history_queue(con, now), 0, 0, ""
-        for code in q[:limit]:
+        fast, rest = pending(con, now)
+        fast_n = min(limit * FAST_PER_RUN // HIST_PER_RUN, len(fast))
+        ask, came, stop = fast[:fast_n] + rest[:max(limit - fast_n, 0)], 0, ""
+        ask += fast[fast_n:fast_n + limit - len(ask)]
+        for n, code in enumerate(ask):
+            try:
+                came += pull_fresh(con, code, get=get, now=now)
+            except QuotaError as exc:
+                stop, ask = str(exc), ask[:n]
+                break
+            except Exception as exc:                            # noqa: BLE001 — 다음 시간에 다시 묻는다
+                log.warning("대만 월매출: %s 새 달 확인 실패 — %s", code, exc)
+            if time.time() - t0 > budget_sec:
+                stop, ask = "시간 예산", ask[:n + 1]
+                break
+            time.sleep(pause)
+        if ask:
+            out(f"{expected(now)} 새 발표: {len(ask)}곳에 물어 {came}곳 나옴 · 아직 {len(fast) + len(rest) - came:,}곳")
+        limit -= len(ask)
+        q, done, bad = history_queue(con, now), 0, 0
+        for code in [] if stop else q[:max(limit, 0)]:
             if time.time() - t0 > budget_sec:
                 stop = "시간 예산"
                 break
@@ -266,16 +322,20 @@ def sync(*, out=print, get=get_json, now: datetime | None = None, limit: int = H
                     break
             time.sleep(pause)
         out(f"과거 매출: 받을 것 {len(q)}곳 중 {done}곳 · 없거나 실패 {bad}곳{' · 멈춤: ' + stop if stop else ''} · {time.time() - t0:.0f}초")
-        return {"queue": len(q), "done": done, "bad": bad, "stop": stop}
+        return {"queue": len(q), "done": done, "bad": bad, "stop": stop, "asked": len(ask), "came": came}
     finally:
         con.close()
 
 
 # ── 읽기 ─────────────────────────────────────────────────────────────
+def table_month(con: sqlite3.Connection) -> str:
+    """거래소 표의 가장 최근 달."""
+    return con.execute("SELECT MAX(ym) FROM cum").fetchone()[0] or ""
+
+
 def newest(con: sqlite3.Connection) -> str:
-    """거래소가 준 가장 최근 달."""
-    r = con.execute("SELECT MAX(ym) FROM cum").fetchone()
-    return r[0] or ""
+    """한 회사라도 발표한 가장 최근 달."""
+    return con.execute("SELECT MAX(ym) FROM seen").fetchone()[0] or ""
 
 
 def load(con: sqlite3.Connection) -> tuple[dict[str, dict], dict[str, dict[str, int]]]:
@@ -364,6 +424,8 @@ def check(out=print) -> int:
             return 2
         bad = 0
         p = progress(cos, rev, ym)
+        ask = con.execute("SELECT MAX(at) FROM ask").fetchone()[0]
+        out(f"거래소 표 {table_month(con)} · 새 발표 마지막 확인 {ask or '아직 없음'}")
         out(f"최신 달 {ym} · 발표 {p['n']:,}/{p['of']:,}곳(매출 비중 {p['w'] * 100:.0f}%) · 회사 {len(cos):,}곳")
         for m, nm in MARKETS.items():
             w = meta(con, f"why_{m}")
@@ -379,8 +441,9 @@ def check(out=print) -> int:
         if unk:
             out("  ℹ️ 한글 이름이 없는 업종(원문으로 표시): " + ", ".join(unk))
         # 대조군 — 회사 합과 거래소가 준 누적이 맞는가(이력이 찬 회사만)
-        yr, okn, diff = [f"{ym[:5]}{i:02d}" for i in range(1, int(ym[5:]) + 1)], 0, []
-        for c, v in con.execute("SELECT code, v FROM cum WHERE ym=? AND v>0", (ym,)):
+        tm = table_month(con)
+        yr, okn, diff = [f"{tm[:5]}{i:02d}" for i in range(1, int(tm[5:] or 0) + 1)], 0, []
+        for c, v in con.execute("SELECT code, v FROM cum WHERE ym=? AND v>0", (tm,)):
             if all(m in rev[c] for m in yr):
                 s = sum(rev[c][m] for m in yr)
                 if abs(s - v) <= max(abs(v) * .02, 50):

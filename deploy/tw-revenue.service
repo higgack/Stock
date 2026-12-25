@@ -4,7 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-# 무료 공개 자료, AI 0. 과거 매출은 시간당 한도 안에서 200곳씩 — 다 차면 한 번 훑고 끝난다.
+# 무료 공개 자료, AI 0. 과거 매출은 시간당 한도 안에서 240곳씩 — 다 차면 한 번 훑고 끝난다.
 Type=oneshot
 User=higgack
 WorkingDirectory=/home/higgack/stock

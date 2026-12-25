@@ -22,6 +22,10 @@ def focus(cos: dict, rev: dict, new: str) -> str:
     return new if tr.progress(cos, rev, new)["w"] >= FOCUS_W else tr.add_months(new, -1)
 
 
+def _sum(s: dict[str, int], ms: list[str]) -> int | None:
+    return sum(s[m] for m in ms) if all(m in s for m in ms) else None
+
+
 def _cos_of(cos: dict, *, stage: str = "", ind: str = "") -> list[str]:
     if stage:
         return [c for c in cos if (s := OF.get(c)) and s.key == stage]
@@ -36,12 +40,13 @@ def payload(con: sqlite3.Connection) -> dict:
     ym = focus(cos, rev, new)
     cum = {c: (v, p) for c, v, p in con.execute("SELECT code, v, py FROM cum WHERE ym=?", (ym,))}
     full = {c for c, in con.execute("SELECT code FROM hist WHERE ok=1")}      # 과거를 받은 회사만 연속·최고를 말할 수 있다
+    yr = [f"{ym[:5]}{i:02d}" for i in range(1, int(ym[5:]) + 1)]
     inds = sorted({d["ind"] for d in cos.values()})
     sidx = {s.key: i for i, s in enumerate(STAGES)}
     rows = []
     for c, d in cos.items():
         s, v = rev[c], rev[c].get(ym)
-        cv, cp = cum.get(c, (None, None))
+        cv, cp = cum.get(c) or (_sum(s, yr), _sum(s, [tr.add_months(m, -12) for m in yr]))    # 거래소 표가 나오기 전에는 달마다 더한다
         rows.append([c, d["name"], KO.get(c, ""), d["en"], d["mk"], inds.index(d["ind"]), sidx[OF[c].key] if c in OF else -1,
                      v, tr.pct(v, s.get(tr.add_months(ym, -12))), tr.pct(v, s.get(tr.add_months(ym, -1))), tr.pct(cv, cp),
                      tr.streak(s, ym) if c in full else None, tr.record(s, ym), s.get(tr.add_months(ym, -12))])
@@ -170,6 +175,7 @@ GUIDE = f"""<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summar
 <li>대만 거래소가 매달 공개하는 <b>연결 매출</b>입니다. 이익이 아닙니다. 상장·장외·예비시장(興櫃)에 비상장 공개회사까지 담았습니다. 합계와 순위에는 비상장을 넣지 않습니다.</li>
 <li><b>단계 합계</b>는 회사 전체 매출을 더한 것입니다. 한 회사는 매출이 가장 큰 단계 하나에만 넣었습니다(폭스콘의 스마트폰 매출도 서버 칸에 들어 있습니다). 단계 구분은 공식 분류가 아니라 이 화면이 나눈 것입니다.</li>
 <li><b>증감</b>은 두 달 모두 숫자가 있는 회사끼리만 견줍니다. 발표가 덜 끝난 달의 합계 금액은 작게 보이지만 증감률은 비틀리지 않습니다.</li>
+<li><b>새 발표</b>는 회사마다 발표한 날 무렵 들어옵니다. 매시간 아직 안 낸 회사를 확인하며, 공급망 단계와 매출 {tr.FAST_TOP}위 안의 회사는 서너 시간에 한 번, 작은 회사는 하루에 한 번 꼴로 확인합니다. 거래소가 모아서 내는 표(보통 중순)가 나오면 그 값과 변동 사유로 바꿉니다.</li>
 <li>새 달은 발표한 회사가 매출 비중으로 절반을 넘으면 화면의 기준 달이 됩니다. 그 전에는 <b>순위 › 새 발표</b>에서 먼저 볼 수 있습니다.</li>
 <li><b>순위</b>는 이번 달 {BIG // 100_000}억 대만달러, 작년 같은 달 {BIG_PY // 100_000}억 대만달러 이상인 회사만 올립니다. 건설은 준공 때 매출이 한꺼번에 잡혀 뺐습니다.</li>
 <li><b>연속</b>은 전년보다 늘거나(+) 줄어든(−) 달이 몇 달째 이어졌는지, <b>최고</b>는 받아 둔 이력(2015년부터)에서 가장 큰 달인지입니다.</li>

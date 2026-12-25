@@ -30,6 +30,7 @@ def rev(code: str, ym: str, base: int) -> int:
 class Fake:
     def __init__(self):
         self.ym, self.fail, self.calls, self.quota, self.only = "2026-11", set(), [], 10 ** 9, None
+        self.fresh, self.out = "2026-11", set()       # 거래소 표보다 먼저 발표한 회사
 
     def table(self, mk: str) -> list[dict]:
         cos = dict(LISTED) if mk == "L" else {}
@@ -61,8 +62,8 @@ class Fake:
             c = params["data_id"]
             if c not in LISTED:
                 return {"data": []}
-            b, m, rows = LISTED[c][2], tr.FIRST_YM, []
-            while m <= self.ym:                                   # date 는 발표하는 달, revenue 는 원 단위
+            b, m, rows = LISTED[c][2], max(tr.FIRST_YM, tr.add_months(params["start_date"][:7], -1)), []
+            while m <= (self.fresh if c in self.out else self.ym):                                   # date 는 발표하는 달, revenue 는 원 단위
                 rows.append({"date": tr.add_months(m, 1) + "-01", "stock_id": c, "revenue": rev(c, m, b) * 1000, "revenue_month": int(m[5:]), "revenue_year": int(m[:4])})
                 m = tr.add_months(m, 1)
             return {"data": rows}
@@ -165,7 +166,7 @@ def test_a_truncated_table_is_not_taken_as_the_whole_market(src):
     con.close()
 
 
-def test_the_source_is_asked_hourly_only_while_results_come_out(src):
+def test_the_exchange_table_is_asked_hourly_only_when_it_is_due(src):
     _sync(src)
 
     def asked(now):
@@ -173,7 +174,58 @@ def test_the_source_is_asked_hourly_only_while_results_come_out(src):
         _sync(src, now, limit=0)
         return sum(u in tr.REV_URL.values() for u, _p in src.calls[n:])
     assert asked(NOW + timedelta(hours=2)) == 0 and asked(NOW + timedelta(hours=21)) == 4
-    assert asked(datetime(2027, 1, 5, 9, tzinfo=tr.KST)) == 4 and asked(datetime(2027, 1, 5, 10, tzinfo=tr.KST)) == 4
+    assert asked(datetime(2027, 1, 5, 9, tzinfo=tr.KST)) == 4 and asked(datetime(2027, 1, 5, 10, tzinfo=tr.KST)) == 0
+    assert asked(datetime(2027, 1, 12, 9, tzinfo=tr.KST)) == 4 and asked(datetime(2027, 1, 12, 10, tzinfo=tr.KST)) == 4      # 12월 표를 기다리는 때
+
+
+def test_a_company_shows_up_the_day_it_reports(src):
+    """거래소 표는 중순에 한 번 — 발표 당일 값은 회사마다 따로 받는다(사용자 2026-12-25 "TSMC 는 10일에 발표하면 10일에")."""
+    _filled(src)
+    src.fresh, src.out = "2026-12", {"2330"}
+    d10 = datetime(2027, 1, 10, 15, tzinfo=tr.KST)
+    r = _sync(src, d10, limit=20)
+    assert r["came"] == 1 and r["asked"] == 20
+    con = tr.connect()
+    d = page.payload(con)
+    assert d["new"] == "2026-12" and [f[:2] for f in d["fresh"]] == [["2330", "2027-01-10"]]
+    assert d["fresh"][0][2] == rev("2330", "2026-12", 400_000_000)
+    src.out = {"2330", "2408"}                                      # 이틀 뒤 다른 회사
+    _sync(src, d10 + timedelta(days=2), limit=600)
+    assert [f[:2] for f in page.payload(con)["fresh"]] == [["2408", "2027-01-12"], ["2330", "2027-01-10"]]
+    n = len(src.calls)
+    _sync(src, d10 + timedelta(days=2, hours=1), limit=20)
+    assert not {"2330", "2408"} & {p["data_id"] for u, p in src.calls[n:] if u == tr.FINMIND}      # 낸 회사는 다시 묻지 않는다
+    con.execute("UPDATE rev SET v=7 WHERE code='2330' AND ym='2026-12'")
+    con.commit()
+    src.ym = "2026-12"
+    _sync(src, d10 + timedelta(days=7), limit=0)                     # 거래소 표가 나오면 그 값이 덮고 본 날은 남는다
+    p = page.payload(con)
+    assert next(x for x in p["rows"] if x[0] == "2330")[7] == rev("2330", "2026-12", 400_000_000) and ["2330", "2027-01-10"] in [f[:2] for f in p["fresh"]]
+    con.close()
+
+
+def test_supply_chain_companies_are_asked_first_and_everyone_gets_a_turn(src):
+    con = tr.connect()
+    tr.pull_official(con, get=src, now=NOW)
+    now = datetime(2027, 1, 6, 9, tzinfo=tr.KST)
+    fast, rest = tr.pending(con, now)
+    assert set(fast[:4]) == {"2330", "2317", "2408", "2344"} and len(fast) + len(rest) == sum(v for k, v in tr.MIN_ROWS.items() if k != "P") + len(LISTED)
+    tr.pull_fresh(con, fast[0], get=src, now=now)
+    again, _r = tr.pending(con, now + timedelta(hours=1))
+    assert again[-1] == fast[0]                                     # 방금 물은 회사는 맨 뒤로
+    con.close()
+
+
+def test_year_to_date_is_added_up_before_the_exchange_table(src):
+    _filled(src)
+    con = tr.connect()
+    con.execute("DELETE FROM cum")
+    con.commit()
+    d = page.payload(con)
+    r = next(x for x in d["rows"] if x[0] == "2330")
+    a, b = (sum(rev("2330", f"{y}-{i:02d}", 400_000_000) for i in range(1, 12)) for y in (2026, 2025))
+    assert r[10] == pytest.approx((a - b) / b * 100, abs=.06)
+    con.close()
 
 
 def test_the_free_quota_stops_and_the_next_run_goes_on(src):
