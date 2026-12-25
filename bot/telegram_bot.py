@@ -1193,7 +1193,8 @@ _SITES_TEXT = """🔗 <b>참고 사이트</b>
  • <a href="https://us-screener-two.vercel.app/?v=2">미국기업 스크리너</a>
  • <a href="https://kr-screener-nine.vercel.app/">한국기업 스크리너</a>
  • <a href="https://hft.md/">Learn Quant</a>
- • <a href="https://seso.kr/report">seso report</a>"""
+ • <a href="https://seso.kr/report">seso report</a>
+ • <a href="https://ramp.com/">ramp</a>"""
 
 
 # Section divider used throughout _HELP_TEXT. Must match the literal
