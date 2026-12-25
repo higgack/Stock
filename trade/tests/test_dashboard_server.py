@@ -35,9 +35,7 @@ class PublicShareGateTests(unittest.TestCase):
         os.environ["TRADE_DASHBOARD_PUBLIC_TOKEN"] = "TESTTOKEN"
         os.environ.pop("TRADE_DASHBOARD_TOKEN", None)
         # Force fresh import so module-level constants pick up env
-        import importlib, sys
-        if "trade.dashboard_server" in sys.modules:
-            del sys.modules["trade.dashboard_server"]
+        import importlib
         from trade import dashboard_server as srv
         srv = importlib.reload(srv)
         cls.srv_mod = srv

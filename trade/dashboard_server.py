@@ -230,6 +230,20 @@ def _api_company_report(q: str, mode: str, leaf: str = "", direction: str = "") 
         return {"ok": False, "error": str(exc)}
 
 
+def _api_export(what: str, qs: dict) -> dict | None:
+    """🌏 한국 수출 화면의 API — 모르는 이름이면 None(404). 실패는 화면이 읽을 사유로."""
+    from trade import export_flow_page as p
+    fn = {"item": lambda: p.api_item(qs.get("key", "")), "country": lambda: p.api_country(qs.get("cc", "")),
+          "company": lambda: p.api_company(qs.get("name", "")), "search": lambda: p.api_search(qs.get("q", ""))}.get(what)
+    if fn is None:
+        return None
+    try:
+        return fn()
+    except Exception as exc:                                   # noqa: BLE001
+        log.exception("한국 수출 API %s 실패", what)
+        return {"ok": False, "why": f"처리 중 오류가 났습니다({type(exc).__name__})."}
+
+
 def _api_period_report(ym: str, mode: str) -> dict:
     """GET /api/period_report?ym=&mode=free|llm|channel — 전체 기간(월) 수출입 시장
     보고서 (사용자 2026-06-17 '전체를 다뽑을수 있게, 5월전체 식, 수출입 관계 고려').
@@ -341,6 +355,9 @@ class GatedHandler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):  # noqa: N802 — stdlib signature
         if not self._gates_pass():
             return
+        # 화면은 상대 경로(api/…)로 부른다 — /dashboard/ 로 직접 열면 /dashboard/api/… 로 온다(NOAH 프록시는 /api/ 로 보낸다).
+        if self.path.startswith("/dashboard/api/"):
+            self.path = self.path[len("/dashboard"):]
         # API endpoints take precedence over static file serving.
         if self.path.startswith("/api/"):
             self._serve_api()
@@ -448,6 +465,13 @@ class GatedHandler(http.server.SimpleHTTPRequestHandler):
             from urllib.parse import parse_qs, urlparse
             qs = parse_qs(urlparse(self.path).query)
             payload = _api_report_archive_send((qs.get("file", [""])[0] or "").strip())
+        elif path.startswith("/api/export_"):
+            from urllib.parse import parse_qs, urlparse
+            qs = parse_qs(urlparse(self.path).query)
+            payload = _api_export(path[len("/api/export_"):], {k: (v[0] or "").strip()[:200] for k, v in qs.items()})
+            if payload is None:
+                self.send_error(404)
+                return
         elif path == "/api/kg_approve":
             from urllib.parse import parse_qs, urlparse
             qs = parse_qs(urlparse(self.path).query)

@@ -1,0 +1,14 @@
+[Unit]
+Description=한국 수출 수집 — 하루 세 번 점검(새 달·모자란 것만 받는다)
+
+[Timer]
+# 설치 직후 첫 수집(OnActiveSec) + KST 10:20 · 14:20 · 18:20 (UTC 로 적는다).
+OnActiveSec=2min
+OnCalendar=*-*-* 01:20:00 UTC
+OnCalendar=*-*-* 05:20:00 UTC
+OnCalendar=*-*-* 09:20:00 UTC
+Unit=trade-bot-export-flow.service
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -3153,3 +3153,20 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 - 픽스처는 **스크린샷 재구성**이다 — 실물 바이트(특히 해시태그 줄·링크 모양)는 배포 뒤 첫 실물로 대조할 것(#155·#334). 해시태그가 둘 이상이거나 없으면 링크가 없다(평문).
 - 해시태그가 ▶️ 회사의 심볼이라는 것은 첫 캡션 한 장(`#P` = Everpure 의 NYSE 심볼, 회사 보도자료로 확인)의 모양에 기댄다 — 라벨 줄·이름 태그는 출처 판정이 거르지만, **홀로 선 테마 태그**(`#AI` 한 줄)는 심볼과 모양이 같아 못 가른다(그때 심볼이 하나뿐이면 테마가 링크가 된다).
 - 미국 품목(HS) 기준 **수출** 페이지는 없다 — 대시 없는 `수출 미국` 캡션은 여전히 드랍되고 `backfill_badonion --show-irrelevant` 에 남는다(#332).
+
+## 🌏 한국 수출 — 품목·나라·공장 지역 (`trade/tests/test_export_flow.py`)
+
+가짜 원천(`trade/tests/fake_customs.py`)은 2026-12-25 VM 실측 응답 모양(총계 행 · 천 달러 · 쉼표 · `-0`)을 그대로 흉내 낸다. 네트워크 0.
+
+| 계약 | 테스트 |
+|---|---|
+| 목록의 HS 코드가 실재하고 두 품목이 같은 코드를 세지 않는다 | `test_every_catalog_prefix_exists_and_nothing_is_counted_twice` |
+| 행정구역 개편(인천·광주·전남·군위)과 특별자치도 이름이 한 지역으로 이어진다 | `test_region_names_land_on_one_id_across_reorganisations` · `test_region_amounts_are_thousand_dollars_…` |
+| 지역 합이 전국 금액과 안 맞으면(0.6~1.15 밖) 싣지 않는다 | `test_regions_are_hidden_when_they_do_not_add_up` |
+| 응답이 잘리면 총계와 맞을 때까지 기간을 쪼갠다 | `test_a_truncated_answer_is_split_until_it_adds_up` |
+| 새 달이 나오기 전엔 다시 묻지 않고, 나오면 최근 12개월만 · 하루 상한에서 멈추고 이어 받는다 | `test_nothing_is_asked_again_…` · `test_the_daily_cap_…` |
+| 목록 밖 품목은 뒤에서 한 번만 받는다 · 모르는 코드는 문장으로 답한다 | `test_an_item_outside_the_catalog_…` · `test_an_unknown_code_…` |
+| 본사·연구소 주소를 공장으로 세지 않는다 · 잠깐 실패가 알던 공장을 지우지 않는다 | `test_factories_are_read_and_offices_are_not` · `test_a_brief_failure_…` |
+| 화면이 품목·나라·회사·검색·빈칸 사유를 그린다(node 로 실행) · 쓰는 클래스는 전부 CSS 가 있다 | `test_the_browser_*` · `test_page_ships_data_map_and_every_class_it_uses` |
+
+못 보는 것: 실제 사업보고서에서 공장 위치를 얼마나 맞히는지(`python -m trade.factory_sites --why 회사` 로 잰다) · 실제 원천의 지역 합 비율(`python -m trade.export_flow --check`).
