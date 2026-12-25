@@ -171,6 +171,82 @@ def test_the_afternoon_only_finishes_what_failed(box):
     assert len(asked) == 13
 
 
+def test_gemini_steps_in_only_in_the_afternoon(box):
+    seen = []
+    _run(box, ask=lambda p, **k: seen.append(k["backup"]) or ("", "구독 한도가 찼습니다", ""))
+    assert seen == [False] * 5 and "오후 1시 30분에 다시" in st.CHAINS[1].payload(NOW)["scan"]
+    _run(box, now=NOW + timedelta(hours=6), ask=lambda p, **k: seen.append(k["backup"]) or ("[]", "", "Gemini"))
+    assert seen[5:] == [True] * 5 and "Gemini 가 대신" in st.CHAINS[1].payload(NOW)["scan"]
+
+
+def test_the_backup_order_and_cost_tag(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    from bot import claude_sub, expert_view, usage_tracker
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    got = {"c": [], "g": []}
+    claude = {"r": ("[]", "", "sonnet")}
+    monkeypatch.setattr(claude_sub, "ready", lambda: True)
+    monkeypatch.setattr(claude_sub, "ask", lambda p, **k: got["c"].append(k) or claude["r"])
+    monkeypatch.setattr(expert_view, "call_ai", lambda p, **k: got["g"].append(k) or ("```json\n[]\n```", ""))
+    ask = lambda b: cm.ask_ai("p", system="s", label="x", backup=b)                       # noqa: E731
+    assert ask(True) == ("[]", "", "Claude") and got["g"] == [] and got["c"][0]["models"] == ("sonnet",) and got["c"][0]["search"] is True
+    claude["r"] = ("", "한도", "")
+    assert ask(False) == ("", "한도", "") and got["g"] == []
+    assert ask(True)[2] == "Gemini" and got["g"][0]["search"] is True and got["g"][0]["subsystem"] in usage_tracker.AUX_COST_SUBSYSTEMS
+    claude["r"] = ("표로 정리했습니다", "", "sonnet")                                       # 답이 깨져도 백업
+    assert ask(True)[2] == "Gemini"
+    monkeypatch.setattr(expert_view, "call_ai", lambda p, **k: ("", "AI 거절"))
+    t, why, by = ask(True)
+    assert (t, by) == ("", "") and "Claude:" in why and "AI 거절" in why
+    monkeypatch.setattr(claude_sub, "ready", lambda: False)
+    assert "연결이 없음" in ask(False)[1]
+
+
+def test_a_temporary_search_address_is_resolved(monkeypatch):
+    import requests
+
+    class R:
+        headers = {"location": "https://news.example/1"}
+
+        def close(self):
+            pass
+    monkeypatch.setattr(cm, "_public", lambda u: None)
+    monkeypatch.setattr(requests, "get", lambda u, **k: R())
+    tmp = "https://vertexaisearch.cloud.google.com/grounding-api-redirect/abc"
+    assert cm.landing(tmp) == "https://news.example/1" and cm.landing("https://a.example/2") == "https://a.example/2"
+    q = "효성중공업은 AI 데이터센터 변압기 공급 계약을 맺었다고 밝혔다."
+    x = {"tk": "298040.KS", "part": "trafo", "who": "고객", "stage": "order", "ym": "2026-12", "text": "AI 데이터센터 변압기 계약.", "quote": q, "url": tmp}
+    asked = []
+    c, _q, _co = st.CHAINS[1].accept(x, get=lambda u: asked.append(u) or q + " 본문을 채우는 문장입니다." * 40, now=NOW)
+    assert c.url == "https://news.example/1" and asked == [c.url]                          # 끊길 주소를 근거로 남기지 않는다
+    monkeypatch.setattr(R, "headers", {})
+    with pytest.raises(cm.Unreadable):
+        cm.landing(tmp)
+
+
+def test_numbers_are_checked_against_korean_pages(box, capsys):
+    pad = "본문을 채우는 문장입니다. " * 40
+    assert cm.lost_numbers("3,865억원 계약. 2028년 8월까지.", pad + "3865억원 규모, 2028년") == []
+    assert cm.lost_numbers("3,865억원 계약.", pad + "3,685억원") == ["3865"] and cm.lost_numbers("293억 달러", "orders of $29.3 billion " * 40) == []
+    c = st.CHAINS[1]
+    con = c.connect()
+    c.verify(con, now=NOW, get=lambda u: pad + "효성중공업 AI 데이터센터 변압기 3,685억원 2028년 2029년", until=9e18)
+    con.close()
+    r = next(x for x in c.payload(NOW)["cos"] if x["t"] == "298040.KS")
+    assert r["c"] and r["c"][0]["ok"] == 1                                                 # 화면에서 빼지는 않는다
+    c.check(out=print)
+    assert "숫자 확인 필요 — 효성중공업 · 원문에 없는 숫자: 3865" in capsys.readouterr().out
+
+
+def test_a_code_pointing_at_another_company_is_reported(monkeypatch):
+    import bot.dart_client as dc
+    from types import SimpleNamespace
+    monkeypatch.setattr(dc, "get_dart", lambda: SimpleNamespace(stock_code_to_name=lambda c: {"298040": "효성중공업", "267260": "에이치디현대일렉트릭", "010120": "다른회사"}.get(c)))
+    w = st.CHAINS[1].wrong_names()
+    assert len(w) == 1 and "LS일렉트릭 ↔ DART 다른회사" in w[0]
+
+
 def test_the_archive_is_read_once_for_all_layers(box, monkeypatch):
     import bot.dart_feed as df
     days = []
@@ -215,6 +291,7 @@ def test_a_long_digest_fits_one_message(box):
 def test_the_overview_says_what_it_has(box):
     d, _p = st.overview(NOW)
     h = page.render(d)
+    assert "점검 기록 없음" in h and "5층 — 아직 조사하지 않았습니다" in h
     assert "아직 모으는 중" in h and "아직 받지 못했습니다" in h and "None" not in h
     for i, y in enumerate(LAYERS):
         _nums({c.tk: 10.0 * (i + 1) for c in y.topic.cos})

@@ -28,6 +28,9 @@ log = logging.getLogger("bot.chain_map")
 KST = timezone(timedelta(hours=9))
 GAP = timedelta(days=1)               # 실행은 매주 월요일(타이머). 이 간격은 하루에 두 번 돌 때 AI·매출을 다시 부르지 않게 한다
 RETRY = timedelta(hours=4)            # AI 조사가 실패했을 때 이만큼 지나면 다시 한다
+BACKUP_HOUR = 13                      # 이 시각부터는 Claude 가 막혔을 때 Gemini(유료)로 대신한다 — 아침에 막힌 한도는 다섯 시간이면 풀린다
+MODELS = ("sonnet",)                  # 사용자 2026-12-24 — 조사·요약은 Sonnet. Opus 는 같은 한도를 훨씬 빨리 쓴다
+GEMINI = "gemini-2.5-pro"
 KEEP_DAYS = 540                      # 새로 찾은 근거를 두는 기간
 OLD_MONTHS = 12                      # 이보다 오래된 근거는 '오래됨' 으로 적는다
 # 단계마다 문장에 있어야 할 말 — 없으면 한 단계씩 낮춘다
@@ -233,6 +236,64 @@ def dart_url(i: str) -> str:
     return f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={i}"
 
 
+def rows_of(text: str) -> list | None:
+    m = re.search(r"\[.*\]", text or "", re.S)
+    try:
+        xs = json.loads(m.group(0)) if m else None
+    except ValueError:
+        return None
+    return xs if isinstance(xs, list) else None
+
+
+def ask_ai(prompt: str, *, system: str, label: str, backup: bool) -> tuple[str, str, str]:
+    """(글, 실패 사유, 쓴 AI). Claude 구독 먼저. `backup` 이면 막혔거나 답이 깨졌을 때 Gemini(유료, 웹 검색)로 한 번 더."""
+    from bot import claude_sub
+    text, why = "", "Claude 구독 연결이 없음"
+    if claude_sub.ready():
+        from bot.brief_ai import WAIT_SEC, _turn
+        try:
+            with _turn(WAIT_SEC) as mine:                        # Claude 프로세스는 서버에서 한 번에 하나
+                text, why, _m = claude_sub.ask(prompt, system=system, timeout=900, search=True, models=MODELS, label=label) if mine else ("", "다른 작업이 Claude 를 쓰는 중", "")
+        except Exception as exc:                                 # noqa: BLE001 — Claude 쪽 문제로 백업까지 막히면 안 된다
+            why = f"{type(exc).__name__}: {exc}"
+        if rows_of(text) is not None:
+            return text, "", "Claude"
+        why = why or "답을 읽지 못함"
+        log.warning("%s: Claude 실패 — %s", label, why)
+    if not backup:
+        return "", why, ""
+    from bot.expert_view import call_ai
+    text, miss = call_ai(system + "\n\n" + prompt, model=GEMINI, search=True, thinking=4096, retries=(20,), subsystem="chain_scan")
+    if rows_of(text) is not None:
+        return text, "", "Gemini"
+    return "", f"Claude: {why[:60]} / Gemini: {(miss or '답을 읽지 못함')[:80]}", ""
+
+
+def landing(url: str) -> str:
+    """Gemini 검색이 적어 준 임시 주소(한 달쯤 뒤 끊긴다)를 진짜 주소로."""
+    if urlparse(url).hostname != "vertexaisearch.cloud.google.com":
+        return url
+    import requests
+    _public(url)
+    try:
+        r = requests.get(url, timeout=15, allow_redirects=False, stream=True)
+        to = urljoin(url, r.headers.get("location") or "")
+        r.close()
+    except requests.RequestException as exc:
+        raise Unreadable(type(exc).__name__) from None
+    if not to or urlparse(to).hostname == urlparse(url).hostname:
+        raise Unreadable("임시 주소가 어디로 가는지 알 수 없습니다")
+    return to
+
+
+def lost_numbers(claim: str, page: str) -> list[str]:
+    """근거에 적은 숫자 가운데 한국어 원문에 없는 것 — 외국어 원문은 단위가 달라(293억 ↔ 29.3 billion) 재지 않는다."""
+    if len(re.findall(r"[가-힣]", page)) < 200:
+        return []
+    have = set(re.findall(r"\d+(?:\.\d+)?", page.replace(",", "")))
+    return [n for n in dict.fromkeys(re.findall(r"\d+(?:\.\d+)?", claim.replace(",", ""))) if len(n) > 1 and n not in have]
+
+
 class Chain:
     """주제 하나. 목록(`T`)만 바꿔 끼우면 수집·대조·취소·화면 자료가 같은 규칙으로 나온다."""
 
@@ -289,6 +350,8 @@ class Chain:
                     raise p
                 why = confirm(p, self.BY_TK[c.tk], self.ABOUT, self.T.about_word)
                 ok = 0 if why else 1
+                if ok and (ns := lost_numbers(c.text, p)):           # 화면에서 빼지는 않는다 — 점검이 사람에게 보인다
+                    why = "원문에 없는 숫자: " + ", ".join(ns[:5])
             except Unreadable as exc:
                 ok, why = 2, str(exc)                                # 2 = 못 읽음
             with con:
@@ -343,6 +406,7 @@ class Chain:
             raise ValueError("인용문 없음")
         co = self.BY_TK.get(f["tk"]) or Co(f["tk"], f["name"][:24], f["en"].replace(";", " ").replace("|", " ")[:60], (f["part"],), "")
         try:
+            f["url"] = landing(f["url"])
             t = get(f["url"])
             why = confirm(t, co, self.ABOUT, self.T.about_word, f["quote"])
         except Unreadable as exc:
@@ -354,26 +418,18 @@ class Chain:
         return Claim(f["tk"], f["part"], f["who"][:40] or "비공개", f["stage"] if old else grade(f["quote"], f["stage"]), f["ym"], f["text"][:220], f["url"], cid(old) if old else ""), f["quote"][:300], co
 
     def scan(self, con: sqlite3.Connection, *, now: datetime, ask=None, get=fetch) -> str:
-        """실행마다 한 번 · 구독 한도만. 실패하면 다음 실행 때 다시."""
+        """실행마다 한 번. 아침에는 구독 한도만, 오후 1시부터는 막히면 Gemini 가 대신한다."""
         last = _meta(con, "scan_at")
         if last and now - datetime.fromisoformat(last) < GAP:
             return ""
-        if ask is None:
-            from bot import claude_sub
-            if not claude_sub.ready():
-                return _meta(con, "scan", "Claude 구독 연결이 없어 새 근거를 찾지 않았습니다")
-            ask = claude_sub.ask
         _meta(con, "scan_at", now.isoformat())
         known = {cid(c): c for c, _q, _a, _c in self.claims(con)}
-        text, why, _m = ask(self.scan_prompt(list(known.values()), now.strftime("%Y-%m-%d")), system=self.SYSTEM, timeout=900, search=True, label=self.T.key + "_scan")
-        m = re.search(r"\[.*\]", text or "", re.S)
-        try:
-            xs = json.loads(m.group(0)) if m else None
-        except ValueError:
-            xs = None
-        if not isinstance(xs, list):
+        backup = now.hour >= BACKUP_HOUR
+        text, why, by = (ask or ask_ai)(self.scan_prompt(list(known.values()), now.strftime("%Y-%m-%d")), system=self.SYSTEM, label=self.T.key + "_scan", backup=backup)
+        xs = rows_of(text)
+        if xs is None:
             _meta(con, "scan_at", (now - GAP + RETRY).isoformat())     # 한도가 찼거나 답이 깨졌다 — 오후 실행이 다시 한다
-            return _meta(con, "scan", f"{now:%m-%d} 새 근거를 찾지 못했습니다({(why or '답을 읽지 못함')[:80]})")
+            return _meta(con, "scan", f"{now:%m-%d} 새 근거를 찾지 못했습니다({(why or '답을 읽지 못함')[:140]})" + ("" if backup else " · 오후 1시 30분에 다시 찾습니다"))
         got, drop = 0, []
         for x in xs[:12]:
             try:
@@ -390,7 +446,7 @@ class Chain:
             got += 1
         with con:
             con.execute("DELETE FROM claim WHERE at<?", ((now - timedelta(days=KEEP_DAYS)).isoformat(),))
-        return _meta(con, "scan", f"{now:%m-%d} 조사 · 새 근거 {got}건" + (f" · 원문 대조에서 {len(drop)}건 버림" if drop else ""))
+        return _meta(con, "scan", f"{now:%m-%d} 조사{'(Gemini 가 대신)' if by == 'Gemini' else ''} · 새 근거 {got}건" + (f" · 원문 대조에서 {len(drop)}건 버림" if drop else ""))
 
     def claims(self, con: sqlite3.Connection) -> list[tuple[Claim, str, str, Co]]:
         """(근거, 인용문, 더한 날, 회사) — 첫 목록은 인용문·날짜가 비어 있다."""
@@ -610,6 +666,17 @@ class Chain:
         e = html.escape
         return f"{self.T.emoji} <b>{self.T.title} 새 소식</b>\n" + "\n".join(f"• <b>{e(co.name)}</b> [{self.stage(c.stage)}] {e(c.text)} <a href=\"{e(c.url)}\">원문</a>" for c, _a, co in xs[:limit]) + (f"\n… 그 밖에 {len(xs) - limit}건" if len(xs) > limit else ""), new
 
+    def wrong_names(self) -> list[str]:
+        """코드가 가리키는 회사와 목록의 이름이 다른 한국 종목(DART 회사 목록과 대조). 목록을 못 읽으면 빈 목록."""
+        from bot.dart_client import get_dart
+        dart, bad = get_dart(), []
+        for c in self.COS:
+            if c.tk.endswith((".KS", ".KQ")):
+                real = dart.stock_code_to_name(c.tk[:6]) if dart else None
+                if real and not any(squash(n) in squash(real) or squash(real) in squash(n) for n in names(c)):
+                    bad.append(f"{c.tk} 목록 {c.name} ↔ DART {real}")
+        return bad
+
     def check(self, out=print) -> int:
         if not self.db_path().exists():
             out("❓ 아직 한 번도 받지 않았습니다")
@@ -630,6 +697,11 @@ class Chain:
         out(f"{'✅' if ok and not bad else '❌' if bad else '❓'} 첫 목록 근거 {len(self.CLAIMS)}건 — 원문과 맞음 {len(ok)} · 어긋남 {len(bad)} · 못 읽음 {len(un)} · 아직 {len(self.CLAIMS) - len(chk)} / 그 뒤 더한 근거 {extra}건")
         for i, w in bad + un:
             out(f"   {'❌' if (i, w) in bad else '⚠️'} {self.BY_TK[by[i].tk].name} — {w} · {by[i].url}")
+        for i, w in ok:
+            if w:
+                out(f"   ⚠️ 숫자 확인 필요 — {self.BY_TK[by[i].tk].name} · {w} · {by[i].url}")
+        for w in self.wrong_names():
+            out(f"   ⚠️ 이름이 달라 종목코드 확인 필요(영문·한글 표기 차이면 정상) — {w}")
         n = {k: sum(x["kind"] == k for x in ds) for k in ("order", "rb", "end")}
         out(f"{'✅' if dat else '❌'} DART 공급계약 — 마지막 확인 {dat or '없음'} · {self.T.short} {n['order']} · 용도 미상 {n['rb']} · 해지 {n['end']}")
         for x in ds[:8]:

@@ -116,7 +116,7 @@ PRY.MI|프리즈미안|Prysmian|cable|초고압 케이블
 5802.T|스미토모전기|住友電気;Sumitomo Electric|cable|전선·광케이블
 1519.TW|화청전기(華城)|華城;Fortune Electric|trafo|미국향 변압기
 1513.TW|중흥전기(中興電)|中興電;Chung-Hsin|swg|차단기
-1503.TW|스린전기(士林電機)|士林電機;Shihlin|trafo swg|변압기·배전
+1503.TW|스린전기(士林電機)|士林電機;士電;Shihlin|trafo swg|변압기·배전
 """)
 _L1 = _claims("""
 298040.KS|trafo|미국 빅테크 두 곳(비공개)|order|2026-09|AI 데이터센터에 들어갈 초고압 변압기 3,865억원 공급 계약. 납품은 2028년 8월과 2029년 2월까지다.|https://www.etoday.co.kr/news/view/2634638
@@ -306,7 +306,7 @@ MPWR|모놀리식 파워|Monolithic Power|power|전력 반도체
 VICR|바이코|Vicor|power|전원 모듈
 STX|시게이트|Seagate|stor|하드디스크
 WDC|웨스턴디지털|Western Digital|stor|하드디스크
-PSTG|퓨어스토리지|Pure Storage;Everpure|stor|플래시 저장 시스템
+P|에버퓨어(옛 퓨어스토리지)|Everpure;Pure Storage|stor|플래시 저장 시스템
 5803.T|후지쿠라|フジクラ;Fujikura|opt|광섬유·커넥터
 6981.T|무라타|村田;Murata|pcb|적층세라믹콘덴서
 6367.T|다이킨|ダイキン;Daikin|cool|칠러

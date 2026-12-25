@@ -130,7 +130,7 @@ def test_the_weekly_search_uses_the_plan_and_keeps_only_checked(con):
         calls.append(k)
         return "결과: " + json.dumps([X, {**X, "tk": "ABC", "name": "가짜", "en": "Fake Co"}, "깨진 것"]), "", "m"
     assert "새 근거 1건" in hm.scan(con, now=NOW, ask=ask, get=lambda u: Q + PAD)
-    assert calls[0]["label"] == "humanoid_scan" and calls[0]["search"] is True
+    assert calls[0]["label"] == "humanoid_scan" and calls[0]["backup"] is False      # 오전에는 요금 드는 백업을 부르지 않는다
     assert hm.scan(con, now=NOW + timedelta(hours=3), ask=ask, get=lambda u: Q + PAD) == "" and len(calls) == 1
     hm.scan(con, now=NOW + timedelta(days=7), ask=ask, get=lambda u: Q + PAD)
     assert con.execute("SELECT COUNT(*) FROM claim").fetchone()[0] == 1            # 같은 근거를 두 번 넣지 않는다

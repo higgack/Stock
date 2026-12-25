@@ -39,6 +39,8 @@ def main(argv: list[str] | None = None) -> int:
     from bot.humanoid_page import regenerate
     regenerate()
     MAP.sync(out=lambda s: print(s, flush=True))
+    from bot.feed_health import mark
+    mark("humanoid")
     try:
         from bot.data_digest import deliver
         con = MAP.connect()

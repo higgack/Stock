@@ -1,7 +1,7 @@
 """🎂 AI 5단 — 다섯 층(`bot.ai_layers`)을 같은 규칙(`bot.chain_map`)으로 돌리고, 층끼리 견준다.
 
-매주 월요일 07:30 한 번(`deploy/humanoid.timer`, 휴머노이드 다음 차례). AI 는 층마다 한 번, Claude 구독 한도만 쓴다.
-한도가 차서 못 한 층은 같은 날 13:30 실행이 이어서 한다 — 이미 끝난 층은 다시 부르지 않는다.
+매주 월요일 07:30 한 번(`deploy/humanoid.timer`, 휴머노이드 다음 차례). AI 는 층마다 한 번, Claude 구독 한도로 한다.
+한도가 차서 못 한 층은 같은 날 13:30 실행이 이어서 하고, 그때도 막히면 Gemini 가 대신한다 — 이미 끝난 층은 다시 부르지 않는다.
 
   cd ~/stock && .venv/bin/python -m bot.ai_stack --check
 """
@@ -173,6 +173,8 @@ def digest(done: str) -> tuple[str, str]:
 
 
 def check(out=print) -> int:
+    from bot.feed_health import note
+    out(note("ai_stack"))
     bad = 0
     for y in LAYERS:
         out(f"\n━━ {y.no}층 {html.unescape(y.topic.title)}")
@@ -199,6 +201,8 @@ def main(argv: list[str] | None = None) -> int:
     env_key("DART_API_KEY")
     regenerate()
     sync(out=lambda s: print(s, flush=True), redraw=regenerate)
+    from bot.feed_health import mark
+    mark("ai_stack")
     try:
         from bot.data_digest import deliver
         deliver("ai", digest)
