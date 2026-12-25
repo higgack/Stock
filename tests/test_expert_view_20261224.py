@@ -1348,3 +1348,97 @@ def test_number_check_sends_the_short_material(ev, yoon, reads, claude):
     ev.fix_numbers(yoon, {"summary": "코스피가 8888 갑니다."}, "## 발언\n" + talk + "\n## 시장\n코스피 5,000", ev.Meter())
     sent = claude["calls"]()[0]["in"]
     assert "코스피 5,000" in sent and sent.count("- 2026-12-01") <= ev.NEAR
+
+
+# ── 2026-12-25 첫 여섯 분 `--show` 점검 ─────────────────────────────────────────
+def test_title_day(ev):
+    f = ev.title_day
+    assert f("경제 뉴스브리핑｜윤지호의 경제쇼｜KBS 261204 방송", "2026-12-10") == "2026-12-04"
+    assert f("급하면 안 됩니다 (윤지호) | 인포맥스라이브 2026년 11월 3일 방송", "2026-11-24") == "2026-11-03"
+    assert f("통화정책방향 관련 총재 기자간담회 (2026.10.22)", "2026-10-26") == "2026-10-22"
+    assert f("이유 [촬영일 26.11.20]", "2026-11-24") == "2026-11-20"
+    for t in ("이데일리TV 12/17", "2026년 11월 3일 선거가 바꾼 것", "KBS 261204 방송", "코스피 261399 방송", "", None):
+        assert f(t, "2026-12-04") is None, t                                # 근거 없는 숫자·주제로 든 날·올린 날과 같은 날
+    assert f("KBS 250104 방송", "2026-12-04") is None                       # 아주 옛것은 검색으로 확인한다
+
+
+def test_late_uploads_are_counted_on_the_day_they_were_said(ev):
+    st = ev.load("ackman")
+
+    def vid(k, date, **x):
+        st["videos"][k * 11] = rec = {"status": "ok", "date": date, "title": f"대담 {k}", "channel": "CNBC", "points": [{"t": "", "kind": "전망", "asset": "", "text": f"{k} 말", "quote": ""}], **x}
+        ev.add_evidence(st, ev.video_rows(k * 11, rec), TODAY)
+    vid("a", "2026-12-04")
+    vid("b", "2026-11-25")
+    vid("c", "2026-12-15")
+    vid("d", "2026-12-10", title="경제쇼 KBS 261204 방송")
+    vid("e", "2026-12-20", third=True, title="해설 KBS 261204 방송")
+    ev.add_evidence(st, [{"date": "2026-12-07", "src": "RAG", "title": "녹취", "url": "https://t/1", "kind": "전망", "text": "글 말"}], TODAY)
+    st["talks"] = {"a" * 11: "2026-09", "b" * 11: "2026-11-03", "c" * 11: "2026-12", "https://t/1": "2026-11-17"}
+    assert ev.settle_dates(st) == 4 and ev.settle_dates(st) == 0
+    day = {e["text"]: e["date"] for e in st["evidence"]}
+    assert day == {"a 말": "2026-09-30", "b 말": "2026-11-03", "c 말": "2026-12-15", "d 말": "2026-12-04", "e 말": "2026-12-20", "글 말": "2026-11-17"}
+    assert st["videos"]["a" * 11]["date"] == "2026-09-30" and st["videos"]["a" * 11]["posted"] == "2026-12-04"
+    assert [e["date"] for e in st["evidence"]] == sorted(day.values(), reverse=True)
+
+
+def test_dates_are_settled_in_the_run(ev, yoon, wired, monkeypatch):
+    monkeypatch.setattr(ev, "talk_dates", lambda ex, st, today, m: st.setdefault("talks", {}).update({k: "2026-12-10" for k in st["videos"]}) or "")
+    r = ev.update_expert(yoon, NOW)
+    assert any("실제로 말한 날로" in n for n in r["notes"]) and {e["date"] for e in ev.load("yoon_jiho")["evidence"]} == {"2026-12-10"}
+
+
+def test_rare_speaker_always_sees_the_long_window(ev):
+    rows = [{"date": "2026-12-20", "src": "뉴스", "title": f"t{i}", "url": f"https://n/{i}", "text": f"말{i}", "kind": "전망"} for i in range(20)]
+    for key, n in (("druckenmiller", 100), ("howard_marks", 100), ("fed_chair", 100), ("ackman", 31), ("yoon_jiho", 31)):
+        st = ev.load(key)
+        ev.add_evidence(st, rows, TODAY)
+        assert ev.span_days(st, TODAY) == n, key
+    from bot.expert_view_page import render_page
+    st = ev.load("druckenmiller")
+    ev.add_evidence(st, rows, TODAY)
+    st["views"] = [dict(ev.parse_view(json.dumps(_view())), at="2026-12-24T10:00+09:00", ids=[], span=100)]
+    assert "본인 출연이 드물어" in render_page({x["key"]: ev.load(x["key"]) for x in ev.EXPERTS} | {"druckenmiller": st}, NOW)
+
+
+def test_same_broadcast_is_counted_once(ev):
+    st = ev.load("yoon_jiho")
+    t = "자금난에 중단되는 AI데이터센터, 젠슨황 나비효과 어디까지"
+    for k, date, title, sec in (("a", "2026-12-11", t, 1500), ("b", "2026-12-22", t + "!", None), ("c", "2026-12-12", t, 3000),
+                                ("d", "2026-12-13", "짧은 제목", None), ("e", "2026-12-14", "짧은 제목", None)):
+        st["videos"][k * 11] = rec = {"status": "ok", "date": date, "title": title, "sec": sec, "channel": "x",
+                                      "points": [{"t": "", "kind": "전망", "asset": "", "text": f"{k} 말", "quote": ""}]}
+        ev.add_evidence(st, ev.video_rows(k * 11, rec), TODAY)
+    assert {e["text"] for e in ev.window(st, TODAY)[0]} == {"a 말", "c 말", "d 말", "e 말"}      # 길이가 다른 것·짧은 제목은 다른 방송일 수 있다
+    assert len(ev.own_ids(st, TODAY)) == 4
+
+
+def test_locked_library_is_read_again(tmp_path, monkeypatch):
+    import sqlite3
+
+    from bot import expert_library as lib
+    n = []
+
+    def busy(names, since):
+        n.append(1)
+        if len(n) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return []
+    monkeypatch.setenv("TRADINGAGENTS_THESIS_DATA", str(tmp_path))
+    (tmp_path / "meta.db").write_text("")
+    monkeypatch.setattr(lib, "RETRY", 0)
+    monkeypatch.setattr(lib, "SOURCES", [("RAG", busy)])
+    assert lib.find(["x"], "2026-12-01") == ([], {"RAG": 0}, []) and len(n) == 2
+
+    def dead(names, since):
+        raise sqlite3.OperationalError("disk I/O error")
+    monkeypatch.setattr(lib, "SOURCES", [("RAG", dead)])
+    assert lib.find(["x"], "2026-12-01")[2] == ["RAG: OperationalError(disk I/O error)"]
+
+
+def test_unreachable_video_says_so_in_words(ev, yoon, monkeypatch):
+    monkeypatch.setattr(ev, "yt_meta", lambda *a, **k: {})
+    monkeypatch.setattr("bot.youtube_transcript.fetch_youtube_transcript", lambda *a, **k: "")
+    monkeypatch.setattr(ev, "_ask_video", lambda *a: ("", "AI 거절(ClientError: 403 PERMISSION_DENIED. {'error': 1})"))
+    r = ev.read_video(yoon, {"id": "z" * 11, "said": "2026-12-20"}, ev.Meter())
+    assert r["status"] == "fail" and "열 수 없다" in r["why"] and "PERMISSION" not in r["why"]

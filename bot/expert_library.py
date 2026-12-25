@@ -16,11 +16,13 @@ import logging
 import os
 import re
 import sqlite3
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 log = logging.getLogger("bot.expert_library")
 _KST = timezone(timedelta(hours=9))
+RETRY = 20                         # 데이터베이스가 잠겨 있으면 쉬었다 다시 읽는 초
 MAX_DOCS = 60                      # 한 번에 돌려주는 자료 수(최신 순)
 BODY = 9000                        # 자료 하나에서 넘기는 글자
 FULL = 120_000                     # 유튜브 자막은 통째로(대담 뒷부분을 놓치지 않게)
@@ -182,9 +184,16 @@ def find(names: list[str], since: str) -> tuple[list[dict], dict[str, int], list
     got, cnt, why, seen = [], {}, [], set()
     for lab, fn in SOURCES:
         try:
-            rows = fn(names, since)
+            try:
+                rows = fn(names, since)
+            except sqlite3.OperationalError as exc:            # Thesis 가 저장하는 중이면 잠깐 막힌다(2026-12-25 실측) — 한 번 더
+                if not (thesis_data() / "meta.db").exists():
+                    raise                                      # 없는 파일은 기다려도 안 생긴다
+                log.info("expert_library: %s 다시 읽기: %s", lab, exc)
+                time.sleep(RETRY)
+                rows = fn(names, since)
         except Exception as exc:                               # noqa: BLE001 — 한 원천이 막혀도 나머지로
-            why.append(f"{lab}: {type(exc).__name__}")
+            why.append(f"{lab}: {type(exc).__name__}" + (f"({str(exc)[:60]})" if isinstance(exc, sqlite3.Error) else ""))
             log.info("expert_library: %s 를 못 읽음: %s", lab, exc)
             continue
         n = 0
