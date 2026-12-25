@@ -3234,3 +3234,11 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 | 새 근거만 한 번 알린다 | `test_the_digest_…` |
 
 못 보는 것: 첫 목록의 원문이 실제로 열리는지 — 서버에서 `python -m bot.humanoid --check`.
+
+| 추가 계약(2026-12-26) | 테스트 |
+|---|---|
+| 본업 계약은 섞지 않고, 로봇이라고만 적힌 계약은 단계를 올리지 않는다 | `test_only_robot_…` · `test_a_cancelled_…` |
+| 해지가 어느 계약인지 못 이으면 단계를 두고 확인하라고 적는다 | `test_an_unmatched_…` |
+| 정정은 한 줄로 합치고 줄어든 금액을 표시한다 | `test_a_correction_…` |
+| 취소 소식은 앞선 근거를 대야 받는다 | `test_a_news_cancellation_…` |
+| 새 분야는 기존 부위와 겹치지 않을 때만 | `test_a_new_part_…` |
