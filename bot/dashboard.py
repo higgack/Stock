@@ -2277,9 +2277,9 @@ def _render_index(records: list[dict]) -> tuple[str, dict[str, str]]:
         ' · <a href="dart_feed.html">📋 DART</a>'
         ' · <a href="valuechain.html">🔗 밸류체인</a>'
         f' · <a href="trade/">🌏 수출입</a>'
+        ' · <a href="tw_revenue.html">💹 대만 월매출</a>'
         ' · <a href="daily_byte.html">📰 Daily Byte</a>'
         ' · <a href="supply_chain.html">🧭 공급망 트래커</a>'
-        ' · <a href="tw_revenue.html">🇹🇼 대만 월매출</a>'
         ' · <a href="daily_inst.html">🏦 Daily 기관매수</a>'
         ' · <a href="sentiment_map.html">🗺️ 국가별 심리지도</a>'
         ' · <a href="sector_mix.html">🌐 국가별 섹터혼합</a>'
@@ -19999,10 +19999,10 @@ def _render_market_page(data: dict) -> str:
     &middot; <a href="daily_inst.html">🏦 Daily 기관매수</a>
     &middot; <a href="daily_byte.html">📰 Daily Byte</a>
     &middot; <a href="supply_chain.html">🧭 공급망 트래커</a>
-    &middot; <a href="tw_revenue.html">🇹🇼 대만 월매출</a>
     &middot; <a href="reddit_insider.html">📨 레딧</a>
     &middot; <a href="blog.html">📝 블로그</a>
     &middot; <a href="trade/">🌏 수출입</a>
+    &middot; <a href="tw_revenue.html">💹 대만 월매출</a>
     <span style="white-space:nowrap">&nbsp;|&nbsp;<a href="realestate.html">🏠 부동산</a></span>
     {_ext_nav}
   </div>

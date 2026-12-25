@@ -267,7 +267,7 @@ def history_queue(con: sqlite3.Connection, now: datetime) -> list[str]:
     return [c for *_x, c in sorted(need)]
 
 
-def sync(*, out=print, get=get_json, now: datetime | None = None, limit: int = HIST_PER_RUN, pause: float = .3, budget_sec: float = 1500) -> dict:
+def sync(*, out=print, get=get_json, redraw=lambda: None, now: datetime | None = None, limit: int = HIST_PER_RUN, pause: float = .3, budget_sec: float = 1500) -> dict:
     now = now or datetime.now(KST)
     con = connect()
     t0 = time.time()
@@ -276,6 +276,7 @@ def sync(*, out=print, get=get_json, now: datetime | None = None, limit: int = H
         # 거래소 표는 한 달에 한 번 나온다. 새 표가 나올 때가 됐는데(10일부터) 아직이면 시간마다, 그 밖은 하루 한 번.
         if (now.day >= 10 and table_month(con) < expected(now)) or not last or datetime.fromisoformat(last) < now - timedelta(hours=20):
             why = pull_official(con, get=get, now=now)
+            redraw()                                            # 뒤의 회사별 조회가 길다 — 전 회사 숫자는 먼저 보여 준다
             out("요약표: " + " · ".join(f"{MARKETS[m]} {'✅' if not w else '⚠️ ' + w}" for m, w in why.items()))
         if not meta(con, "names") or datetime.fromisoformat(meta(con, "names")) < now - timedelta(days=7):
             n = pull_names(con, get=get)
@@ -471,8 +472,15 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     if a.check or not a.sync:
         return check()
-    sync(out=lambda s: print(s, flush=True))
     from bot.tw_revenue_page import regenerate
+
+    def draw() -> None:
+        try:
+            regenerate()
+        except Exception as exc:                                # noqa: BLE001 — 중간 그리기 실패가 수집을 막지 않게
+            log.warning("대만 월매출: 중간 화면 실패 — %s", exc)
+    draw()                                                      # 첫 실행이 끝나기 전에 눌러도 404 가 아니라 '기다리는 중' 이 나오게
+    sync(out=lambda s: print(s, flush=True), redraw=draw)
     print("화면:", "다시 그렸습니다" if regenerate() else "바뀐 것이 없습니다", flush=True)
     return 0
 

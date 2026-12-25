@@ -1351,7 +1351,7 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 설치가 google-cloud-aiplatform 를 끌어와 **protobuf 7→6 다운그레이드**(양 venv)
 — Gemini 외 이상 동작 시 1순위 의심.
 
-## 🇹🇼 대만 월매출 (2026-12-25)
+## 💹 대만 월매출 (2026-12-25)
 
 사용자 "최대한 많은 기업을 담을수 있게 해줘. 별도의 대시보드를 만들어서 메인에 이어줘". `bot/tw_revenue.py`(수집) · `tw_supply.py`(공급망 단계표) · `tw_revenue_page.py`(화면·API) · `tw-revenue.timer`(매시).
 - **원천**(무료 · AI 0): TWSE·TPEx 공개 API 의 매월 영업수입 요약표 네 장(상장 `t187ap05_L` · 장외 `mopsfin_t187ap05_O` · 예비시장 `t187ap05_R` · 비상장 공개 `t187ap05_P`, 실측 2,665곳, 천 대만달러) — 최신 달 + 전월 + 작년 같은 달 + 누적 + 변동 사유. 과거는 FinMind `TaiwanStockMonthRevenue`(회사마다 한 번 · **원 단위** · `date` 는 발표하는 달) — 시간당 무료 한도라 매시 240콜, 처음 11시간쯤. **거래소 표는 회사별 속보가 아니라 한 달에 한 번 모아서 나온다**(11월치 네 장의 작성일이 전부 12-17). 발표 당일 값은 FinMind 가 회사마다 올린다(실측 폭스콘 12-05 · TSMC·ASE 12-10) → 새 달을 안 낸 회사를 매시 확인(`pull_fresh`). 거래소 값이 늘 이긴다(회사가 고친 값이 다음 달 표로 온다). 겹치는 달이 전부 크게 다르면 저장하지 않는다.
