@@ -143,7 +143,8 @@ def order(now: datetime) -> list[str]:
 def codes(con: sqlite3.Connection) -> list[str]:
     extra = {h for (js,) in con.execute("SELECT js FROM cand") for h in json.loads(js)["hs"]}
     from bot.humanoid_catalog import PARTS
-    extra |= {h for p in PARTS for h in p.hs}                    # 휴머노이드 부품 — 소비재 평균에는 넣지 않는다
+    from bot.ai_layers import LAYERS
+    extra |= {h for p in (*PARTS, *(p for y in LAYERS for p in y.topic.parts)) for h in p.hs}     # 휴머노이드 부품·AI 5단 — 소비재 평균에는 넣지 않는다
     return [p.hs for p in PRODUCTS] + sorted(extra - set(BY_HS))
 
 
@@ -437,7 +438,7 @@ def scan(con: sqlite3.Connection, *, now: datetime, ask=None) -> str:
     b = Board(con)
     ps = [{"n": p.name, "m": m} for p in PRODUCTS if (m := b.measure([p.hs]))]
     _meta(con, "scan_at", (now - timedelta(days=SCAN_DAYS - .9)).isoformat())           # 실패하면 하루 뒤 다시
-    text, why, _model = ask(scan_prompt(ps, now.strftime("%Y-%m-%d")), system=SYSTEM, timeout=600, search=True, label="trend_scan")
+    text, why, _model = ask(scan_prompt(ps, now.strftime("%Y-%m-%d")), system=SYSTEM, timeout=600, search=True, models=("sonnet",), label="trend_scan")
     if not text:
         return _meta(con, "scan", f"새 후보를 찾지 못했습니다({why[:80]})")
     try:

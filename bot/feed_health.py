@@ -38,6 +38,8 @@ _MAX_GAP_H: dict[str, float] = {
     "daily_byte_kr": 80.0,
     "daily_byte_us": 80.0,
     "expert_view": 200.0,   # 매주 월 07:00 = 168시간 간격
+    "humanoid": 200.0,      # 매주 월 07:30
+    "ai_stack": 200.0,
 }
 
 

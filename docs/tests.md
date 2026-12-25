@@ -3221,6 +3221,25 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 
 못 보는 것: 회사 티커가 지금도 거래되는지 — `python -m bot.consumer_trends --tickers` 로 본다.
 
+## 🎂 AI 5단 (`tests/test_ai_stack_20261227.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 다섯 층 목록이 빈틈없고, 그림의 단이 분야를 빠짐없이 담는다 | `test_every_layer_…` |
+| 조사 지시문에 채우지 않은 자리가 없다 | `test_the_prompt_…` |
+| 데이터센터 전력 계약은 1층에만, 용도 미상은 단계를 올리지 않는다 | `test_a_contract_lands_…` |
+| 가운데값은 5곳부터, 4주 전과는 같은 모집단일 때만 견준다 | `test_the_middle_…` · `test_flow_…` |
+| 설비투자는 1년 전 같은 분기와, 합계는 두 해가 다 있는 회사끼리 | `test_capex_…` |
+| 한 층이 실패해도 나머지는 돌고, 못 한 조사는 오후에 잇는다 | `test_one_broken_layer_…` · `test_the_afternoon_…` |
+| 첫 화면 근거는 한국·미국만 · 회사 매출은 한 곳에만 | `test_the_front_page_…` · `test_revenue_is_kept_…` |
+| Gemini 는 오후에 Claude 가 막혔을 때만 · 비용 표식 · 임시 주소 풀기 | `test_gemini_steps_in_…` · `test_the_backup_order_…` · `test_a_temporary_…` |
+| 숫자·종목 이름 대조 | `test_numbers_are_checked_…` · `test_a_code_pointing_…` |
+| 알림은 한 통, 층별로 어디까지 알렸는지 기억한다 | `test_the_digest_…` |
+| 첫 월요일 전에도 화면이 있다 | `test_the_pages_exist_…` |
+| 화면이 실제로 눌린다(node) | `test_the_layer_page_…` |
+
+못 보는 것: 첫 목록의 원문·티커가 실제로 열리는지 — 서버에서 `python -m bot.ai_stack --check`.
+
 ## 🤖 휴머노이드 공급망 (`tests/test_humanoid_20261226.py`)
 
 | 계약 | 테스트 |

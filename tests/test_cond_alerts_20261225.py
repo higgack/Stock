@@ -390,7 +390,7 @@ console.log(JSON.stringify({list:el('#al-list').innerHTML,auto:el('#al-auto').in
 
 def test_the_page_is_linked_and_rebuilt():
     src = open("bot/dashboard.py", encoding="utf-8").read()
-    assert len(re.findall(r'<a href="tw_revenue.html">💹 대만 월매출</a>[^<]*<a href="consumer_growth.html">🛍️ 소비 트렌드</a>[^<]*<a href="humanoid.html">🤖 휴머노이드</a>[^<]*<a href="alerts.html">🔔 조건 알림</a>', src)) == 2
+    assert len(re.findall(r'<a href="tw_revenue.html">💹 대만 월매출</a>[^<]*<a href="consumer_growth.html">🛍️ 소비 트렌드</a>[^<]*<a href="humanoid.html">🤖 휴머노이드</a>[^<]*<a href="ai_stack.html">🎂 AI 5단</a>[^<]*<a href="alerts.html">🔔 조건 알림</a>', src)) == 2
     bot = open("bot/telegram_bot.py", encoding="utf-8").read()
     assert bot.count("regenerate_alerts_index") >= 4
     assert "from bot.data_digest import run" in open("bot/watchlist.py", encoding="utf-8").read()

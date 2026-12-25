@@ -45780,6 +45780,7 @@ def _render_all_pages():
         ("alerts_page", __import__("bot.alerts_page", fromlist=["render"]).render()),
         ("consumer_growth_page", __import__("bot.consumer_growth_page", fromlist=["render"]).render({"rows": [], "dead": "SEC 막힘"})),
         ("humanoid_page", _humanoid_html()),
+        *_ai_stack_html(),
         ("expert_view_page", _expert_view_html()),
     ]
 
@@ -45788,10 +45789,31 @@ def _humanoid_html() -> str:
     import tempfile
     from pathlib import Path
     from unittest.mock import patch
-    from bot import humanoid as hm
     from bot import humanoid_page as hp
-    with tempfile.TemporaryDirectory() as d, patch.object(hm, "db_path", lambda: Path(d) / "h.db"):
-        return hp.render(hm.payload())
+    from bot.humanoid import MAP
+    with tempfile.TemporaryDirectory() as d, patch.object(MAP, "db_path", lambda: Path(d) / "h.db"), patch.object(MAP, "num_path", lambda: Path(d) / "n.db"):
+        return hp.render(MAP.payload())
+
+
+def _ai_stack_html() -> list[tuple[str, str]]:
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    from bot import ai_stack as st, ai_stack_page as pg, chain_page as cp
+    got: list[tuple[str, str]] = []
+    with tempfile.TemporaryDirectory() as d, patch.object(cp, "save", lambda p, t: got.append((("ai_stack_page" if p == "ai_stack.html" else "chain_page" if p == "ai_layer1.html" else "chain_page:" + p), t)) or True):
+        ps = [patch.object(c, "db_path", lambda no=no: Path(d) / f"{no}.db") for no, c in st.CHAINS.items()] + [patch.object(c, "num_path", lambda: Path(d) / "n.db") for c in st.CHAINS.values()]
+        [p.start() for p in ps]
+        try:
+            con = st.CHAINS[1].num_connect()
+            with con:
+                con.executemany("INSERT OR IGNORE INTO num VALUES(?,?,?,?,?,?,'','x')", [(c.tk, "26.3Q", 1e9, "KRW", 5.0 + i, "DART") for ch in st.CHAINS.values() for i, c in enumerate(ch.COS)])
+                con.execute("INSERT INTO capex VALUES('MSFT','[[\"2025-09-30\", 1e10], [\"2026-09-30\", 2e10]]','x')")
+            con.close()
+            pg.regenerate()
+        finally:
+            [p.stop() for p in ps]
+    return got
 
 
 # 네트워크 fetch 를 스텁해 그리는 완결 페이지들 — 이 모듈들은 렌더 함수가

@@ -338,13 +338,13 @@ def _audio_tokens(resp) -> int:
 _AUDIO_EXTRA = {"gemini-2.5-flash": 0.70}
 
 
-def log_cost(model: str, resp, meter: Meter | None) -> float:
+def log_cost(model: str, resp, meter: Meter | None, subsystem: str = SUBSYSTEM) -> float:
     from bot import usage_tracker as ut
     pt, ot = ut.genai_tokens(resp)
     usd = ut.estimate_cost_usd(model, pt, ot) + _audio_tokens(resp) * _AUDIO_EXTRA.get(model, 0.0) / 1e6
     try:
         ut._append({"ts": time.time(), "type": "llm_call", "model": model, "prompt_tokens": pt,
-                    "completion_tokens": ot, "cost_usd": round(usd, 6), "subsystem": SUBSYSTEM})
+                    "completion_tokens": ot, "cost_usd": round(usd, 6), "subsystem": subsystem})
     except Exception as exc:                                   # noqa: BLE001
         log.warning("expert_view: 비용 기록 실패: %s", exc)
     if meter:
@@ -353,7 +353,7 @@ def log_cost(model: str, resp, meter: Meter | None) -> float:
 
 
 def call_ai(contents, *, model: str, meter: Meter | None = None, search: bool = False,
-            thinking: int | None = None, low_res: bool = False, retries=RETRY_WAIT) -> tuple[str, str]:
+            thinking: int | None = None, low_res: bool = False, retries=RETRY_WAIT, subsystem: str = SUBSYSTEM) -> tuple[str, str]:
     """(응답 글, 실패 사유). 검색(`search`)이 거절돼도 **검색 없이 다시 묻지 않는다** — 그러면 AI 가 기억으로 발언을
     지어낸다. 일시 오류만 쉬었다 다시 묻는다. 사유는 화면에 실리므로 키를 가린다."""
     from bot.genai_factory import effective_key, make_client
@@ -387,7 +387,7 @@ def call_ai(contents, *, model: str, meter: Meter | None = None, search: bool = 
                 return "", why
             time.sleep(retries[i])
             continue
-        log_cost(model, resp, meter)
+        log_cost(model, resp, meter, subsystem)
         txt = (getattr(resp, "text", None) or "").strip()
         return (txt, "") if txt else ("", "AI 응답이 비어 있음")
     return "", why

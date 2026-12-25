@@ -1,8 +1,9 @@
 [Unit]
-Description=휴머노이드 공급망 — 매주 월요일 07:30 KST 한 번(전체 갱신)
+Description=휴머노이드·AI 5단 — 매주 월요일 07:30 KST 전체 갱신(13:30은 구독 한도로 못 한 AI 조사만 이어서)
 
 [Timer]
 OnCalendar=Mon *-*-* 07:30:00 Asia/Seoul
+OnCalendar=Mon *-*-* 13:30:00 Asia/Seoul
 Persistent=true
 Unit=humanoid.service
 
