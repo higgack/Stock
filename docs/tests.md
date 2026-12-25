@@ -3220,3 +3220,17 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 | 관심도는 판정에 안 쓴다 · 한쪽이 깨져도 화면은 나온다 | `test_interest_is_a_side_signal` · `test_a_broken_trend_side_…` |
 
 못 보는 것: 회사 티커가 지금도 거래되는지 — `python -m bot.consumer_trends --tickers` 로 본다.
+
+## 🤖 휴머노이드 공급망 (`tests/test_humanoid_20261226.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 목록의 근거가 부위·단계·주소를 다 갖춘다 | `test_the_catalogue_…` |
+| 원문에 없는 회사·인용문은 받지 않고, 단계는 인용문만큼만 | `test_a_claim_needs_…` · `test_the_stage_…` |
+| 서버 안쪽 주소는 부르지 않는다 | `test_only_public_…` |
+| 못 읽은 것과 어긋난 것을 가른다 | `test_unreadable_is_not_wrong` |
+| 덜 받은 부품 교역이 급증으로 읽히지 않는다 | `test_a_half_pulled_part_…` |
+| 회사 매출은 같은 분기끼리 · 실패해도 옛 값이 남는다 | `test_growth_…` · `test_a_failed_pull_…` |
+| 새 근거만 한 번 알린다 | `test_the_digest_…` |
+
+못 보는 것: 첫 목록의 원문이 실제로 열리는지 — 서버에서 `python -m bot.humanoid --check`.

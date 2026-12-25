@@ -1,0 +1,16 @@
+[Unit]
+Description=휴머노이드 공급망 — 근거 원문 대조 + 회사 분기 매출 → humanoid.html
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# 원문·DART·Yahoo(무료). 새 근거 찾기만 주 1회 Claude 구독 한도를 쓴다.
+Type=oneshot
+User=higgack
+WorkingDirectory=/home/higgack/stock
+EnvironmentFile=/home/higgack/stock/.env
+Nice=10
+ExecStart=/home/higgack/stock/.venv/bin/python -m bot.humanoid --sync
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=2700

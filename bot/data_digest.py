@@ -16,7 +16,7 @@ from pathlib import Path
 log = logging.getLogger("bot.data_digest")
 KST = timezone(timedelta(hours=9))
 STATE = Path.home() / ".tradingagents" / "data_digest.json"
-KINDS = {"tw": "대만 월매출 발표", "stage": "대만 공급망 변화", "ex": "한국 수출 확정치"}
+KINDS = {"tw": "대만 월매출 발표", "stage": "대만 공급망 변화", "ex": "한국 수출 확정치", "hm": "휴머노이드 공급망 새 소식"}
 # 늘 알릴 대만 회사 — AI 공급망의 길목. 관심종목·보유종목·직접 건 조건의 대만 회사는 저절로 더해진다.
 CORE = ("2330", "2317", "3711", "2454", "2303", "2382", "3231", "6669", "2308", "3037", "2408", "3131", "3443", "3661")
 TURN_PP = 15.0                    # 단계 전년비가 한 달 새 이만큼 움직이면 '변화'
@@ -197,6 +197,23 @@ def exports(con: sqlite3.Connection, done: str, own: dict[str, str]) -> tuple[st
             out.append(f"\n<b>{head}</b>\n" + "\n".join(map(line, xs)))
     out.append("\n<i>회사는 그 품목을 만드는 것으로 알려진 곳이며 회사 실적이 아닙니다.</i>")
     return "\n".join(out), ym
+
+
+def deliver(kind: str, make, *, push=None) -> bool:
+    """수집기가 받은 직후 직접 부르는 요약 한 종류. `make(어디까지 알렸나) → (글, 새 표시)`. 전달되지 않으면 표시를 남기지 않는다."""
+    from bot import watchlist as wl
+    st, to = load_state(), chat()
+    if not to:
+        return False
+    text, mark = make(st.get(kind, ""))
+    send = bool(text) and kind not in set(st.get("off") or [])
+    if send and not (push or wl._push)(to, text):
+        log.warning("data_digest: %s 전달 실패 — 다음에 다시 보냅니다", kind)
+        return False
+    cur = load_state()
+    cur[kind] = mark
+    save_state(cur)
+    return send
 
 
 # ── 실행 ─────────────────────────────────────────────────────────────

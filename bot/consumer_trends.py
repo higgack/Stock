@@ -142,6 +142,8 @@ def order(now: datetime) -> list[str]:
 
 def codes(con: sqlite3.Connection) -> list[str]:
     extra = {h for (js,) in con.execute("SELECT js FROM cand") for h in json.loads(js)["hs"]}
+    from bot.humanoid_catalog import PARTS
+    extra |= {h for p in PARTS for h in p.hs}                    # 휴머노이드 부품 — 소비재 평균에는 넣지 않는다
     return [p.hs for p in PRODUCTS] + sorted(extra - set(BY_HS))
 
 
@@ -207,7 +209,10 @@ class Board:
         # 품목 하나라도 덜 받은 달·나라는 '냈다' 로 세지 않는다 — 덜 받은 것이 0 으로 읽힌다
         need = len(PRODUCTS)
         n: dict[tuple, int] = {}
+        self.side: dict[str, set[tuple]] = {}                    # 소비재 밖 품목은 품목마다 받은 달이 다르다
         for ym, c, h in con.execute("SELECT ym, cc, part FROM done"):
+            if h not in BY_HS:
+                self.side.setdefault(h, set()).add((ym, c))
             n[(ym, c)] = n.get((ym, c), 0) + (h in BY_HS)
         self.av: dict[str, set[int]] = {}
         for (ym, c), k in n.items():
@@ -247,6 +252,9 @@ class Board:
         ix = 2 if korean else 0
         if not self.end:
             return None
+        for h in hs:                                             # 덜 받은 품목 — 빈 달을 0 으로 읽으면 가짜 급증이 된다
+            if h not in BY_HS and not {(cg.back(self.end, o), c) for o in (0, 1, 2, 12, 13, 14) for c in self.cs} <= self.side.get(h, set()):
+                return None
         now, py = self._sum(hs, self.cs, 0, ix), self._sum(hs, self.cs, 12, ix)
         a, b = sum(now.values()), sum(py.values())
         g = cg.pct(a, b)
