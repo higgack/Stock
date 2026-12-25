@@ -11,12 +11,13 @@ import pytest
 
 from bot import consumer_growth as cg
 from bot import consumer_trends as ct
-from bot import humanoid as hm
+from bot import chain_map as cm
+from bot.humanoid import MAP as hm
 from bot import humanoid_page as page
 from bot import trend_catalog as cat
 from bot.humanoid_catalog import BY_PART, BY_TK, CLAIMS, COS, PARTS, STAGES
 
-NOW = datetime(2026, 12, 26, 12, 0, tzinfo=hm.KST)
+NOW = datetime(2026, 12, 26, 12, 0, tzinfo=cm.KST)
 PAD = " 본문을 채우는 문장입니다." * 40
 Q = "삼현은 북미 휴머노이드 회사와 구동기 공급 계약을 체결했다고 밝혔다."
 X = {"tk": "437730.KQ", "name": "삼현", "en": "삼현", "part": "act", "who": "북미 회사", "stage": "order", "ym": "2026-12", "text": "휴머노이드 구동기 공급 계약.", "quote": Q, "url": "https://news.example/1"}
@@ -25,17 +26,22 @@ X = {"tk": "437730.KQ", "name": "삼현", "en": "삼현", "part": "act", "who": 
 @pytest.fixture
 def con(tmp_path, monkeypatch):
     monkeypatch.setattr(hm, "db_path", lambda: tmp_path / "h.db")
+    monkeypatch.setattr(hm, "num_path", lambda: tmp_path / "num.db")
     monkeypatch.setattr(cg, "db_path", lambda: tmp_path / "c.db")
     c = hm.connect()
     yield c
     c.close()
 
 
+def nums():
+    return hm.num_connect()
+
+
 def test_the_catalogue_is_complete():
     assert len(COS) == len(BY_TK) and all(set(c.parts) <= set(BY_PART) and c.parts for c in COS)
     for c in CLAIMS:
         assert c.part in BY_TK[c.tk].parts and c.stage in STAGES and c.stage and c.url.startswith("https://") and re.fullmatch(r"20\d\d-\d\d", c.ym) and c.text.endswith("."), c
-    assert len({hm.cid(c) for c in CLAIMS}) == len(CLAIMS)
+    assert len({cm.cid(c) for c in CLAIMS}) == len(CLAIMS)
     assert {p for c in COS for p in c.parts} == set(BY_PART)
     assert all(0 < p.x < 220 and 0 < p.y < 410 for p in PARTS)
 
@@ -51,36 +57,36 @@ def test_a_claim_needs_the_page_to_say_it():
             hm.accept({**X, **change}, get=lambda u, t=page_text: t, now=NOW)
 
     def dead(u):
-        raise hm.Unreadable("HTTP 403")
+        raise cm.Unreadable("HTTP 403")
     with pytest.raises(ValueError, match="못 읽음"):
         hm.accept(X, get=dead, now=NOW)
 
 
 def test_the_stage_never_exceeds_the_quote():
-    assert hm.grade("We have shipped 10,000 units and booked revenue", "sales") == "sales"
-    assert hm.grade("signed a supply agreement", "sales") == "order"
-    assert hm.grade("sent samples for evaluation", "order") == "test"
-    assert hm.grade("plans to enter the market", "sales") == "plan"
-    assert hm.grade("We have shipped 10,000 units", "plan") == "plan"
+    assert cm.grade("We have shipped 10,000 units and booked revenue", "sales") == "sales"
+    assert cm.grade("signed a supply agreement", "sales") == "order"
+    assert cm.grade("sent samples for evaluation", "order") == "test"
+    assert cm.grade("plans to enter the market", "sales") == "plan"
+    assert cm.grade("We have shipped 10,000 units", "plan") == "plan"
 
 
 def test_only_public_https_pages_are_read(monkeypatch):
     ip = {"a": "127.0.0.1"}
-    monkeypatch.setattr(hm.socket, "getaddrinfo", lambda h, p, **k: [(0, 0, 0, "", (ip["a"], p))])
+    monkeypatch.setattr(cm.socket, "getaddrinfo", lambda h, p, **k: [(0, 0, 0, "", (ip["a"], p))])
     for bad in ("127.0.0.1", "10.0.0.5", "169.254.169.254", "::1"):
         ip["a"] = bad
-        with pytest.raises(hm.Unreadable):
-            hm._public("https://x.example/")
+        with pytest.raises(cm.Unreadable):
+            cm._public("https://x.example/")
     ip["a"] = "8.8.8.8"
-    hm._public("https://x.example/")
+    cm._public("https://x.example/")
     for u in ("http://x.example/", "https://x.example:8080/", "https://u@x.example/", "file:///etc/passwd"):
-        with pytest.raises(hm.Unreadable):
-            hm._public(u)
+        with pytest.raises(cm.Unreadable):
+            cm._public(u)
 
 
 def test_a_redirect_is_checked_again(monkeypatch):
     import requests
-    monkeypatch.setattr(hm.socket, "getaddrinfo", lambda h, p, **k: [(0, 0, 0, "", ("10.0.0.1" if h == "in" else "8.8.8.8", p))])
+    monkeypatch.setattr(cm.socket, "getaddrinfo", lambda h, p, **k: [(0, 0, 0, "", ("10.0.0.1" if h == "in" else "8.8.8.8", p))])
 
     class R:
         def __init__(self, **k):
@@ -93,10 +99,10 @@ def test_a_redirect_is_checked_again(monkeypatch):
             yield "<p>삼현 &amp; 로봇</p><script>x</script>".encode()
     asked = []
     monkeypatch.setattr(requests, "get", lambda u, **k: asked.append(u) or (R(is_redirect=True, headers={"location": "https://in/"}) if "go" in u else R()))
-    with pytest.raises(hm.Unreadable, match="바깥"):
-        hm.fetch("https://go.example/")
+    with pytest.raises(cm.Unreadable, match="바깥"):
+        cm.fetch("https://go.example/")
     assert asked == ["https://go.example/"]
-    assert hm.fetch("https://ok.example/").split() == ["삼현", "&", "로봇"]
+    assert cm.fetch("https://ok.example/").split() == ["삼현", "&", "로봇"]
 
 
 def test_unreadable_is_not_wrong(con, monkeypatch):
@@ -105,10 +111,10 @@ def test_unreadable_is_not_wrong(con, monkeypatch):
 
     def get(u):
         if u == three[0].url:
-            return " ".join(hm.names(BY_TK[three[0].tk])) + " 로봇" + PAD
+            return " ".join(cm.names(BY_TK[three[0].tk])) + " 로봇" + PAD
         if u == three[1].url:
             return "엉뚱한 글" + PAD
-        raise hm.Unreadable("HTTP 403")
+        raise cm.Unreadable("HTTP 403")
     assert hm.verify(con, now=NOW, get=get, until=9e12) == 3
     by = {c["t"]: c for c in hm.payload(NOW)["cos"]}
     assert [x["ok"] for x in by[three[0].tk]["c"]] == [1] and by[three[1].tk]["c"] == [] and [x["ok"] for x in by[three[2].tk]["c"]] == [2]
@@ -131,7 +137,8 @@ def test_the_weekly_search_uses_the_plan_and_keeps_only_checked(con):
     assert any(x["q"] == Q and x["ok"] == 1 for x in next(c for c in hm.payload(NOW)["cos"] if c["t"] == X["tk"])["c"])
     con.execute("DELETE FROM meta")
     assert "못했습니다" in hm.scan(con, now=NOW, ask=lambda p, **k: ("", "한도", ""), get=None)
-    assert hm.scan(con, now=NOW + timedelta(hours=12), ask=ask, get=None) == ""     # 같은 날 두 번 부르지 않는다
+    assert hm.scan(con, now=NOW + timedelta(hours=3), ask=ask, get=None) == ""     # 실패 직후 되풀이하지 않는다
+    assert "새 근거" in hm.scan(con, now=NOW + timedelta(hours=6), ask=ask, get=lambda u: Q + PAD)   # 오후 실행이 다시 한다
 
 
 def doc(i, rn="단일판매ㆍ공급계약체결", code="437730", name="휴머노이드 로봇용 액추에이터 공급", who="북미 로봇사", amt="50억원 (매출액대비 12%)", more=(), **k):
@@ -197,10 +204,10 @@ def test_late_details_are_picked_up(con, monkeypatch):
 def test_a_news_cancellation_must_name_the_claim():
     old = CLAIMS[0]
     q = "삼현은 북미 휴머노이드 회사와의 구동기 공급 계약이 해지됐다고 밝혔다."
-    x = {**X, "stage": "end", "quote": q, "of": hm.cid(old)}
-    known = {hm.cid(old): old}
+    x = {**X, "stage": "end", "quote": q, "of": cm.cid(old)}
+    known = {cm.cid(old): old}
     c, _q, _co = hm.accept(x, get=lambda u: q + PAD, now=NOW, known=known)
-    assert (c.stage, c.of, c.part) == ("end", hm.cid(old), old.part)
+    assert (c.stage, c.of, c.part) == ("end", cm.cid(old), old.part)
     with pytest.raises(ValueError, match="가리키는"):
         hm.accept({**x, "of": "nope"}, get=lambda u: q + PAD, now=NOW, known=known)
     with pytest.raises(ValueError, match="가리키는"):
@@ -208,13 +215,13 @@ def test_a_news_cancellation_must_name_the_claim():
     with pytest.raises(ValueError, match="취소"):
         hm.accept({**x, "quote": Q}, get=lambda u: Q + PAD, now=NOW, known=known)
     with pytest.raises(ValueError, match="오래된"):
-        hm.accept({**x, "ym": "2026-09"}, get=lambda u: q + PAD, now=NOW, known={hm.cid(old): old._replace(ym="2026-10")} | {hm.cid(old): old._replace(ym="2026-10")})
+        hm.accept({**x, "ym": "2026-09"}, get=lambda u: q + PAD, now=NOW, known={cm.cid(old): old._replace(ym="2026-10")} | {cm.cid(old): old._replace(ym="2026-10")})
 
 
 def test_an_end_beats_a_later_delay(con, monkeypatch):
     from bot.humanoid_catalog import Claim
     a = Claim("TSLA", "maker", "a", "order", "2026-06", "계약.", "https://a/1")
-    monkeypatch.setattr(hm, "CLAIMS", (a, Claim("TSLA", "maker", "a", "end", "2026-10", "취소.", "https://a/2", hm.cid(a)), Claim("TSLA", "maker", "a", "cut", "2026-11", "지연.", "https://a/3", hm.cid(a))))
+    monkeypatch.setattr(hm, "CLAIMS", (a, Claim("TSLA", "maker", "a", "end", "2026-10", "취소.", "https://a/2", cm.cid(a)), Claim("TSLA", "maker", "a", "cut", "2026-11", "지연.", "https://a/3", cm.cid(a))))
     t = co_of("TSLA")
     assert t["s"] == "" and next(x for x in t["c"] if x["s"] == "order")["gone"][0] == "end"
 
@@ -234,14 +241,14 @@ def test_a_failed_revenue_is_asked_again_next_run(con, monkeypatch):
 
     def dead(t):
         raise LookupError("막힘")
-    hm.pull_numbers(con, now=NOW, get=dead, until=9e12)
-    assert hm.pull_numbers(con, now=NOW + timedelta(hours=3), get=dead, until=9e12) == 0
-    assert hm.pull_numbers(con, now=NOW + timedelta(days=7), get=dead, until=9e12) == 1
+    hm.pull_numbers(nums(), con, now=NOW, get=dead, until=9e12)
+    assert hm.pull_numbers(nums(), con, now=NOW + timedelta(hours=3), get=dead, until=9e12) == 0
+    assert hm.pull_numbers(nums(), con, now=NOW + timedelta(days=7), get=dead, until=9e12) == 1
 
 
 def test_it_runs_once_a_week():
     t = open("deploy/humanoid.timer", encoding="utf-8").read()
-    assert re.findall(r"^On\w+=.*$", t, re.M) == ["OnCalendar=Mon *-*-* 07:30:00 Asia/Seoul"]
+    assert re.findall(r"^On\w+=.*$", t, re.M) == ["OnCalendar=Mon *-*-* 07:30:00 Asia/Seoul", "OnCalendar=Mon *-*-* 13:30:00 Asia/Seoul"]      # 오후는 못 한 AI 조사만 잇는다
 
 
 def test_growth_compares_the_same_quarter(monkeypatch):
@@ -251,9 +258,9 @@ def test_growth_compares_the_same_quarter(monkeypatch):
     monkeypatch.setattr(dc, "get_dart", lambda: object())
     monkeypatch.setattr(dc, "dart_ready", lambda d: True)
     monkeypatch.setattr(dq, "get_quarterly_series", lambda d, t, n: [q(2025, 3, 100.0), q(2025, 4, 999.0), q(2026, 3, 150.0)])
-    assert hm.revenue("437730.KQ") == ("26.3Q", 150.0, "KRW", 50.0, "DART")
+    assert cm.revenue("437730.KQ") == ("26.3Q", 150.0, "KRW", 50.0, "DART")
     monkeypatch.setattr(dq, "get_quarterly_series", lambda d, t, n: [q(2025, 4, 999.0), q(2026, 3, 150.0)])
-    assert hm.revenue("437730.KQ")[3] is None
+    assert cm.revenue("437730.KQ")[3] is None
 
 
 def test_dart_series_uses_the_key_we_read():
@@ -264,13 +271,13 @@ def test_dart_series_uses_the_key_we_read():
 def test_a_failed_pull_keeps_the_old_number(con, monkeypatch):
     monkeypatch.setattr(hm, "BY_TK", {"TSLA": BY_TK["TSLA"]})
     monkeypatch.setattr(hm, "claims", lambda c: [])
-    assert hm.pull_numbers(con, now=NOW, get=lambda t: ("2026-09", 5e9, "USD", 12.0, "Yahoo"), until=9e12) == 1
-    assert hm.pull_numbers(con, now=NOW, get=None, until=9e12) == 0
+    assert hm.pull_numbers(nums(), con, now=NOW, get=lambda t: ("2026-09", 5e9, "USD", 12.0, "Yahoo"), until=9e12) == 1
+    assert hm.pull_numbers(nums(), con, now=NOW, get=None, until=9e12) == 0
 
     def dead(t):
         raise LookupError("막힘")
-    hm.pull_numbers(con, now=NOW + timedelta(days=7), get=dead, until=9e12)
-    assert con.execute("SELECT v, y, why FROM num").fetchone() == (5e9, 12.0, "LookupError: 막힘")
+    hm.pull_numbers(nums(), con, now=NOW + timedelta(days=7), get=dead, until=9e12)
+    assert nums().execute("SELECT v, y, why FROM num").fetchone() == (5e9, 12.0, "LookupError: 막힘")
 
 
 def test_an_old_claim_does_not_set_the_stage(con, monkeypatch):

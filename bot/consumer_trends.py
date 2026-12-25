@@ -143,7 +143,8 @@ def order(now: datetime) -> list[str]:
 def codes(con: sqlite3.Connection) -> list[str]:
     extra = {h for (js,) in con.execute("SELECT js FROM cand") for h in json.loads(js)["hs"]}
     from bot.humanoid_catalog import PARTS
-    extra |= {h for p in PARTS for h in p.hs}                    # 휴머노이드 부품 — 소비재 평균에는 넣지 않는다
+    from bot.ai_layers import LAYERS
+    extra |= {h for p in (*PARTS, *(p for y in LAYERS for p in y.topic.parts)) for h in p.hs}     # 휴머노이드 부품·AI 5단 — 소비재 평균에는 넣지 않는다
     return [p.hs for p in PRODUCTS] + sorted(extra - set(BY_HS))
 
 

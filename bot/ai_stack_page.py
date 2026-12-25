@@ -1,0 +1,85 @@
+"""🎂 AI 5단 화면 — `ai_stack.html`(층 비교)과 `ai_layer1~5.html`(층별, 틀은 `bot.chain_page`)."""
+from __future__ import annotations
+
+import html
+
+from bot import ai_stack as st
+from bot import chain_page as cp
+from bot.ai_layers import LAYERS
+
+HINT = {1: "효성중공업, 메타, VST", 2: "한미반도체, 엔비디아, MU", 3: "LG전자, 아마존, 2382", 4: "네이버, 앤트로픽, SNOW", 5: "엠로, 팔란티어, 에이전트"}
+e = html.escape
+
+CSS = """
+.cake{display:grid;gap:7px;margin:0 0 14px}
+.cake a{display:grid;grid-template-columns:34px 1fr auto;gap:12px;align-items:center;border:1px solid var(--border);border-radius:12px;background:var(--card);padding:11px 14px;color:var(--text);text-decoration:none;margin:0 auto;width:100%}
+.cake a:hover{border-color:var(--accent)}
+.cake .no{width:30px;height:30px;border-radius:9px;background:var(--sel);color:var(--accent);font-weight:700;display:grid;place-items:center}
+.cake b{color:var(--strong)}
+.cake small{display:block;color:var(--muted);line-height:1.5}
+.cake .r{text-align:right;white-space:nowrap}
+.cake .bar{height:5px;border-radius:3px;background:var(--sel);margin-top:6px;overflow:hidden}
+.cake .bar i{display:block;height:100%;background:var(--accent)}
+.nw{border-top:1px solid var(--row);padding:9px 0}
+.nw:first-of-type{border-top:0}
+.nw p{margin:3px 0 0;line-height:1.55}
+.nw small{color:var(--muted)}
+@media(max-width:640px){.cake a{grid-template-columns:30px 1fr auto;gap:9px;padding:10px}}
+"""
+
+GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary><ul>
+<li>젠슨 황이 말한 <b>AI 5단 케이크</b>를 그대로 따릅니다. 아래에서부터 에너지 → 칩 → 인프라 → 모델 → 응용입니다. 층을 누르면 분야별 회사와 계약 근거가 나옵니다.</li>
+<li><b>매출 가운데값</b>은 그 층 상장사들의 매출 전년비를 줄 세웠을 때 한가운데 값입니다. 회사 전체 매출이라 AI 몫만은 아닙니다. 회사마다 분기 끝나는 때가 달라 한두 분기 차이가 날 수 있습니다.</li>
+<li><b>+20% 넘는 비중</b>이 높으면 몇 곳만이 아니라 층 전체가 좋다는 뜻입니다.</li>
+<li><b>4주 전 대비</b>는 이 화면이 적어 둔 기록과 견준 값입니다. 기록이 쌓이기 전이나 받은 회사 수가 크게 달라졌을 때는 비워 둡니다.</li>
+<li>한 회사가 여러 층에 있을 수 있습니다(엔비디아·마이크로소프트·네이버). 층끼리 더하면 겹칩니다.</li>
+<li><b>빅테크 설비투자</b>는 1~3층 매출의 원천입니다. Yahoo 현금흐름표 기준이라 리스로 빌린 몫은 빠져 있고, 회사가 발표하는 숫자와 다를 수 있습니다.</li>
+<li>매주 월요일 07:30에 다섯 층을 차례로 새로 고칩니다. AI는 층마다 한 번, Claude 구독 한도만 씁니다.</li></ul></details>"""
+
+
+def _p(v: float | None) -> str:
+    return "<span class='flat'>—</span>" if v is None else f"<span class='{'up' if v > 0 else 'down' if v < 0 else 'flat'}'>{v:+.1f}%</span>"
+
+
+def nav(no: int) -> str:
+    return "<div class='lay'><a href='ai_stack.html'>🎂 전체</a>" + "".join(f"<a href='ai_layer{y.no}.html'{' class=on' if y.no == no else ''}>{y.no}층 {e(y.topic.title.split('· ', 1)[1])}</a>" for y in LAYERS) + "<a href='humanoid.html'>🤖 휴머노이드</a></div>"
+
+
+def _verdict(rows: list[dict]) -> str:
+    """층 순위를 한 문장으로 — 숫자가 있는 층이 셋은 돼야 말한다."""
+    xs = sorted((r for r in rows if r["all"]["med"] is not None), key=lambda r: -r["all"]["med"])
+    if len(xs) < 3:
+        return "회사 매출을 아직 모으는 중입니다."
+    s = f"지금 매출이 가장 빨리 느는 층은 {xs[0]['no']}층 {xs[0]['name']}(가운데값 {xs[0]['all']['med']:+.1f}%), 가장 느린 층은 {xs[-1]['no']}층 {xs[-1]['name']}({xs[-1]['all']['med']:+.1f}%)입니다."
+    mv = sorted((r for r in xs if r["was"]), key=lambda r: r["was"][1] - r["all"]["med"])
+    if mv and mv[0]["all"]["med"] - mv[0]["was"][1] >= 3:
+        s += f" 4주 새 가장 빨라진 층은 {mv[0]['no']}층({mv[0]['was'][1]:+.1f}% → {mv[0]['all']['med']:+.1f}%)입니다."
+    return s
+
+
+def render(d: dict) -> str:
+    rows = sorted(d["rows"], key=lambda r: -r["no"])             # 5층이 위
+    top = max((abs(r["all"]["med"]) for r in rows if r["all"]["med"] is not None), default=0) or 1
+    cake = "".join(f"<a href='ai_layer{r['no']}.html' style='max-width:{100 - (r['no'] - 1) * 5}%'><span class='no'>{r['no']}</span><span><b>{r['emoji']} {e(r['name'])}</b><small>{e(r['lead'])}</small>"
+                   f"<span class='bar' style='display:block'><i style='width:{abs(r['all']['med'] or 0) / top * 100:.0f}%'></i></span></span>"
+                   f"<span class='r'>{_p(r['all']['med'])}<small>매출·계약 {r['ev']}곳 / {r['cos']}곳</small></span></a>" for r in rows)
+    table = "".join(f"<tr><td class='nm'><b>{r['no']}층 {e(r['name'])}</b><small>{r['all']['n']}곳 숫자</small></td><td>{_p(r['all']['med'])}</td><td>{'—' if r['all']['hot'] is None else str(r['all']['hot']) + '%'}</td><td>{_p(r['kr']['med'])}</td><td>{_p(r['us']['med'])}</td>"
+                    f"<td class='l'>{_p(round(r['all']['med'] - r['was'][1], 1)).replace('%', '%p') if r['was'] else '—'}</td></tr>" for r in rows)
+    c = d["capex"]
+    cap = "".join(f"<tr><td class='nm'><b>{e(x['n'])}</b><small>{e(x['t'])}</small></td><td>{x['v'] / 1e8:,.0f}억 달러<small>{x['e']}까지 석 달</small></td><td>{_p(x['y'])}</td></tr>" for x in c["rows"])
+    cap = (f"<div class='card'><div class='hd'><h2>빅테크 설비투자</h2><small class='flat'>1~3층 매출의 원천</small></div>" + (f"<p class='lead'>전년비를 낼 수 있는 {c['n']}곳 합계 {c['sum'] / 1e8:,.0f}억 달러, {_p(c['y'])}</p>" if c["y"] is not None else "")
+           + (f"<div class='scroll'><table><thead><tr><th>회사</th><th>최근 분기</th><th>전년비</th></tr></thead><tbody>{cap}</tbody></table></div>" if cap else "<p class='empty'>아직 받지 못했습니다.</p>") + "</div>")
+    news = "".join(f"<div class='card'><div class='hd'><h2>{r['emoji']} {r['no']}층 {e(r['name'])}</h2><a class='link' href='ai_layer{r['no']}.html'>자세히 →</a></div>"
+                   + "".join(f"<div class='nw'><span class='vd {x['s']}'>{e(st.STAGES[x['s']])}</span> <a class='link' href='ai_layer{r['no']}.html#c={e(x['t'])}'>{e(x['n'])}</a> <small>{x['ym'][2:4]}년 {int(x['ym'][5:])}월</small><p>{e(x['x'])} <a class='link' target='_blank' rel='noopener noreferrer' href='{e(x['u'])}'>원문</a></p></div>" for x in r["news"])
+                   + "</div>" for r in rows)
+    return cp.shell("🎂 AI 5단", (f"<h1>🎂 AI 5단 케이크</h1><p class='sub'>에너지부터 에이전트까지, 돈이 어느 층에서 늘고 있나</p>{nav(0)}<p class='lead'><b>{e(_verdict(d['rows']))}</b></p>{GUIDE}<div class='cake'>{cake}</div>"
+                                 f"<div class='card'><div class='hd'><h2>층별 매출 성장</h2><small class='flat'>상장사 매출 전년비의 가운데값</small></div><div class='scroll'><table><thead><tr><th>층</th><th>전체</th><th>+20% 넘는 비중</th><th>한국</th><th>미국</th><th class='l'>4주 전 대비</th></tr></thead><tbody>{table}</tbody></table></div></div>"
+                                 f"{cap}<h2>한국·미국 최근 근거</h2>{news}"), CSS)
+
+
+def regenerate(save: bool = False) -> int:
+    d, pay = st.overview(save=save)
+    n = cp.save("ai_stack.html", render(d))
+    for y in LAYERS:
+        n += cp.save(f"ai_layer{y.no}.html", cp.render(pay[y.no], y.topic, sub="누가 무엇을 맡고, 계약과 매출이 어디까지 왔나", market=y.market, hint=HINT[y.no], nav=nav(y.no), lead=y.lead, bands=y.bands))
+    return n

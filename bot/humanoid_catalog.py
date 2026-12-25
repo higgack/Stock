@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import re
 from typing import NamedTuple
 
 STAGES = {"sales": "매출 발생", "order": "수주·계약", "test": "시제품·협의", "plan": "개발·계획", "": "후보",
@@ -127,6 +128,28 @@ class Claim(NamedTuple):
     text: str
     url: str
     of: str = ""            # 취소·축소 소식이 가리키는 앞선 근거의 번호
+
+
+class Topic(NamedTuple):
+    key: str
+    emoji: str
+    title: str
+    short: str               # 문장 속 이름 — "휴머노이드 소식이 아님"
+    unit: str                # 나누는 칸의 이름 — 부위 / 분야
+    db: str                  # ~/.tradingagents 아래 파일
+    parts: tuple[Part, ...]
+    cos: tuple[Co, ...]
+    claims: tuple[Claim, ...]
+    about: re.Pattern        # 원문에 있어야 할 말(느슨)
+    about_word: str
+    core: re.Pattern         # 새 근거의 인용문·원문에 있어야 할 말(엄격)
+    strong: re.Pattern       # 공시에 이것이 적힌 계약만 단계를 올린다
+    weak: re.Pattern         # 목록 회사의 관련 품목 계약 — 용도 미상
+    kinds: tuple[tuple[str, str], ...]
+    what: str                # AI 에게 찾으라고 할 것
+    skip: str                # 빼라고 할 것
+    weak_word: str           # 용도 미상 계약의 이름표
+    quiet_weak: bool = False # 용도 미상 계약은 알림에서 뺀다(건수가 많은 주제)
 
 
 _L = """
