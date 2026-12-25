@@ -2279,6 +2279,7 @@ def _render_index(records: list[dict]) -> tuple[str, dict[str, str]]:
         f' · <a href="trade/">🌏 수출입</a>'
         ' · <a href="daily_byte.html">📰 Daily Byte</a>'
         ' · <a href="supply_chain.html">🧭 공급망 트래커</a>'
+        ' · <a href="tw_revenue.html">🇹🇼 대만 월매출</a>'
         ' · <a href="daily_inst.html">🏦 Daily 기관매수</a>'
         ' · <a href="sentiment_map.html">🗺️ 국가별 심리지도</a>'
         ' · <a href="sector_mix.html">🌐 국가별 섹터혼합</a>'
@@ -7916,6 +7917,7 @@ def _render_stock_info_html(rec: dict) -> str:
     tw_revenue_html = ""
     tw_rev = si.get("tw", {}).get("monthly_revenue") if isinstance(si.get("tw"), dict) else None
     if tw_rev and isinstance(tw_rev, list):
+        from bot.finmind_client import revenue_month
         tw_r_rows = ""
         sorted_rev = sorted(tw_rev, key=lambda r: r.get("date", ""), reverse=True)
         # build date→revenue map for YoY/MoM fallback computation
@@ -7926,7 +7928,7 @@ def _render_stock_info_html(rec: dict) -> str:
             if _d and _rv is not None:
                 _rev_map[_d] = float(_rv)
         for r in sorted_rev[:13]:
-            d = esc(r.get("date", "—"))
+            d = esc(revenue_month(r))
             rev_val = r.get("revenue")
             yoy = r.get("revenue_year_growth_rate")
             mom = r.get("revenue_month_growth_rate")
@@ -7948,7 +7950,7 @@ def _render_stock_info_html(rec: dict) -> str:
                             mom = (float(rev_val) / prev_m_rev - 1) * 100
                 except (ValueError, ZeroDivisionError):
                     pass
-            rev_str = f"{rev_val:,.0f}" if rev_val is not None else "—"
+            rev_str = f"{rev_val / 1e8:,.1f}" if rev_val is not None else "—"      # 원천은 원 단위
             if yoy is not None:
                 y_cls = "pos" if yoy >= 0 else "neg"
                 yoy_str = f'<span class="{y_cls}">{yoy:+.1f}%</span>'
@@ -7963,9 +7965,9 @@ def _render_stock_info_html(rec: dict) -> str:
         tw_revenue_html = f"""<div class="si-section">
     <div class="si-section-title">TW 월매출 (營收)</div>
     <table class="si-table">
-  <thead><tr><th>날짜</th><th class="num">매출(千元)</th><th class="num">YoY</th><th class="num">MoM</th></tr></thead>
+  <thead><tr><th>매출 월</th><th class="num">매출(억 대만달러)</th><th class="num">YoY</th><th class="num">MoM</th></tr></thead>
   <tbody>{tw_r_rows}</tbody></table>
-    <div style="margin-top:8px;font-size:12px;color:var(--fg-soft)">출처: FinMind/TWSE · 상장사 매월 10일 이내 의무 공시</div>
+    <div style="margin-top:8px;font-size:12px;color:var(--fg-soft)">출처: FinMind/TWSE · 상장사 매월 10일 이내 의무 공시 · <a href="../tw_revenue.html#c={esc(ticker.split('.')[0])}">2015년부터 보기 →</a></div>
   </div>"""
 
     # 최근 실적(EPS 예상/실제/서프라이즈) 표는 전 시장 yfinance earnings_history.
@@ -19997,6 +19999,7 @@ def _render_market_page(data: dict) -> str:
     &middot; <a href="daily_inst.html">🏦 Daily 기관매수</a>
     &middot; <a href="daily_byte.html">📰 Daily Byte</a>
     &middot; <a href="supply_chain.html">🧭 공급망 트래커</a>
+    &middot; <a href="tw_revenue.html">🇹🇼 대만 월매출</a>
     &middot; <a href="reddit_insider.html">📨 레딧</a>
     &middot; <a href="blog.html">📝 블로그</a>
     &middot; <a href="trade/">🌏 수출입</a>

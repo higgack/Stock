@@ -1484,7 +1484,7 @@ def _enrich_tw(ticker: str, snap: dict) -> None:
     except Exception as exc:
         log.debug("stock_snapshot: MOPS insider holdings skipped: %s", exc)
 
-    # ── FinMind 월매출 (TW 의무 공시, 千元) ─────────────────────
+    # ── FinMind 월매출 (TW 의무 공시, 원 단위) ─────────────────────
     try:
         from bot.finmind_client import fetch_monthly_revenue
         rev = fetch_monthly_revenue(ticker)

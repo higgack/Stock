@@ -3170,3 +3170,18 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 | 화면이 품목·나라·회사·검색·빈칸 사유를 그린다(node 로 실행) · 쓰는 클래스는 전부 CSS 가 있다 | `test_the_browser_*` · `test_page_ships_data_map_and_every_class_it_uses` |
 
 못 보는 것: 실제 사업보고서에서 공장 위치를 얼마나 맞히는지(`python -m trade.factory_sites --why 회사` 로 잰다) · 실제 원천의 지역 합 비율(`python -m trade.export_flow --check`).
+
+## 🇹🇼 대만 월매출 (`tests/test_tw_revenue_20261225.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 한 회사는 한 단계에만 · 비교할 한국 품목이 실재한다 | `test_each_company_sits_in_one_stage_…` |
+| 잘린 응답을 전 회사로 받지 않는다 · 한 시장이 실패해도 나머지는 살고 화면이 말한다 | `test_a_truncated_table_…` · `test_one_market_down_…` |
+| 거래소의 고친 값이 과거 원천을 이긴다 · 단위가 다르면 저장하지 않는다 | `test_the_exchange_restatement_…` · `test_history_in_the_wrong_unit_…` |
+| 무료 한도에서 멈추고 이어 받는다 · 발표 기간에만 매시 묻는다 | `test_the_free_quota_…` · `test_the_source_is_asked_hourly_…` |
+| 증감은 두 달 다 있는 회사끼리 · 큰 회사가 빠진 달은 그리지 않는다 · 빠진 달은 빈자리 | `test_growth_…` · `test_a_month_missing_…` · `test_a_gap_…` |
+| 이력이 없으면 연속·최고를 말하지 않는다 | `test_streak_and_record_…` · `test_order_unlisted_and_unknown_streaks` |
+| 네 탭·회사·단계 화면을 node 로 실제 실행해 본다 | `test_every_tab_…` · `test_company_view_…` · `test_stage_view_…` |
+| 종목 상세의 단위(억 대만달러)와 매출 월 | `test_stock_detail_says_hundred_millions_…` |
+
+못 보는 것: 단계 분류가 알맞은지(사람이 정한 표다) · 명부에서 빠진 회사(`python -m bot.tw_revenue --check` 가 말한다).

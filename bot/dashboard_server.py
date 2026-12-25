@@ -1203,6 +1203,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_important_get()
         if raw == "/api/expert_qa":
             return self._handle_expert_qa_get()
+        if raw == "/api/tw_revenue":
+            return self._handle_tw_revenue()
         return self._serve_static_with_gzip("GET")
 
     def do_HEAD(self):
@@ -2818,6 +2820,17 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         except Exception as exc:
             log.exception("run: unexpected failure")
             self._reply_json(500, {"ok": False, "error": str(exc)})
+
+    def _handle_tw_revenue(self) -> None:
+        """GET /api/tw_revenue?c=2330 | s=단계 | i=업종 — 🇹🇼 대만 월매출의 긴 추이(저장분만 읽는다)."""
+        import urllib.parse as _uparse
+        try:
+            from bot.tw_revenue_page import api
+            q = _uparse.parse_qs(_uparse.urlparse(self.path).query)
+            self._reply_json(200, api({k: v[0][:60] for k, v in q.items()}))
+        except Exception as exc:                                # noqa: BLE001
+            log.exception("tw_revenue: 조회 실패")
+            self._reply_json(200, {"ok": False, "why": f"처리 중 오류가 났습니다({type(exc).__name__})."})
 
     def _handle_expert_qa_get(self) -> None:
         """GET /api/expert_qa?expert=<key> — 전문가뷰 질문·답 목록(HTML 은 서버가 그린다)."""

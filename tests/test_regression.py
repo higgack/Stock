@@ -45655,6 +45655,13 @@ def _expert_view_html() -> str:
     return html.replace('<div class="js-xv-list"></div>', "".join(_p.qa_html(r) for r in qa), 1)
 
 
+def _tw_revenue_html() -> str:
+    """🇹🇼 대만 월매출 — 껍데기는 서버가, 표·카드는 브라우저가 그린다. 그린 결과의 클래스는
+    `tests/test_tw_revenue_20261225.py` 가 node 로 실행해 잰다."""
+    from bot.tw_revenue_page import render
+    return render({"ym": "2026-11", "new": "2026-11", "at": "2026-12-25T22:00+09:00", "bad": ["장외 요약표를 못 받았습니다"], "rows": [], "stages": [], "inds": []})
+
+
 def _supply_chain_html() -> str:
     from datetime import date as _dd
     from bot import supply_chain_tracker as _sc
@@ -45769,6 +45776,7 @@ def _render_all_pages():
         ("daily_byte_board", _daily_byte_board_html("kr")),
         ("daily_byte_board:us", _daily_byte_board_html("us")),
         ("supply_chain_tracker", _supply_chain_html()),
+        ("tw_revenue_page", _tw_revenue_html()),
         ("expert_view_page", _expert_view_html()),
     ]
 
