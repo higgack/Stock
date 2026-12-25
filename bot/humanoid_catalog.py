@@ -7,8 +7,9 @@ from __future__ import annotations
 
 from typing import NamedTuple
 
-STAGES = {"sales": "매출 발생", "order": "수주·계약", "test": "시제품·협의", "plan": "개발·계획", "": "후보"}
-RANK = {"sales": 4, "order": 3, "test": 2, "plan": 1, "": 0}
+STAGES = {"sales": "매출 발생", "order": "수주·계약", "test": "시제품·협의", "plan": "개발·계획", "": "후보",
+          "rb": "로봇 계약", "cut": "축소·지연", "end": "취소·해지"}
+RANK = {"sales": 4, "order": 3, "test": 2, "plan": 1, "": 0, "rb": 0, "cut": 0, "end": 0}     # 0 = 회사 단계를 올리지 않는다
 
 
 class Part(NamedTuple):
@@ -125,6 +126,7 @@ class Claim(NamedTuple):
     ym: str                 # 근거가 나온 달
     text: str
     url: str
+    of: str = ""            # 취소·축소 소식이 가리키는 앞선 근거의 번호
 
 
 _L = """

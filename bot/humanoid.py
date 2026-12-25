@@ -1,7 +1,11 @@
 """🤖 휴머노이드 공급망 — 누가 어느 부위를 맡고, 납품이 어느 단계까지 왔나(목록은 `bot.humanoid_catalog`).
 
+한국 공급계약은 이미 받아 둔 DART 공시 아카이브에서 고른다(새 호출 0). 공시에 '휴머노이드' 라고 적힌 계약만 단계를 올리고,
+로봇이라고만 적혀 있으면 용도 미상으로 따로 적는다. 해지 공시와 취소 소식은 앞선 근거를 지목해 그 근거의 효력을 없앤다.
+11개 부위에 안 맞는 부품은 '새 분야 후보'(part 가 `new:이름`)로 받는다.
+
 단계는 근거가 정한다. 근거마다 원문을 받아 **회사 이름과 로봇 언급이 실제로 있는지** 코드가 대조한다.
-매주 한 번 Claude 구독 한도로 새 근거를 찾는데, 인용한 문장이 원문에 글자 그대로 없으면 버리고, 단계도 문장이 말하는 만큼으로 낮춘다.
+매주 월요일 07:30 에 한 번 돌고, 그때 Claude 구독 한도로 새 근거를 찾는데, 인용한 문장이 원문에 글자 그대로 없으면 버리고, 단계도 문장이 말하는 만큼으로 낮춘다.
 매출 성장은 회사 전체 숫자다(휴머노이드만의 매출이 아니다): 대만 = 월매출, 한국 = DART 분기, 그 밖 = Yahoo 분기.
 
   cd ~/stock && .venv/bin/python -m bot.humanoid --check
@@ -26,7 +30,7 @@ from bot.humanoid_catalog import BY_PART, BY_TK, CLAIMS, COS, PARTS, RANK, STAGE
 
 log = logging.getLogger("bot.humanoid")
 KST = timezone(timedelta(hours=9))
-SCAN_DAYS, NUM_DAYS = 6.5, 6
+GAP = timedelta(days=1)               # 실행은 매주 월요일 07:30 한 번(타이머). 이 간격은 서버 재시작 등으로 두 번 돌 때 AI·매출을 다시 부르지 않게 한다
 KEEP_DAYS = 540                      # 새로 찾은 근거를 두는 기간
 OLD_MONTHS = 12                      # 이보다 오래된 근거는 '오래됨' 으로 적는다
 ROBOT = re.compile(r"휴머노이드|로봇|humanoid|robot|人形|機器人|机器人|ヒューマノイド|ヒト型|ロボット|optimus|digit", re.I)
@@ -45,6 +49,7 @@ _SCHEMA = """
 CREATE TABLE IF NOT EXISTS claim(id TEXT PRIMARY KEY, js TEXT, quote TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS chk(id TEXT PRIMARY KEY, ok INTEGER, why TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS num(tk TEXT PRIMARY KEY, label TEXT, v REAL, cur TEXT, y REAL, src TEXT, why TEXT, at TEXT);
+CREATE TABLE IF NOT EXISTS dart(id TEXT PRIMARY KEY, js TEXT, at TEXT);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 """
 
@@ -68,7 +73,13 @@ def _meta(con: sqlite3.Connection, k: str, v: str | None = None) -> str:
 
 
 def cid(c: Claim) -> str:
-    return hashlib.sha256(f"{c.tk}|{c.part}|{c.url}".encode()).hexdigest()[:16]
+    return hashlib.sha256(f"{c.tk}|{c.part}|{c.url}{'|' + c.of if c.of else ''}".encode()).hexdigest()[:16]
+
+
+# 취소·축소 소식임을 말하는 표현 — 없으면 앞선 근거를 건드리지 않는다
+GONE = {"end": re.compile(r"취소|해지|철회|종료|파기|무산|cancel|terminat|withdr|scrap|取消|終止|解約|撤回", re.I),
+        "cut": re.compile(r"축소|감액|지연|연기|미뤄|보류|delay|postpon|scal\w+ back|reduc|cut|push\w* back|延後|延期|縮小|减少", re.I)}
+NEW = "new:"                         # 11개 부위에 없는 부품
 
 
 # ── 원문 ─────────────────────────────────────────────────────────────
@@ -155,7 +166,7 @@ def verify(con: sqlite3.Connection, *, now: datetime, get=fetch, until: float) -
     pages: dict[str, str | Unreadable] = {}
     for c in CLAIMS:
         i = cid(c)
-        if i in done and (done[i][0] == 1 or done[i][1] > (now - timedelta(days=5)).isoformat()):
+        if i in done and (done[i][0] == 1 or done[i][1] > (now - GAP).isoformat()):
             continue
         if time.time() > until:
             break
@@ -184,14 +195,16 @@ SYSTEM = "당신은 휴머노이드 로봇 공급망 조사원입니다. 웹 검
 
 def scan_prompt(known: list[Claim], today: str) -> str:
     cos = ", ".join(f"{c.name}={c.tk}" for c in COS)
-    old = "\n".join(f"- {BY_TK[c.tk].name} · {c.who} · {STAGES[c.stage]} · {c.ym}" for c in known)
+    old = "\n".join(f"- [{cid(c)}] {c.tk} · {c.part.removeprefix(NEW)} · {c.who} · {STAGES[c.stage]} · {c.ym}" for c in known if not c.of)
+    new = sorted({c.part.removeprefix(NEW) for c in known if c.part.startswith(NEW)})
     return (f"오늘은 {today} 입니다. 최근 45일 안에 나온, 상장사의 **휴머노이드 로봇** 부품 납품·수주·시제품·생산 소식을 찾으십시오. 한국과 미국 상장사를 먼저, 그다음 대만·일본·중국·유럽.\n"
             "회사 공시·실적 발표·보도자료를 먼저 보고, 없으면 주요 언론. 주식 추천 글·블로그·커뮤니티는 쓰지 마십시오. 협동로봇·물류로봇만의 소식은 빼십시오.\n"
-            f"이미 아는 것(달라진 것이 있을 때만 다시):\n{old}\n티커 목록(여기 없는 회사는 야후 티커로): {cos}\n"
-            f"부위: {', '.join(p.key + '=' + p.name for p in PARTS)}\n단계: sales=매출이 이미 난다, order=계약·주문, test=시제품·표본·협의, plan=개발·계획\n"
+            f"**아래 목록의 계약·계획이 취소·해지·축소·지연됐는지**도 꼭 확인하십시오.\n이미 아는 것(달라진 것이 있을 때만 다시):\n{old}\n티커 목록(여기 없는 회사는 야후 티커로): {cos}\n"
+            f"부위: {', '.join(p.key + '=' + p.name for p in PARTS)}\n단계: sales=매출이 이미 난다, order=계약·주문, test=시제품·표본·협의, plan=개발·계획, end=취소·해지, cut=축소·지연(뒤의 둘은 of 에 위 목록의 [번호] 필수)\n"
+            f"부위에 도저히 안 맞는 부품이면 part 를 \"new\" 로 하고 newpart 에 짧은 한국어 이름, newwhy 에 무엇이고 왜 필요한지 한 문장. 이미 있는 새 분야: {', '.join(new) or '없음'}(같은 것이면 같은 이름)\n"
             "최대 10건. 확인된 것이 없으면 빈 배열.\n"
             '형식: [{"tk":"야후 티커","name":"회사 이름","en":"원문에 적힌 회사 이름","part":"부위","who":"고객·상대(비공개면 비공개)","stage":"단계","ym":"원문이 나온 달 2026-12",'
-            '"text":"무슨 일인지 한국어 1~2문장, 숫자 포함","quote":"그 사실을 말하는 원문 문장 그대로 한 문장(번역 금지)","url":"https://원문"}]')
+            '"text":"무슨 일인지 한국어 1~2문장, 숫자 포함","quote":"그 사실을 말하는 원문 문장 그대로 한 문장(번역 금지)","url":"https://원문","of":"","newpart":"","newwhy":""}]')
 
 
 def grade(quote: str, stage: str) -> str:
@@ -202,10 +215,34 @@ def grade(quote: str, stage: str) -> str:
     return "plan"
 
 
-def accept(x: dict, *, get, now: datetime) -> tuple[Claim, str, Co]:
+def new_part(name: str) -> str:
+    """새 분야 이름 → 부위 키. 이미 있는 부위의 다른 이름이면 `ValueError`."""
+    name = re.sub(r"\s+", " ", re.sub(r"[^\w가-힣·()/ -]", "", name)).strip()
+    if not 2 <= len(name) <= 24 or not re.search(r"[가-힣]", name):
+        raise ValueError("새 분야 이름")
+    if any(squash(name) in squash(p.name) for p in PARTS):
+        raise ValueError("이미 있는 부위")
+    return NEW + name
+
+
+def accept(x: dict, *, get, now: datetime, known: dict[str, Claim] | None = None) -> tuple[Claim, str, Co]:
     """AI 가 가져온 근거 하나를 원문과 대조해 받는다. 하나라도 어긋나면 `ValueError`(사유)."""
-    f = {k: str(x.get(k) or "").strip() for k in ("tk", "name", "en", "part", "who", "stage", "ym", "text", "quote", "url")}
-    if not re.fullmatch(r"[A-Z0-9&-]{1,10}(?:\.[A-Z]{1,3})?", f["tk"]) or f["part"] not in BY_PART or f["stage"] not in SAYS and f["stage"] != "plan":
+    f = {k: str(x.get(k) or "").strip() for k in ("tk", "name", "en", "part", "who", "stage", "ym", "text", "quote", "url", "of", "newpart", "newwhy")}
+    old = None
+    if f["stage"] in GONE:
+        old = (known or {}).get(f["of"].strip("[]"))
+        if not old or old.tk != f["tk"] or old.of:
+            raise ValueError("취소·축소 소식인데 가리키는 근거가 없음")
+        if not GONE[f["stage"]].search(f["quote"]):
+            raise ValueError("인용문에 취소·축소라는 말이 없음")
+        if f["ym"] < old.ym:
+            raise ValueError("앞선 근거보다 오래된 소식")
+        f["part"] = old.part
+    elif f["part"] == "new":
+        f["part"] = new_part(f["newpart"])
+        if len(f["newwhy"]) < 10:
+            raise ValueError("새 분야 설명 없음")
+    if not re.fullmatch(r"[A-Z0-9&-]{1,10}(?:\.[A-Z]{1,3})?", f["tk"]) or f["part"] not in BY_PART and not f["part"].startswith(NEW) or f["stage"] not in SAYS and f["stage"] not in GONE and f["stage"] != "plan":
         raise ValueError("형식")
     if not re.fullmatch(r"20\d\d-(?:0[1-9]|1[0-2])", f["ym"]) or not cg_back(now, 4) <= f["ym"] <= now.strftime("%Y-%m"):
         raise ValueError("최근 소식이 아님")
@@ -221,7 +258,7 @@ def accept(x: dict, *, get, now: datetime) -> tuple[Claim, str, Co]:
         raise ValueError(why)
     if not HUMANOID.search(f["quote"] + " " + f["text"]) or not HUMANOID.search(t):
         raise ValueError("휴머노이드 소식이 아님")
-    return Claim(f["tk"], f["part"], f["who"][:40] or "비공개", grade(f["quote"], f["stage"]), f["ym"], f["text"][:220], f["url"]), f["quote"][:300], co
+    return Claim(f["tk"], f["part"], f["who"][:40] or "비공개", f["stage"] if old else grade(f["quote"], f["stage"]), f["ym"], f["text"][:220], f["url"], cid(old) if old else ""), f["quote"][:300], co
 
 
 def cg_back(now: datetime, n: int) -> str:
@@ -230,17 +267,18 @@ def cg_back(now: datetime, n: int) -> str:
 
 
 def scan(con: sqlite3.Connection, *, now: datetime, ask=None, get=fetch) -> str:
-    """주 1회 · 구독 한도만. 실패하면 하루 뒤 다시."""
+    """실행마다 한 번 · 구독 한도만. 실패하면 다음 실행 때 다시."""
     last = _meta(con, "scan_at")
-    if last and now - datetime.fromisoformat(last) < timedelta(days=SCAN_DAYS):
+    if last and now - datetime.fromisoformat(last) < GAP:
         return ""
     if ask is None:
         from bot import claude_sub
         if not claude_sub.ready():
             return _meta(con, "scan", "Claude 구독 연결이 없어 새 근거를 찾지 않았습니다")
         ask = claude_sub.ask
-    _meta(con, "scan_at", (now - timedelta(days=SCAN_DAYS - .9)).isoformat())
-    text, why, _m = ask(scan_prompt([c for c, _q, _a, _c in claims(con)], now.strftime("%Y-%m-%d")), system=SYSTEM, timeout=900, search=True, label="humanoid_scan")
+    _meta(con, "scan_at", now.isoformat())
+    known = {cid(c): c for c, _q, _a, _c in claims(con)}
+    text, why, _m = ask(scan_prompt(list(known.values()), now.strftime("%Y-%m-%d")), system=SYSTEM, timeout=900, search=True, label="humanoid_scan")
     m = re.search(r"\[.*\]", text or "", re.S)
     try:
         xs = json.loads(m.group(0)) if m else None
@@ -251,7 +289,7 @@ def scan(con: sqlite3.Connection, *, now: datetime, ask=None, get=fetch) -> str:
     got, drop = 0, []
     for x in xs[:12]:
         try:
-            c, q, co = accept(x if isinstance(x, dict) else {}, get=get, now=now)
+            c, q, co = accept(x if isinstance(x, dict) else {}, get=get, now=now, known=known)
         except ValueError as exc:
             drop.append(str(exc))
             log.info("humanoid: 버림 — %s · %s", str(x)[:120], exc)
@@ -260,11 +298,10 @@ def scan(con: sqlite3.Connection, *, now: datetime, ask=None, get=fetch) -> str:
         if any(cid(k) == i for k in CLAIMS) or con.execute("SELECT 1 FROM claim WHERE id=?", (i,)).fetchone():
             continue
         with con:
-            con.execute("INSERT INTO claim VALUES(?,?,?,?)", (i, json.dumps({"c": list(c), "co": [co.tk, co.name, co.en, list(co.parts), co.what]}, ensure_ascii=False), q, now.isoformat(timespec="minutes")))
+            con.execute("INSERT INTO claim VALUES(?,?,?,?)", (i, json.dumps({"c": list(c), "co": [co.tk, co.name, co.en, list(co.parts), co.what], "pw": str(x.get("newwhy") or "").strip()[:160] if c.part.startswith(NEW) else ""}, ensure_ascii=False), q, now.isoformat(timespec="minutes")))
         got += 1
     with con:
         con.execute("DELETE FROM claim WHERE at<?", ((now - timedelta(days=KEEP_DAYS)).isoformat(),))
-    _meta(con, "scan_at", now.isoformat())
     return _meta(con, "scan", f"{now:%m-%d} 조사 · 새 근거 {got}건" + (f" · 원문 대조에서 {len(drop)}건 버림" if drop else ""))
 
 
@@ -276,6 +313,94 @@ def claims(con: sqlite3.Connection) -> list[tuple[Claim, str, str, Co]]:
         co = d["co"]
         out.append((Claim(*d["c"]), q, at, BY_TK.get(co[0]) or Co(co[0], co[1], co[2], tuple(co[3]), co[4])))
     return out
+
+
+# ── DART 공급계약 ─────────────────────────────────────────────────────
+_HUM = re.compile(r"휴머노이드|humanoid|인간형\s*로봇", re.I)
+_BOT = re.compile(r"로봇|robot|액추에이터|엑추에이터|actuator|감속기|boston dynamics|보스턴\s*다이나믹스", re.I)
+_KIND = (("red", r"감속기|reducer"), ("act", r"액추에이터|엑추에이터|actuator|구동"), ("hand", r"로봇\s*손|핸드|hand|그리퍼"), ("eye", r"카메라|라이다|비전|lidar|camera"),
+         ("sense", r"센서|sensor"), ("batt", r"배터리|이차전지|battery"), ("screw", r"스크류|스크루|screw"), ("brg", r"베어링|bearing"), ("motor", r"모터|motor|자석"))
+
+
+def _line(lines: list[str], head: str) -> str:
+    return next((x.split(":", 1)[1].strip() for x in lines if x.startswith(head + ":")), "")
+
+
+def contract(it: dict) -> dict | None:
+    """공시 하나 → 로봇 공급계약이면 정리한 것, 아니면 None."""
+    rn, code = str(it.get("report_nm") or ""), str(it.get("stock_code") or "").strip()
+    if not re.search(r"공급계약|단일판매", rn) or "유동성" in rn or not code or not it.get("rcept_no"):
+        return None
+    lines = [str(x) for x in it.get("detail") or []]
+    body = " ".join([rn, *lines])
+    co = next((c for c in COS if c.tk.split(".")[0] == code and c.tk.endswith((".KS", ".KQ"))), None)
+    hum = bool(_HUM.search(body))
+    if not hum and not (co and _BOT.search(body)):
+        return None
+    name, who = _line(lines, "계약"), _line(lines, "계약상대")
+    gone = "해지" in rn or "취소" in rn
+    part = next((k for k, p in _KIND if re.search(p, name, re.I) and (not co or k in co.parts)), co.parts[0] if co else "")
+    if not part:
+        part = next((k for k, p in _KIND if re.search(p, body, re.I)), "maker")
+    d = re.sub(r"\D", "", str(it.get("date") or it.get("rcept_dt") or it["rcept_no"]))[:8]
+    fix = _line(lines, next((x.split(":")[0] for x in lines if x.startswith("정정")), "정정"))
+    down = re.search(r"계약금액[^·]*\((-\d+)%\)", fix)
+    if gone:
+        text = f"공급계약 해지 공시{f' — {name}' if name else ''}. "
+    else:
+        text = f"공급계약 공시{f' — {name}' if name else ''}. " + " ".join(f"{k} {v}." for k, v in (("금액", _line(lines, "계약금액")), ("기간", _line(lines, "기간")), ("정정", fix if "금액 무변" not in fix else "")) if v)
+    if not hum:
+        text += " 휴머노이드용인지는 공시에 없습니다."
+    return {"id": str(it["rcept_no"]), "code": code, "tk": co.tk if co else "", "name": co.name if co else str(it.get("corp_name") or code), "part": part, "who": who or "비공개", "kind": "end" if gone else "order" if hum else "rb",
+            "d": d, "text": text.strip()[:300], "key": squash(name), "down": bool(down and int(down[1]) <= -10)}
+
+
+def pull_dart(con: sqlite3.Connection, *, now: datetime, items=None) -> int:
+    """받아 둔 공시에서 로봇 공급계약을 고른다. 나중에 상세가 채워진 공시도 다음 번에 잡힌다."""
+    if items is None:
+        from bot.dart_feed import load_all_archives
+        first = not _meta(con, "dart_at")
+        items = [x for v in load_all_archives(400 if first else 30).values() for x in v]
+    n, quiet = 0, (now - timedelta(days=7)).strftime("%Y%m%d")
+    have = {i for (i,) in con.execute("SELECT id FROM dart")}
+    for it in items:
+        r = contract(it)
+        if not r:
+            continue
+        if not r["tk"]:
+            from bot.market import normalize_kr_ticker_suffix
+            r["tk"] = normalize_kr_ticker_suffix(r["code"] + ".KS")
+        with con:
+            if r["id"] in have:
+                con.execute("UPDATE dart SET js=? WHERE id=?", (json.dumps(r, ensure_ascii=False), r["id"]))
+            else:                                                # 처음 켤 때 딸려 온 옛 공시는 알리지 않는다
+                con.execute("INSERT OR IGNORE INTO dart VALUES(?,?,?)", (r["id"], json.dumps(r, ensure_ascii=False), now.isoformat(timespec="minutes") if r["d"] >= quiet else ""))
+                have.add(r["id"])
+                n += 1
+    _meta(con, "dart_at", now.isoformat(timespec="minutes"))
+    return n
+
+
+def contracts(con: sqlite3.Connection) -> list[dict]:
+    """공시 목록 — 같은 계약은 마지막 공시만, 해지된 계약에는 `dead`. 최근 것부터."""
+    rows = sorted(({**json.loads(js), "at": at} for js, at in con.execute("SELECT js, at FROM dart")), key=lambda r: r["id"])
+    live: dict[tuple, dict] = {}
+    out = []
+    for r in rows:
+        k = (r["tk"], r["key"] or r["id"])
+        if r["kind"] == "end":
+            hit = [x for (tk, _k), x in live.items() if tk == r["tk"] and not x.get("dead") and (r["key"] and r["key"] == x["key"] or not r["key"] and r["who"] != "비공개" and r["who"] == x["who"])]
+            r["hit"] = len(hit) == 1
+            if r["hit"]:
+                hit[0]["dead"] = r
+            out.append(r)
+        else:
+            if k in live and not live[k].get("dead"):
+                out.remove(live[k])
+                r["at"] = r["at"] if r["down"] else live[k]["at"]    # 금액이 준 정정만 새 소식이다
+            live[k] = r
+            out.append(r)
+    return out[::-1]
 
 
 # ── 회사 숫자 ────────────────────────────────────────────────────────
@@ -331,7 +456,7 @@ def taiwan() -> dict[str, tuple[str, float, float | None]]:
 
 
 def pull_numbers(con: sqlite3.Connection, *, now: datetime, get=revenue, until: float) -> int:
-    lo, n = (now - timedelta(days=NUM_DAYS)).isoformat(), 0
+    lo, n = (now - GAP).isoformat(), 0
     have = dict(con.execute("SELECT tk, at FROM num"))
     for co in {c.tk: c for _c, _q, _a, c in claims(con)} | BY_TK:
         if co.endswith((".TW", ".TWO")) and co in BY_TK or have.get(co, "") > lo:
@@ -350,14 +475,19 @@ def pull_numbers(con: sqlite3.Connection, *, now: datetime, get=revenue, until: 
     return n
 
 
-def sync(*, out=print, now: datetime | None = None, get=fetch, num=revenue, ask=None, budget_sec: float = 1500) -> None:
+def sync(*, out=print, now: datetime | None = None, get=fetch, num=revenue, ask=None, items=None, budget_sec: float = 1500) -> None:
     now, t0, con = now or datetime.now(KST), time.time(), connect()
     try:
         v = verify(con, now=now, get=get, until=t0 + budget_sec * .3)
+        try:
+            d = pull_dart(con, now=now, items=items)
+        except Exception as exc:                                 # noqa: BLE001 — 공시 쪽이 막혀도 나머지는 한다
+            log.exception("humanoid: 공시 읽기 실패")
+            d = f"실패({type(exc).__name__})"
         s = scan(con, now=now, ask=ask, get=get)
         n = pull_numbers(con, now=now, get=num, until=t0 + budget_sec)
         _meta(con, "at", now.isoformat(timespec="minutes"))
-        out(" · ".join(x for x in (f"원문 {v}건 대조", s, f"회사 매출 {n}곳", f"{time.time() - t0:.0f}초") if x))
+        out(" · ".join(x for x in (f"원문 {v}건 대조", f"새 로봇 계약 공시 {d}{'' if isinstance(d, str) else '건'}", s, f"회사 매출 {n}곳", f"{time.time() - t0:.0f}초") if x))
     finally:
         con.close()
 
@@ -382,7 +512,9 @@ def payload(now: datetime | None = None) -> dict:
         cos: dict[str, dict] = {}
         for c in COS:
             cos[c.tk] = {"t": c.tk, "n": c.name, "m": market(c.tk), "p": list(c.parts), "w": c.what, "c": []}
-        for c, q, at, co in claims(con):
+        cs = claims(con)
+        gone = {c.of: (c, cid(c)) for c, _q, _a, _co in sorted(cs, key=lambda x: (x[0].stage == "end", x[0].ym)) if c.of}     # 취소가 축소·지연을 이긴다
+        for c, q, at, co in cs:
             r = cos.setdefault(c.tk, {"t": c.tk, "n": co.name, "m": market(c.tk), "p": [], "w": co.what, "c": []})
             if c.part not in r["p"]:
                 r["p"].append(c.part)
@@ -390,17 +522,35 @@ def payload(now: datetime | None = None) -> dict:
             if ok == 0:                                          # 원문과 어긋난 근거는 싣지 않는다
                 continue
             r["c"].append({"p": c.part, "who": c.who, "s": c.stage, "ym": c.ym, "x": c.text, "u": c.url, "ok": ok, "q": q, "at": at[:10], "old": c.ym < old})
+            if cid(c) in gone:
+                g = gone[cid(c)][0]
+                r["c"][-1]["gone"] = [g.stage, g.ym, g.text, g.url]
+        for x in contracts(con):
+            r = cos.setdefault(x["tk"], {"t": x["tk"], "n": x["name"], "m": "KR", "p": [], "w": "휴머노이드 공급계약을 공시한 회사", "c": []})
+            if x["part"] not in r["p"]:
+                r["p"].append(x["part"])
+            ym = f"{x['d'][:4]}-{x['d'][4:6]}"
+            r["c"].append({"p": x["part"], "who": x["who"], "s": x["kind"], "ym": ym, "x": x["text"] + ("" if x["kind"] != "end" or x["hit"] else " 어느 계약인지 이 화면의 근거와 이어지지 않아 단계는 그대로 뒀습니다. 원문을 확인하십시오."),
+                           "u": dart_url(x["id"]), "ok": 1, "q": "", "at": x["at"][:10], "old": ym < old, "dart": 1})
+            if x.get("dead"):
+                g = x["dead"]
+                r["c"][-1]["gone"] = ["end", f"{g['d'][:4]}-{g['d'][4:6]}", "해지 공시가 나왔습니다.", dart_url(g["id"])]
+            elif x["down"]:
+                r["c"][-1]["gone"] = ["cut", ym, "정정 공시에서 계약금액이 줄었습니다.", dart_url(x["id"])]
         for r in cos.values():
             r["c"].sort(key=lambda x: (x["ym"], RANK[x["s"]]), reverse=True)
-            live = [x for x in r["c"] if not x["old"]] or r["c"]
-            r["s"] = max((x["s"] for x in live), key=RANK.get, default="")
+            live = [x for x in r["c"] if not (x.get("gone") or [""])[0] == "end"]
+            live = [x for x in live if not x["old"]] or live
+            r["s"] = max((x["s"] for x in live if RANK[x["s"]]), key=RANK.get, default="")
             k = nums.get(r["t"])
             r["num"] = [k[0], k[1], k[2], k[3], k[4]] if k else None
         ps = []
         tr, ex = _trade()
         for p in PARTS:
             ps.append({"k": p.key, "n": p.name, "x": p.x, "y": p.y, "w": p.what, "t": p.watch, "tr": tr(p.hs) if p.hs and tr else None, "kx": ex(p.hs) if p.hs and ex else None})
-        return {"parts": ps, "cos": sorted(cos.values(), key=lambda r: (-RANK[r["s"]], "KR US TW JP CN EU".split().index(r["m"]), r["n"])), "scan": _meta(con, "scan"), "at": _meta(con, "at"), "bad": sum(ok == 0 for ok, _w in chk.values())}
+        why = {json.loads(js)["c"][1]: json.loads(js).get("pw", "") for (js,) in con.execute("SELECT js FROM claim ORDER BY at DESC")}
+        new = [{"k": k, "n": k.removeprefix(NEW), "w": why.get(k, ""), "t": "아직 11개 부위에 넣지 않은 새 분야입니다. 여러 회사가 겹쳐 나오는지 볼 것."} for k in dict.fromkeys(p for r in cos.values() for p in r["p"] if p.startswith(NEW))]
+        return {"parts": ps, "new": new, "cos": sorted(cos.values(), key=lambda r: (-RANK[r["s"]], "KR US TW JP CN EU".split().index(r["m"]), r["n"])), "scan": _meta(con, "scan"), "at": _meta(con, "at"), "bad": sum(ok == 0 for ok, _w in chk.values())}
     finally:
         con.close()
 
@@ -434,9 +584,14 @@ def _trade():
     return tr, ex
 
 
+def dart_url(i: str) -> str:
+    return f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={i}"
+
+
 def digest(con: sqlite3.Connection, done: str) -> tuple[str, str]:
     """새로 더한 근거 요약(텔레그램). (글, 어디까지 알렸나)."""
     xs = [(c, at, co) for c, _q, at, co in claims(con) if at]
+    xs += [(Claim(x["tk"], x["part"], x["who"], x["kind"], x["d"], x["text"], dart_url(x["id"])), x["at"], Co(x["tk"], x["name"], "", (), "")) for x in contracts(con) if x["at"]]
     new = max((at for _c, at, _co in xs), default="0")
     if not done:
         return "", new
@@ -456,6 +611,7 @@ def check(out=print) -> int:
         chk = con.execute("SELECT id, ok, why FROM chk").fetchall()
         err = con.execute("SELECT tk, why FROM num WHERE why<>''").fetchall()
         extra = con.execute("SELECT COUNT(*) FROM claim").fetchone()[0]
+        ds, dat = contracts(con), _meta(con, "dart_at")
     finally:
         con.close()
     by = {cid(c): c for c in CLAIMS}
@@ -464,6 +620,11 @@ def check(out=print) -> int:
     out(f"{'✅' if ok and not bad else '❌' if bad else '❓'} 첫 목록 근거 {len(CLAIMS)}건 — 원문과 맞음 {len(ok)} · 어긋남 {len(bad)} · 못 읽음 {len(un)} · 아직 {len(CLAIMS) - len(chk)} / 그 뒤 더한 근거 {extra}건")
     for i, w in bad + un:
         out(f"   {'❌' if (i, w) in bad else '⚠️'} {BY_TK[by[i].tk].name} — {w} · {by[i].url}")
+    n = {k: sum(x["kind"] == k for x in ds) for k in ("order", "rb", "end")}
+    out(f"{'✅' if dat else '❌'} DART 공급계약 — 마지막 확인 {dat or '없음'} · 휴머노이드 {n['order']} · 로봇(용도 미상) {n['rb']} · 해지 {n['end']}")
+    for x in ds[:8]:
+        out(f"   {x['d']} {x['name']} [{STAGES[x['kind']]}] {x['text'][:90]}")
+    out(f"ℹ️ 새 분야 후보 {', '.join(x['n'] for x in d['new']) or '없음'}")
     have = [r for r in d["cos"] if r["num"] and r["num"][3] is not None]
     out(f"{'✅' if len(have) >= len(d['cos']) * .7 else '❌'} 회사 매출 전년비 {len(have)}/{len(d['cos'])}곳")
     for t, w in err[:15]:
