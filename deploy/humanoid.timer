@@ -1,0 +1,11 @@
+[Unit]
+Description=휴머노이드 공급망 — 하루 한 번(KST 07:20)
+
+[Timer]
+OnActiveSec=9min
+OnCalendar=*-*-* 22:20:00 UTC
+Persistent=true
+Unit=humanoid.service
+
+[Install]
+WantedBy=timers.target

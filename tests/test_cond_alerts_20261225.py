@@ -328,7 +328,7 @@ def test_the_api_adds_lists_and_removes(box, monkeypatch):
     assert all(page.api_post("/api/watch_del", {"id": r["id"]})["ok"] for r in got["rows"]) and not page.api_list()["rows"]
     assert not page.api_post("/api/watch_del", {"id": ""})["ok"]
     page.api_post("/api/watch_auto", {"kind": "ex", "on": False})
-    assert [a["on"] for a in page.api_list()["auto"]] == [True, True, False]
+    assert [a["on"] for a in page.api_list()["auto"]] == [k != "ex" for k in dd.KINDS]
     with pytest.raises(ValueError):
         page.api_post("/api/watch_auto", {"kind": "x", "on": True})
     monkeypatch.setattr(dd, "chat", lambda: "")
@@ -390,7 +390,7 @@ console.log(JSON.stringify({list:el('#al-list').innerHTML,auto:el('#al-auto').in
 
 def test_the_page_is_linked_and_rebuilt():
     src = open("bot/dashboard.py", encoding="utf-8").read()
-    assert len(re.findall(r'<a href="tw_revenue.html">💹 대만 월매출</a>[^<]*<a href="consumer_growth.html">🛍️ 소비 트렌드</a>[^<]*<a href="alerts.html">🔔 조건 알림</a>', src)) == 2
+    assert len(re.findall(r'<a href="tw_revenue.html">💹 대만 월매출</a>[^<]*<a href="consumer_growth.html">🛍️ 소비 트렌드</a>[^<]*<a href="humanoid.html">🤖 휴머노이드</a>[^<]*<a href="alerts.html">🔔 조건 알림</a>', src)) == 2
     bot = open("bot/telegram_bot.py", encoding="utf-8").read()
     assert bot.count("regenerate_alerts_index") >= 4
     assert "from bot.data_digest import run" in open("bot/watchlist.py", encoding="utf-8").read()
