@@ -3221,6 +3221,18 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 
 못 보는 것: 회사 티커가 지금도 거래되는지 — `python -m bot.consumer_trends --tickers` 로 본다.
 
+## 💬 자료 질문란 (`tests/test_data_qa_20261227.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 이름이 나온 회사·품목이 먼저 온다 · 산업 낱말이 남의 회사를 부르지 않는다 | `test_the_named_things_…` · `test_company_names_…` |
+| 화면 하나가 깨져도 이름을 대고 나머지로 답한다 · 주는 양에 상한 | `test_a_broken_page_…` · `test_the_amount_…` |
+| 답의 번호와 숫자를 준 자료와 다시 맞춘다 | `test_the_answer_is_checked_…` |
+| 구독이 먼저, 못 쓸 때만 Gemini | `test_the_subscription_answers_…` |
+| 깨진 기록을 빈 목록으로 덮지 않는다 | `test_questions_are_kept_…` |
+
+못 보는 것: 실제 AI 답의 질 — 서버에서 한 번 물어봐야 안다.
+
 ## 🕸️ 에이전트 겹침 (`tests/test_agents_20261227.py`)
 
 | 계약 | 테스트 |

@@ -181,7 +181,7 @@ def test_the_real_stores_are_read(box, monkeypatch, tmp_path):
 
 def test_the_page_works(box, monkeypatch, tmp_path):
     empty = page.render(mc.payload(NOW))
-    assert "판정 보류" in empty and "None" not in empty and empty.count("아직 받아 둔 자료가 없습니다") == 4
+    assert "판정 보류" in empty and "None" not in empty and len(re.findall(r"<p class=.warn.>[^<]*아직 받아 둔 자료가 없습니다", empty)) == 4
     _feed(monkeypatch)
     con = mc.connect()
     mc.pull(con, now=NOW, get=_q)

@@ -1351,6 +1351,13 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 설치가 google-cloud-aiplatform 를 끌어와 **protobuf 7→6 다운그레이드**(양 venv)
 — Gemini 외 이상 동작 시 1순위 의심.
 
+## 💬 자료 질문란 (2026-12-27)
+
+`bot/data_qa.py` · `data_qa_page.py` → `ask.html`. 질문 → 코드가 저장된 화면의 자료(각 화면의 `<script id='data'>`, 한국 수출은 DB)에서 가까운 것을 골라 번호를 붙임 → Claude Sonnet(구독), 못 쓰면 Gemini Pro(`data_qa` 비용) → 번호·숫자를 다시 대조해 저장(`~/.tradingagents/data_qa.json`, 100개).
+- 화면 자료를 읽는 까닭: 화면에 보이는 숫자와 답의 근거가 같아지고, 화면 서버가 수집 코드를 물고 들어가지 않는다(재시작 조건).
+- 웹 검색 없음. 자료에 없으면 없다고 답한다. API 는 `GET /api/data_qa` · `POST /api/data_ask` · `/api/data_qa_delete`.
+- 새 화면을 재료로 더하려면 `PAGES` 와 `of_*` 하나, `gather` 의 목록에 넣는다.
+
 ## 🕸️ AI 에이전트 겹침 (2026-12-27)
 
 `bot/agents.py`(목록 + `Chain` 하위 클래스) · `agents_page.py` → `agents.html`. 회사마다 붙어 있는 서로 다른 에이전트를 센다. `humanoid.service` 의 세 번째 실행으로 매주 월 07:30(한도가 차면 13:30, 그때 막히면 Gemini).

@@ -1201,6 +1201,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_favorites_get()
         if raw == "/api/important":
             return self._handle_important_get()
+        if raw == "/api/data_qa":
+            return self._handle_data_qa_get()
         if raw == "/api/expert_qa":
             return self._handle_expert_qa_get()
         if raw == "/api/tw_revenue":
@@ -1289,6 +1291,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_portfolio_send()
         if self.path == "/api/run":
             return self._handle_run()
+        if self.path in ("/api/data_ask", "/api/data_qa_delete"):
+            return self._handle_data_qa_post()
         if self.path in ("/api/expert_ask", "/api/expert_qa_delete"):
             return self._handle_expert_post()
         if self.path in ("/api/watch_add", "/api/watch_del", "/api/watch_auto"):
@@ -2852,6 +2856,36 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         except Exception as exc:                                # noqa: BLE001
             log.exception("watch: 요청 실패")
             self._reply_json(200, {"ok": False, "why": f"처리 중 오류가 났습니다({type(exc).__name__})."})
+
+    def _handle_data_qa_get(self) -> None:
+        """GET /api/data_qa — 자료 질문·답 목록(HTML 은 서버가 그린다)."""
+        try:
+            from bot.data_qa import api_list
+            self._reply_json(200, api_list())
+        except Exception as exc:                                # noqa: BLE001
+            log.exception("data_qa: 목록 실패")
+            self._reply_json(500, {"ok": False, "error": f"질문 기록을 읽지 못했습니다({type(exc).__name__})"})
+
+    def _handle_data_qa_post(self) -> None:
+        """POST /api/data_ask {q} · /api/data_qa_delete {id}. Basic Auth 뒤."""
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if length <= 0 or length > 8192:
+                raise ValueError("요청 본문이 없거나 너무 깁니다")
+            p = json.loads(self.rfile.read(length))
+            if not isinstance(p, dict):
+                raise ValueError("요청 형식이 다릅니다")
+            from bot import data_qa
+            if self.path == "/api/data_ask":
+                res = data_qa.ask(str(p.get("q") or ""))
+            else:
+                res = {"ok": True} if data_qa.delete(str(p.get("id") or "")) else {"ok": False, "error": "이미 지워진 질문입니다"}
+            self._reply_json(200 if res["ok"] else 400, res)
+        except ValueError as exc:
+            self._reply_json(400, {"ok": False, "error": str(exc)})
+        except Exception as exc:                                # noqa: BLE001
+            log.exception("data_qa: 요청 실패")
+            self._reply_json(500, {"ok": False, "error": f"처리 중 오류({type(exc).__name__})"})
 
     def _handle_expert_qa_get(self) -> None:
         """GET /api/expert_qa?expert=<key> — 전문가뷰 질문·답 목록(HTML 은 서버가 그린다)."""
