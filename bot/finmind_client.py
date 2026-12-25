@@ -189,8 +189,16 @@ def fetch_tw_financials(ticker: str, quarters: int = 4) -> Optional[list]:
 # Monthly Revenue (TW unique — mandatory 10-day disclosure)
 # ------------------------------------------------------------------
 
+def revenue_month(r: dict) -> str:
+    """그 매출이 **몇 월 매출인가**('2026-11'). `date` 는 발표하는 달(다음 달 1일)이라 그대로 쓰면 한 달 밀린다."""
+    try:
+        return f"{int(r['revenue_year']):04d}-{int(r['revenue_month']):02d}"
+    except (KeyError, TypeError, ValueError):
+        return str(r.get("date", "?"))
+
+
 def fetch_monthly_revenue(ticker: str, months: int = 13) -> Optional[list]:
-    """Monthly revenue (營收) — TW-specific mandatory disclosure."""
+    """Monthly revenue (營收) — TW-specific mandatory disclosure. `revenue` 는 대만달러 **원 단위**(千元 아님)."""
     code = _tw_code(ticker)
     if not code:
         return None
@@ -314,7 +322,7 @@ def format_monthly_revenue_block(rows: Optional[list]) -> str:
     """Format monthly revenue into a compact text block."""
     if not rows:
         return ""
-    lines = ["• TW 월매출 (단위: 千元, FinMind/TWSE 공식):"]
+    lines = ["• TW 월매출 (단위: 억 대만달러(NT$), 매출이 난 달 기준, FinMind/TWSE 공식):"]
     sorted_rows = sorted(rows, key=lambda r: r.get("date", ""), reverse=True)
     growth = _compute_growth_rates(sorted_rows)
     for r in sorted_rows[:13]:
@@ -323,7 +331,7 @@ def format_monthly_revenue_block(rows: Optional[list]) -> str:
         g = growth.get(d, {})
         yoy = g.get("yoy")
         mom = g.get("mom")
-        rev_str = f"{rev:,.0f}" if rev else "N/A"
+        rev_str = f"{rev / 1e8:,.1f}" if rev else "N/A"
         yoy_str = f"YoY {yoy:+.1f}%" if yoy is not None else ""
         mom_str = f"MoM {mom:+.1f}%" if mom is not None else ""
         parts = [rev_str]
@@ -331,7 +339,7 @@ def format_monthly_revenue_block(rows: Optional[list]) -> str:
             parts.append(yoy_str)
         if mom_str:
             parts.append(mom_str)
-        lines.append(f"  {d}: {' / '.join(parts)}")
+        lines.append(f"  {revenue_month(r)}: {' / '.join(parts)}")
     return "\n".join(lines)
 
 

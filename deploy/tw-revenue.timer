@@ -1,0 +1,11 @@
+[Unit]
+Description=대만 월매출 — 매시(매달 1~16일은 새 발표를 시간마다, 그 밖은 하루 한 번만 원천에 묻는다)
+
+[Timer]
+OnActiveSec=2min
+OnCalendar=*-*-* *:12:00
+Persistent=true
+Unit=tw-revenue.service
+
+[Install]
+WantedBy=timers.target

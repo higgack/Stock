@@ -55,6 +55,7 @@ for unit in \
     us-market-daily.service         us-market-daily.timer \
     supply-chain-tracker.service    supply-chain-tracker.timer \
     expert-view.service             expert-view.timer \
+    tw-revenue.service              tw-revenue.timer \
     blog-watch.service              blog-watch.timer \
     realestate-byte.service         realestate-byte.timer \
     realestate-byte-monthly.service realestate-byte-monthly.timer \
@@ -188,6 +189,9 @@ if [ -f "$DEPLOY_DIR/cheongyak-byte.timer" ]; then
 fi
 if [ -f "$DEPLOY_DIR/supply-chain-tracker.timer" ]; then
     systemctl enable --now supply-chain-tracker.timer
+fi
+if [ -f "$DEPLOY_DIR/tw-revenue.timer" ]; then
+    systemctl enable --now tw-revenue.timer
 fi
 if [ -f "$DEPLOY_DIR/expert-view.timer" ]; then
     systemctl enable --now expert-view.timer
