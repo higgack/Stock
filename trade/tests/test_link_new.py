@@ -611,7 +611,7 @@ def test_link_row_order_and_separators_are_unchanged(tmp_path, monkeypatch):
     html = td.render_html(tmp_path / "store.db", now=datetime(2026, 9, 30, 3, 0, tzinfo=UTC))
     row = re.search(r'<div class="report-archive-link">(.*?)</div>', html, re.S).group(1)
     assert [h for h, _l, _s in td._FIXED_LINKS] == [
-        "report_archive.html", "reference.html", "jp.html"]
+        "export_flow.html", "report_archive.html", "reference.html", "jp.html"]
     fixed = " &nbsp;·&nbsp; ".join(f'<a href="{h}">{l} →</a>' for h, l, _s in td._FIXED_LINKS)
     assert row == fixed + srcs.nav_html(), row[:300]
 

@@ -1,0 +1,237 @@
+"""🏭 상장사 공장이 어느 시·군·구에 있나 — 사업보고서 본문에서 읽는다(사용자 2026-12-25).
+
+관세청 지역 수출은 '제조장소 우편번호' 기준이라, 그 지역에 공장이 있는 회사를 알면 어느 회사 물량인지 좁힐 수 있다.
+회사 이름과 공장 위치를 손으로 적지 않는다 — DART 사업보고서에 적힌 주소·사업장 이름에서 뽑고, **그 문장을 근거로
+함께 남긴다**. 본사는 DART 기업개황의 주소다. 무료, AI 0.
+
+못 보는 축: 보고서에 주소가 없거나 '국내 공장' 으로만 적은 회사 · 비상장 자회사·협력사 공장 · 여러 회사가 있는
+지역에서 누구 몫인지(지역 금액은 회사별로 나뉘지 않는다).
+
+  cd ~/stock-trade && .venv/bin/python -m trade.factory_sites --why 삼양식품     # 읽기 전용: 뽑힌 지역과 근거 문장
+  cd ~/stock-trade && .venv/bin/python -m trade.factory_sites --sync
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import inspect
+import json
+import logging
+import os
+import re
+import time
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache
+from pathlib import Path
+
+from trade.export_catalog import ITEMS
+from trade.export_regions import METRO, SIDO_FULL, _LONG, region_id
+
+log = logging.getLogger("trade.factory_sites")
+KST = timezone(timedelta(hours=9))
+KEEP_DAYS = 80                      # 정기보고서는 분기마다 나온다
+RETRY_DAYS = 3                      # 못 받은 회사는 이만큼 뒤에 다시
+MAX_SITES = 14
+# '공장' 임을 말하는 낱말 — 주소 앞뒤에 이 말이 있어야 공장으로 본다(본사·영업소·연구소 주소를 거른다)
+_WORK = r"(?:공장|생산|제조|사업장|캠퍼스|조선소|제철소|제련소|플랜트|야드|정유|FAB|Fab|팹)"
+_SITE = r"(?:공장|사업장|캠퍼스|조선소|제철소|제련소|플랜트)"
+_OFFICE = re.compile(r"본사|본점|연구소|연구원|영업소|영업본부|지점|사무소|사무실|R&D|물류|대표이사")
+_SIDO = "|".join(sorted({*SIDO_FULL, *_LONG, "강원특별자치도", "전북특별자치도"}, key=len, reverse=True))
+_ADDR = re.compile(rf"(?<![가-힣])({_SIDO})\s+([가-힣]{{1,5}}[시군구])(?![가-힣]*(?:청|장|민))")
+
+
+def path() -> Path:
+    return Path(os.environ.get("TRADE_DATA_DIR") or Path.home() / ".trade") / "factory_sites.json"
+
+
+@lru_cache(maxsize=1)
+def _known() -> dict[str, str]:
+    """'밀양' → '경남 밀양시'. 이름만으로 한 곳이 정해지는 시·군만(고성·광주처럼 둘인 것은 뺀다)."""
+    ids = json.loads((Path(__file__).parent / "data" / "kr_regions.json").read_text("utf-8"))["regions"]
+    by: dict[str, list[str]] = {}
+    for rid in ids:
+        sido, _, name = rid.partition(" ")
+        if name and sido not in METRO and name[-1] in "시군":
+            by.setdefault(name[:-1], []).append(rid)
+    out = {k: v[0] for k, v in by.items() if len(v) == 1 and len(k) >= 2 and k not in SIDO_FULL}
+    return out | {"세종": "세종", "울주": "울산 울주군", "기장": "부산 기장군"}
+
+
+def known_ids() -> set[str]:
+    return set(json.loads((Path(__file__).parent / "data" / "kr_regions.json").read_text("utf-8"))["regions"])
+
+
+def extract(text: str) -> dict[str, dict]:
+    """본문 → {지역: {n: 근거 수, why: 근거 문장}}. 근거가 약한 것(이름만 한 번)은 뺀다."""
+    ids = known_ids()
+    hit: dict[str, dict] = {}
+
+    def add(rid: str, w: int, a: int, b: int) -> None:
+        if rid not in ids:
+            return
+        h = hit.setdefault(rid, {"n": 0, "why": ""})
+        h["n"] += w
+        if not h["why"]:
+            h["why"] = re.sub(r"\s+", " ", text[max(0, a - 25):b + 35]).strip()
+
+    for m in _ADDR.finditer(text):
+        before, after = text[max(0, m.start() - 30):m.start()], text[m.end():m.end() + 40]
+        # 주소 바로 앞의 이름표 중 마지막 것이 무엇인가 — '본사 : 서울…' 은 뒤에 공장 줄이 와도 본사, '본사 및 공장 : …' 은 공장이다
+        near = [(m2.start(), k) for k, rx in (("o", _OFFICE), ("w", re.compile(_WORK))) for m2 in rx.finditer(before[-16:])]
+        if near and max(near)[1] == "o":
+            continue
+        if re.search(_WORK, before + " " + after):
+            add(region_id(f"{m.group(1)} {m.group(2)}"), 2, m.start(), m.end())
+    known = _known()
+    names = "|".join(sorted(known, key=len, reverse=True))
+    for m in re.finditer(rf"(?<![가-힣])({names})(?:시|군)?\s?(?:제?\s?\d\s?)?{_SITE}", text):
+        add(known[m.group(1)], 1, m.start(), m.end())
+    good = {k: v for k, v in hit.items() if v["n"] >= 2}
+    return dict(sorted(good.items(), key=lambda kv: -kv[1]["n"])[:MAX_SITES])
+
+
+def sig() -> str:
+    """추출 코드 지문 — 규칙을 고치면 저장분이 저절로 낡은 것이 된다(손으로 올리는 버전 번호 대신)."""
+    src = inspect.getsource(extract) + inspect.getsource(_known) + inspect.getsource(region_id) + _WORK + _SITE + _ADDR.pattern + _OFFICE.pattern
+    return hashlib.sha1(src.encode()).hexdigest()[:10]
+
+
+def fetch(name: str, code: str, api_key: str) -> dict:
+    """한 회사 — 최신 사업보고서 본문에서 공장 지역, 기업개황에서 본사 지역."""
+    from bot.dart_client import get_dart
+    from trade.scripts.probe_dart_revenue import (_fetch_report_list, business_report_candidates, download_doc_raw, flatten)
+    d = {"code": code, "at": datetime.now(KST).isoformat(timespec="seconds"), "sig": sig(), "sites": {}, "hq": "", "why": ""}
+    dart = get_dart()
+    corp = dart.stock_code_to_corp_code(code)
+    if not corp:
+        return d | {"why": "DART 고유번호를 못 찾았습니다"}
+    d["hq"] = region_id((dart.get_company_info(code) or {}).get("adres") or "")
+    for cand in business_report_candidates(_fetch_report_list(api_key, corp))[:3]:
+        raw = download_doc_raw(api_key, cand["rcept_no"])
+        if raw:
+            return d | {"sites": extract(flatten(raw)), "report": cand.get("report_nm", ""), "rcept": cand["rcept_no"]}
+    return d | {"why": "사업보고서 본문을 못 받았습니다"}
+
+
+def load() -> dict[str, dict]:
+    try:
+        d = json.loads(path().read_text("utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def companies() -> dict[str, str]:
+    """목록 품목의 후보 회사 → 종목코드(거래소 상장 목록이 답한 것만)."""
+    from trade.stock_link import kr_codes
+    return kr_codes(dict.fromkeys(c for i in ITEMS for c in i.companies))
+
+
+def _due(e: dict | None, now: datetime) -> bool:
+    if not e or e.get("sig") != sig():
+        return True
+    try:
+        age = now - datetime.fromisoformat(e["at"])
+    except (KeyError, ValueError):
+        return True
+    return age > timedelta(days=RETRY_DAYS if e.get("why") else KEEP_DAYS)
+
+
+def sync(out=print, *, budget_sec: float = 900, get=fetch) -> int:
+    from trade.dart_revenue import dart_key
+    key = dart_key()
+    if not key:
+        out("공장 위치: DART_API_KEY 가 없어 건너뜁니다")
+        return 0
+    codes, have, now, t0 = companies(), load(), datetime.now(KST), time.time()
+    if not codes:
+        out("공장 위치: KRX 상장 목록이 없어 건너뜁니다")
+        return 0
+    todo = [n for n in codes if _due(have.get(n), now)]
+    out(f"공장 위치: 회사 {len(codes)}곳 중 받을 것 {len(todo)}곳")
+    n = 0
+    for name in todo:
+        if time.time() - t0 > budget_sec:
+            out(f"  시간 예산을 다 써 {len(todo) - n}곳은 다음 실행이 이어서 받습니다")
+            break
+        try:
+            d = get(name, codes[name], key)
+        except Exception as exc:                                # noqa: BLE001 — 한 회사가 전체를 막지 않게
+            d = {"code": codes[name], "at": now.isoformat(timespec="seconds"), "sig": sig(), "sites": {}, "hq": "",
+                 "why": f"{type(exc).__name__}: {str(exc).replace(key, '***')[:100]}"}
+        old = have.get(name) or {}
+        if d["why"] and old.get("sites"):                       # 잠깐 실패가 있던 값을 지우지 않는다
+            d = old | {"at": d["at"], "why": d["why"], "sig": d["sig"]}
+        have[name] = d
+        n += 1
+        if n % 10 == 0 or n == len(todo):
+            _save(have)
+            out(f"  {n}/{len(todo)} · {time.time() - t0:.0f}초")
+    if n:
+        _save(have)
+    return n
+
+
+def _save(d: dict) -> None:
+    p = path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False), "utf-8")
+    os.replace(tmp, p)
+
+
+def link(names, sites: dict[str, dict]) -> dict[str, dict]:
+    """품목의 후보 회사들 → {지역: {f: [공장이 있는 회사], h: [본사만 있는 회사]}}."""
+    out: dict[str, dict] = {}
+    for n in names:
+        e = sites.get(n) or {}
+        for rid in e.get("sites") or {}:
+            out.setdefault(rid, {"f": [], "h": []})["f"].append(n)
+        hq = e.get("hq")
+        if hq and hq not in (e.get("sites") or {}):
+            out.setdefault(hq, {"f": [], "h": []})["h"].append(n)
+    return out
+
+
+def why(name: str, out=print) -> int:
+    from trade.dart_revenue import dart_key
+    from trade.stock_link import kr_codes
+    code = kr_codes([name]).get(name)
+    if not code:
+        out(f"❌ {name}: KRX 상장 목록에서 못 찾았습니다")
+        return 1
+    if not dart_key():
+        out("❌ DART_API_KEY 가 없습니다")
+        return 1
+    d = fetch(name, code, dart_key())
+    out(f"{name}({code}) · {d.get('report') or '보고서 없음'} {d.get('rcept', '')} · 본사 {d['hq'] or '?'}")
+    if d["why"]:
+        out(f"❌ {d['why']}")
+    for rid, h in d["sites"].items():
+        out(f"  {rid} (근거 {h['n']}) … {h['why']}")
+    if not d["sites"] and not d["why"]:
+        out("  보고서에서 공장 지역을 못 찾았습니다")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="상장사 공장 위치(사업보고서)")
+    ap.add_argument("--sync", action="store_true")
+    ap.add_argument("--why", metavar="회사")
+    a = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO)
+    from bot.env_keys import env_key
+    env_key("DART_API_KEY")                                     # 손으로 돌릴 때 .env 값을 환경변수로 올린다(DART 클라이언트는 환경변수만 본다)
+    if a.why:
+        return why(a.why)
+    if a.sync:
+        sync(out=lambda s: print(s, flush=True))
+        return 0
+    d = load()
+    print(f"저장된 회사 {len(d)}곳 · 공장 지역이 있는 곳 {sum(bool(e.get('sites')) for e in d.values())}곳 · 실패 "
+          f"{sum(bool(e.get('why')) for e in d.values())}곳")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -709,6 +709,8 @@ def _srcs_nav_html(*, badge_for=None) -> str:
 # 회귀가 "링크 줄의 모든 href 가 판정 원천을 갖는가"·"판정하는 링크마다 배지가
 # 화살표 앞에 붙는가"·None 목록의 크기를 잰다(trade/tests/test_link_new.py).
 _FIXED_LINKS: tuple[tuple[str, str, str | None], ...] = (
+    # 🌏 한국 수출(사용자 2026-12-25) — 품목마다 나라·공장 지역. NEW = 원천에 새 달이 실린 것을 처음 본 때(release 표).
+    ("export_flow.html", "🌏 한국 수출(나라·공장 지역)", "db:export_flow.db"),
     # 🤖 유료 AI 보고서 아카이브 (사용자 2026-06-18 '돈내고 분석한건 대시보드에 아카이브').
     # nav 한줄 유지 위해 앵커 단어까지 전부 삭제(사용자 2026-07-11).
     ("report_archive.html", "🤖 AI 보고서 아카이브", "report_archive"),
@@ -3309,6 +3311,13 @@ def main() -> int:
         # bare pass 면 링크는 살아 있고 404·낡은 페이지만 남으며 단서가 0 이다(#12).
         logging.getLogger("trade-dashboard").warning(
             "%s 재생성 실패: %s: %s", "report_archive(AI 보고서 색인)", type(exc).__name__, exc)
+    # 🌏 한국 수출 — 자료가 없어도 빈 페이지를 만든다(nav 링크 404 방지). 수집은 제 유닛이 한다.
+    try:
+        from trade import export_flow_page
+        export_flow_page.regenerate(args.out.parent)
+    except Exception as exc:
+        logging.getLogger("trade-dashboard").warning(
+            "%s 재생성 실패: %s: %s", "export_flow(한국 수출)", type(exc).__name__, exc)
     # 📖 품목 레퍼런스북 — 품목↔HS↔산업↔관련기업 (정적 연계표라 매 렌더 재생성 저렴).
     try:
         from trade import reference_book

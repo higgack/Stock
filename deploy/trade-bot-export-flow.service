@@ -1,0 +1,20 @@
+[Unit]
+Description=한국 수출(품목·나라·시군구) 수집 + 상장사 공장 위치 → export_flow.html
+After=network-online.target
+
+[Service]
+# 하루 세 번 '새 달이 나왔나' 를 한 번만 묻고, 나왔을 때(매월 15일 무렵)와 모자란 것이 있을 때만 받는다.
+# 첫 실행은 품목 2015년부터 + 나라·지역 24개월이라 30분 안팎 — 끊기면 다음 실행이 이어서 받는다.
+# customs-fetch 와 분리: 그 유닛의 시간 예산을 나눠 쓰지 않는다(#116). 무료 API, AI 0.
+Type=oneshot
+User=higgack
+Group=higgack
+WorkingDirectory=/home/higgack/stock-trade
+EnvironmentFile=-/home/higgack/stock-trade/.env
+Nice=10
+ExecStart=/home/higgack/stock-trade/.venv/bin/python -m trade.export_flow --sync
+ExecStart=/home/higgack/stock-trade/.venv/bin/python -m trade.factory_sites --sync
+ExecStart=/home/higgack/stock-trade/.venv/bin/python -m trade.export_flow_page
+TimeoutStartSec=5400
+StandardOutput=journal
+StandardError=journal
