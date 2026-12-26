@@ -347,12 +347,13 @@ def test_the_pages_exist_before_the_first_monday(box, tmp_path, monkeypatch):
     monkeypatch.setattr(db, "ARCHIVE_ROOT", tmp_path / "a")
     monkeypatch.setattr(mc, "db_path", lambda: tmp_path / "m.db")
     from bot.industry import IndustryChain
+    from bot.industry_catalog import industries
     monkeypatch.setattr(IndustryChain, "db_path", lambda s: tmp_path / (s.T.key + ".db"))
     monkeypatch.setattr(IndustryChain, "num_path", lambda s: tmp_path / "ind_num.db")
     d = mc.payload(NOW)
     monkeypatch.setattr(mc, "payload", lambda now=None: d)
-    assert page.regenerate_all() == 13 and page.regenerate_all() == 0
-    assert {p.name for p in (tmp_path / "a").glob("*.html")} == {"industry.html", "ind_petro.html", "humanoid.html", "memory_cycle.html", "agents.html", "lab.html", "ask.html", "ai_stack.html", *(f"ai_layer{n}.html" for n in range(1, 6))}
+    assert page.regenerate_all() == 12 + len(industries()) and page.regenerate_all() == 0
+    assert {p.name for p in (tmp_path / "a").glob("*.html")} == {"industry.html", *(y.page for y in industries()), "humanoid.html", "memory_cycle.html", "agents.html", "lab.html", "ask.html", "ai_stack.html", *(f"ai_layer{n}.html" for n in range(1, 6))}
     s = open("bot/telegram_bot.py", encoding="utf-8").read()
     assert s.index("startup: watchlist.html regenerated") < s.index("regenerate_chain_pages())") < s.index("startup: reddit_insider.html regenerated")
 

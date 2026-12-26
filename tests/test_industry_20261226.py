@@ -13,7 +13,7 @@ from bot import chain_map as cm
 from bot import chain_page as cp
 from bot import industry as ind
 from bot import industry_page as page
-from bot.industry_catalog import industries, price_codes
+from bot.industry_catalog import SOON, Price, industries, price_codes
 from trade import export_flow as ef
 from trade import unit_price as up
 
@@ -29,6 +29,7 @@ def petro(tmp_path, monkeypatch):
     monkeypatch.setattr(ind.IndustryChain, "num_path", lambda s: tmp_path / "num.db")
     monkeypatch.setattr(ind.IndustryChain, "taiwan", lambda s: {})
     monkeypatch.setattr(cm, "_trade", lambda: (None, None))
+    monkeypatch.setattr(ind, "ALL", {"petro": ind.ALL["petro"]})
     return ind.ALL["petro"]
 
 
@@ -42,7 +43,7 @@ def feed(prices: dict) -> dict:
 def test_every_industry_list_is_complete():
     from trade.hs_names import load_hs_names
     names = load_hs_names()
-    assert all(c in names for _s, c in price_codes()) and len(price_codes()) == len(set(price_codes()))
+    assert all(any(n.startswith(c) for n in names) for _s, c in price_codes()) and len(price_codes()) == len(set(price_codes()))
     for y in industries():
         t = y.topic
         parts, cos = {p.key for p in t.parts}, {c.tk: c for c in t.cos}
@@ -53,6 +54,9 @@ def test_every_industry_list_is_complete():
         assert {p.tk for p in y.plants} <= set(cos) and set(y.says) == {"sales", "order", "test"} and set(y.labels) == {"sales", "order", "test", "plan", ""}
         if y.margin:
             assert {p.part for p in y.margin.items} <= parts and len({p.key for p in y.margin.items}) == len(y.margin.items)
+        assert {p.part for p in y.exports} <= parts and len({p.key for p in y.exports}) == len(y.exports) and bool(y.margin) != bool(y.exports)
+        assert all(len({c.startswith('<') for c in p.codes}) == 1 for p in y.exports)              # 한 줄에 수출과 수입을 섞지 않는다
+        assert t.emoji + ' ' + t.title not in SOON
 
 
 # ── 단가 ─────────────────────────────────────────────────────────────
@@ -240,13 +244,13 @@ def fill(petro):
 def test_the_hub_shows_numbers_news_and_what_is_next(petro):
     fill(petro)
     d = petro.payload(SAT)
-    h = page.render_hub([(petro, d, px())])
-    assert "제품 마진(26년 11월)" in h and "/57곳" in h and "준비 중" in h and "자동차" in h and "href='ind_petro.html#c=011170.KS'" in h
+    h = page.render_hub([(petro, d, px(), None)])
+    assert "제품 마진(26년 11월)" in h and "상장사 57곳" in h and "/57곳" in h and ("준비 중" in h) == bool(SOON) and "href='ind_petro.html#c=011170.KS'" in h
     n = ind.news(d)
     assert len(n) == 4 and len({x["u"] for x in n}) == 4 and n[0]["ym"] == "2026-12" and {x["t"].endswith((".KS", ".KQ")) or "." not in x["t"] for x in n} == {True}
     more = ind.news(d, 99)
     assert len({x["u"] for x in more}) == len(more) > 15 and not any(x["t"].endswith((".T", ".TW", ".DE", ".SS")) for x in more)
-    assert "제품 마진(" not in page.render_hub([(petro, d, None)])
+    assert "제품 마진(" not in page.render_hub([(petro, d, None, None)])
 
 
 def test_the_main_menu_has_one_entry():
@@ -327,3 +331,104 @@ def _late(nb, monkeypatch):
 
 def test_a_wide_table_scrolls_inside_its_card():
     assert ".map>div{min-width:0}" in cp.CSS                          # 없으면 휴대폰에서 화면 전체가 옆으로 밀린다
+
+
+# ── 수출(물량·단가) ─────────────────────────────────────────────────
+AU = next(y for y in industries() if y.key == "auto")
+IT = (Price("a", "묶음", "가", ("1",), "ev"), Price("b", "묶음", "나", ("2", "3"), "ev"), Price("i", "묶음", "다", ("<1",), "ev"), Price("z", "묶음", "라", ("9",), "ev"))
+
+
+def ex(**late):
+    ms = ind._months(ind.FIRST, "2026-11")[-48:]
+    f = lambda a, b, ka, kb: {m: (a, ka) if i < 45 else (b, kb) for i, m in enumerate(ms)}      # noqa: E731
+    g = {("exp", "1"): f(10_000_000, 15_000_000, 1_000_000, 1_250_000), ("exp", "2"): f(6_000_000, 2_000_000, 500_000, 250_000), ("exp", "3"): f(4_000_000, 3_000_000, 500_000, 250_000), ("imp", "1"): f(1_000_000, 90_000_000, 100, 9_000)}
+    for k, m in late.items():
+        del g[("exp", k[1:])][m]
+    return ind.flows(IT, g)
+
+
+def test_growth_is_split_into_volume_and_price():
+    d = ex()
+    a, b, i, z = d["rows"]
+    assert (a["now"], a["d"], a["y"], a["q"], a["c"], a["pos"]) == (45.0, 15.0, 50.0, 25.0, 20.0, 100)
+    assert (b["now"], b["y"], b["q"], b["c"], b["pos"]) == (15.0, -50.0, -50.0, 0.0, 0) and b["u"][-1] == 5.0 and b["w"][-1] == 10.0
+    assert i["imp"] == 1 and z["now"] is None and z["u"] == [] and d["ym"] == "2026-11" and len(a["u"]) == len(d["ms"])
+    assert d["say"] == "최근 석 달 수출이 1년 전보다 는 품목은 2개 가운데 1개입니다. 금액이 가장 많이 는 것은 가(+50%, 물량 +25%·단가 +20%)입니다. 가장 많이 준 것은 나(-50%, 물량 -50%·단가 +0%)입니다."
+
+
+def test_a_product_missing_the_new_month_is_not_a_fall():
+    a = ex(_1="2026-11")["rows"][0]
+    assert a["now"] is None and a["y"] is None and a["u"][-1] == 0
+    assert ind.flows(IT, {}) is None and "모으는 중" in ind.flow_say([])
+
+
+def test_a_young_product_is_ranked_only_against_its_own_months():
+    ms = ind._months(ind.FIRST, "2026-11")
+    r = ind.flows(IT[:1], {("exp", "1"): {m: (100 - i, 10) for i, m in enumerate(ms[-40:])}, })["rows"][0]
+    assert r["pos"] == 0 and ind.flows(IT[:1], {("exp", "1"): dict.fromkeys(ms[-20:], (100, 10))})["rows"][0]["pos"] is None
+
+
+@pytest.fixture
+def auto(petro, monkeypatch):
+    c = ind.IndustryChain(AU)
+    monkeypatch.setattr(ind, "ALL", {"petro": petro, "auto": c})
+    return c
+
+
+def aex(monkeypatch=None):
+    ms = ind._months(ind.FIRST, "2026-11")
+    codes = [ind.side(c) for p in AU.exports for c in p.codes]
+    return ind.flows(AU.exports, {c: {m: (int((n + 2) * 1e6 + i * 1e4), 200_000 + n * 10) for i, m in enumerate(ms)} for n, c in enumerate(codes)})
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
+def test_the_export_page_draws_and_switches(auto):
+    html = page.render_one(auto, auto.payload(SAT), None, aex())
+    acts = [["data-x", "evi"], ["data-f", ["y", "999"]], ["move", 46], ["data-t", "cap"], ["data-p", "bat"]]
+    r = subprocess.run(["node", "-e", NODE], input=json.dumps([html, acts]), capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr[-600:]
+    a, imp, whole, move, cap, bat = json.loads(r.stdout)
+    assert "<h2>내연기관차</h2>" in a and "품목별 수출</button>" in a and "제품 마진" not in a and a.count('class="pxs"') == 60 and 'class="pxl" d="M' in a and "NaN" not in a and a.count("data-x=") == len(AU.exports)
+    assert "전기차 수입" in imp and "월 수입액" in imp and "수입 <b>" in imp and whole.count('class="pxs"') == 143 and "15년 1월" in move
+    assert "새로 짓거나 바꾸는 공장" in cap and "만대/년" in cap and "+20" in cap and "국내 설비" not in cap
+    assert "이 분야 품목의 수출" in bat and bat.count("data-x=") == 2
+    assert "물량</b>(무게)" in html and "나프타" not in html.split("<script>")[0]
+
+
+def test_the_hub_compares_industries_in_one_table(auto, petro):
+    h = page.render_hub([(petro, petro.payload(SAT), None, None), (auto, auto.payload(SAT), None, aex())])
+    assert h.count("<tbody>") == 1 and h.count("<td class='nm'>") == 2 and "<b>수출(26년 11월)</b>" in h
+
+
+def test_the_daily_check_covers_exports(auto, monkeypatch):
+    from bot.scripts import new_boards_audit as nb
+    monkeypatch.setattr("bot.feed_health.last", lambda f: "2026-12-26 07:45")
+    for c in ind.ALL.values():
+        c.connect().close()
+        c.num_connect().close()
+    monkeypatch.setattr(ind, "prices", lambda y: px() if y.margin else None)
+    monkeypatch.setattr(ind, "exports", lambda y: aex() if y.exports else None)
+    _at, info, bad = nb.industry(SAT)
+    n = len(AU.exports)
+    assert f"수출 {n}/{n}개(2026-11)" in info and not any("수출이" in x for x in bad)
+    monkeypatch.setattr(ind, "exports", lambda y: None)
+    assert any("자동차·전기차 품목별 수출이 0개" in x for x in nb.industry(SAT)[2])
+
+
+def test_the_comparison_window_is_exactly_a_year_back():
+    ms = ind._months(ind.FIRST, "2026-11")[-30:]
+    v = {m: (3_000_000, 300_000) for m in ms}
+    v |= {"2025-12": (90_000_000, 1_000_000), "2025-08": (90_000_000, 1_000_000)}      # 창 바로 앞뒤 달 — 섞이면 값이 달라진다
+    r = ind.flows(IT[:1], {("exp", "1"): v})["rows"][0]
+    assert (r["d"], r["y"], r["q"], r["c"], r["pos"]) == (0.0, 0.0, 0.0, 0.0, None)
+    row = lambda n, d, y: {"n": n, "d": d, "y": y, "q": None, "c": None, "imp": 0}      # noqa: E731
+    assert "가장 많이 는" not in ind.flow_say([row("가", -1, -5)]) and "가장 많이 준" not in ind.flow_say([row("가", 1, 5)])
+
+
+def test_every_listed_code_is_collected():
+    got = set(price_codes())
+    assert {ind.side(c) for y in industries() for p in y.exports for c in p.codes} <= got and ("imp", "870380") in got
+
+
+def test_a_date_can_stand_in_the_change_column():
+    assert "typeof r[3]==='string'?esc(r[3])" in cp.JS
