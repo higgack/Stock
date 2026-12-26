@@ -1388,6 +1388,15 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 - 현재가·시총은 `build_live_quote` 의 `raw`(종목 화면과 같은 규칙) · 재무는 `longfin` · 목표가 `targets.card` · 발표 `earn_results.card`.
 - 주소 `#t=A,B,C` 가 목록이고 `#add=A` 는 지난 목록에 더한다(종목 화면 '10년 재무' 의 링크).
 
+## 🗒️ 홈·기록 연결 — TenQ 방식 개편 6단계 (2026-12-26)
+- `bot/notes.py`(노트 저장·연결·손볼 것) · `ticker_flow.py`(종목의 일곱 걸음 + 홈의 '오늘 챙길 것') · `notes_page.py`(`notes.html`, 종목 화면 '기록' 탭·걸음 줄, 홈 블록). 새 원천·AI·타이머 0 — 저장분만 읽는다.
+- 저장 `~/.tradingagents/notes.db`(이 서버에만). 하루 첫 저장 전 `notes_backup/` 사본 14개 · 지운 노트 30일. 적을 때의 주가를 같이 남긴다.
+- 연결은 글 속 `[[회사]]`·`#주제` 로만 만든다. 회사를 못 찾은 `[[이름]]` 은 주제로 둔다. 카드 메모(`memos.json`)는 읽기만 한다.
+- 손볼 노트: 기한 3일 안 · 마지막 노트 뒤 새 실적(그 회사의 가장 최근 노트에만) · 외딴 노트.
+- `GET /api/notes·note_docs·ticker_flow·my_day` · `POST /api/note_do`. 점검 `python -m bot.notes --check`.
+- 종목 상세는 core→full 두 번 들어온다: 탭 내용은 두 번째에도 다시 그려야 하고(컨콜·실적·리서치가 '불러옵니다' 에 멈춰 있었다), 보던 탭은 걸음 줄 스크립트가 되살린다.
+- 메인 메뉴에 새로 넣지 않았다 — 들어가는 길은 홈의 '오늘 챙길 것', 실적 화면 탭 줄, 종목 화면.
+
 ## 🧪 실험실 — 3D 모형 (2026-12-26)
 - `bot/lab.py`(모형 다섯: AI 칩 속·HBM 만들기·하이브리드 본딩·AI 서버 랙·휴머노이드 — 상자·원통·공 목록) · `lab_page.py`(`lab.html`, AI 5단 안의 탭). 비용 0: 새 원천·AI 호출이 없고 그리기는 보는 사람의 브라우저가 한다.
 - 3D 라이브러리 three.js 0.170.0(MIT)은 `bot/vendor` 에 넣어 두고 처음 그릴 때 화면 폴더의 `vendor/` 로 복사한다(바깥 CDN 에 기대지 않는다).

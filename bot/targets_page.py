@@ -70,9 +70,9 @@ CARD_JS = r"""
 """
 
 PANE_JS = r"""
-(function(){if(window.__tgWired)return;window.__tgWired=1;var on=false;
- function load(){var b=document.getElementById('si-tg');if(on||!b||typeof NOAH_TICKER==='undefined'||!NOAH_TICKER)return;on=true;b.textContent='목표가를 불러오는 중…';var u=typeof NOAH_BASE!=='undefined'?NOAH_BASE:'../';
-  fetch(u+'api/targets?ticker='+encodeURIComponent(NOAH_TICKER),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(!j.ok)throw 0;tgCard(b,j,u,{full:NOAH_TICKER})}).catch(function(){on=false;b.textContent='목표가를 불러오지 못했습니다. 탭을 다시 눌러 주십시오.'})}
+(function(){if(window.__tgWired)return;window.__tgWired=1;
+ function load(){var b=document.getElementById('si-tg');if(!b||b.__on||typeof NOAH_TICKER==='undefined'||!NOAH_TICKER)return;b.__on=1;b.textContent='목표가를 불러오는 중…';var u=typeof NOAH_BASE!=='undefined'?NOAH_BASE:'../';
+  fetch(u+'api/targets?ticker='+encodeURIComponent(NOAH_TICKER),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(!j.ok)throw 0;tgCard(b,j,u,{full:NOAH_TICKER})}).catch(function(){b.__on=0;b.textContent='목표가를 불러오지 못했습니다. 탭을 다시 눌러 주십시오.'})}
  document.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('.si-tab[data-pane="si-research"]'))setTimeout(load,30)});
  function open(){var t=document.querySelector('.si-tab[data-pane="si-research"]');if(location.hash==='#research'&&t)t.click()}
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(open,80)});else setTimeout(open,80)})();

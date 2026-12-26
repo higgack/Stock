@@ -97,7 +97,7 @@ JS = r"""
  function act(k){D.jobs[k]={st:'running'};draw();fetch(base()+'api/calls_do',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ticker:tkr(),q:D.q,src:D.src,do:k})}).then(function(r){return r.json()}).then(function(j){
    if(!j.ok){D.jobs[k]={st:'done',why:j.error||'부탁하지 못했습니다'};draw();return}if(k==='again'){D.jobs={};load(D.q,D.src)}}).catch(function(){D.jobs[k]={st:'done',why:'서버에 닿지 못했습니다'};draw()})}
  document.addEventListener('click',function(e){var c=e.target.closest;if(!c)return;
-  if(e.target.closest('.si-tab[data-pane="si-calls"]')){if(!D)setTimeout(function(){load(want[2]||'',want[1]||'')},30);return}
+  if(e.target.closest('.si-tab[data-pane="si-calls"]')){setTimeout(function(){if(D){st('');draw()}else load(want[2]||'',want[1]||'')},30);return}
   var g=e.target.closest('[data-clgo]');if(g){go(+g.getAttribute('data-clgo'));return}
   var d=e.target.closest('[data-cldo]');if(d){act(d.getAttribute('data-cldo'));return}
   var s=e.target.closest('[data-clset]');if(s){var a=s.getAttribute('data-clset').split(':');if(a[0]==='q'){F.find='';load(a[1],D.src)}else if(a[0]==='src'){F.find='';load('',a[1])}else{F[a[0]]=a[1];draw()}}});
