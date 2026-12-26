@@ -3312,6 +3312,15 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 
 못 보는 것: 관세청 단가와 원문이 실제로 오는지 — 서버에서 `python -m bot.industry --check`, `python -m trade.unit_price --check`.
 
+## 🧾 회사 분기 원천·새 화면 점검 (`tests/test_official_quarters_20261226.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 미국·대만 회사의 분기는 공시 원본에서, 한 해 전 분기가 없으면 비운다 | `test_us_and_…` · `test_a_missing_…` |
+| 못 받은 회사는 다음 실행에 다시 묻는다 | `test_a_failed_…` |
+| 점검이 화면이 실제로 있는 폴더와 시각 칸을 본다 | `test_the_audit_…` |
+| 홈의 '오늘 챙길 것' 은 접힌 채 열리고, 이제 채워 넣은 지난 컨콜을 새 컨콜이라 하지 않는다 | `test_home_…` · `test_old_calls_…` |
+
 ## 🤖 휴머노이드 공급망 (`tests/test_humanoid_20261226.py`)
 
 | 계약 | 테스트 |

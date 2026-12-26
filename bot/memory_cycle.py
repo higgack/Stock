@@ -1,7 +1,7 @@
 """🔁 메모리 사이클 한 장 — 한국 수출 · 대만 월매출 · 회사 분기 실적으로 메모리 경기가 어디쯤인지 본다. 비용 0(AI 없음).
 
 이미 모으고 있는 자료를 읽기만 한다: 관세청 확정치·잠정치(`trade`), 대만 월매출(`bot.tw_revenue`), 빅테크 설비투자(`bot.ai_stack`).
-새로 받는 것은 메모리 회사 여섯 곳의 분기 매출·영업이익·재고뿐이다(DART·Yahoo, 주 1회).
+새로 받는 것은 메모리 회사 여섯 곳의 분기 매출·영업이익·재고뿐이다(DART·SEC·대만 거래소 공시, 주 1회).
 
 국면은 두 가지만 본다 — 전년비가 플러스인가(높이), 최근 석 달 전년비가 그 앞 석 달보다 빨라졌나(방향).
   확장 = 플러스이고 빨라지거나 유지 · 둔화 = 플러스인데 느려짐 · 위축 = 마이너스이고 나빠지거나 유지 · 회복 = 마이너스인데 나아짐
@@ -24,6 +24,7 @@ KST = timezone(timedelta(hours=9))
 FLAT = 3.0                                # 석 달 전년비가 이보다 덜 움직이면 '유지'(%p)
 FIRM_FLAT = 1.0                           # 영업이익률은 이만큼(%p)
 STALE = timedelta(days=6)                 # 회사 실적을 다시 묻는 간격
+RETRY = timedelta(hours=5)               # 못 받은 회사는 다음 실행(6시간 간격)에 다시
 PHASES = ("확장", "둔화", "위축", "회복")
 EXPORTS = (("D램", "D램"), ("플래시메모리", "낸드"), ("메모리 복합칩(MCP)", "복합칩(MCP)"), ("D램 모듈", "D램 모듈"), ("SSD 등 보조기억장치", "SSD"))
 FIRMS = (("000660.KS", "SK하이닉스", ""), ("005930.KS", "삼성전자", "휴대폰·가전까지 합친 회사 전체 숫자"), ("MU", "마이크론", "8월 결산"), ("SNDK", "샌디스크", "낸드"),
@@ -218,17 +219,8 @@ def quarters(tk: str) -> list[tuple]:
             if f.get("매출") and f.get("영업이익") is not None:
                 out.append((f"{q['year']}-{q['quarter'] * 3:02d}", q["label"], f["매출"], f["영업이익"], f.get("재고자산")))
     else:
-        import yfinance as yf
-        t = yf.Ticker(tk)
-        a, b = t.quarterly_income_stmt, t.quarterly_balance_sheet
-
-        def row(df, *names):
-            for n in names:
-                if df is not None and not df.empty and n in df.index:
-                    return {d.date().isoformat()[:7]: float(v) for d, v in df.loc[n].items() if v == v}
-            return {}
-        rev, op, inv = row(a, "Total Revenue"), row(a, "Operating Income", "EBIT"), row(b, "Inventory")
-        out = [(e, f"{e[2:4]}년 {int(e[5:])}월", rev[e], op[e], inv.get(e)) for e in sorted(rev) if e in op]
+        from bot.longfin import recent                            # 미국은 SEC, 대만은 거래소 공시(야후는 분기 손익을 빈칸으로 주는 날이 잦다)
+        out = [(d[:7], f"{d[2:4]}년 {int(d[5:7])}월", rev, op, inv) for d, _p, rev, op, inv, _c, _s in recent(tk)[-9:] if op is not None]
     if not out:
         raise LookupError("분기 실적 없음")
     return out
@@ -238,7 +230,7 @@ def pull(con: sqlite3.Connection, *, now: datetime, get=quarters) -> int:
     n = 0
     for tk, _name, _note in FIRMS:
         r = con.execute("SELECT at, why FROM firm WHERE tk=?", (tk,)).fetchone()
-        if r and now - datetime.fromisoformat(r[0]) < (timedelta(days=1) if r[1] else STALE):
+        if r and now - datetime.fromisoformat(r[0]) < (RETRY if r[1] else STALE):
             continue
         why = ""
         try:

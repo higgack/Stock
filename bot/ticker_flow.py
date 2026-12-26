@@ -141,6 +141,12 @@ def steps(tk: str, today: date | None = None) -> list[dict]:
     return out
 
 
+def _my_names() -> dict[str, str]:
+    """관심종목에 저장된 이름 — 발표·목표가 자료에 아직 없는 회사가 코드로만 보이지 않게."""
+    from bot.market_favorites import get_favorites
+    return {notes.code(str(f.get("ticker") or "")): str(f.get("name_kr") or f.get("name") or "") for f in get_favorites()}
+
+
 # ── 홈 ───────────────────────────────────────────────────────────────
 def my_day(now: datetime | None = None, own: set[str] | None = None) -> dict:
     """관심·보유 종목에 생긴 일 — 곧 발표 · 나온 발표 · 목표가 변화 · 새 컨콜 · 손볼 노트."""
@@ -150,6 +156,7 @@ def my_day(now: datetime | None = None, own: set[str] | None = None) -> dict:
     own = er.mine() if own is None else own
     lo, hi = (today - timedelta(days=4)).isoformat(), (today + timedelta(days=7)).isoformat()
     names: dict[str, str] = {}
+    fresh: set[str] = set()                                      # 최근 2주에 발표한 회사
     out, bad = {"soon": [], "said": [], "goal": [], "call": [], "note": []}, []
 
     def part(label_, f):
@@ -164,6 +171,7 @@ def my_day(now: datetime | None = None, own: set[str] | None = None) -> dict:
     def earn():
         with closing(_ro(er.db_path())) as con:
             names.update((r["tk"], r["name"]) for r in con.execute("SELECT tk, name FROM rep WHERE name<>'' ORDER BY d"))
+            fresh.update(r["tk"] for r in con.execute("SELECT tk FROM rep WHERE d>=?", ((today - timedelta(days=14)).isoformat(),)))
             for r in con.execute("SELECT DISTINCT tk, d, name FROM due WHERE d BETWEEN ? AND ? ORDER BY d", (today.isoformat(), hi)):
                 if r["tk"] in own:
                     n = (date.fromisoformat(r["d"]) - today).days
@@ -187,9 +195,10 @@ def my_day(now: datetime | None = None, own: set[str] | None = None) -> dict:
     def calls():
         with closing(_ro(calls_db())) as con:
             t0 = (now or datetime.now(notes.KST)).timestamp() - 4 * 86400
-            for r in con.execute("SELECT tk, q, src FROM call c WHERE n>0 AND src='av' AND at>=? AND fin>=? AND q=(SELECT max(q) FROM call WHERE tk=c.tk AND src='av' AND n>0)",
-                                 (t0, (today - timedelta(days=110)).isoformat())):      # 지난 분기를 채워 넣은 것은 새 컨콜이 아니다
-                if notes.code(r["tk"]) in own:
+            for r in con.execute("SELECT tk, q, src, fin FROM call c WHERE n>0 AND src='av' AND at>=? AND fin>=? AND q=(SELECT max(q) FROM call WHERE tk=c.tk AND src='av' AND n>0)",
+                                 (t0, (today - timedelta(days=110)).isoformat())):
+                # 원문에 날짜가 없다 — 분기가 끝난 지 50일 안이거나 최근 2주에 발표한 회사만. 나머지는 지난 컨콜을 이제 채워 넣은 것이다
+                if notes.code(r["tk"]) in own and (r["fin"] >= (today - timedelta(days=50)).isoformat() or notes.code(r["tk"]) in fresh):
                     out["call"].append({"tk": r["tk"], "t": f"새 컨콜 {label(r['q'], is_us(r['tk']))}", "h": "#calls"})
 
     def mine():
@@ -200,6 +209,8 @@ def my_day(now: datetime | None = None, own: set[str] | None = None) -> dict:
                 out["note"].append({"tk": x["tk"], "name": x["name"], "t": f"마지막 노트 뒤 새 실적({md(x['rep'])})", "h": "#notes"})
     for lab, f in (("발표", earn), ("목표가", goals), ("컨콜", calls), ("노트", mine)):
         part(lab, f)
+    if any(x["tk"] and not names.get(notes.code(x["tk"])) and not x.get("name") for xs in out.values() for x in xs):
+        part("이름", lambda: names.update({k: v for k, v in _my_names().items() if k not in names}))
     for xs in out.values():
         for x in xs:
             x["name"] = names.get(notes.code(x["tk"])) or x.get("name") or x["tk"]

@@ -513,6 +513,22 @@ def get(tk: str, *, fresh: bool = False, now: float | None = None) -> dict:
         raise LookupError(why) from exc
 
 
+def recent(tk: str) -> list[tuple]:
+    """분기 [(끝난 날, 이름표, 매출, 영업이익, 재고, 통화, 출처)] 오래된 것부터 — 회사 숫자를 싣는 다른 화면이 같이 쓴다. 매출이 없으면 예외."""
+    t = get(tk)
+    short = "SEC" if t["src"].startswith("SEC") else "FinMind" if "FinMind" in t["src"] else "DART" if "DART" in t["src"] else "Yahoo"
+    out = [(x["end"], x["p"], x["v"]["rev"], x["v"].get("op"), x["v"].get("inv"), t["cur"], "Yahoo" if x.get("s") else short) for x in t["q"] if x["v"].get("rev")]
+    if not out:
+        raise LookupError("분기 매출 없음")
+    return out
+
+
+def pair(tk: str) -> tuple[tuple, tuple | None]:
+    """(최근 분기, 한 해 전 같은 분기 또는 None) — `recent` 의 줄."""
+    rs = recent(tk)
+    return rs[-1], next((r for r in rs if 350 <= (_d(rs[-1][0]) - _d(r[0])).days <= 380), None)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="긴 재무 점검")
     ap.add_argument("ticker", nargs="+")
