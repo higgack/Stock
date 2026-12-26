@@ -6790,6 +6790,8 @@ class TestQuarterlyMultiMarket20260816:
             # v13 비지배순이익 — 지배주주순이익 항등식 폴백(ROE 분자·분모를
             # 같은 급으로 유지하기 위해 필요하다, #34)
             "비지배순이익",
+            # v14 긴 재무표(bot.longfin)
+            "현금성자산", "매출채권", "장기차입금", "배당금지급", "감가상각비",
         }
         assert _CANONICAL_KEYS == expected, (
             "파서가 내는 계정이 바뀌었다 — `_FIN_CACHE_VER` 를 올리고 이 "

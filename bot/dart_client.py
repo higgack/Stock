@@ -284,6 +284,15 @@ _DART_CODE_MAP: dict[str, str] = {
     # 결과로 BPS·ROE 분모가 연결 총액(비지배 포함)으로 떨어져 FnGuide 보다
     # 체계적으로 어긋났다. 자본총계가 이 계정으로만 오는 회사는 아래
     # `_fill_equity_fallbacks` 가 채운다 — 중복 키로 해결하지 않는다.
+    # 긴 재무표(`bot.longfin`)가 쓰는 줄 — 모호하지 않은 표준 태그만.
+    "ifrs-full_CashAndCashEquivalents": "현금성자산",
+    "ifrs-full_TradeAndOtherCurrentReceivables": "매출채권",
+    "dart_ShortTermTradeReceivable": "매출채권",
+    "ifrs-full_CurrentTradeReceivables": "매출채권",
+    "ifrs-full_LongtermBorrowings": "장기차입금",
+    "dart_LongTermBorrowingsGross": "장기차입금",
+    "ifrs-full_DividendsPaidClassifiedAsFinancingActivities": "배당금지급",
+    "ifrs-full_AdjustmentsForDepreciationAndAmortisationExpense": "감가상각비",
     # 비지배지분 — 지배주주자본을 원천이 안 줄 때 빼서 만든다.
     "ifrs-full_NoncontrollingInterests": "비지배지분",
     "ifrs-full_MinorityInterest": "비지배지분",
@@ -467,10 +476,11 @@ _COMPONENT_GROUPS: dict[str, set[int]] = {"매출": {2}}
 #   v10 (2026-08-23) 지배주주순이익·지배주주자본 추가(FnGuide 산식 정렬)
 #   v11 (2026-08-23) 중복 키로 죽어 있던 `지배주주자본` 부활 + 비지배지분
 #   v12 (2026-08-24) `영업에서창출된현금흐름`(이자·법인세 전 소계) 제거
+#   v14 (2026-12-26) 현금성자산·매출채권·장기차입금·배당금지급·감가상각비(긴 재무표)
 #   v13 (2026-08-24) 비지배순이익 추가(지배주주순이익 항등식 폴백)
 # 규율로는 세 번 다 실패했으므로 아래 `_CANONICAL_KEYS` 를 회귀가 고정한다
 # — 키가 늘면 테스트가 깨지고, 고치려면 이 숫자를 올려야 한다.
-_FIN_CACHE_VER = 13
+_FIN_CACHE_VER = 14
 
 # 파서가 낼 수 있는 canonical 키 전량. **여기가 바뀌면 캐시 버전을 올려라.**
 # 목록을 손으로 적는 게 아니라 두 매핑에서 도출하므로 새 계정을 추가하면
@@ -498,11 +508,13 @@ _IS_KEYS = frozenset({"매출", "매출원가", "매출총이익", "판관비", 
                       "EPS"})
 _BS_KEYS = frozenset({"자산총계", "부채총계", "자본총계", "유동자산",
                       "유동부채", "비유동자산", "비유동부채", "재고자산",
-                      "이익잉여금", "지배주주자본", "비지배지분"})
+                      "이익잉여금", "지배주주자본", "비지배지분",
+                      "현금성자산", "매출채권", "장기차입금"})
 # ⚠️ 현금흐름 계정을 제표로 안 묶으면 같은 이름이 주석·자본변동표에서
 # 잡혀 기간 의미가 갈린다(NH투자증권 당기순이익이 자본변동표 누적으로
 # 잡혔던 것과 같은 함정, 이 파일 위 주석 참조).
-_CF_KEYS = frozenset({"영업활동현금흐름", "유형자산취득", "무형자산취득"})
+_CF_KEYS = frozenset({"영업활동현금흐름", "유형자산취득", "무형자산취득",
+                      "배당금지급", "감가상각비"})
 
 
 def _stmt_tier(canonical: str, sj_div: str) -> int:

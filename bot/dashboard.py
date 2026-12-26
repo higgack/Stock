@@ -7122,7 +7122,8 @@ def _render_stock_info_html(rec: dict) -> str:
   <button type="button" class="si-tab" data-pane="si-consensus">컨센서스</button>
   <button type="button" class="si-tab" data-pane="si-valuation">밸류에이션</button>
 {band_tab}  <button type="button" class="si-tab" data-pane="si-vlab">가치평가 랩</button>
-{quarterly_tab}{financials_tab}{peers_tab}  <button type="button" class="si-tab" data-pane="si-earnings">실적</button>
+{quarterly_tab}  <button type="button" class="si-tab" data-pane="si-longfin">10년 재무</button>
+{financials_tab}{peers_tab}  <button type="button" class="si-tab" data-pane="si-earnings">실적</button>
   <button type="button" class="si-tab" data-pane="si-research">리서치</button>
   <button type="button" class="si-tab" data-pane="si-holders">주주</button>
 {flow_tab}{disclosure_tab}{risk_tab}  <button type="button" class="si-tab" data-pane="si-news">뉴스</button>
@@ -9444,6 +9445,7 @@ def _render_stock_info_html(rec: dict) -> str:
     except Exception as exc:                                   # noqa: BLE001
         log.warning("원천 지연 판정 건너뜀: %s", exc)
 
+    from bot.longfin_page import pane as _longfin_pane
     # ── 분기실적 pane (분기 스코어카드) ─────────────────────────────
     # 설명문은 실제 소스와 동기(out-of-sync = 버그, CLAUDE.md).
     if is_kr:
@@ -10212,7 +10214,7 @@ def _render_stock_info_html(rec: dict) -> str:
         "tab_js": tab_js,
         "other_panes": company_pane + "\n" + consensus_pane + "\n" +
                        valuation_pane + "\n" + band_pane + "\n" + vlab_pane + "\n" +
-                       quarterly_pane + "\n" + financials_pane + "\n" +
+                       quarterly_pane + "\n" + _longfin_pane() + "\n" + financials_pane + "\n" +
                        peers_pane + "\n" + earnings_pane + "\n" +
                        research_pane + "\n" + holders_pane + "\n" +
                        flow_pane + "\n" + disclosures_pane + "\n" +
