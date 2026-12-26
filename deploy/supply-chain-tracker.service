@@ -1,5 +1,5 @@
 [Unit]
-Description=전략 공급망·정책 통제 트래커 — Daily Byte 갈래, 웹 검색 수집·누적·텔레그램 푸시 (매일 08:30 KST)
+Description=전략 공급망·정책 통제 트래커 — Daily Byte 갈래, 웹 검색 수집·누적·텔레그램 푸시 (화·금 08:30 KST)
 After=network-online.target
 Wants=network-online.target
 

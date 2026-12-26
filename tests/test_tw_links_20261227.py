@@ -109,3 +109,18 @@ def test_check_judges_only_what_it_read(monkeypatch):
     out = []
     assert tw_links_check.check(out.append) == 1
     assert sum(x.startswith("❌") for x in out) == 1 and "룰루레몬" in next(x for x in out if x.startswith("❌")) and any(x.startswith("❓") for x in out)
+
+
+def test_a_company_written_two_ways_is_one_company(monkeypatch):
+    """서버 점검이 LS ELECTRIC 을 '엘에스일렉트릭' 과 다른 회사로 적었다(2026-12-26)."""
+    from bot import chain_map as cg
+    from bot import dart_client, tw_links_check
+    assert cg.same_co("LS ELECTRIC", "엘에스일렉트릭") and cg.same_co("SK하이닉스", "에스케이하이닉스") and cg.same_co("삼성SDI", "삼성에스디아이")
+    assert not cg.same_co("LS ELECTRIC", "HD현대일렉트릭") and not cg.same_co("SK하이닉스", "삼성전자") and not cg.same_co("", "삼성전자")
+    monkeypatch.setattr(cg, "fetch", lambda u: (_ for _ in ()).throw(OSError("막힘")))
+    out = []
+
+    class D:
+        stock_code_to_name = staticmethod(lambda c: {"010120": "엘에스일렉트릭", "009150": "삼성전자"}.get(c))
+    monkeypatch.setattr(dart_client, "get_dart", D)
+    assert tw_links_check.check(out.append) == 1 and [x for x in out if x.startswith("❌")] == ["❌ 009150.KS 목록 삼성전기 ↔ DART 삼성전자"]

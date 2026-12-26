@@ -123,6 +123,17 @@ def fetch(url: str) -> str:
     raise Unreadable("주소가 계속 바뀝니다")
 
 
+_READ = dict(zip("abcdefghijklmnopqrstuvwxyz", "에이 비 씨 디 이 에프 지 에이치 아이 제이 케이 엘 엠 엔 오 피 큐 알 에스 티 유 브이 더블유 엑스 와이 제트".split(), strict=True))
+
+
+def same_co(a: str, b: str) -> bool:
+    """같은 회사 이름인가 — DART 는 'LS ELECTRIC' 을 '엘에스일렉트릭' 으로 적는다. 영문자를 한글 읽기로 바꿔 견준다."""
+    def read(x: str) -> str:
+        return "".join(_READ.get(c, c) for c in squash(x).replace("electric", "일렉트릭"))
+    x, y = read(a), read(b)
+    return bool(x and y) and (x in y or y in x)
+
+
 def squash(s: str) -> str:
     """띄어쓰기·따옴표·문장부호 차이를 지운 비교용 글."""
     return re.sub(r"[\W_]+", "", s).lower()
@@ -676,7 +687,7 @@ class Chain:
         for c in self.COS:
             if c.tk.endswith((".KS", ".KQ")):
                 real = dart.stock_code_to_name(c.tk[:6]) if dart else None
-                if real and not any(squash(n) in squash(real) or squash(real) in squash(n) for n in names(c)):
+                if real and not any(same_co(n, real) for n in names(c)):
                     bad.append(f"{c.tk} 목록 {c.name} ↔ DART {real}")
         return bad
 
