@@ -137,6 +137,7 @@ HOME_CSS = """
 .md-c span{display:block;font-size:12px;color:var(--muted)}
 .md-c .md-u{color:var(--pos)}
 .md-c .md-dn{color:var(--neg)}
+.md-w{margin:0;padding:0 0 9px;font-size:12px;line-height:1.55;color:var(--muted)}
 .md-l{padding:0 0 11px;font-size:12.5px}
 .md-l a{color:var(--accent);text-decoration:none;margin-right:14px}
 """
@@ -154,6 +155,8 @@ HOME_JS = r"""
 def home() -> str:
     """홈 검색창 아래의 '오늘 챙길 것'."""
     return ("<style>" + HOME_CSS + "</style><details id=\"myday\"><summary>☀️ 오늘 챙길 것<small id=\"md-s\">불러오는 중…</small></summary><div id=\"md-b\" class=\"md-g\"></div>"
+            "<p class=\"md-w\">관심·보유 종목만 봅니다. 곧 발표 = 이레 안 · 나온 발표·목표가 변화·새 컨콜 = 최근 나흘 · 손볼 노트 = 기한이 사흘 안이거나 지난 것, 적은 뒤 새 실적이 나온 것. "
+            "자료는 발표 결과 07:20·18:40, 목표가 07:40·12:10·18:50, 컨콜 14:20에 받고 이 칸은 열어 두면 10분마다 다시 읽습니다.</p>"
             "<div class=\"md-l\"><a href=\"notes.html\">🗒️ 내 노트</a><a href=\"earnings_results.html\">📊 발표 결과</a><a href=\"targets.html\">🎯 증권사 목표가</a><a href=\"compare.html\">⚖️ 종목 비교</a></div></details><script>" + HOME_JS + "</script>")
 
 
