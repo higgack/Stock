@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from contextlib import closing
 from datetime import datetime, timedelta
 
@@ -161,7 +162,7 @@ def _r(v):
 
 def payload(now: datetime | None = None, own: set | None = None) -> dict:
     today = (now or datetime.now(tg.KST)).astimezone(tg.KST).date()
-    d = {"today": today.isoformat(), "ck": CK, "rk": RK, "c": [], "r": [], "at": "", "notes": {}, "us_t": True}
+    d = {"today": today.isoformat(), "ck": CK, "rk": RK, "c": [], "r": [], "at": "", "notes": {}, "us_t": True, "abroad": ""}
     if not tg.db_path().exists():
         return d
     if own is None:
@@ -174,6 +175,7 @@ def payload(now: datetime | None = None, own: set | None = None) -> dict:
         g, nm = tg.groups(con, since), tg.names(con)
         px = {(r["m"], r["tk"]): r["c"] for r in con.execute("SELECT m, tk, c FROM px WHERE d>=?", ((today - timedelta(days=12)).isoformat(),))}
         d["at"], d["notes"] = tg.meta(con, "at")[:16].replace("T", " "), json.loads(tg.meta(con, "notes") or "{}")
+        d["abroad"] = f"{at:%m월 %d일 %H:%M}" if (at := tg.last_abroad(con)) else ""
         n, t = con.execute("SELECT count(*), count(t) FROM rep WHERE m='us'").fetchone()
         d["us_t"] = bool(t or not n)
     for (m, tk), rs in g.items():
@@ -185,18 +187,32 @@ def payload(now: datetime | None = None, own: set | None = None) -> dict:
     return d
 
 
+def warnings(d: dict) -> list[str]:
+    """화면 위의 안내. 원천 이름·오류 코드는 점검(`--check`)이 말하고, 여기는 무엇이 빠졌고 언제 채워지는지만 적는다."""
+    ns, out = d["notes"], []
+    if ns.get("kr"):
+        out.append(f"한국: {ns['kr']}")
+    if (u := ns.get("us") or "") and (tg.LIMITED in u or "일시정지" in u):
+        got = f"{d['abroad']}까지 받은 것입니다" if d.get("abroad") else "아직 없습니다"
+        out.append(f"해외 종목은 {'야후가 요청을 막고 있어' if tg.LIMITED in u else '야후 호출을 잠시 멈춰 둔 상태라'} {got}. 하루 세 번 다시 시도합니다." + ("" if ns.get("kr") else " 한국 종목은 정상입니다."))
+    elif u:
+        out.append(f"해외: {u}")
+    if p := ns.get("px"):
+        who = re.sub(r"[(][^)]*[)]", "", p).split(" 현재가")[0]
+        out.append(f"{who} 주가를 새로 못 받아, 현재가와 견준 숫자는 이전 주가 기준이거나 비어 있습니다." if " 현재가" in p else f"현재가: {p}")
+    if not d["us_t"]:
+        out.append("미국: 야후가 증권사별 목표가를 주지 않아 의견 변화만 나옵니다.")
+    return out
+
+
 def render(d: dict | None = None) -> str:
     from bot.earn_results_page import bar
     d = d or payload()
-    ns = d["notes"]
-    warn = [f"{t}: {ns[k]}" for k, t in (("kr", "한국"), ("us", "해외"), ("px", "현재가")) if ns.get(k)]
-    if not d["us_t"]:
-        warn.append("미국: 야후가 증권사별 목표가를 주지 않아 의견 변화만 나옵니다.")
     foot = ("한국 네이버 종목 리포트 · 해외 야후 증권사별 이력 · 현재가 KRX·나스닥·야후" + (f" · 마지막 갱신 {d['at']} KST" if d["at"] else " · 아직 첫 갱신 전입니다")
             + " · 매일 07:40, 12:10, 18:50에 갱신")
     return cp.shell("🎯 증권사 목표가", (
         f"{bar(PAGE)}<h1>🎯 증권사 목표가</h1><p class='sub'>누가 언제 목표가를 올리고 내렸나 · 최근 {tg.BACK}일 안에 리포트가 나온 회사</p>"
-        + "".join(f"<p class='warn'>{html.escape(x)}</p>" for x in warn) + GUIDE
+        + "".join(f"<p class='warn'>{html.escape(x)}</p>" for x in warnings(d)) + GUIDE
         + "<div class='ctl'><span id='seg' class='segs'></span><input id='q' type='search' placeholder='회사·증권사·제목 찾기' aria-label='회사·증권사·제목 찾기'><label><input id='own' type='checkbox'>관심·보유만</label></div>"
         "<div class='card'><div class='stats' id='stat'></div></div><div class='card' id='card' hidden></div><div class='card'><div class='scroll' id='tbl'></div></div>"
         f"<p class='note'>{html.escape(foot)}</p><script id='data' type='application/json'>{cp.blob({k: d[k] for k in ('today', 'ck', 'rk', 'c', 'r')})}</script><script>{CARD_JS}</script>"

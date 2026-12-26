@@ -389,6 +389,12 @@ def meta(con, k: str) -> str:
     return r[0] if r else ""
 
 
+def last_abroad(con) -> datetime | None:
+    """해외 종목의 의견 이력을 마지막으로 받은 때(빈 답은 치지 않는다)."""
+    t = con.execute("SELECT max(at) FROM seen WHERE m<>'kr' AND n>0").fetchone()[0]
+    return datetime.fromtimestamp(t, KST) if t else None
+
+
 def sync(now: datetime | None = None, out=print) -> int:
     from bot.feed_health import mark
     now = now or datetime.now(KST)

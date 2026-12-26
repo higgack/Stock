@@ -426,3 +426,19 @@ def test_us_price_carries_the_last_closed_session():
     with closing(tg.connect()) as con:                              # 12/26(토) 아침 — 성탄절 휴장이라 마지막 장은 12/24
         tg.sync_px(con, date(2026, 12, 26), now=datetime(2026, 12, 26, 7, 40, tzinfo=tg.KST), kr=lambda: ("", {}), us=lambda: {"NVDA": 188.}, asia=lambda t: {})
         assert con.execute("SELECT d FROM px WHERE m='us'").fetchone()[0] == "2026-12-24"
+
+
+def test_page_says_what_is_missing_in_plain_words(con):
+    seed(con)
+    con.execute("INSERT INTO kv VALUES('notes', ?)", (json.dumps({"us": f"{tg.LIMITED} — 다음 실행에서 잇습니다", "px": "미국(나스닥 HTTP 403)·아시아 현재가를 못 받아 이전 값으로 견줍니다"}),))
+    con.commit()
+    a, b = page.warnings(page.payload(own=set()))
+    assert "막고 있어 아직 없습니다. 하루 세 번" in a and "한국 종목은 정상" in a and b.startswith("미국·아시아 주가를 새로 못 받아") and "HTTP" not in b
+    con.execute("INSERT INTO seen VALUES('us','NVDA',?,5)", (NOW.timestamp(),))
+    con.commit()
+    d = page.payload(own=set())
+    assert f"{NOW:%m월 %d일 %H:%M}까지 받은 것입니다" in page.render(d)
+    d["notes"] = {"kr": "처리 중 오류(X)", "us": "야후 일시정지", "px": "처리 중 오류(Y)"}
+    k, u, p = page.warnings(d)
+    assert k == "한국: 처리 중 오류(X)" and "정상" not in u and "잠시 멈춰" in u and "막고" not in u and p == "현재가: 처리 중 오류(Y)"
+    assert page.warnings({"notes": {}, "us_t": True}) == []
