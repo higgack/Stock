@@ -3,6 +3,7 @@ import json
 import re
 import shutil
 import subprocess
+from types import SimpleNamespace
 
 import pytest
 
@@ -72,7 +73,7 @@ def test_the_median_needs_two_companies():
     old = lab.SCENES
     try:
         lab.SCENES = (lambda: one,)
-        go = lambda *y: lab.payload({"2": (data(*y), str, "ai_layer2.html")})[0]["parts"][0]                  # noqa: E731
+        go = lambda *y: lab.payload({"2": (data(*y), str, "ai_layer2.html", SimpleNamespace(cos=(), short="칩"))})[0]["parts"][0]                  # noqa: E731
         assert go(10.0)["med"] is None and go(10.0, 30.0, None)["med"] == 20.0 and go(10.0)["w"] == "일" and [c["n"] for c in go(1.0, 9.0)["cos"]] == ["회사0", "회사1"]
     finally:
         lab.SCENES = old
@@ -134,3 +135,62 @@ def test_the_camera_measures_the_model(tmp_path):
     (tmp_path / "f.mjs").write_text(body + f"\nconst m={json.dumps(m)};console.log(JSON.stringify([fit(m,0),fit(m,1),fit({{...m,flow:true}},0)]))")
     a, b, c = json.loads(subprocess.run(["node", str(tmp_path / "f.mjs")], capture_output=True, text=True, check=True).stdout)
     assert a["c"] == [3, 0, 0] and b["c"] == [3, 2.5, 0] and b["H"] > a["H"] and abs(c["W"] * 2 * 0.28674538 - 31) < 1e-3 and abs(a["d"] - .5) < 1e-9
+
+
+def _ev(p, ym, s="sales", at="2026-12-20", old=False, **k):
+    return {"p": p, "ym": ym, "s": s, "at": at, "old": old, "x": f"{ym} 소식", "u": f"https://e.x/{p}{ym}{s}", "ok": 1, **k}
+
+
+def _fresh():
+    """a 분야: '가'(명부) · '새'(조사로 들어옴) · '옛'(오래된 근거만) · '끝'(취소됨) · '모'(용도 미상 계약만). b 분야 명부의 '나' 는 a 에 새로 들어왔다."""
+    co = lambda t, ps, *c: {"t": t, "n": t, "m": "KR", "p": ps, "s": "sales", "num": ["", 1, "KRW", 10.0, ""], "c": list(c)}                  # noqa: E731
+    d = {"parts": [{"k": "a", "n": "에이", "w": "일", "t": "볼 것"}, {"k": "b", "n": "비", "w": "일", "t": "볼 것"}], "new": [{"k": "new:광", "n": "광", "w": "빛으로 잇는다"}],
+         "cos": [co("가", ["a"], _ev("a", "2026-11", at=""), _ev("a", "2026-12", "order", ok=None), _ev("a", "2026-10", ok=2, gone=["cut", "2026-12", "줄었다", "https://e.x/g"])), co("새", ["a", "new:광"], _ev("a", "2026-09")), co("옛", ["a"], _ev("a", "2024-01", old=True)),
+                 co("끝", ["a"], _ev("a", "2026-08", gone=["end", "2026-09", "취소됐다", "https://e.x/end"])), co("모", ["a"], _ev("a", "2026-07", "rb")), co("나", ["b", "a"], _ev("a", "2026-06"))]}
+    T = SimpleNamespace(short="산업", cos=(SimpleNamespace(tk="가", parts=("a",)), SimpleNamespace(tk="나", parts=("b",))))
+    return {"m": (d, lambda s: {"sales": "매출", "order": "수주", "rb": "미상"}[s], "ind.html", T)}
+
+
+def _one(monkeypatch, *refs):
+    monkeypatch.setattr(lab, "SCENES", (lambda: {"id": "z", "n": "z", "lead": "", "obj": [], "src": [], "parts": {"k": ("부품", "", refs)}},))
+    return lab.payload(_fresh())[0]["parts"][0]
+
+
+def test_a_company_that_joined_later_is_shown_even_when_the_part_names_its_makers(monkeypatch):
+    """사용자 2026-12-26 "기업이 늘어나거나 … 하면 업그레이드되는건가?" — 이름을 지정한 부품에는 새 회사가 영영 안 나왔다."""
+    p = _one(monkeypatch, "m:a=가")
+    assert [c["n"] for c in p["cos"]] == ["가"] and p["of"] == 1 and p["ny"] == 1
+    assert [(c["n"], c["ym"], c["in"]) for c in p["add"]] == [("새", "2026-09", "에이"), ("나", "2026-06", "에이")]
+    w = _one(monkeypatch, "m:a")                                       # 분야 전체를 보이는 부품 — 새 회사는 따로, 가운데값에는 그대로 든다
+    assert [c["n"] for c in w["cos"]] == ["가", "옛", "끝", "모"] and [(c["n"], c["in"]) for c in w["add"]] == [("새", ""), ("나", "")] and w["of"] == w["ny"] == 6
+    both = _one(monkeypatch, "m:b", "m:a=가")                            # 다른 분야의 원래 회사는 새 회사가 아니다
+    assert [c["n"] for c in both["add"]] == ["새"] and [c["n"] for c in both["cos"]] == ["나", "가"]
+
+
+def test_the_news_is_recent_and_says_what_is_not_checked(monkeypatch):
+    p = _one(monkeypatch, "m:a=가")
+    assert [(x["ym"], x["s"], x["ok"], x["u"]) for x in p["news"]] == [("2026-12", "수주", 0, "https://e.x/a2026-12order"), ("2026-12", "축소·지연", 2, "https://e.x/g"), ("2026-11", "매출", 1, "https://e.x/a2026-11sales")]
+    assert "취소" in [x["s"] for x in lab.news(_fresh()["m"][0], "a", _fresh()["m"][1], "p", {"끝"})] and not lab.news(_fresh()["m"][0], "a", str, "p", {"옛"})
+    assert len({x["u"] for x in _one(monkeypatch, "m:a", "m:a=가")["news"]}) == 3
+    monkeypatch.setattr(lab, "NEWS", 99)
+    assert [x["n"] for x in _one(monkeypatch, "m:a=가")["news"]] == ["가", "가", "가", "새", "나"]      # 새로 들어온 회사의 소식도 든다
+
+
+def test_a_field_no_model_has_is_announced_on_top():
+    new = lab.unseen(_fresh())
+    assert new == [{"n": "광", "w": "빛으로 잇는다", "in": "산업", "u": "ind.html#c=새", "cos": ["새"]}]
+    h = page.render([], [{**new[0], "n": "광<b>"}])
+    assert "아직 모형에 없는 새 분야 1개 — 광&lt;b&gt;" in h and h.index("새 분야 1개") < h.index("id='seg'") and "🆕" not in page.render([])
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
+def test_the_panel_draws_new_companies_and_news(tmp_path, monkeypatch):
+    """화면 코드가 실제로 그리는 글 — 이름을 지정한 부품에는 '이 부품을 만드는지 확인하라' 가 붙는다."""
+    js = page.JS
+    cut = lambda a, b: js[js.index(a):js.index(b)]                                                                                   # noqa: E731
+    body = cut("const esc=", "const calm") + "const M0={KR:'한국'};" + cut("const yoy=", "function ctl(")
+    d = {"n": "z", "lead": "", "src": [], "obj": [{"k": "k", "c": "#fff"}], "parts": [_one(monkeypatch, "m:a=가")]}
+    (tmp_path / "p.mjs").write_text("const el={};const $=i=>el[i]=el[i]||{};let heat=false,sel='k';const cur=" + json.dumps(d) + ";const part=k=>cur.parts.find(p=>p.k===k);" + body + ";info();console.log(el.info.innerHTML)")
+    h = subprocess.run(["node", str(tmp_path / "p.mjs")], capture_output=True, text=True, check=True).stdout
+    assert h.index("새로 들어온 회사") < h.index("최근 소식") and "26년 9월 · 에이" in h and "원문에서 확인하십시오" in h and "원문 확인 전" in h and "원문을 서버가 못 읽음" in h and "26년 12월 · 축소·지연" in h
+    assert "undefined" not in h and "null" not in h

@@ -1,6 +1,7 @@
 """🧪 실험실 화면 — `lab.html`. 모형과 회사 자료는 `bot.lab`, 3D 는 레포에 넣어 둔 three.js(MIT, `bot/vendor`)가 그린다."""
 from __future__ import annotations
 
+import html
 import shutil
 from pathlib import Path
 
@@ -35,6 +36,10 @@ CSS = """
 .lb-dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:6px}
 .lb-info h2{margin:0 0 4px;font-size:18px;color:var(--strong)}
 .lb-info p{margin:0 0 8px;line-height:1.65;font-size:14px}
+.lb-info h3{margin:14px 0 4px;font-size:14px;color:var(--strong)}
+.lb-nw{border-top:1px solid var(--border);padding:7px 0;font-size:14px}
+.lb-nw small{color:var(--muted);margin-left:4px}
+.lb-nw p{margin:2px 0 0;line-height:1.55}
 .lb-co{display:flex;justify-content:space-between;gap:10px;align-items:baseline;border-top:1px solid var(--border);padding:7px 0;font-size:14px}
 .lb-co small{color:var(--muted);margin-left:6px}
 .lb-co span{flex:none;font-variant-numeric:tabular-nums}
@@ -99,10 +104,14 @@ function hit(ev){const b=$('cv').getBoundingClientRect();ray.setFromCamera(new T
   const see=items.filter(x=>x.g.visible&&x.v.o>.02),h=ray.intersectObjects(see.map(x=>x.m),false);if(!h.length)return '';
   const f=h.find(q=>q.object.material.opacity>.6||(sel&&q.object.userData.k===sel))||h[0];return f.object.userData.k}
 const yoy=v=>v==null?'<span class="flat">—</span>':'<span class="'+(v>0?'up':v<0?'down':'flat')+'">'+(v>0?'+':'')+v.toFixed(1)+'%</span>';
+const mon=v=>v.slice(2,4)+'년 '+ +v.slice(5,7)+'월';
+const firm=c=>'<div class="lb-co"><div><a class="link" href="'+esc(c.u)+'">'+esc(c.n)+'</a><small>'+[M0[c.m]||c.m,c.s,c.ym?mon(c.ym):'',c.in].filter(Boolean).map(esc).join(' · ')+'</small></div>'+yoy(c.y)+'</div>';
 function info(){const p=part(sel);$('parts').innerHTML=cur.parts.map(q=>{const o=cur.obj.find(x=>x.k===q.k);return '<button type="button" data-k="'+q.k+'" class="'+(q.k===sel?'on':'')+'" aria-pressed="'+(q.k===sel)+'"><span class="lb-dot" style="background:'+(heat?heatColor(q):o.c)+'"></span>'+esc(q.n)+'</button>'}).join('');
   if(!p){$('info').innerHTML='<h2>'+esc(cur.n)+'</h2><p>'+esc(cur.lead)+'</p><p class="note">모형에서 부품을 누르거나 아래 이름을 누르면 하는 일과 만드는 회사가 나옵니다.</p>'+srcs();return}
   $('info').innerHTML='<h2>'+esc(p.n)+'</h2><p>'+esc(p.w)+'</p><p class="note"><b>볼 것</b> '+esc(p.watch)+'</p>'+(p.med!=null?'<p>관련 회사 매출 증가율 가운데값 '+yoy(p.med)+' <span class="note">('+p.ny+'곳)</span></p>':'')
-   +p.cos.map(c=>'<div class="lb-co"><div><a class="link" href="'+esc(c.u)+'">'+esc(c.n)+'</a><small>'+esc(M0[c.m]||c.m)+(c.s?' · '+esc(c.s):'')+'</small></div>'+yoy(c.y)+'</div>').join('')
+   +p.cos.map(firm).join('')
+   +(p.add.length?'<h3>새로 들어온 회사</h3>'+p.add.map(firm).join('')+'<p class="note">처음 목록에 없다가 주간 조사나 공시로 더해진 곳입니다'+(p.add.some(c=>c.in)?'. 분야가 적힌 곳은 그 분야의 회사라, 바로 이 부품을 만드는지는 원문에서 확인하십시오':'')+(p.na>p.add.length?' · 모두 '+p.na+'곳':'')+'.</p>':'')
+   +(p.news.length?'<h3>최근 소식</h3>'+p.news.map(x=>'<div class="lb-nw"><a class="link" href="'+esc(x.h)+'">'+esc(x.n)+'</a> <small>'+[mon(x.ym),x.s,x.ok===1?'':x.ok===2?'원문을 서버가 못 읽음':'원문 확인 전'].filter(Boolean).map(esc).join(' · ')+'</small><p>'+esc(x.x)+' <a class="link" href="'+esc(x.u)+'" target="_blank" rel="noopener noreferrer">원문</a></p></div>').join(''):'')
    +'<p class="note">'+(p.cos.length?'오른쪽 숫자는 회사 전체의 최근 분기 매출 전년비입니다. ':'아직 이어 둔 회사가 없습니다. ')+'전체 '+p.of+'곳: '+p.more.map(m=>'<a class="link" href="'+m[0]+'">'+esc(m[1])+'</a>').join(' · ')+'</p>'+srcs()}
 const srcs=()=>cur.src.length?'<p class="note">모형 근거: '+cur.src.map(s=>'<a class="link" href="'+esc(s[1])+'" target="_blank" rel="noopener">'+esc(s[0])+' ↗</a>').join(' · ')+'</p>':'';
 function ctl(){const c=$('ctl'),n=cur.steps;if(!n){c.innerHTML='<label for="op">펼치기</label><input id="op" type="range" min="0" max="100" value="'+Math.round(open*100)+'">';return}
@@ -125,24 +134,36 @@ size();show(location.hash.slice(1));requestAnimationFrame(frame);
 """.replace("LIBNAME", LIB)
 
 
-def render(d: list[dict]) -> str:
+def _unseen(xs: list[dict]) -> str:
+    if not xs:
+        return ""
+    e = html.escape
+    rows = ""
+    for x in xs:
+        who = ", ".join(x["cos"][:5]) + (f" 외 {len(x['cos']) - 5}곳" if len(x["cos"]) > 5 else "")
+        rows += f"<li><a class='link' href='{e(x['u'])}'>{e(x['n'])}</a> <small class='flat'>{e(x['in'])}{' · ' + e(who) if who else ''}</small><br>{e(x['w'] or '설명이 아직 없습니다')}</li>"
+    return f"<details class='guide'><summary>🆕 아직 모형에 없는 새 분야 {len(xs)}개 — {e(' · '.join(x['n'] for x in xs[:3]))}{' …' if len(xs) > 3 else ''}</summary><p>주간 조사가 원문에서 찾은 것들입니다. 모형은 저절로 바뀌지 않으므로, 넣고 싶은 것이 있으면 말씀해 주십시오.</p><ul>{rows}</ul></details>"
+
+
+def render(d: list[dict], new: list[dict] = ()) -> str:
     n = len({s["grp"] for s in d})
-    return cp.shell("🧪 실험실", (f"<h1>🧪 실험실</h1><p class='sub'>칩부터 차·배·공장까지 3D로 돌려 보고, 부품을 누르면 누가 만드는지 봅니다 — 모형 {len(d)}개 · 산업 묶음 {n}개</p>"
+    return cp.shell("🧪 실험실", (f"<h1>🧪 실험실</h1><p class='sub'>칩부터 차·배·공장까지 3D로 돌려 보고, 부품을 누르면 누가 만드는지 봅니다 — 모형 {len(d)}개 · 산업 묶음 {n}개</p>{_unseen(new)}"
                                  "<div class='lb-seg' id='seg'></div><div class='lb-two'><div><div class='lb-view' id='view'><canvas id='cv' role='img' aria-label='3D 모형. 부품은 아래 단추로도 고를 수 있습니다'></canvas>"
                                  "<p class='warn' id='no3d' hidden>이 브라우저가 3D를 그리지 못합니다. 아래 부품 이름을 누르면 설명과 회사는 볼 수 있습니다.</p><div class='lb-tip' id='tip' hidden></div>"
                                  "<div class='lb-zoom' id='zoom'><button type='button' data-z='0.85' aria-label='크게'>＋</button><button type='button' data-z='1.18' aria-label='작게'>－</button><button type='button' data-z='0' aria-label='자동 회전 켜고 끄기'>⟳</button></div>"
                                  "<div class='lb-ctl' id='ctl'></div></div><label class='lb-heat'><input type='checkbox' id='heat'> 매출 증가율로 색칠(붉을수록 빠르게 늘고, 파랄수록 줄고 있음 · 회색은 자료 부족)</label><div class='lb-parts' id='parts'></div></div>"
-                                 "<div class='card lb-info' id='info'></div></div><p class='note'>크기와 간격은 보기 좋게 바꾼 모형입니다. 실제 비율이 아닙니다. 회사와 매출은 산업분석·AI 5단·휴머노이드 화면의 자료이고, 색은 부품을 가르려는 것일 뿐 뜻이 없습니다. 은행·게임·유통처럼 눈에 보이는 구조가 없는 산업은 모형이 없습니다.</p>"
+                                 "<div class='card lb-info' id='info'></div></div><p class='note'>크기와 간격은 보기 좋게 바꾼 모형입니다. 실제 비율이 아닙니다. 회사와 매출은 산업분석·AI 5단·휴머노이드 화면의 자료이고, 색은 부품을 가르려는 것일 뿐 뜻이 없습니다. 모형의 모양과 설명은 저절로 바뀌지 않습니다. 주간 조사에서 모형에 없는 새 분야가 나오면 이 화면 맨 위에 적습니다. 은행·게임·유통처럼 눈에 보이는 구조가 없는 산업은 모형이 없습니다.</p>"
                                  f"<script id='data' type='application/json'>{cp.blob(d)}</script><script type='module'>{JS}</script>"), CSS)
 
 
 def regenerate() -> bool:
     from bot.dashboard import ARCHIVE_ROOT
-    from bot.lab import payload
+    from bot.lab import load, payload, unseen
+    maps = load()
     src, dst = Path(__file__).parent / "vendor" / LIB, ARCHIVE_ROOT / "vendor" / LIB
     if not dst.exists() or dst.stat().st_size != src.stat().st_size:
         dst.parent.mkdir(parents=True, exist_ok=True)
         tmp = dst.with_suffix(".tmp")
         shutil.copyfile(src, tmp)
         tmp.replace(dst)
-    return cp.save(PAGE, render(payload()))
+    return cp.save(PAGE, render(payload(maps), unseen(maps)))
