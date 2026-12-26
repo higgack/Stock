@@ -64,13 +64,15 @@ def industries() -> tuple[Industry, ...]:
     from bot.industry_cos import COSM
     from bot.industry_med import MED
     from bot.industry_petro import PETRO
-    return (PETRO, AUTO, BIO, MED, COSM)
+    from bot.industry_semi import SEMI
+    from bot.industry_ship import SHIP
+    return (SEMI, SHIP, AUTO, PETRO, BIO, MED, COSM)
 
 
 # 미국에 상장했지만 다른 나라 회사 — 코드에 나라 표시가 없어 화면이 '미국' 으로 적는다
-HOME = {"NVO": "덴마크", "AZN": "영국", "GSK": "영국", "NVS": "스위스", "SNY": "프랑스", "ONC": "스위스", "TEVA": "이스라엘", "INMD": "이스라엘", "MBLY": "이스라엘",
+HOME = {"ASML": "네덜란드", "CAMT": "이스라엘", "NVMI": "이스라엘", "ZIM": "이스라엘", "FRO": "노르웨이", "FLNG": "노르웨이", "NVO": "덴마크", "AZN": "영국", "GSK": "영국", "NVS": "스위스", "SNY": "프랑스", "ONC": "스위스", "TEVA": "이스라엘", "INMD": "이스라엘", "MBLY": "이스라엘",
         "PHG": "네덜란드", "NXPI": "네덜란드", "ALC": "스위스", "UL": "영국", "STLA": "네덜란드"}
-SOON: tuple[str, ...] = ()     # 차례로 만든다(사용자 2026-12-26)
+SOON: tuple[str, ...] = ("🛡️ 방산·우주", "☢️ 원전·SMR·ESS")     # 차례로 만든다(사용자 2026-12-26)
 
 
 def price_codes() -> list[tuple[str, str]]:
