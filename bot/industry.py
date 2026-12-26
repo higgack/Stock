@@ -19,7 +19,7 @@ from bot.chain_map import KST, RANK, STAGES, Chain, _meta, digest_all, market
 from bot.industry_catalog import Industry, Margin, Price, industries, side
 
 log = logging.getLogger("bot.industry")
-SCAN_DAYS = (2, 5)                # 수요일·토요일로 번갈아 나눈다 — 월(AI 5단·전문가뷰), 화·금(공급망 트래커)과 겹치지 않고 구독 한도를 한 번에 쓰지 않게
+SCAN_DAYS = (2, 3, 5, 6)          # 수·목·토·일요일로 번갈아 나눈다 — 월(AI 5단·전문가뷰), 화·금(공급망 트래커)과 겹치지 않고 구독 한도를 한 번에 쓰지 않게
 MAX_RUN = 5                       # 한 실행에 조사할 산업 수 — 하나가 길어야 25분이라 서비스 시간 상한(3시간) 안에 끝난다
 FIRST = "2015-01"
 MIN_KG = 500_000                  # 한 달 수출이 이보다 적으면 단가가 몇 건에 흔들려 값으로 쓰지 않는다
@@ -50,7 +50,7 @@ class IndustryChain(Chain):
 
     def numbers(self, tk: str) -> tuple:
         """매출 한 줄을 돌려주고 같은 표의 영업이익을 따로 적는다."""
-        rows = quarters(tk)
+        rows = (nets if self.Y.net else quarters)(tk)
         cur, old = rows[0], rows[1]
         con = self.num_connect()
         try:
@@ -75,6 +75,36 @@ class IndustryChain(Chain):
             r = op.get(c["t"])
             c["op"] = None if not r or not r[2] else [r[0], r[1], round(r[1] / r[2] * 100, 1), round(r[3] / r[4] * 100, 1) if r[3] is not None and r[4] else None]
         return d
+
+
+def nets(tk: str) -> tuple:
+    """quarters 와 같은 꼴 — 매출 자리에 순이익(한국은 지배주주 몫이 두 분기 모두 있을 때 그것), 영업이익은 비운다."""
+    if tk.endswith((".KS", ".KQ")):
+        from bot.dart_client import dart_ready, get_dart
+        from bot.dart_quarterly import get_quarterly_series
+        dart = get_dart()
+        if not dart_ready(dart):
+            raise LookupError("DART 인증키 없음")
+        qs = [q for q in get_quarterly_series(dart, tk, n=5) or [] if (q.get("financials") or {}).get("당기순이익") is not None]
+        if not qs:
+            raise LookupError("분기 순이익 없음")
+        q = qs[-1]
+        old = next((p for p in qs if (p["year"], p["quarter"]) == (q["year"] - 1, q["quarter"])), None)
+        two = [x for x in (q, old) if x]
+        k = "지배주주순이익" if all(x["financials"].get("지배주주순이익") is not None for x in two) else "당기순이익"
+        return tuple((x["label"], float(x["financials"][k]), None, "KRW", "DART") if x else None for x in (q, old))
+    import yfinance as yf
+    t = yf.Ticker(tk)
+    df = t.quarterly_income_stmt
+    if df is None or df.empty or "Net Income" not in df.index:
+        raise LookupError("분기 순이익 없음")
+    ni = {d.date(): float(v) for d, v in df.loc["Net Income"].items() if v == v}
+    if not ni:
+        raise LookupError("분기 순이익 없음")
+    e = max(ni)
+    o = next((d for d in ni if 350 <= (e - d).days <= 380), None)
+    cur = str((t.fast_info or {}).get("currency") or "")
+    return (e.strftime("%Y-%m"), ni[e], None, cur, "Yahoo"), (o.strftime("%Y-%m"), ni[o], None, cur, "Yahoo") if o else None
 
 
 def quarters(tk: str) -> tuple:
@@ -336,7 +366,7 @@ def check(out=print) -> int:
     for k, c in ALL.items():
         out(f"\n━━ {c.T.emoji} {c.T.title}")
         bad += c.check(out=out) == 1
-        if c.db_path().exists():
+        if c.db_path().exists() and not c.Y.net:
             p = pulse(c.payload())
             out(f"{'✅' if p['m'] >= MIN_N else '❌'} 영업이익률 {p['m']}/{p['n']}곳 · 가운데값 {p['op']}%(1년 전 {p['op0']}%) · 적자 {p['red']}곳")
             bad += p["m"] < MIN_N

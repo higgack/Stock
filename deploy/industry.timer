@@ -1,9 +1,9 @@
 [Unit]
-Description=산업분석 — 매일 07:45 KST 화면, 수·토요일은 산업을 반씩 조사(13:30은 구독 한도로 못 한 AI 조사만 이어서)
+Description=산업분석 — 매일 07:45 KST 화면, 수·목·토·일요일은 산업을 나눠 조사(13:30은 구독 한도로 못 한 AI 조사만 이어서)
 
 [Timer]
 OnCalendar=*-*-* 07:45:00 Asia/Seoul
-OnCalendar=Wed,Sat *-*-* 13:30:00 Asia/Seoul
+OnCalendar=Wed,Thu,Sat,Sun *-*-* 13:30:00 Asia/Seoul
 Persistent=true
 Unit=industry.service
 

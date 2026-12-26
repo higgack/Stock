@@ -3307,7 +3307,8 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 | 문장이 좁아진 것을 넓어졌다고 하지 않는다 | `test_the_sentence_…` |
 | 수출 증감을 물량과 단가로 가르고, 새 달을 못 받은 품목을 감소로 읽지 않는다 | `test_growth_is_…` · `test_a_product_missing_…` · `test_a_young_…` |
 | 이익률은 같은 분기끼리, 옛 이익률이 새 매출 옆에 남지 않는다 | `test_operating_…` · `test_quarters_…` · `test_the_pulse_…` |
-| 산업은 수·토로 나눠 한 번에 5개까지, 남은 것은 다음 날 | `test_the_industries_are_split_over_two_days` |
+| 산업은 네 요일로 나눠 한 번에 5개까지, 남은 것은 다음 날 | `test_the_industries_are_split_over_two_days` |
+| 은행·증권·보험은 매출 대신 지배주주 순이익 — 두 분기의 급을 맞춘다 | `test_financials_are_compared_by_net_income` |
 | 조사는 그 산업의 요일·처음·밀렸을 때만 | `test_it_researches_…` |
 | 화면이 실제로 눌린다(node), 다른 화면의 문구는 그대로 | `test_the_page_…` · `test_the_other_…` |
 
