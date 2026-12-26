@@ -374,20 +374,14 @@ def parse(txt: str, srcs: list[Src], q: str, body: str) -> dict | None:
 def write(prompt: str, check, meter: ev.Meter) -> tuple[dict | None, str, str]:
     """(답, 실패 사유, 쓴 AI)."""
     from bot import claude_sub
-    from bot.expert_view_qa import _CLAUDE
+    from bot import brief_ai
     miss = "구독 연결 없음"
     if claude_sub.ready():
-        if _CLAUDE.acquire(timeout=60):
-            try:
-                txt, miss, _m = claude_sub.ask(prompt, system=SYSTEM, timeout=CLAUDE_SEC, models=ev.CLAUDE_MODELS, label="자료 질문")
-            finally:
-                _CLAUDE.release()
-            a = check(txt) if txt else None
-            if a:
-                return a, "", "Claude Sonnet(구독)"
-            miss = miss or "답 형식을 읽지 못함"
-        else:
-            miss = "다른 질문에 답하는 중"
+        txt, miss, _m = brief_ai.ask_in_turn(prompt, wait=brief_ai.ASK_WAIT, system=SYSTEM, timeout=CLAUDE_SEC, models=ev.CLAUDE_MODELS, label="자료 질문")
+        a = check(txt) if txt else None
+        if a:
+            return a, "", "Claude Sonnet(구독)"
+        miss = miss or "답 형식을 읽지 못함"
         log.warning("data_qa: Claude 대신 Gemini 로 답합니다: %s", miss)
     txt, why = ev.call_ai(prompt, model=ev.MODEL_THINK, meter=meter, thinking=4096, retries=(20,), subsystem="data_qa")
     a = check(txt) if txt else None

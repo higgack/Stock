@@ -1373,6 +1373,12 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 - 3D 라이브러리 three.js 0.170.0(MIT)은 `bot/vendor` 에 넣어 두고 처음 그릴 때 화면 폴더의 `vendor/` 로 복사한다(바깥 CDN 에 기대지 않는다).
 - 모형을 더하려면 함수 하나를 `SCENES` 에 넣는다. 부품의 회사는 `"2:hbm"` 처럼 자료:분야 로 가리킨다. 사실을 말하는 문장은 `src` 의 공개 자료로 확인하고 적는다.
 
+## 🆕 새 화면 점검 — `bot.scripts.new_boards_audit` (2026-12-26)
+- 매일 08:00 결산에 들어가고 손으로도 같은 명령을 쓴다(읽기 전용, 원천·AI 호출 0). `BOARDS` 한 줄 = 이름·타이머·화면·상한 시간·자료 읽는 함수.
+- 보는 것: 타이머가 켜져 있고 마지막 실행이 성공했나 · 마지막 확인이 상한 안인가 · 나와 있어야 할 달까지 왔나 · 화면 파일. 첫 실행 전·키 없음은 ❓.
+- 새 화면을 만들면 여기에 한 줄 더한다. 숫자 하나하나의 대조는 각 모듈의 `--check` 가 한다.
+- Claude 호출은 `brief_ai.ask_in_turn` 또는 `_turn` 안에서만(회귀가 전 모듈을 본다). 화면 질문은 60초, 나머지는 7분까지 차례를 기다린 뒤 Gemini.
+
 ## 💬 자료 질문란 (2026-12-27)
 
 `bot/data_qa.py` · `data_qa_page.py` → `ask.html`. 질문 → 코드가 저장된 화면의 자료(각 화면의 `<script id='data'>`, 한국 수출은 DB)에서 가까운 것을 골라 번호를 붙임 → Claude Sonnet(구독), 못 쓰면 Gemini Pro(`data_qa` 비용) → 번호·숫자를 다시 대조해 저장(`~/.tradingagents/data_qa.json`, 100개).

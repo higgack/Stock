@@ -618,3 +618,4 @@ if __name__ == "__main__":
         print(f"\n--- cost: ₩{res[1]:.1f}")
     else:
         print("수집 실패 또는 키 없음 — 위 로그를 보십시오.")
+        raise SystemExit(1)                                    # 성공으로 끝나면 systemd 도 감사도 실패를 모른다

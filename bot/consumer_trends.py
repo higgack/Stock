@@ -449,7 +449,8 @@ def scan(con: sqlite3.Connection, *, now: datetime, ask=None) -> str:
         from bot import claude_sub
         if not claude_sub.ready():
             return _meta(con, "scan", "Claude 구독 연결이 없어 새 후보를 찾지 않았습니다")
-        ask = claude_sub.ask
+        from bot.brief_ai import ask_in_turn
+        ask = ask_in_turn
     b = Board(con)
     ps = [{"n": p.name, "m": m} for p in PRODUCTS if (m := b.measure([p.hs]))]
     _meta(con, "scan_at", (now - timedelta(days=SCAN_DAYS - .9)).isoformat())           # 실패하면 하루 뒤 다시

@@ -1,0 +1,347 @@
+"""2026-12 에 만든 화면들이 제때 갱신되고 있나 — 매일 아침 감사와 손으로 보는 한 번이 같은 명령이다. 읽기 전용, 원천·AI 호출 0.
+
+  cd ~/stock && .venv/bin/python -m bot.scripts.new_boards_audit
+
+화면마다 네 가지를 본다: ① 타이머가 켜져 있고 마지막 실행이 성공했나(systemd) ② 마지막으로 원천을 확인한 때가 상한 안인가
+③ 자료가 나와 있어야 할 달·분기까지 왔나, 받은 수가 충분한가 ④ 화면 파일이 있고 그 안의 자료가 읽히나.
+❌ 고칠 것 · ❓ 아직 첫 실행 전이거나 이 서버에서 못 물어봄 · ✅ 넷 다 맞음. 한 줄에 어디가 왜 문제인지 다 적는다(결산은 그 줄만 보낸다).
+못 보는 것: 숫자 하나하나가 맞는지는 각 화면의 `--check` 가 본다. 📚 10년 재무는 누를 때 받는 화면이라 여기 없다.
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+import time
+from collections import deque
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Callable, NamedTuple
+
+KST = timezone(timedelta(hours=9))
+VER = 1
+
+
+class Board(NamedTuple):
+    name: str
+    timer: str                   # 확장자 없는 유닛 이름('' = 타이머 없음)
+    page: str                    # archive 기준 경로('' = 화면 없음)
+    cap_h: float                 # 마지막 확인이 이보다 오래면 멈춘 것
+    probe: Callable              # now → (마지막 확인 시각 또는 None, 한 줄 사실, [문제])
+
+
+def _ro(p: Path) -> sqlite3.Connection:
+    if not p.exists():
+        raise FileNotFoundError
+    return sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=10)
+
+
+def _when(s: str) -> datetime | None:
+    try:
+        d = datetime.fromisoformat(str(s))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=KST)
+
+
+def _back(now: datetime, n: int) -> str:
+    i = now.year * 12 + now.month - 1 - n
+    return f"{i // 12}-{i % 12 + 1:02d}"
+
+
+# ── 화면마다 ──────────────────────────────────────────────────────
+def expert(now):
+    from bot import expert_view as ev
+    runs = [(x["name"], ((ev.load(x["key"]).get("runs") or [None])[-1])) for x in ev.EXPERTS]
+    have = [(n, r) for n, r in runs if r]
+    if not have:
+        raise FileNotFoundError
+    bad = [f"{n}: {r.get('why') or '사유 없음'}" for n, r in have if not r.get("ok")] + [f"{n}: 실행 기록 없음" for n, r in runs if not r]
+    return min(_when(r["at"]) for _n, r in have), f"{len(have)}/{len(runs)}명 정리", bad
+
+
+def supply(now):
+    from bot.us_market_daily import _ARCHIVE_DIR
+    fs = sorted(Path(_ARCHIVE_DIR).glob("*/*_supply_chain.json"))
+    if not fs:
+        raise FileNotFoundError
+    d = json.loads(fs[-1].read_text(encoding="utf-8"))
+    return _when(d["ts"]), f"최근 브리프 {d['ts'][:16]} · 새 소식 {d.get('new', '?')}건 · {d.get('engine') or 'AI 표시 없음'}", []
+
+
+def taiwan(now):
+    from bot import tw_revenue as tr
+    con = _ro(tr.db_path())
+    try:
+        at = {m: tr.meta(con, f"at_{m}") for m in tr.MARKETS}
+        bad = [f"{nm} 표: {w}" for m, nm in tr.MARKETS.items() if (w := tr.meta(con, f"why_{m}"))]
+        ym = tr.newest(con)
+        cos, rev = tr.load(con)
+        p = tr.progress(cos, rev, ym) if ym else {"n": 0, "of": 0, "w": 0}
+        hist = con.execute("SELECT COUNT(*) FROM hist WHERE ok=1").fetchone()[0]
+    finally:
+        con.close()
+    want = _back(now, 1 if now.day >= 13 else 2)                 # 월매출은 다음 달 10일까지 낸다
+    if ym < want or ym == want and p["w"] < .9:
+        bad.append(f"{want} 매출이 매출 비중 {(p['w'] if ym == want else 0) * 100:.0f}%까지만 찼습니다")
+    ts = [_when(x) for x in at.values()]
+    return (None if None in ts else min(ts)), f"{ym} 매출 {p['n']:,}/{p['of']:,}곳 · 과거 자료 {hist:,}곳", bad
+
+
+def exports(now):
+    from trade import export_flow as ef
+    con = _ro(ef.db_path())
+    try:
+        ym = ef.latest(con)
+        r = con.execute("SELECT v FROM meta WHERE k='checked'").fetchone()
+        pre = list(dict.fromkeys(h for i in ef.ITEMS for h in i.hs))
+        six = list(dict.fromkeys(h for i in ef.ITEMS for h in ef.region_hs6(con, i.hs)[0]))
+        got = {k: sum(ef.fresh(con, k, h, ym) for h in hs) / max(len(hs), 1) for k, hs in (("item", pre), ("country", pre), ("region", six))}
+    finally:
+        con.close()
+    names = {"item": "품목", "country": "나라", "region": "지역"}
+    bad = [f"{names[k]} 자료가 {v:.0%}만 {ym}까지 왔습니다" for k, v in got.items() if v < .9]
+    want = _back(now, 1 if now.day >= 18 else 2)                 # 확정치는 다음 달 15일
+    if ym < want:
+        bad.append(f"확정치가 {ym}에서 멈췄습니다({want}까지 나와 있을 때입니다)")
+    return _when(r[0]) if r else None, f"{ym} 확정치 · " + " · ".join(f"{names[k]} {v:.0%}" for k, v in got.items()), bad
+
+
+def consumer(now):
+    from bot import consumer_growth as cg
+    from bot import consumer_trends as ct
+    a, b = _ro(cg.db_path()), _ro(ct.db_path())
+    try:
+        m, t = dict(a.execute("SELECT k, v FROM meta")), dict(b.execute("SELECT k, v FROM meta"))
+        seg = dict(a.execute("SELECT substr(co, 1, 2), COUNT(DISTINCT co) FROM q WHERE axis<>'all' GROUP BY 1"))
+        end = ct.Board(b).end
+    finally:
+        a.close()
+        b.close()
+    bad = [f"회사 실적: {m['dead']}"] if m.get("dead") else []
+    bad += [f"{nm} 회사의 부문 매출이 하나도 없습니다" for k, nm in (("US", "미국"), ("KR", "한국")) if not seg.get(k)]
+    if t.get("trade"):
+        bad.append(t["trade"])
+    if not end:
+        bad.append("각국 수입 자료가 아직 모자라 증가율을 못 냅니다")
+    elif end < _back(now, 7):
+        bad.append(f"각국 수입 자료가 {end}에서 멈췄습니다")
+    ts = [_when(m.get("at", "")), _when(t.get("at", ""))]
+    return (None if None in ts else min(ts)), f"각국 수입 {end or '없음'} · 부문 매출 미국 {seg.get('US', 0)}곳 한국 {seg.get('KR', 0)}곳 · 새 후보 {t.get('scan') or '아직'}", bad
+
+
+def memory(now):
+    from bot import memory_cycle as mc
+    con = _ro(mc.db_path())
+    try:
+        fs = con.execute("SELECT tk, at, why FROM firm").fetchall()
+    finally:
+        con.close()
+    d = mc.payload(now)
+    bad = list(d["why"]) + ([f"신호가 {d['n']}/{d['of']}개뿐이라 판정을 못 합니다"] if d["n"] < 4 else [])
+    lost = [f"{t}({w[:40]})" for t, _a, w in fs if w]
+    if lost:
+        bad.append("회사 실적을 못 받음: " + ", ".join(lost))
+    page = _blob("memory_cycle.html")
+    return _when(page.get("at", "")) if page else None, f"판정 {d['verdict'] or '보류'} · 신호 {d['n']}/{d['of']}", bad
+
+
+def _chain(feed: str, maps: Callable):
+    def f(now):
+        from bot import chain_map as cm
+        from bot.feed_health import last
+        if not last(feed):
+            raise FileNotFoundError
+        bad, seen = [], []
+        for name, c in maps():
+            con = _ro(c.db_path())
+            try:
+                scan = cm._meta(con, "scan")
+            finally:
+                con.close()
+            d = c.payload(now)
+            n = sum(bool(x["num"] and x["num"][3] is not None) for x in d["cos"])
+            seen.append(f"{name}{n}/{len(d['cos'])}곳")
+            if n < len(d["cos"]) * .7:
+                bad.append(f"{name}회사 매출 전년비가 {n}/{len(d['cos'])}곳뿐입니다")
+            if "못했습니다" in scan:
+                bad.append(f"{name}{scan}")
+        return _when(last(feed).replace(" ", "T")), "매출 전년비 " + " · ".join(seen), bad
+    return f
+
+
+def _hm():
+    from bot.humanoid import MAP
+    return [("", MAP)]
+
+
+def _st():
+    from bot.ai_stack import CHAINS
+    return [(f"{no}층 ", c) for no, c in CHAINS.items()]
+
+
+def _ag():
+    from bot.agents import MAP
+    return [("", MAP)]
+
+
+def calls(now):
+    from bot import calls as cl
+    from bot.env_keys import env_ready
+    from bot.feed_health import last
+    if not env_ready(cl.KEY):
+        raise LookupError(f"{cl.KEY} 가 .env 에 없습니다 — 미국 컨콜 원문을 받지 않습니다")
+    if not last("calls"):
+        raise FileNotFoundError
+    con = _ro(cl.db_path())
+    try:
+        n, b = (con.execute(q).fetchone()[0] for q in ("SELECT COUNT(*) FROM call WHERE src='av' AND n>0", "SELECT COUNT(*) FROM brief"))
+    finally:
+        con.close()
+    return _when(last("calls").replace(" ", "T")), f"미국 원문 {n}건 · 정리 {b}건", [] if n else ["키는 있는데 받은 원문이 하나도 없습니다"]
+
+
+def questions(now):
+    from bot import data_qa as qa
+    rows = qa.load()
+    bad = []
+    if rows and rows[0].get("status") == "fail":
+        bad.append(f"마지막 질문이 답을 못 받았습니다({str(rows[0].get('why'))[:80]})")
+    elif rows and qa.stale(rows[0]):
+        bad.append("마지막 질문이 도중에 멈췄습니다")
+    return now, f"물어본 것 {len(rows)}개", bad
+
+
+def _brief(feed: str):
+    def f(now):
+        from bot.feed_health import last
+        if not last(feed):
+            raise FileNotFoundError
+        return _when(last(feed).replace(" ", "T")), f"마지막 실행 {last(feed)}", []
+    return f
+
+
+def static(now):
+    return now, "바뀌는 자료 없음(부품 숫자는 월요일에 같이 갱신)", []
+
+
+def alerts(now):
+    from bot import data_digest as dd
+    st = dd.load_state()
+    if not dd.chat():
+        return now, "받을 채팅 없음", ["알림 받을 채팅이 없습니다 — 텔레그램에서 /dart_alert on"]
+    off = ", ".join(st.get("off") or [])
+    return now, "자동 요약 기준점 " + ", ".join(k for k in ("tw", "stage", "ex", "mc", "hm", "ai") if st.get(k)) + (f" · 꺼 둔 것 {off}" if off else ""), []
+
+
+BOARDS = (
+    Board("🗣 전문가뷰", "expert-view", "expert_view.html", 200, expert),
+    Board("🛡 공급망·정책 트래커", "supply-chain-tracker", "supply_chain.html", 110, supply),
+    Board("🇹🇼 대만 월매출", "tw-revenue", "tw_revenue.html", 30, taiwan),
+    Board("🌏 한국 수출", "trade-bot-export-flow", "trade/export_flow.html", 30, exports),
+    Board("🛍 소비 트렌드", "consumer-growth", "consumer_growth.html", 20, consumer),
+    Board("🔁 메모리 사이클", "consumer-growth", "memory_cycle.html", 20, memory),
+    Board("🤖 휴머노이드", "humanoid", "humanoid.html", 200, _chain("humanoid", _hm)),
+    Board("🎂 AI 5단", "humanoid", "ai_stack.html", 200, _chain("ai_stack", _st)),
+    Board("🕸 에이전트 겹침", "humanoid", "agents.html", 200, _chain("agents", _ag)),
+    Board("🎙 컨콜", "calls", "calls.html", 50, calls),
+    Board("🔬 실험실", "", "lab.html", 1e9, static),
+    Board("💬 자료 질문", "", "ask.html", 1e9, questions),
+    Board("🔔 조건 알림·자동 요약", "watchlist-check", "", 1e9, alerts),
+    Board("📰 Daily Byte 한국", "daily-byte", "daily_byte.html", 80, _brief("daily_byte_kr")),
+    Board("📰 Daily Byte 미국", "us-market-daily", "daily_byte.html", 80, _brief("daily_byte_us")),
+)
+
+
+# ── 공통 판정 ──────────────────────────────────────────────────────
+def _root() -> Path:
+    from bot.archive import ARCHIVE_ROOT
+    return ARCHIVE_ROOT
+
+
+def _blob(page: str) -> dict:
+    import re
+    try:
+        m = re.search(r"<script id='data' type='application/json'>(.*?)</script>", (_root() / page).read_text(encoding="utf-8"), re.S)
+        return json.loads(m[1]) if m else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def timer(unit: str, facts=None) -> tuple[str, str]:
+    """(판정, 말) — ok · bad · new(아직 한 번도 안 돎) · unknown(이 서버에서 못 물음)."""
+    from bot.daily_kr_flow import service_failed, systemd_facts
+    f = (facts or systemd_facts)(f"{unit}.timer", f"{unit}.service")
+    if not f.get("ok"):
+        return "unknown", "타이머 상태를 못 물었습니다"
+    if f.get("t_LoadState") != "loaded" or f.get("t_ActiveState") != "active":
+        return "bad", f"타이머가 꺼져 있습니다({f.get('t_LoadState')}/{f.get('t_ActiveState')}) — sudo systemctl enable --now {unit}.timer"
+    nxt = f.get("t_NextElapseUSecRealtime") or "?"
+    if (f.get("t_LastTriggerUSec") or "n/a") in ("n/a", "0"):
+        return "new", f"첫 실행 전(다음 {nxt})"
+    if service_failed(f):
+        return "bad", f"마지막 실행이 실패로 끝났습니다({f.get('s_Result')}·종료 {f.get('s_ExecMainStatus')}) — journalctl -u {unit} -n 60 --no-pager"
+    return "ok", f"다음 실행 {nxt}"
+
+
+def judge(b: Board, now: datetime, *, facts=None, page=None) -> tuple[str, str]:
+    """(글리프, 한 줄)."""
+    st, said = timer(b.timer, facts) if b.timer else ("ok", "타이머 없음")
+    bad, info, new = [said] if st == "bad" else [], "", False
+    try:
+        at, info, more = b.probe(now)
+        bad += more
+        if at is None:
+            bad.append("마지막 확인 시각이 없습니다")
+        elif (h := (now - at).total_seconds() / 3600) > b.cap_h:
+            bad.append(f"{h:.0f}시간째 갱신이 없습니다(상한 {b.cap_h:.0f}시간)")
+    except FileNotFoundError:
+        new, info = True, "아직 받은 자료가 없습니다"
+    except LookupError as exc:
+        new, info = True, str(exc).strip("'")
+    except Exception as exc:                                     # noqa: BLE001 — 한 화면의 오류가 나머지 점검을 막지 않게
+        bad.append(f"점검 도중 오류({type(exc).__name__}: {str(exc)[:80]})")
+    if b.page and not (page or (lambda p: (_root() / p).is_file()))(b.page):
+        bad.append(f"화면 파일 {b.page} 이 없습니다")
+    if bad:
+        return "❌", f"{b.name} — " + " / ".join(bad) + (f" · {info}" if info else "")
+    if new or st in ("new", "unknown"):
+        return "❓", f"{b.name} — {info} · {said}"
+    return "✅", f"{b.name} — {info} · {said}"
+
+
+def claude_line(now_ts: float | None = None) -> tuple[str, str]:
+    """구독 연결과 최근 이틀 호출의 성패."""
+    from bot import claude_sub as cs
+    if not cs.ready():
+        return "❌", "Claude 구독 — 연결이 안 돼 있어 모두 Gemini(유료)가 대신합니다: cd ~/stock && .venv/bin/python -m bot.claude_sub --check"
+    rows, lo = [], (now_ts or time.time()) - 2 * 86400
+    try:
+        with cs._ledger().open(encoding="utf-8", errors="replace") as fh:
+            for x in deque(fh, 400):
+                try:
+                    r = json.loads(x)
+                    if r["ts"] >= lo:
+                        rows.append(r)
+                except (ValueError, KeyError, TypeError):
+                    continue
+    except OSError:
+        pass
+    ok = sum(bool(r.get("ok")) for r in rows)
+    if not rows:
+        return "❓", "Claude 구독 — 연결돼 있습니다 · 최근 이틀 호출 없음"
+    return ("✅" if ok * 2 >= len(rows) else "❌"), f"Claude 구독 — 최근 이틀 {len(rows)}번 가운데 {ok}번 성공" + ("" if ok * 2 >= len(rows) else " (나머지는 Gemini 가 대신했습니다 — 유료)")
+
+
+def main() -> int:
+    now = datetime.now(KST)
+    print(f"# new_boards_audit v{VER} · {now:%Y-%m-%d %H:%M} KST · 읽기 전용")
+    got = [judge(b, now) for b in BOARDS] + [claude_line()]
+    for g, s in got:
+        print(g, s)
+    n = {g: sum(x == g for x, _s in got) for g in ("✅", "❓", "❌")}
+    print(f"모두 {len(got)}개 — 정상 {n['✅']} · 판정 보류 {n['❓']} · 고칠 것 {n['❌']}")
+    return int(n["❌"] > 0)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
