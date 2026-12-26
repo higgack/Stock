@@ -1,0 +1,16 @@
+[Unit]
+Description=컨콜 — 원문 받기(Alpha Vantage 무료 하루 25건) + 정리 → 종목 화면 컨콜 탭 · calls.html
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# 원문은 무료. 정리는 Claude 구독 한도(하루 6건까지), 막히면 Gemini.
+Type=oneshot
+User=higgack
+WorkingDirectory=/home/higgack/stock
+EnvironmentFile=/home/higgack/stock/.env
+Nice=10
+ExecStart=/home/higgack/stock/.venv/bin/python -m bot.calls --sync
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=7200

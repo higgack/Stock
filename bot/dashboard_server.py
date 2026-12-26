@@ -1204,6 +1204,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_favorites_get()
         if raw == "/api/important":
             return self._handle_important_get()
+        if raw == "/api/calls":
+            return self._handle_calls_get()
         if raw == "/api/data_qa":
             return self._handle_data_qa_get()
         if raw == "/api/expert_qa":
@@ -1294,6 +1296,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_portfolio_send()
         if self.path == "/api/run":
             return self._handle_run()
+        if self.path == "/api/calls_do":
+            return self._handle_calls_post()
         if self.path in ("/api/data_ask", "/api/data_qa_delete"):
             return self._handle_data_qa_post()
         if self.path in ("/api/expert_ask", "/api/expert_qa_delete"):
@@ -2872,6 +2876,42 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         except Exception as exc:                                # noqa: BLE001
             log.exception("watch: 요청 실패")
             self._reply_json(200, {"ok": False, "why": f"처리 중 오류가 났습니다({type(exc).__name__})."})
+
+    def _handle_calls_get(self) -> None:
+        """GET /api/calls?ticker=&q=&src= — 종목의 컨콜 한 장 · ?shelf=1&w= — 모아 둔 컨콜에서 낱말 찾기."""
+        import urllib.parse as _uparse
+        g = _uparse.parse_qs(_uparse.urlparse(self.path).query)
+        one = lambda k: (g.get(k, [""])[0] or "").strip()          # noqa: E731
+        try:
+            from bot import calls
+            if one("shelf"):
+                return self._reply_json(200, calls.shelf(one("w")))
+            ticker = one("ticker").upper()
+            if not _TICKER_RE.match(ticker):
+                return self._reply_json(400, {"ok": False, "error": "종목 주소가 올바르지 않습니다"})
+            from bot.singleflight import once
+            self._reply_json(200, once(f"calls:{ticker}:{one('q')}:{one('src')}", lambda: calls.view(ticker, one("q"), one("src"))))
+        except Exception as exc:                                # noqa: BLE001
+            log.exception("calls: 조회 실패")
+            self._reply_json(500, {"ok": False, "error": f"서버 오류({type(exc).__name__})"})
+
+    def _handle_calls_post(self) -> None:
+        """POST /api/calls_do {ticker, q, src, do} — 정리·번역·다시 모으기. Basic Auth 뒤."""
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            if length <= 0 or length > 2048:
+                raise ValueError("요청 본문이 없거나 너무 깁니다")
+            p = json.loads(self.rfile.read(length))
+            if not isinstance(p, dict):
+                raise ValueError("요청 형식이 다릅니다")
+            from bot.calls import act
+            res = act(p)
+            self._reply_json(200 if res["ok"] else 400, res)
+        except ValueError as exc:
+            self._reply_json(400, {"ok": False, "error": str(exc)})
+        except Exception as exc:                                # noqa: BLE001
+            log.exception("calls: 요청 실패")
+            self._reply_json(500, {"ok": False, "error": f"처리 중 오류({type(exc).__name__})"})
 
     def _handle_data_qa_get(self) -> None:
         """GET /api/data_qa — 자료 질문·답 목록(HTML 은 서버가 그린다)."""

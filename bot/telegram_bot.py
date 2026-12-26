@@ -1090,7 +1090,7 @@ _HELP_TEXT = """🧠 <b>주식분석 봇</b>
 
 <b>【종목 상세 탭】</b>
  📊 <b>분기실적</b> 탭(전 시장) — 최근 5분기 매출·영업이익·순이익·FCF 추이 + 단일분기 YoY/QoQ(이익률은 %p) + TTM·Forward PER·PSR(시총 기준 라이브) + 수주잔고·재고자산 · 주요 제품/생산능력·가동률 원본 표(KR 공시 종목만, 최신 보고서 자동 롤링). 소스 KR=DART 정기보고서 · 그 외=yfinance. FCF=영업활동현금흐름−CAPEX. 성장동력·리스크 카드(각 최대 6개)는 DART 원문 근거라 <b>한국 종목만</b>(탭 열면 생성 · 분기당 1회 과금 후 캐시)
- 🔢 <b>10년 재무</b> — 공시
+ 🔢 <b>10년 재무</b> · 🎙️ <b>컨콜</b>(원문·정리)
  📉 <b>밴드차트</b> — PER/PBR 멀티플별 적정주가 + 이력 표. KR=FnGuide · 미국=SEC EDGAR 희석 EPS · 일본=EDINET 유가증권보고서(연차 5기/부) · 대만=FinMind · 중국·홍콩=바이두 일별 PER · 그 외=yfinance 손익. 밴드=최근 5년 분포 · 이력=최대 10년 · PBR 은 국내만. 주가는 <b>분할반영·배당미반영</b>이고 EPS 도 같은 분할 기준으로 환산 — 기준이 갈리면 표를 만들지 않고 사유를 표시
  🧪 <b>가치평가 랩</b> — 역DCF·민감도·몬테카를로·풋볼필드(자체계산 · yfinance 연간 재무)
  📋 <b>실적</b> — KR=WISEreport(FnGuide) 어닝서프라이즈 · 그 외=yfinance EPS 예상/실제. 소스가 18개월 넘게 묵으면 경고
@@ -4825,6 +4825,11 @@ async def _on_startup(application) -> None:
             log.info("startup: 휴머노이드·AI 5단 화면 %d장", regenerate_chain_pages())
         except Exception as exc:
             log.warning("startup: 휴머노이드·AI 5단 regen failed: %s", exc)
+        try:
+            from bot.calls_page import regenerate as regenerate_calls
+            regenerate_calls()
+        except Exception as exc:
+            log.warning("startup: calls.html regen failed: %s", exc)
         try:
             from bot.dashboard import regenerate_reddit_insider_index
             regenerate_reddit_insider_index()

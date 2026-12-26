@@ -1,0 +1,10 @@
+[Unit]
+Description=컨콜 — 매일 14:20 KST 관심·보유 미국 종목의 새 원문과 정리
+
+[Timer]
+OnCalendar=*-*-* 14:20:00 Asia/Seoul
+Persistent=true
+Unit=calls.service
+
+[Install]
+WantedBy=timers.target
