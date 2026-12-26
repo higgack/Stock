@@ -122,6 +122,18 @@ WAF.DE|실트로닉|Siltronic|waf|웨이퍼
 3131.TWO|GPTC(弘塑)|Grand Process;弘塑|cln bond|패키징 습식 장비
 002371.SZ|나우라|NAURA;北方华创|dep cln pol|중국 최대 장비
 688012.SS|AMEC(中微)|AMEC;中微公司|dep|중국 식각
+104830.KQ|원익머트리얼즈|Wonik Materials|gas|식각·증착 가스
+425040.KQ|티이엠씨|TEMC|gas|네온 등 희귀가스
+LIN|린데|Linde|gas|산업가스 1위
+APD|에어프로덕츠|Air Products|gas|산업가스
+AI.PA|에어리퀴드|Air Liquide|gas|산업가스
+4183.T|미쓰이화학|Mitsui Chemicals;三井化学|lit|EUV 펠리클
+7741.T|호야|Hoya;HOYA|lit|블랭크마스크
+5201.T|AGC|AGC|lit|블랭크마스크
+7731.T|니콘|Nikon;ニコン|lit|노광 장비
+7751.T|캐논|Canon;キヤノン|lit|노광·나노임프린트 장비
+053080.KQ|케이엔솔|KNsol|inf|클린룸
+045100.KQ|한양이엔지|Hanyang ENG|inf|약품·가스 공급 배관
 """)
 
 CLAIMS = _claims("""

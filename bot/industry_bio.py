@@ -96,6 +96,9 @@ TEVA|테바|Teva|bsi cns pol|제네릭·바이오시밀러
 600276.SS|항서제약|Hengrui;恒瑞|onc deal|중국 최대 신약사
 9926.HK|아케소|Akeso;康方|onc deal|이중항체
 6446.TW|파마에센시아(藥華藥)|PharmaEssentia;藥華藥|rare|희귀 혈액암
+092040.KQ|아미코젠|Amicogen|tool|배지·정제 레진
+SRT3.DE|싸토리우스|Sartorius|tool|배양기·여과
+3407.T|아사히카세이|Asahi Kasei;旭化成|tool|바이러스 여과막
 """)
 
 CLAIMS = _claims("""

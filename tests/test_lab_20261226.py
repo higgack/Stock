@@ -38,7 +38,7 @@ def test_every_object_is_a_part_and_every_part_can_be_seen(f):
 
 def test_parts_point_at_fields_that_exist():
     out = lab.payload()
-    assert [s["id"] for s in out][:7] == ["chip", "hbm", "bond", "fab", "rack", "robot", "phone"] and len({s["id"] for s in out}) == len(out) == 24
+    assert [s["id"] for s in out][:6] == ["chip", "hbm", "bond", "fab", "rack", "robot"] and len({s["id"] for s in out}) == len(out) == 6 - 1 + len(lab.MODELS) + len(lab.MORE)
     grp = [s["grp"] for s in out]
     assert len({g for i, g in enumerate(grp) if not i or grp[i - 1] != g}) == sum(not i or grp[i - 1] != g for i, g in enumerate(grp)) == 8      # 같은 묶음끼리 붙어 있다
     for s in out:
@@ -194,3 +194,22 @@ def test_the_panel_draws_new_companies_and_news(tmp_path, monkeypatch):
     h = subprocess.run(["node", str(tmp_path / "p.mjs")], capture_output=True, text=True, check=True).stdout
     assert h.index("새로 들어온 회사") < h.index("최근 소식") and "26년 9월 · 에이" in h and "원문에서 확인하십시오" in h and "원문 확인 전" in h and "원문을 서버가 못 읽음" in h and "26년 12월 · 축소·지연" in h
     assert "undefined" not in h and "null" not in h
+
+
+def test_a_part_can_carry_its_own_watch_line():
+    """분야의 '볼 것' 을 그대로 물려받으면 풍력 베어링에 휴머노이드 문장이 붙는다(2026-12-26 화면 확인)."""
+    out = {s["id"]: {p["k"]: p for p in s["parts"]} for s in lab.payload()}
+    assert out["wind"]["brg"]["watch"].startswith("큰 풍력 주문") and out["wind"]["cab"]["watch"] == next(p.watch for p in lab.sources()["power"][0].T.parts if p.key == "cab")
+    assert not [(s, k) for s, ps in out.items() if s != "robot" for k, p in ps.items() if "휴머노이드" in p["watch"]]
+
+
+def test_new_models_say_where_the_words_came_from():
+    assert all(f()["src"] and all(u.startswith("https://") for _n, u in f()["src"]) for f in lab.MORE)
+    a, b, c = (lambda g: lambda: {"grp": g})("가"), (lambda g: lambda: {"grp": g})("나"), (lambda g: lambda: {"grp": g})("가")
+    assert lab.grouped((a, b, c)) == (a, c, b)
+
+
+def test_the_companies_found_in_the_search_are_on_the_list():
+    """부품마다 회사가 한두 곳뿐이던 자리(사용자 2026-12-26 "밸류체인(기업) 을 더 추가할수 있는게 있는지 조사해서")."""
+    out = {s["id"]: {p["k"]: p["of"] for p in s["parts"]} for s in lab.payload()}
+    assert min(out["cell"].values()) >= 2 and out["cell"]["sep"] >= 4 and out["plane"]["gear"] >= 2 and out["lng"]["house"] >= 2 and out["bio"]["vir"] >= 4 and out["apt"]["elv"] >= 6

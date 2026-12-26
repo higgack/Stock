@@ -114,6 +114,12 @@ TER|테러다인|Teradyne|maker|협동로봇 유니버설 로봇
 688017.SS|리더드라이브|Leaderdrive;Leader Harmonious;绿的谐波|red|중국 하모닉 감속기
 2498.HK|로보센스|RoboSense;速腾|eye|라이다
 SHA0.DE|셰플러|Schaeffler|act brg screw|구동기·베어링
+030530.KQ|원익홀딩스|Wonik Holdings;Wonik Robotics;원익로보틱스|hand|로봇 손 '알레그로 핸드'
+300750.SZ|CATL|CATL;宁德时代|batt|세계 1위 배터리
+6752.T|파나소닉|Panasonic;パナソニック|batt|원통형 배터리
+SKF-B.ST|SKF|SKF|brg|베어링
+6472.T|NTN|NTN|brg|베어링
+TEL|TE 커넥티비티|TE Connectivity|sense|센서·커넥터
 """
 COS = tuple(Co(t, n, e, tuple(p.split()), w) for t, n, e, p, w in (ln.split("|") for ln in _C.strip().splitlines()))
 BY_TK = {c.tk: c for c in COS}

@@ -88,6 +88,8 @@ DTE.DE|도이치텔레콤|Deutsche Telekom|tel|유럽 통신
 9888.HK|바이두|Baidu;百度|plt agt|검색·AI
 3690.HK|메이투안|Meituan;美团;美團|pay|배달
 2412.TW|중화텔레콤|Chunghwa Telecom;中華電|tel|대만 통신
+088800.KQ|에이스테크|Ace Technologies;Ace Tech|neq|기지국 안테나
+073490.KQ|이노와이어리스|Innowireless|neq|스몰셀·통신 시험장비
 """)
 
 CLAIMS = _claims("""

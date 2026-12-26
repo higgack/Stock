@@ -84,6 +84,8 @@ HUN|헌츠먼|Huntsman|spec|폴리우레탄
 002648.SZ|위성화학|卫星化学;Satellite Chemical|feed ole|에탄 분해
 600989.SS|바오펑에너지|宝丰能源;Baofeng|ole pe pp add|석탄으로 만드는 올레핀
 BAS.DE|바스프|BASF|ole spec add|세계 최대 화학 회사, 중국 잔장 단지
+008730.KS|율촌화학|Youlchon Chemical|spec|식품 포장 필름
+014820.KS|동원시스템즈|Dongwon Systems|spec|식품 포장재
 """)
 
 CLAIMS = _claims("""

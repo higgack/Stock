@@ -96,6 +96,8 @@ STMN.SW|스트라우만|Straumann|den|임플란트 1위
 7741.T|호야|HOYA|eye|렌즈·내시경
 300760.SZ|민드레이|Mindray;迈瑞|mon ivd img pol|중국 최대 의료기기
 688271.SS|유나이티드이미징|United Imaging;联影|img|중국 영상진단
+7751.T|캐논|Canon;キヤノン|img|CT·MRI
+4901.T|후지필름|Fujifilm;富士フイルム|img|MRI·내시경
 """)
 
 CLAIMS = _claims("""

@@ -76,6 +76,10 @@ GIVN.SW|지보단|Givaudan|ing|향료
 1318.HK|마오거핑|Mao Geping;毛戈平|mak lux|중국 고급 색조
 2145.HK|상메이|Chicmax;上美|skin|중국 칸스
 300957.SZ|보타니|Botanee;贝泰妮|skin|중국 민감성 피부 화장품
+460870.KQ|에스엠씨지|SMCG|pkg|유리 용기
+ATR|앱타|Aptar|pkg|펌프·스프레이
+SLGN|실간|Silgan|pkg|펌프·금속 용기
+078140.KQ|대봉엘에스|Daebong LS|ing|화장품 원료
 """)
 
 CLAIMS = _claims("""

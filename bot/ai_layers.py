@@ -117,6 +117,9 @@ PRY.MI|프리즈미안|Prysmian|cable|초고압 케이블
 1519.TW|화청전기(華城)|華城;Fortune Electric|trafo|미국향 변압기
 1513.TW|중흥전기(中興電)|中興電;Chung-Hsin|swg|차단기
 1503.TW|스린전기(士林電機)|士林電機;士電;Shihlin|trafo swg|변압기·배전
+382900.KQ|범한퓨얼셀|Bumhan Fuel Cell|fuel|건물·잠수함 연료전지
+FCEL|퓨얼셀에너지|FuelCell Energy|fuel|연료전지 발전
+PLUG|플러그파워|Plug Power|fuel|수소 연료전지
 """)
 _L1 = _claims("""
 298040.KS|trafo|미국 빅테크 두 곳(비공개)|order|2026-09|AI 데이터센터에 들어갈 초고압 변압기 3,865억원 공급 계약. 납품은 2028년 8월과 2029년 2월까지다.|https://www.etoday.co.kr/news/view/2634638
@@ -324,6 +327,10 @@ P|에버퓨어(옛 퓨어스토리지)|Everpure;Pure Storage|stor|플래시 저�
 2059.TW|킹슬라이드|川湖;King Slide|conn|서버 레일
 2345.TW|액톤|智邦;Accton|net|맞춤 스위치
 300308.SZ|이노라이트|Innolight;中际旭创|opt|광 송수신기
+SNDK|샌디스크|Sandisk;SanDisk|stor|낸드·SSD
+005930.KS|삼성전자|Samsung Electronics|stor|서버 SSD
+000660.KS|SK하이닉스|SK hynix;Solidigm|stor|서버 SSD(솔리다임)
+NTAP|넷앱|NetApp|stor|저장장치
 """)
 _L3 = _claims("""
 066570.KS|cool|에어컨트롤콘셉트(북미)|order|2026-10|북미 AI 데이터센터 5GW 냉각을 나눠 공급하는 장기 계약. 미국에 칠러 공장을 짓는다.|https://www.webeconomy.co.kr/news/articleView.html?idxno=2325131

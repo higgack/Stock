@@ -82,6 +82,18 @@ ETL.PA|유텔샛|Eutelsat|com|원웹 위성
 6503.T|미쓰비시전기|Mitsubishi Electric;三菱電機|ele sat|레이더·위성
 2634.TW|한상항공(AIDC)|AIDC;漢翔|air|대만 군용기
 8033.TW|선더타이거|Thunder Tiger;雷虎|drn|대만 드론
+484870.KS|엠앤씨솔루션|MNC Solution;MNC솔루션|tnk gun|포탑 구동·현수장치
+011210.KS|현대위아|Hyundai Wia|gun|포신·화포(방산 사업을 현대로템에 넘기는 중)
+077970.KS|STX엔진|STX Engine|tnk|자주포·전차 엔진
+488900.KQ|비츠로넥스텍|Vitzro Nextech|lch|발사체 엔진 부품
+067390.KQ|아스트|ASTK|air|여객기 뒷동체
+221840.KQ|하이즈항공|HIZE Aero|air|날개·동체 구조물
+003490.KS|대한항공|Korean Air|air|날개·동체 구조물·군용기 정비
+SAF.PA|사프란|Safran|air|엔진·바퀴다리
+GE|GE에어로스페이스|GE Aerospace|air|제트엔진
+RR.L|롤스로이스|Rolls-Royce|air|제트엔진
+HWM|하우멧|Howmet|prt|엔진 터빈 날개
+HON|하니웰|Honeywell|ele|조종 계기·항법
 """)
 
 CLAIMS = _claims("""
