@@ -61,6 +61,7 @@ for unit in \
     memory-cycle.service            memory-cycle.timer \
     humanoid.service                humanoid.timer \
     industry.service                industry.timer \
+    first-fill.service \
     calls.service                   calls.timer \
     earn-results.service            earn-results.timer \
     targets.service                 targets.timer \
@@ -210,6 +211,10 @@ if [ -f "$DEPLOY_DIR/consumer-growth.timer" ]; then
     systemctl enable --now calls.timer
     systemctl enable --now earn-results.timer
     systemctl enable --now targets.timer
+fi
+# 새로 만든 화면을 한 번에 채운다(2026-12-26 사용자) — 끝나면 표식을 남기므로 한 번만 돈다. 타이머는 없다.
+if [ -f "$DEPLOY_DIR/first-fill.service" ] && [ ! -f /home/higgack/.tradingagents/first_fill.done ]; then
+    systemctl start --no-block first-fill.service || true
 fi
 if [ -f "$DEPLOY_DIR/expert-view.timer" ]; then
     systemctl enable --now expert-view.timer
