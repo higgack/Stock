@@ -60,11 +60,12 @@ def side(code: str) -> tuple[str, str]:
 
 def industries() -> tuple[Industry, ...]:
     from bot.industry_auto import AUTO
+    from bot.industry_bio import BIO
     from bot.industry_petro import PETRO
-    return (PETRO, AUTO)
+    return (PETRO, AUTO, BIO)
 
 
-SOON = ("💊 제약·바이오", "🩺 의료기기", "💄 화장품")     # 차례로 만든다(사용자 2026-12-26)
+SOON = ("🩺 의료기기", "💄 화장품")     # 차례로 만든다(사용자 2026-12-26)
 
 
 def price_codes() -> list[tuple[str, str]]:

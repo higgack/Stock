@@ -215,12 +215,12 @@ def flow_say(rows: list[dict]) -> str:
     if not xs:
         return "품목별 수출을 아직 모으는 중입니다."
     n = sum(r["d"] > 0 for r in xs)
-    s = f"최근 석 달 수출이 1년 전보다 는 품목은 {len(xs)}개 가운데 {n}개입니다."
+    s = f"최근 석 달 수출이 1년 전보다 늘어난 품목은 {len(xs)}개 가운데 {n}개입니다."
     up, dn = max(xs, key=lambda r: r["d"]), min(xs, key=lambda r: r["d"])
     if up["d"] > 0:
-        s += f" 금액이 가장 많이 는 것은 {_split(up)}입니다."
+        s += f" 금액이 가장 많이 늘어난 것은 {_split(up)}입니다."
     if dn["d"] < 0:
-        s += f" 가장 많이 준 것은 {_split(dn)}입니다."
+        s += f" 가장 많이 줄어든 것은 {_split(dn)}입니다."
     return s
 
 

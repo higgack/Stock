@@ -51,7 +51,7 @@ def test_every_industry_list_is_complete():
         assert len({cm.cid(c) for c in t.claims}) == len(t.claims)
         for c in t.claims:
             assert c.part in cos[c.tk].parts and c.stage in ("sales", "order", "test", "plan") and c.url.startswith("https://") and re.fullmatch(r"20\d\d-\d\d", c.ym) and c.text.endswith("."), c
-        assert {p.tk for p in y.plants} <= set(cos) and set(y.says) == {"sales", "order", "test"} and set(y.labels) == {"sales", "order", "test", "plan", ""}
+        assert {p.tk for p in y.plants if p.tk} <= set(cos) and set(y.says) == {"sales", "order", "test"} and set(y.labels) == {"sales", "order", "test", "plan", ""}
         if y.margin:
             assert {p.part for p in y.margin.items} <= parts and len({p.key for p in y.margin.items}) == len(y.margin.items)
         assert {p.part for p in y.exports} <= parts and len({p.key for p in y.exports}) == len(y.exports) and bool(y.margin) != bool(y.exports)
@@ -353,7 +353,7 @@ def test_growth_is_split_into_volume_and_price():
     assert (a["now"], a["d"], a["y"], a["q"], a["c"], a["pos"]) == (45.0, 15.0, 50.0, 25.0, 20.0, 100)
     assert (b["now"], b["y"], b["q"], b["c"], b["pos"]) == (15.0, -50.0, -50.0, 0.0, 0) and b["u"][-1] == 5.0 and b["w"][-1] == 10.0
     assert i["imp"] == 1 and z["now"] is None and z["u"] == [] and d["ym"] == "2026-11" and len(a["u"]) == len(d["ms"])
-    assert d["say"] == "최근 석 달 수출이 1년 전보다 는 품목은 2개 가운데 1개입니다. 금액이 가장 많이 는 것은 가(+50%, 물량 +25%·단가 +20%)입니다. 가장 많이 준 것은 나(-50%, 물량 -50%·단가 +0%)입니다."
+    assert d["say"] == "최근 석 달 수출이 1년 전보다 늘어난 품목은 2개 가운데 1개입니다. 금액이 가장 많이 늘어난 것은 가(+50%, 물량 +25%·단가 +20%)입니다. 가장 많이 줄어든 것은 나(-50%, 물량 -50%·단가 +0%)입니다."
 
 
 def test_a_product_missing_the_new_month_is_not_a_fall():
