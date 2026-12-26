@@ -78,6 +78,9 @@ KER.PA|케링|Kering;Gucci|lux|구찌
 CFR.SW|리치몬트|Richemont;Cartier|lux|까르띠에
 ADS.DE|아디다스|Adidas|spo sho|스포츠 2위
 PUM.DE|푸마|Puma|spo|스포츠
+003200.KS|일신방직|Ilshin Spinning|tex|면사·원단
+003610.KS|방림|Pangrim|tex|염색·가공 직물
+3401.T|데이진|Teijin|ind|아라미드·산업용 섬유
 """)
 
 CLAIMS = _claims("""

@@ -89,7 +89,7 @@ ALNT|얼라이언트|Allient|motor|틀 없는 모터
 RRX|리걸 렉스노드|Regal Rexnord|motor red|모터·감속기
 TKR|팀켄|Timken|brg red|베어링·정밀 감속기
 MP|MP 머티리얼즈|MP Materials|motor|희토류 자석
-TER|테러다인|Teradyne|maker|협동로봇 유니버설 로봇
+TER|테라다인|Teradyne|maker|협동로봇 유니버설 로봇
 2049.TW|하이윈(上銀)|上銀;Hiwin;HIWIN|screw red|볼 스크류·직선 가이드·하모닉
 1597.TW|cpc(直得)|直得|screw|초소형 직선 가이드
 1536.TW|호타(和大)|和大;Hota|red|정밀 기어·감속기

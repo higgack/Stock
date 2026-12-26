@@ -129,6 +129,7 @@ FRVIA.PA|포르비아|Forvia;Faurecia;Hella|body|시트·램프
 ADNT|애디언트|Adient|body|시트
 MGA|마그나|Magna International|body|차체·시트
 3116.T|도요타방직|Toyota Boshoku;トヨタ紡織|body|시트·내장
+301358.SZ|후난위넝|Hunan Yuneng;湖南裕能|mat|LFP 양극재
 """)
 
 CLAIMS = _claims("""

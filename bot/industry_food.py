@@ -54,7 +54,6 @@ COS = _cos("""
 003380.KQ|하림지주|Harim Holdings|chk ing|사료·축산·해운
 136490.KS|선진|Sunjin|chk ing|돼지·사료
 027740.KS|마니커|Maniker|chk|닭고기
-031440.KS|신세계푸드|Shinsegae Food|eat|급식·버거
 051500.KQ|CJ프레시웨이|CJ Freshway|eat|식자재
 339770.KS|교촌에프앤비|Kyochon|eat|치킨
 475560.KS|더본코리아|Theborn Korea|eat|프랜차이즈
@@ -82,6 +81,15 @@ DGE.L|디아지오|Diageo|alc|위스키
 0322.HK|팅이|Tingyi;康師傅|ram dai|캉스푸 라면
 1216.TW|유니프레지던트|Uni-President;統一|ram dai eat|식품·편의점
 001130.KS|대한제분|Daehan Flour|ing|밀가루
+014710.KS|사조씨푸드|Sajo Seafood|sea|참치·김
+004970.KS|신라교역|Silla|sea|원양 참치
+027710.KQ|팜스토리|Farmstory|chk ing|돼지고기·배합사료
+035810.KQ|이지홀딩스|Easy Holdings|chk ing|사료·양돈·닭 지주
+066360.KQ|체리부로|Cherrybro|chk|닭고기
+073560.KS|우리손에프앤지|Woorison F&G|chk|양돈
+036580.KS|팜스코|Farmsco|chk ing|돼지고기·사료
+BTI|브리티시아메리칸토바코|British American Tobacco|tob|던힐·벨로·뷰즈
+IMB.L|임페리얼브랜즈|Imperial Brands|tob|영국 담배
 """)
 
 CLAIMS = _claims("""

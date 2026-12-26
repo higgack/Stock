@@ -86,6 +86,7 @@ HUN|헌츠먼|Huntsman|spec|폴리우레탄
 BAS.DE|바스프|BASF|ole spec add|세계 최대 화학 회사, 중국 잔장 단지
 008730.KS|율촌화학|Youlchon Chemical|spec|식품 포장 필름
 014820.KS|동원시스템즈|Dongwon Systems|spec|식품 포장재
+4205.T|니폰제온|Zeon Corp;日本ゼオン|rub|특수 합성고무
 """)
 
 CLAIMS = _claims("""

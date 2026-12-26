@@ -74,6 +74,9 @@ GLEN.L|글렌코어|Glencore|min cu|광산·거래
 601899.SS|쯔진광업|Zijin;紫金矿业|min cu|구리·금
 601600.SS|중국알루미늄|Chalco;中国铝业|al|알루미늄
 2002.TW|중국강철|China Steel;中鋼|flt|대만 최대
+004560.KS|현대비앤지스틸|Hyundai BNG Steel|spc|스테인리스 냉연
+092790.KS|넥스틸|Nexteel|pip|미국 수출 유정관
+008970.KS|동양철관|Dongyang Steel Pipe|pip|대구경 강관
 """)
 
 CLAIMS = _claims("""

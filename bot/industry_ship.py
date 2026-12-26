@@ -87,6 +87,12 @@ WRT1V.HE|바르질라|Wärtsilä;Wartsila|eng svc|중속 엔진·발전
 079550.KS|LIG D&A|LIG Nex1;LIG넥스원|nav|소나·어뢰
 100090.KS|SK오션플랜트|SK Oceanplant|off nav|해상풍력 하부구조물·호위함
 KOG.OL|콩스베르그|Kongsberg|svc|선박 자동화·항해
+DHT|DHT홀딩스|DHT Holdings|tnk|초대형 유조선
+INSW|인터내셔널시웨이즈|International Seaways|tnk|원유·제품 운반선
+STNG|스콜피오탱커스|Scorpio Tankers|tnk|석유제품 운반선
+TRMD|토름|TORM plc|tnk|석유제품 운반선
+SBMO.AS|SBM오프쇼어|SBM Offshore|off|바다 위 원유 생산설비(FPSO)
+6269.T|모덱|MODEC|off|바다 위 원유 생산설비(FPSO)
 """)
 
 CLAIMS = _claims("""

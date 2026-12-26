@@ -94,6 +94,9 @@ GE|GE에어로스페이스|GE Aerospace|air|제트엔진
 RR.L|롤스로이스|Rolls-Royce|air|제트엔진
 HWM|하우멧|Howmet|prt|엔진 터빈 날개
 HON|하니웰|Honeywell|ele|조종 계기·항법
+RCAT|레드캣|Red Cat|drn|소형 정찰 드론
+ONDS|온다스|Ondas|drn|자율 드론·대드론
+UMAC|언유주얼머신스|Unusual Machines|drn|드론 부품
 """)
 
 CLAIMS = _claims("""

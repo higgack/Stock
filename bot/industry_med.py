@@ -98,6 +98,10 @@ STMN.SW|스트라우만|Straumann|den|임플란트 1위
 688271.SS|유나이티드이미징|United Imaging;联影|img|중국 영상진단
 7751.T|캐논|Canon;キヤノン|img|CT·MRI
 4901.T|후지필름|Fujifilm;富士フイルム|img|MRI·내시경
+216080.KQ|제테마|Jetema|inj|톡신·필러
+042520.KQ|한스바이오메드|Hans Biomed|inj|스킨부스터 셀르디엠
+099430.KQ|바이오플러스|BioPlus|inj|히알루론산 필러
+BLCO|바슈롬|Bausch + Lomb;Bausch|eye|콘택트렌즈·안약
 """)
 
 CLAIMS = _claims("""

@@ -77,6 +77,15 @@ APP|앱러빈|AppLovin|adv|게임 광고
 9999.HK|넷이즈|NetEase;网易;網易|mob pcg|게임
 UMG.AS|유니버설뮤직|Universal Music|idl|음반 1위
 UBI.PA|유비소프트|Ubisoft|pcg|어쌔신크리드
+089600.KQ|KT나스미디어|나스미디어;Nasmedia|adv|온라인 광고 대행
+OMC|옴니콤|Omnicom|adv|세계 최대 광고 그룹(인터퍼블릭 합병)
+PUB.PA|퍼블리시스|Publicis|adv|프랑스 광고 그룹
+4324.T|덴쓰|Dentsu|adv|일본 최대 광고 그룹
+263720.KQ|디앤씨미디어|D&C Media|ani|웹소설·웹툰 제작
+WBTN|웹툰엔터테인먼트|WEBTOON Entertainment|ani|네이버웹툰
+8136.T|산리오|Sanrio|ani|헬로키티
+CNK|시네마크|Cinemark|cin|미국 극장
+AMC|AMC엔터테인먼트|AMC Entertainment|cin|세계 최대 극장
 """)
 
 CLAIMS = _claims("""
