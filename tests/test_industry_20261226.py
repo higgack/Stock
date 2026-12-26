@@ -197,6 +197,32 @@ def test_the_stage_follows_this_industry_words(petro):
     assert "분기 실적으로 나왔다" in p and "시제품" not in p and "sales=매출이 이미 난다" in cm.Chain(Y.topic).scan_prompt([], "2026-12-30")
 
 
+def test_the_industries_are_split_over_two_days(tmp_path, monkeypatch):
+    days = [ind.scan_day(c) for c in ind.ALL.values()]
+    assert set(days) == {2, 5} and abs(days.count(2) - days.count(5)) <= 1
+    ran = []
+    for k, c in ind.ALL.items():
+        monkeypatch.setattr(c, "db_path", lambda k=k: tmp_path / f"{k}.db")
+
+        def go(*, now, c=c, **_k):
+            ran.append(c.Y.key)
+            con = c.connect()
+            cm._meta(con, "at", now.isoformat())
+            con.close()
+        monkeypatch.setattr(c, "sync", go)
+    kw = {"out": lambda s: None, "items": []}
+    sun = SAT + timedelta(days=1)
+    assert ind.sync(now=sun, **kw) == ind.MAX_RUN < len(ind.ALL)                      # 처음엔 모두 밀려 있어도 상한까지만
+    ind.sync(now=sun + timedelta(days=1), **kw)
+    assert sorted(ran) == sorted(ind.ALL)                                             # 남은 것은 다음 날, 한 번씩만
+    ran.clear()
+    ind.sync(now=WED, **kw)
+    assert set(ran) == {k for k, c in ind.ALL.items() if ind.scan_day(c) == 2}
+    from pathlib import Path
+    assert "OnCalendar=Wed,Sat *-*-* 13:30:00" in Path("deploy/industry.timer").read_text(encoding="utf-8")
+    assert ind.MAX_RUN * 1500 < int(re.search(r"TimeoutStartSec=(\d+)", Path("deploy/industry.service").read_text(encoding="utf-8"))[1])
+
+
 def test_it_researches_on_wednesday_or_when_overdue(petro, monkeypatch):
     now = {"n": 0}
 
@@ -299,7 +325,7 @@ def test_without_prices_the_page_opens_on_the_parts(petro):
     assert r.returncode == 0, r.stderr[-600:]
     a, co = json.loads(r.stdout)
     assert "제품 마진" not in a and "에틸렌·프로필렌(NCC)" in a and "LG화학" in co
-    assert "나프타 1톤 수입단가" in html and "매주 수요일" in html and "매주 월요일" not in re.sub(r"<script>.*", "", html, flags=re.S)
+    assert "나프타 1톤 수입단가" in html and ("매주 " + "월화수목금토일"[ind.scan_day(ind.ALL["petro"])] + "요일") in html and "매주 월요일" not in re.sub(r"<script>.*", "", html, flags=re.S)
 
 
 def test_the_other_boards_keep_their_words():
