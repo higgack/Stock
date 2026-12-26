@@ -93,4 +93,5 @@ def regenerate_all() -> int:
     from bot.memory_cycle_page import regenerate as memory
     from bot.agents_page import regenerate as agents
     from bot.data_qa_page import regenerate as ask
-    return humanoid() + regenerate() + memory() + agents() + ask()
+    from bot.lab_page import regenerate as lab
+    return humanoid() + regenerate() + memory() + agents() + lab() + ask()

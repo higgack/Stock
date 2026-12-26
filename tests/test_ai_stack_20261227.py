@@ -348,8 +348,8 @@ def test_the_pages_exist_before_the_first_monday(box, tmp_path, monkeypatch):
     monkeypatch.setattr(mc, "db_path", lambda: tmp_path / "m.db")
     d = mc.payload(NOW)
     monkeypatch.setattr(mc, "payload", lambda now=None: d)
-    assert page.regenerate_all() == 10 and page.regenerate_all() == 0
-    assert {p.name for p in (tmp_path / "a").glob("*.html")} == {"humanoid.html", "memory_cycle.html", "agents.html", "ask.html", "ai_stack.html", *(f"ai_layer{n}.html" for n in range(1, 6))}
+    assert page.regenerate_all() == 11 and page.regenerate_all() == 0
+    assert {p.name for p in (tmp_path / "a").glob("*.html")} == {"humanoid.html", "memory_cycle.html", "agents.html", "lab.html", "ask.html", "ai_stack.html", *(f"ai_layer{n}.html" for n in range(1, 6))}
     s = open("bot/telegram_bot.py", encoding="utf-8").read()
     assert s.index("startup: watchlist.html regenerated") < s.index("regenerate_chain_pages())") < s.index("startup: reddit_insider.html regenerated")
 

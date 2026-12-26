@@ -1367,6 +1367,12 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 - 메인 메뉴에 새로 넣지 않았다(사용자 "대시보드가 너무 많이 생겼어") — 들어가는 길은 종목 화면 탭과 실적 캘린더.
 - 같은 날 AI 묶음: `chain_page.TABS` 가 AI 5단 안의 탭 순서의 단일 출처. 메인에는 `ai_stack.html` 하나.
 
+
+## 🧪 실험실 — 3D 모형 (2026-12-26)
+- `bot/lab.py`(모형 다섯: AI 칩 속·HBM 만들기·하이브리드 본딩·AI 서버 랙·휴머노이드 — 상자·원통·공 목록) · `lab_page.py`(`lab.html`, AI 5단 안의 탭). 비용 0: 새 원천·AI 호출이 없고 그리기는 보는 사람의 브라우저가 한다.
+- 3D 라이브러리 three.js 0.170.0(MIT)은 `bot/vendor` 에 넣어 두고 처음 그릴 때 화면 폴더의 `vendor/` 로 복사한다(바깥 CDN 에 기대지 않는다).
+- 모형을 더하려면 함수 하나를 `SCENES` 에 넣는다. 부품의 회사는 `"2:hbm"` 처럼 자료:분야 로 가리킨다. 사실을 말하는 문장은 `src` 의 공개 자료로 확인하고 적는다.
+
 ## 💬 자료 질문란 (2026-12-27)
 
 `bot/data_qa.py` · `data_qa_page.py` → `ask.html`. 질문 → 코드가 저장된 화면의 자료(각 화면의 `<script id='data'>`, 한국 수출은 DB)에서 가까운 것을 골라 번호를 붙임 → Claude Sonnet(구독), 못 쓰면 Gemini Pro(`data_qa` 비용) → 번호·숫자를 다시 대조해 저장(`~/.tradingagents/data_qa.json`, 100개).

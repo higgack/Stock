@@ -1,0 +1,192 @@
+"""🧪 실험실 — 공정과 부품을 3D로 돌려 보고, 부품을 누르면 누가 만드는지 본다(사용자 2026-12-27 "공정과 부품을 3D로 보는 '실험실'").
+
+모형은 여기 적은 상자·원통·공의 목록이고(그림 파일이 없다), 회사와 매출은 `bot.ai_layers`·`bot.humanoid` 가 이미 근거를 대조해 둔 자료다 —
+새로 부르는 원천도 AI 도 없다. 모형의 크기 비율은 보기 좋게 바꾼 것이라 화면이 그렇게 밝힌다. 개수·순서·온도처럼 사실을 말하는 문장은 `src` 의 공개 자료로 확인했다.
+
+물체: g 모양(box·cyl·ball) · p 자리 · s 크기 · c 색 · e 펼칠 때 옮기는 만큼 · rep 바둑판 반복(가로 수, 세로 수, 간격, 간격) · r 회전 · o 투명도 · a {단계: 바뀌는 값} · st 보이는 단계(처음, 끝)
+"""
+from __future__ import annotations
+
+from statistics import median
+
+GOLD, CU, SI, DIE, MEM, GREEN, STEEL, GLASS, HOT, DARK, WHITE, PURPLE = "#c9a227", "#c8743a", "#9fb4c7", "#4f63d2", "#2fa58c", "#2f7d4f", "#a7adb5", "#b9d6e8", "#e2574c", "#3a3f4a", "#dfe3e8", "#9b6bdf"
+
+
+def o(part: str, g: str, p, s, c: str, **k) -> dict:
+    return {"k": part, "g": g, "p": list(p), "s": list(s), "c": c, **k}
+
+
+def chip() -> dict:
+    x = [o("sub", "box", (0, 0, 0), (13, .8, 11), GREEN, e=(0, 0, 0)),
+         o("ball", "ball", (0, -.65, 0), (.5, .5, .5), STEEL, rep=(13, 11, .92, .92), e=(0, -2, 0)),
+         o("c4", "ball", (0, .52, 0), (.28, .28, .28), STEEL, rep=(17, 13, .55, .55), e=(0, 1.2, 0)),
+         o("inter", "box", (0, .85, 0), (10.4, .35, 8), SI, e=(0, 2.4, 0)),
+         o("bump", "ball", (0, 1.1, 0), (.16, .16, .16), CU, rep=(30, 22, .33, .33), e=(0, 3.5, 0))]
+    x += [o("gpu", "box", (dx, 1.45, 0), (2.5, .5, 6.6), DIE, e=(0, 4.8, 0)) for dx in (-1.35, 1.35)]
+    for dx in (-4.05, 4.05):
+        for dz in (-2.55, 0, 2.55):
+            x += [o("hbm", "box", (dx, 1.3 + .13 * i, dz), (1.9, .11, 2.1), DARK if not i else MEM, e=(0, 4.8 + .16 * i, 0)) for i in range(5)]
+    x.append(o("lid", "box", (0, 2.25, 0), (12, .35, 10), STEEL, o=.28, e=(0, 8.6, 0)))
+    return {"id": "chip", "n": "AI 칩 속", "lead": "연산칩과 HBM이 실리콘 판 위에 나란히 앉아 한 덩어리가 됩니다. 막대를 밀면 층이 펼쳐집니다.", "cam": (18, 13, 20), "obj": x, "parts": {
+        "gpu": ("연산칩", "계산을 맡는 칩. 파운드리가 만든 다이를 뒤집어 붙인다.", ("2:gpu", "2:asic", "2:fab")),
+        "hbm": ("HBM", "맨 아래 베이스 다이 위에 D램을 여러 장 쌓은 고속 메모리.", ("2:hbm",)),
+        "bump": ("마이크로범프", "칩과 실리콘 판을 잇는 아주 작은 구리 기둥과 땜납. 다음 세대는 이것을 없애는 하이브리드 본딩으로 간다.", ("2:bond",)),
+        "inter": ("실리콘 인터포저", "연산칩과 HBM 사이의 촘촘한 배선이 지나는 판. 구멍(TSV)으로 위아래를 잇는다.", ("2:pkg",)),
+        "c4": ("C4 범프", "인터포저와 기판을 잇는 조금 더 큰 범프.", ("2:pkg",)),
+        "sub": ("반도체 기판", "여러 층의 배선으로 칩의 신호를 메인보드 크기로 넓힌다.", ("2:sub",)),
+        "ball": ("솔더볼", "기판을 메인보드에 붙이는 땜납 공.", ("2:sub", "3:pcb")),
+        "lid": ("덮개·냉각판", "칩의 열을 받아 냉각수로 넘긴다.", ("3:cool",))},
+        "src": [("TSMC CoWoS", "https://3dfabric.tsmc.com/english/dedicatedFoundry/technology/cowos.htm"), ("SemiAnalysis 첨단 패키징", "https://newsletter.semianalysis.com/p/advanced-packaging-part-2-review")]}
+
+
+def hbm() -> dict:
+    n, x = 12, []
+    x.append(o("base", "box", (0, .2, 0), (8, .5, 6), DARK, st=(3, 5)))
+    for i in range(n):
+        y = .75 + .52 * i
+        if not i:                                                                          # 첫 장은 구멍 뚫기·갈기부터 보여 준다
+            x.append(o("die", "box", (0, .8, 0), (8, 1.6, 6), MEM, a={2: {"p": (0, .2, 0), "s": (8, .36, 6)}, 3: {"p": (0, y, 0)}}))
+        else:
+            x.append(o("die", "box", (0, y + 9 + i, 0), (8, .36, 6), MEM, a={3: {"p": (0, y, 0)}}, st=(3, 5)))
+            x.append(o("joint", "ball", (0, y - .26 + 9 + i, 0), (.17, .17, .17), CU, rep=(9, 1, .8, 1), a={3: {"p": (0, y - .26, 3.02)}}, st=(3, 5)))
+    x.append(o("tsv", "cyl", (0, .8, 2.6), (.22, 1.62, .22), CU, rep=(9, 3, .8, .6), a={2: {"p": (0, .2, 2.6), "s": (.22, .4, .22)}, 3: {"p": (0, 3.65, 2.6), "s": (.2, 6.3, .2)}}))
+    x.append(o("grind", "cyl", (0, 5, 0), (9, .5, 9), STEEL, o=.55, a={2: {"p": (0, .75, 0)}}, st=(2, 2)))
+    x.append(o("mold", "box", (0, 3.5, 0), (9.2, 7.4, 7.2), "#5b616c", o=.35, st=(4, 5)))
+    x.append(o("probe", "box", (0, 10.4, 0), (8, .4, 6), GOLD, a={5: {"p": (0, 8.4, 0)}}, st=(5, 5)))
+    x.append(o("probe", "cyl", (0, 9.8, 0), (.12, 1.1, .12), GOLD, rep=(9, 5, .8, .9), a={5: {"p": (0, 7.75, 0)}}, st=(5, 5)))
+    return {"id": "hbm", "n": "HBM 만들기", "lead": "D램에 구멍을 뚫고, 얇게 갈고, 쌓아 붙입니다. 단계를 넘겨 보십시오.", "cam": (13, 11, 17), "aim": 3.4, "obj": x, "parts": {
+        "die": ("D램 다이", "메모리 칩 한 장. 12장짜리도 8장짜리와 높이를 맞추려고 더 얇게 간다.", ("2:hbm",)),
+        "tsv": ("관통 구멍(TSV)", "칩을 뚫고 구리를 채운 세로 배선. 구멍을 파고 구리를 채우는 전공정 장비가 필요하다.", ("2:eqp", "2:mat")),
+        "grind": ("얇게 갈기", "뒷면을 갈아 구리가 드러날 때까지 얇게 만든다.", ("2:bond",)),
+        "joint": ("층 사이 접합", "층마다 필름을 깔고 열로 눌러 붙이거나(TC-NCF), 한꺼번에 녹여 붙이고 틈을 채운다(MR-MUF).", ("2:bond",)),
+        "base": ("베이스 다이", "맨 아래에서 연산칩과 신호를 주고받는 칩.", ("2:hbm", "2:fab")),
+        "mold": ("몰딩", "수지로 감싸 틈을 메우고 열을 내보낸다.", ("2:mat", "2:bond")),
+        "probe": ("검사", "완성된 묶음을 걸러 낸다. 한 장만 나빠도 전체를 버린다.", ("2:test",))},
+        "steps": [("구멍을 뚫고 구리를 채운다", "D램 웨이퍼에 세로 구멍을 파고 구리를 채웁니다.", "tsv"), ("뒷면을 갈아 얇게 한다", "구리 끝이 드러날 때까지 갑니다.", "grind"),
+                  ("베이스 다이 위에 쌓아 붙인다", "삼성전자·마이크론은 층마다 눌러 붙이고(TC-NCF), SK하이닉스는 한꺼번에 녹여 붙입니다(MR-MUF).", "joint"), ("수지로 감싼다", "틈을 메워 충격을 막고 열을 내보냅니다.", "mold"), ("걸러 낸다", "쌓기 전과 쌓은 뒤에 모두 검사합니다.", "probe")],
+        "src": [("Semiconductor Engineering", "https://semiengineering.com/hbm-options-.."), ("삼성전자 HBM3E", "https://semiconductor.samsung.com/dram/hbm/hbm3e.html"), ("ECTC 2023 MR-MUF", "https://conferences.computer.org/ectc/pdfs/ECTC2023-1NkkviSxgDnmPjptC1ysqm/349800a878/349800a878.pdf")]}
+
+
+def bond() -> dict:
+    x, xs = [], [-6 + 3 * i for i in range(5)]
+    # 1단계: 지금 방식 — 땜납이 틈을 만든다
+    for y in (-1.6, 3.4):
+        x.append(o("si", "box", (0, y, 0), (15, 1.8, 5), SI, st=(1, 1)))
+    for v in xs[::2]:
+        x += [o("solder", "cyl", (v, -.35, 0), (1.5, .7, 1.5), CU, st=(1, 1)), o("solder", "ball", (v, .9, 0), (1.9, 2, 1.9), STEEL, st=(1, 1)), o("solder", "cyl", (v, 2.15, 0), (1.5, .7, 1.5), CU, st=(1, 1))]
+    # 2단계부터: 아래판·위판 — 절연막 사이에 구리가 몇 nm 낮게 앉아 있다
+    x.append(o("si", "box", (0, -1.9, 0), (15, 1.8, 5), SI, st=(2, 6)))
+    top = {4: {"p": (0, 4.9, 0)}, 5: {"p": (0, 2.9, 0)}}
+    x.append(o("si", "box", (0, 9, 0), (15, 1.8, 5), SI, a=top, st=(4, 6)))
+    for v in [-7.13] + [q + 1.5 for q in xs[:-1]] + [7.13]:
+        w = .75 if abs(v) > 7 else 1.6
+        x.append(o("oxide", "box", (v, -.25, 0), (w, 1.5, 5), GLASS, st=(2, 6)))
+        x.append(o("oxide", "box", (v, 7.35, 0), (w, 1.5, 5), GLASS, a={4: {"p": (v, 3.25, 0)}, 5: {"p": (v, 1.25, 0)}}, st=(4, 6)))
+    for v in xs:
+        x.append(o("cu", "box", (v, -.05, 0), (1.4, 1.9, 5), CU, a={2: {"p": (v, -.4, 0), "s": (1.4, 1.2, 5)}, 6: {"p": (v, -.25, 0), "s": (1.4, 1.5, 5)}}, st=(2, 6)))
+        x.append(o("cu", "box", (v, 7.5, 0), (1.4, 1.2, 5), CU, a={4: {"p": (v, 3.4, 0)}, 5: {"p": (v, 1.4, 0)}, 6: {"p": (v, 1.25, 0), "s": (1.4, 1.5, 5)}}, st=(4, 6)))
+    x.append(o("cmp", "cyl", (0, 4, 0), (13, .7, 13), DARK, o=.6, a={2: {"p": (0, .95, 0)}}, st=(2, 2)))
+    x.append(o("plasma", "ball", (0, 1.4, 0), (.3, .3, .3), PURPLE, o=.8, rep=(16, 6, .92, .85), st=(3, 3)))
+    x.append(o("plasma", "ball", (.4, 2.3, .4), (.22, .22, .22), PURPLE, o=.6, rep=(16, 6, .92, .85), st=(3, 3)))
+    x.append(o("heat", "box", (0, .5, 0), (15.6, 7.2, 5.6), HOT, o=.13, st=(6, 6)))
+    return {"id": "bond", "n": "하이브리드 본딩", "lead": "땜납 없이 구리와 구리를 바로 붙입니다. 칩을 더 촘촘히, 더 얇게 쌓는 다음 방식입니다.", "cam": (10, 9, 21), "aim": .8, "obj": x, "parts": {
+        "solder": ("마이크로범프", "지금 쓰는 방식. 땜납 때문에 층 사이에 틈이 남고, 더 촘촘히 놓으면 옆 땜납과 붙는다.", ("2:bond",)),
+        "si": ("실리콘 칩", "회로가 있는 몸통.", ("2:hbm", "2:fab")),
+        "oxide": ("절연막", "먼저 붙는 면. 원자가 맞닿을 만큼 평평해야 해서 먼지 하나가 불량이 된다.", ("2:eqp", "2:mat")),
+        "cu": ("구리 패드", "절연막보다 몇 나노미터 낮게 깎아 두었다가, 열로 부풀려 서로 붙인다.", ("2:eqp", "2:mat")),
+        "cmp": ("연마(CMP)", "표면을 거의 완전히 평평하게 갈아 낸다. 구리를 얼마나 낮게 남기느냐가 수율을 정한다.", ("2:mat", "2:eqp")),
+        "plasma": ("플라스마 처리", "절연막 표면을 깨워 서로 잘 붙게 만들고 물로 헹군다.", ("2:bond", "2:eqp")),
+        "heat": ("열처리", "150~300℃ 안팎. 온도가 낮을수록 메모리에 좋다.", ("2:eqp", "2:bond"))},
+        "steps": [("견주기: 지금은 땜납으로 붙인다", "마이크로범프 방식입니다. 층마다 땜납 높이만큼 틈이 생깁니다.", "solder"), ("평평하게 갈고, 구리를 조금 낮춘다", "구리를 절연막보다 몇 nm 낮게 남깁니다(그림은 크게 과장했습니다).", "cmp"),
+                  ("플라스마로 표면을 깨운다", "헹구고 나면 절연막끼리 닿기만 해도 붙을 준비가 됩니다.", "plasma"), ("뒤집어 맞춘다", "위 칩을 뒤집어 구리와 구리의 자리를 맞춥니다. 장비의 정밀도가 갈리는 곳입니다.", "si"),
+                  ("상온에서 붙인다", "절연막끼리 먼저 붙습니다. 구리 사이에는 아직 작은 틈이 있습니다.", "oxide"), ("열로 구리를 잇는다", "구리가 절연막보다 더 부풀어 틈을 메우고 하나가 됩니다.", "cu")],
+        "src": [("Semiconductor Engineering", "https://semiengineering.com/gearing-up-for-hybrid-bonding"), ("공정 개선", "https://semiengineering.com/making-hybrid-bonding-better/"), ("A*STAR 논문", "https://oar.a-star.edu.sg/storage/m/m6qk1gdg52/571-full-manuscript-v2.pdf")]}
+
+
+def rack() -> dict:
+    x, y = [], -8.6
+    order = ["psu"] * 4 + ["cpu"] * 8 + ["sw"] * 9 + ["cpu"] * 10 + ["psu"] * 4
+    col = {"psu": GOLD, "cpu": DIE, "sw": MEM}
+    for i, k in enumerate(order):
+        pull = i == 24                                                                     # 한 단은 앞으로 빼서 속을 보여 준다
+        x.append(o(k, "box", (0, y, 0), (6, .4, 8), col[k], e=(0, 0, 9) if pull else (0, 0, 0)))
+        if pull:
+            up = lambda *p: (p[0], y + p[1], p[2])                                         # noqa: E731
+            E9 = (0, 0, 9)
+            x += [o("pcb", "box", up(0, .23, .4), (5.7, .06, 6.6), GREEN, e=E9)]
+            x += [o("acc", "box", up(dx, .38, dz), (1.2, .22, 1.4), DARK, e=E9) for dx in (-1.6, 1.6) for dz in (-1.2, .8)]
+            x += [o("nic", "box", up(dx, .36, 3.1), (.8, .2, 1), CU, e=E9) for dx in (-2, -.7)]
+            x += [o("ssd", "box", up(dx, .36, 3.1), (.5, .2, 1), WHITE, e=E9) for dx in (.7, 1.4, 2.1)]
+        y += .5
+    x += [o("frame", "box", (dx, 0, dz), (.3, 18.4, .3), STEEL) for dx in (-3.3, 3.3) for dz in (-4.2, 4.2)]
+    x += [o("frame", "box", (0, dy, 0), (6.9, .3, 8.8), STEEL) for dy in (-9.1, 9.1)]
+    x.append(o("bus", "box", (0, 0, -4.35), (.7, 17.6, .25), CU, e=(0, 0, -3)))
+    x += [o("cool", "cyl", (dx, 0, -4.4), (.5, 17.6, .5), HOT if dx > 0 else "#4a90d9", e=(0, 0, -3)) for dx in (-2.4, 2.4)]
+    x += [o("cable", "cyl", (dx, .2, -4.3), (.14, 13, .14), DARK, rep=(4, 1, .2, 1), e=(0, 0, -4.6)) for dx in (-1.2, 1.2)]
+    return {"id": "rack", "n": "AI 서버 랙", "lead": "연산칩 72개가 한 대처럼 움직이는 랙입니다. 막대를 밀면 한 단을 빼 속을 보여 줍니다.", "cam": (17, 9, 25), "obj": x, "parts": {
+        "cpu": ("컴퓨트 단", "연산칩과 CPU가 든 서버 18단.", ("3:server", "2:gpu")), "acc": ("연산칩", "단마다 4개, 랙 하나에 72개.", ("2:gpu", "2:hbm")),
+        "sw": ("NVLink 스위치 단", "72개 칩을 하나로 묶는 스위치 9단.", ("3:net",)), "cable": ("구리 케이블 다발", "뒷면에서 칩과 스위치를 잇는다. 빛으로 바꾸려는 움직임이 있다.", ("3:conn", "3:opt")),
+        "nic": ("네트워크 카드·광모듈", "랙 밖의 다른 랙과 빛으로 잇는다.", ("3:opt", "3:net")), "pcb": ("서버 기판", "여러 층의 회로기판과 콘덴서.", ("3:pcb",)),
+        "ssd": ("저장장치", "학습 자료를 담는다.", ("3:stor",)), "psu": ("전원 단", "들어온 전기를 직류로 바꾼다. 구성에 따라 6단 또는 8단.", ("3:power",)),
+        "bus": ("버스바", "전기를 모든 단에 나르는 굵은 구리 막대.", ("3:power", "3:conn")), "cool": ("냉각수 배관", "찬물이 들어가 데워져 나온다.", ("3:cool",)), "frame": ("랙", "모든 것을 담는 틀. 조립 회사가 완성해 납품한다.", ("3:server",))},
+        "src": [("NVIDIA NVL72 구성", "https://docs.nvidia.com/enterprise-reference-architectures/nvl72-ai-factory/latest/components.html"), ("Lenovo GB300 NVL72", "https://lenovopress.lenovo.com/lp2357-lenovo-nvidia-gb300-nvl72-rack-scale-ai")]}
+
+
+def robot() -> dict:
+    B, x = "#cfd5dd", []
+    x += [o("maker", "box", (0, 5, 0), (3.4, 4.2, 1.9), B, o=.5, e=(0, 0, 0)), o("maker", "ball", (0, 8.6, 0), (1.9, 2.2, 2), B, o=.55, e=(0, 1.8, 0)), o("maker", "box", (0, 2.2, 0), (2.8, 1, 1.7), B, o=.7, e=(0, -.8, 0))]
+    x += [o("eye", "ball", (dx, 8.8, .85), (.42, .42, .42), DARK, e=(0, 1.8, 1.2)) for dx in (-.4, .4)]
+    x += [o("ai", "box", (0, 6, .3), (1.5, .9, .3), DIE, e=(0, .6, 3.4)), o("batt", "box", (0, 4.2, .1), (2.2, 1.5, 1.1), GREEN, e=(0, -.4, 3.4))]
+    for s in (-1, 1):
+        x += [o("act", "cyl", (s * 2.2, 6.5, 0), (1.3, 1, 1.3), DIE, r=(0, 0, 90), e=(s * 1.3, 0, 0)), o("maker", "cyl", (s * 2.6, 5, 0), (.75, 1.9, .75), B, e=(s * 2.2, 0, 0)),
+              o("red", "cyl", (s * 2.6, 3.7, 0), (.95, .8, .95), GOLD, r=(0, 0, 90), e=(s * 2.8, 0, 0)), o("maker", "cyl", (s * 2.6, 2.5, 0), (.65, 1.7, .65), B, e=(s * 3.2, -.3, 0)),
+              o("sense", "cyl", (s * 2.6, 1.45, 0), (.7, .25, .7), PURPLE, e=(s * 3.6, -.6, 0)), o("hand", "box", (s * 2.6, .9, 0), (.7, .8, .4), CU, e=(s * 4, -1, 0))]
+        x += [o("hand", "cyl", (s * 2.6 + d, .25, 0), (.13, .6, .13), CU, e=(s * 4, -1.4, 0)) for d in (-.25, 0, .25)]
+        x += [o("motor", "cyl", (s * .85, 1.5, 0), (1.25, .9, 1.25), HOT, r=(0, 0, 90), e=(s * .8, -1.2, 0)), o("maker", "cyl", (s * .85, -.3, 0), (1, 2.6, 1), B, o=.45, e=(s * 1.4, -1.8, 0)),
+              o("screw", "cyl", (s * .85, -.3, 0), (.3, 2.5, .3), STEEL, e=(s * 1.4, -1.8, 1.8)), o("brg", "cyl", (s * .85, -1.9, 0), (1.05, .5, 1.05), WHITE, r=(0, 0, 90), e=(s * 1.6, -2.4, 0)),
+              o("maker", "cyl", (s * .85, -3.5, 0), (.85, 2.5, .85), B, o=.45, e=(s * 1.8, -3, 0)), o("screw", "cyl", (s * .85, -3.5, 0), (.26, 2.4, .26), STEEL, e=(s * 1.8, -3, 1.8)), o("maker", "box", (s * .85, -5, .35), (1, .5, 2), B, e=(s * 2, -3.6, 0))]
+    p = {"maker": "몸체", "eye": "눈", "ai": "두뇌", "batt": "배터리", "act": "관절 구동기", "red": "감속기", "motor": "모터·자석", "sense": "힘·촉각 센서", "hand": "로봇 손", "screw": "볼·롤러 스크류", "brg": "베어링"}
+    return {"id": "robot", "n": "휴머노이드", "lead": "관절마다 모터·감속기·베어링이, 다리에는 스크류가 들어갑니다. 막대를 밀면 부품이 떨어져 나옵니다.", "cam": (11, 7, 25), "aim": 2.2, "obj": x, "parts": {k: (n, "", (f"h:{k}",)) for k, n in p.items()}, "src": []}
+
+
+SCENES = (chip, hbm, bond, rack, robot)
+PAGES = {"h": "humanoid.html", **{str(n): f"ai_layer{n}.html" for n in range(1, 6)}}
+TOP = 10                           # 부품마다 보여 주는 회사 수
+
+
+def firms(d: dict, keys: list[str], stage) -> list[dict]:
+    """한 자료(`payload`)에서 그 부품의 회사들 — 매출·주문 근거가 있는 곳부터(자료의 순서 그대로)."""
+    out = []
+    for c in d["cos"]:
+        if any(k in c["p"] for k in keys):
+            y = c["num"][3] if c.get("num") else None
+            out.append({"n": c["n"], "t": c["t"], "m": c["m"], "s": stage(c["s"]) if c["s"] else "", "y": y})
+    return out
+
+
+def payload(maps: dict[str, tuple[dict, object]] | None = None) -> list[dict]:
+    """화면에 넣을 장면들. `maps` 는 {"2": (payload, 단계 이름 함수), …} — 없으면 저장된 자료를 읽는다."""
+    if maps is None:
+        from bot.ai_stack import CHAINS
+        from bot.humanoid import MAP
+        maps = {k: (m.payload(), m.stage) for k, m in (("2", CHAINS[2]), ("3", CHAINS[3]), ("h", MAP))}
+    out = []
+    for f in SCENES:
+        s = f()
+        parts = []
+        for k, (name, what, refs) in s["parts"].items():
+            cos, seen, info = [], set(), []
+            for ref in refs:
+                mk, pk = ref.split(":")
+                d, stage = maps[mk]
+                p = next(p for p in d["parts"] if p["k"] == pk)
+                info.append((p, mk))
+                for c in firms(d, [pk], stage):
+                    if c["t"] not in seen:
+                        seen.add(c["t"])
+                        cos.append(c | {"u": f"{PAGES[mk]}#c={c['t']}"})
+            ys = [c["y"] for c in cos if c["y"] is not None]
+            parts.append({"k": k, "n": name, "w": what or info[0][0]["w"], "watch": info[0][0]["t"], "cos": cos[:TOP], "of": len(cos), "med": round(median(ys), 1) if len(ys) >= 2 else None, "ny": len(ys),
+                          "more": [[PAGES[mk], p["n"]] for p, mk in info]})
+        out.append({**s, "parts": parts})
+    return out

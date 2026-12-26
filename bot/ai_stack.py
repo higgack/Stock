@@ -208,6 +208,8 @@ def main(argv: list[str] | None = None) -> int:
         deliver("ai", digest)
     except Exception:                                            # noqa: BLE001 — 알림이 막혀도 화면은 그린다
         log.exception("ai_stack: 알림 실패")
+    from bot.lab_page import regenerate as lab
+    lab()
     print(f"화면 {regenerate(save=True)}장을 다시 그렸습니다", flush=True)
     return 0
 
