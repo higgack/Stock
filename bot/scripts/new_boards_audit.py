@@ -294,7 +294,7 @@ def _brief(feed: str):
 
 
 def static(now):
-    return now, "바뀌는 자료 없음(부품 숫자는 월요일에 같이 갱신)", []
+    return now, "바뀌는 자료 없음(회사 매출은 산업분석이 돈 뒤 매일 같이 갱신)", []
 
 
 def alerts(now):
@@ -320,7 +320,7 @@ BOARDS = (
     Board("🎙 컨콜", "calls", "calls.html", 50, calls),
     Board("📊 실적 발표 결과", "earn-results", "earnings_results.html", 26, results),
     Board("🎯 증권사 목표가", "targets", "targets.html", 26, targets),
-    Board("🔬 실험실", "", "lab.html", 1e9, static),
+    Board("🧪 실험실", "", "lab.html", 1e9, static),
     Board("💬 자료 질문", "", "ask.html", 1e9, questions),
     Board("🔔 조건 알림·자동 요약", "watchlist-check", "", 1e9, alerts),
     Board("📰 Daily Byte 한국", "daily-byte", "daily_byte.html", 80, _brief("daily_byte_kr")),

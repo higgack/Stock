@@ -1,7 +1,6 @@
 """🧪 실험실 화면 — `lab.html`. 모형과 회사 자료는 `bot.lab`, 3D 는 레포에 넣어 둔 three.js(MIT, `bot/vendor`)가 그린다."""
 from __future__ import annotations
 
-import html
 import shutil
 from pathlib import Path
 
@@ -11,7 +10,9 @@ PAGE = "lab.html"
 LIB = "three-0.170.0.module.min.js"
 
 CSS = """
-.lb-seg{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.lb-seg{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 14px}
+.lb-grp{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.lb-grp>small{color:var(--muted);font-size:12px;margin-right:2px}
 .lb-seg button,.lb-parts button{border:1px solid var(--border);background:var(--card);color:inherit;font:inherit;font-size:13px;border-radius:999px;padding:6px 13px;cursor:pointer}
 .lb-seg button.on{background:var(--accent);border-color:var(--accent);color:var(--bg);font-weight:600}
 .lb-two{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:14px;align-items:start}
@@ -38,7 +39,7 @@ CSS = """
 .lb-co small{color:var(--muted);margin-left:6px}
 .lb-co span{flex:none;font-variant-numeric:tabular-nums}
 .lb-heat{display:flex;gap:7px;align-items:center;font-size:13px;color:var(--muted);margin:10px 0 0;cursor:pointer}
-@media(max-width:820px){.lb-two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:820px){.lb-two{grid-template-columns:minmax(0,1fr)}.lb-seg{gap:9px}.lb-grp{width:100%}.lb-grp>small{width:100%}}
 """
 
 JS = r"""
@@ -51,7 +52,10 @@ let ren=null;try{ren=new T.WebGLRenderer({canvas:$('cv'),antialias:true,alpha:tr
 const scene=new T.Scene(),cam=new T.PerspectiveCamera(32,1.35,.1,400),root=new T.Group(),ray=new T.Raycaster();
 scene.add(root,new T.HemisphereLight(0xffffff,0x8a93a5,2.1));
 const sun=new T.DirectionalLight(0xffffff,2.2);sun.position.set(9,18,12);scene.add(sun);const back=new T.DirectionalLight(0xffffff,.7);back.position.set(-12,6,-10);scene.add(back);
-const GEO={box:new T.BoxGeometry(1,1,1),cyl:new T.CylinderGeometry(.5,.5,1,28),ball:new T.SphereGeometry(.5,18,12)},EDGE=new T.EdgesGeometry(GEO.box);
+const GEO={box:new T.BoxGeometry(1,1,1),cyl:new T.CylinderGeometry(.5,.5,1,28),ball:new T.SphereGeometry(.5,18,12),cone:new T.ConeGeometry(.5,1,28),frus:new T.CylinderGeometry(.3,.5,1,28),ring:new T.TorusGeometry(.4,.1,14,40),hoop:new T.TorusGeometry(.46,.04,10,48),
+  wedge:bend((p,i)=>{if(p.getX(i)>0)p.setZ(i,0)}),trap:bend((p,i)=>{if(p.getY(i)>0){p.setX(i,p.getX(i)*.62);p.setZ(i,p.getZ(i)*.86)}})},EDGE={};
+for(const k of ['box','wedge','trap'])EDGE[k]=new T.EdgesGeometry(GEO[k]);
+function bend(f){const g=new T.BoxGeometry(1,1,1),p=g.attributes.position;for(let i=0;i<p.count;i++)f(p,i);g.computeVertexNormals();return g}
 function state(o,n){let r={p:o.p,s:o.s,o:o.o==null?1:o.o};for(const k of Object.keys(o.a||{}).map(Number).sort((a,b)=>a-b))if(k<=n)r=Object.assign({},r,o.a[k]);return r}
 const inStep=o=>!o.st||(step>=o.st[0]&&step<=o.st[1]);
 function heatColor(p){if(p.med==null)return '#8c93a0';const t=Math.max(-1,Math.min(1,p.med/60));return '#'+new T.Color('#c3c8d1').lerp(new T.Color(t>=0?'#d5272e':'#1e63d6'),Math.min(1,.18+Math.abs(t)*.95)).getHexString()}
@@ -60,25 +64,36 @@ function build(){
   for(const x of items){root.remove(x.g);x.g.traverse(m=>{if(m.material)m.material.dispose();if(m.isInstancedMesh)m.dispose()})}items=[];
   for(const o of cur.obj){const mat=new T.MeshStandardMaterial({color:o.c,roughness:.5,metalness:.12,transparent:true,opacity:1}),g=new T.Group();let m;
     if(o.rep){const [a,b,dx,dz]=o.rep;m=new T.InstancedMesh(GEO[o.g],mat,a*b)}else m=new T.Mesh(GEO[o.g],mat);
-    m.userData.k=o.k;g.add(m);if(o.g==='box'&&!o.rep){const l=new T.LineSegments(EDGE,new T.LineBasicMaterial({color:0x1b2030,transparent:true,opacity:.28}));g.add(l)}
-    if(o.r)m.rotation.set(...o.r.map(d=>d*Math.PI/180));
+    m.userData.k=o.k;g.add(m);if(EDGE[o.g]&&!o.rep){const l=new T.LineSegments(EDGE[o.g],new T.LineBasicMaterial({color:0x1b2030,transparent:true,opacity:.28}));g.add(l)}
+    if(o.r)for(const c of g.children)c.rotation.set(...o.r.map(d=>d*Math.PI/180));
     const s=state(o,step),v={p:[...s.p],s:[...s.s],o:inStep(o)?s.o:0};items.push({o,g,m,mat,v});root.add(g)}
   want=true}
 const Q=new T.Matrix4();
 function place(x){const {o,g,m,v}=x;g.position.set(...v.p);
   if(o.rep){const [a,b,dx,dz]=o.rep;let i=0;for(let q=0;q<a;q++)for(let w=0;w<b;w++){Q.makeScale(...v.s);Q.setPosition((q-(a-1)/2)*dx,0,(w-(b-1)/2)*dz);m.setMatrixAt(i++,Q)}m.instanceMatrix.needsUpdate=true;m.boundingSphere=null}
   else{m.scale.set(...v.s);if(g.children[1])g.children[1].scale.set(...v.s)}
-  const dim=sel&&sel!==o.k,p=part(o.k);x.mat.opacity=v.o*(dim&&!cur.steps?.42:1);x.mat.depthWrite=x.mat.opacity>.6;g.visible=v.o>.02;x.mat.color.set(heat?heatColor(p):o.c);x.mat.emissive.set(sel===o.k?(heat?0x222222:o.c):0);x.mat.emissiveIntensity=sel===o.k?.38:0;
+  const dim=sel&&sel!==o.k,p=part(o.k);x.mat.opacity=v.o*(dim&&(!cur.steps||cur.flow)?.42:1);x.mat.depthWrite=x.mat.opacity>.6;g.visible=v.o>.02;x.mat.color.set(heat?heatColor(p):o.c);x.mat.emissive.set(sel===o.k?(heat?0x222222:o.c):0);x.mat.emissiveIntensity=sel===o.k?.38:0;
   if(g.children[1])g.children[1].material.opacity=dim?.1:.28*Math.min(1,v.o*2)}
-let last=0;
+let last=0,fx=0,near=1;
+// 모형이 화면에 다 들어오는 거리와 가운데 — 접었을 때와 펼쳤을 때를 따로 잰다
+function fit(m,op){const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];for(const o of m.obj){const e=o.e||[0,0,0],R=o.r||[0,0,0];let h=o.s.map(v=>v/2);if(o.rep){h[0]+=(o.rep[0]-1)*o.rep[2]/2;h[2]+=(o.rep[1]-1)*o.rep[3]/2}
+    if(o.g==='ring'||o.g==='hoop')h[2]=o.s[2]*(o.g==='ring'?.1:.04);for(const [q,i,j] of [[0,1,2],[2,0,1],[1,0,2]])if(R[q]%180){const m=Math.max(h[i],h[j]);[h[i],h[j]]=R[q]%90?[m,m]:[h[j],h[i]]}
+    for(let i=0;i<3;i++){const c=o.p[i]+e[i]*op;lo[i]=Math.min(lo[i],c-h[i]);hi[i]=Math.max(hi[i],c+h[i])}}
+  const [dx,dy,dz]=hi.map((v,i)=>v-lo[i]),W=m.flow?dx:Math.hypot(dx,dz),sp=m.flow?.32:.45,tn=Math.tan(16*Math.PI/180);
+  return {c:hi.map((v,i)=>(v+lo[i])/2),H:(dy*Math.cos(sp)+(m.flow?dz:W)*Math.sin(sp))/2/tn,W:W/2/tn,d:(m.flow?dz:Math.min(dx,dz))/2}}
+const focus=()=>{if(!cur.flow||!sel)return 0;const a=cur.obj.filter(o=>o.k===sel).map(o=>o.p[0]);return (Math.min(...a)+Math.max(...a))/2};
 function frame(t){requestAnimationFrame(frame);if(!ren||document.hidden)return;const dt=Math.min(60,t-last)/1000;last=t;let mv=want;want=false;
   const k=calm?1:1-Math.exp(-dt*6);
   for(const x of items){const s=state(x.o,step),e=x.o.e||[0,0,0],go=s.p.map((a,i)=>a+e[i]*open),al=inStep(x.o)?s.o:0;let d=0;
     for(let i=0;i<3;i++){d=Math.max(d,Math.abs(go[i]-x.v.p[i]),Math.abs(s.s[i]-x.v.s[i]));x.v.p[i]+=(go[i]-x.v.p[i])*k;x.v.s[i]+=(s.s[i]-x.v.s[i])*k}
     d=Math.max(d,Math.abs(al-x.v.o));x.v.o+=(al-x.v.o)*k;if(d>.002)mv=true}
+  {const gx=focus(),gn=cur.flow&&sel?.6:1;if(Math.abs(gx-fx)+Math.abs(gn-near)>.004)mv=true;fx+=(gx-fx)*k;near+=(gn-near)*k}
   if(spin){yaw+=dt*.16;mv=true}if(!mv)return;
-  items.forEach(place);const c=cur.cam,L=Math.hypot(...c)*(1+open*.45)*zoom,aim=(cur.aim||0)+open*(cur.id==='chip'?3.4:0);
-  cam.position.set(L*Math.cos(pitch)*Math.sin(yaw),aim+L*Math.sin(pitch),L*Math.cos(pitch)*Math.cos(yaw));cam.lookAt(0,aim,0);ren.render(scene,cam);window.__lab={calls:ren.info.render.calls,step,open,sel}}
+  items.forEach(place);let L,aim,cx=fx,cz=0;
+  if(cur.cam){L=Math.hypot(...cur.cam)*(1+open*.45);aim=(cur.aim||0)+open*(cur.lift||0)}
+  else{const far=f=>Math.max(f.H,f.W/cam.aspect)*1.06+f.d,m=i=>cur.f0.c[i]+(cur.f1.c[i]-cur.f0.c[i])*open;L=far(cur.f0)+(far(cur.f1)-far(cur.f0))*open;aim=m(1);if(!cur.flow||!sel)cx=m(0)*(cur.flow?Math.max(0,near*2-1):1)+fx;cz=m(2)}
+  L*=zoom*near*(cur.cam?Math.max(1,1.25/cam.aspect):1);
+  cam.position.set(cx+L*Math.cos(pitch)*Math.sin(yaw),aim+L*Math.sin(pitch),cz+L*Math.cos(pitch)*Math.cos(yaw));cam.lookAt(cx,aim,cz);ren.render(scene,cam);window.__lab={calls:ren.info.render.calls,step,open,sel}}
 function size(){if(!ren)return;const w=$('view').clientWidth;if(!w){setTimeout(size,60);return}const h=Math.round(Math.min(w/1.25,innerHeight*.68));ren.setPixelRatio(Math.min(2,devicePixelRatio||1));ren.setSize(w,h,false);$('cv').style.height=h+'px';cam.aspect=w/h;cam.updateProjectionMatrix();want=true}
 function hit(ev){const b=$('cv').getBoundingClientRect();ray.setFromCamera(new T.Vector2((ev.clientX-b.left)/b.width*2-1,1-(ev.clientY-b.top)/b.height*2),cam);
   const see=items.filter(x=>x.g.visible&&x.v.o>.02),h=ray.intersectObjects(see.map(x=>x.m),false);if(!h.length)return '';
@@ -92,7 +107,7 @@ function info(){const p=part(sel);$('parts').innerHTML=cur.parts.map(q=>{const o
 const srcs=()=>cur.src.length?'<p class="note">모형 근거: '+cur.src.map(s=>'<a class="link" href="'+esc(s[1])+'" target="_blank" rel="noopener">'+esc(s[0])+' ↗</a>').join(' · ')+'</p>':'';
 function ctl(){const c=$('ctl'),n=cur.steps;if(!n){c.innerHTML='<label for="op">펼치기</label><input id="op" type="range" min="0" max="100" value="'+Math.round(open*100)+'">';return}
   c.innerHTML='<div class="lb-step"><button type="button" data-go="-1"'+(step<2?' disabled':'')+' aria-label="앞 단계">◀</button><div aria-live="polite"><b>'+step+'/'+n.length+' · '+esc(n[step-1][0])+'</b><small>'+esc(n[step-1][1])+'</small></div><button type="button" data-go="1"'+(step>=n.length?' disabled':'')+' aria-label="다음 단계">▶</button></div>'}
-function show(id){cur=S.find(s=>s.id===id)||S[0];step=1;open=0;sel='';zoom=1;yaw=cur.steps?.35:.7;pitch=cur.steps?.32:.45;$('seg').innerHTML=S.map(s=>'<button type="button" data-id="'+s.id+'" class="'+(s===cur?'on':'')+'" aria-pressed="'+(s===cur)+'">'+esc(s.n)+'</button>').join('');build();ctl();info();history.replaceState(null,'','#'+cur.id)}
+function show(id){cur=S.find(s=>s.id===id)||S[0];step=1;open=0;sel='';zoom=1;fx=0;near=1;if(!cur.cam){cur.f0=fit(cur,0);cur.f1=cur.steps?cur.f0:fit(cur,1)}yaw=cur.steps?.35:.7;pitch=cur.steps?.32:.45;$('seg').innerHTML=[...new Set(S.map(s=>s.grp))].map(g=>'<div class="lb-grp"><small>'+esc(g)+'</small>'+S.filter(s=>s.grp===g).map(s=>'<button type="button" data-id="'+s.id+'" class="'+(s===cur?'on':'')+'" aria-pressed="'+(s===cur)+'">'+esc(s.n)+'</button>').join('')+'</div>').join('');build();ctl();info();history.replaceState(null,'','#'+cur.id)}
 $('seg').onclick=e=>{const b=e.target.closest('[data-id]');if(b)show(b.dataset.id)};
 $('parts').onclick=e=>{const b=e.target.closest('[data-k]');if(b){sel=sel===b.dataset.k?'':b.dataset.k;const o=cur.obj.filter(x=>x.k===sel);if(o.length&&cur.steps&&!o.some(inStep)){step=(o[0].st||[1])[0];ctl()}spin=false;info();want=true}};
 $('ctl').addEventListener('input',e=>{if(e.target.id==='op'){open=e.target.value/100;want=true}});
@@ -111,14 +126,13 @@ size();show(location.hash.slice(1));requestAnimationFrame(frame);
 
 
 def render(d: list[dict]) -> str:
-    e = html.escape
-    names = " · ".join(e(s["n"]) for s in d)
-    return cp.shell("🧪 실험실", (f"<h1>🧪 실험실</h1><p class='sub'>칩·공정·랙·로봇을 돌려 보고, 부품을 누르면 누가 만드는지 — {names}</p>{cp.tabs(PAGE)}"
+    n = len({s["grp"] for s in d})
+    return cp.shell("🧪 실험실", (f"<h1>🧪 실험실</h1><p class='sub'>칩부터 차·배·공장까지 3D로 돌려 보고, 부품을 누르면 누가 만드는지 봅니다 — 모형 {len(d)}개 · 산업 묶음 {n}개</p>"
                                  "<div class='lb-seg' id='seg'></div><div class='lb-two'><div><div class='lb-view' id='view'><canvas id='cv' role='img' aria-label='3D 모형. 부품은 아래 단추로도 고를 수 있습니다'></canvas>"
                                  "<p class='warn' id='no3d' hidden>이 브라우저가 3D를 그리지 못합니다. 아래 부품 이름을 누르면 설명과 회사는 볼 수 있습니다.</p><div class='lb-tip' id='tip' hidden></div>"
                                  "<div class='lb-zoom' id='zoom'><button type='button' data-z='0.85' aria-label='크게'>＋</button><button type='button' data-z='1.18' aria-label='작게'>－</button><button type='button' data-z='0' aria-label='자동 회전 켜고 끄기'>⟳</button></div>"
                                  "<div class='lb-ctl' id='ctl'></div></div><label class='lb-heat'><input type='checkbox' id='heat'> 매출 증가율로 색칠(붉을수록 빠르게 늘고, 파랄수록 줄고 있음 · 회색은 자료 부족)</label><div class='lb-parts' id='parts'></div></div>"
-                                 "<div class='card lb-info' id='info'></div></div><p class='note'>크기와 간격은 보기 좋게 바꾼 모형입니다. 실제 비율이 아닙니다. 회사는 AI 5단·휴머노이드 화면에서 근거를 대조해 둔 곳들입니다.</p>"
+                                 "<div class='card lb-info' id='info'></div></div><p class='note'>크기와 간격은 보기 좋게 바꾼 모형입니다. 실제 비율이 아닙니다. 회사와 매출은 산업분석·AI 5단·휴머노이드 화면의 자료이고, 색은 부품을 가르려는 것일 뿐 뜻이 없습니다. 은행·게임·유통처럼 눈에 보이는 구조가 없는 산업은 모형이 없습니다.</p>"
                                  f"<script id='data' type='application/json'>{cp.blob(d)}</script><script type='module'>{JS}</script>"), CSS)
 
 

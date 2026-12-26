@@ -404,6 +404,8 @@ def main(argv: list[str] | None = None) -> int:
             deliver("ind", digest)
         except Exception:                                        # noqa: BLE001 — 알림이 막혀도 화면은 그린다
             log.exception("industry: 알림 실패")
+    from bot.lab_page import regenerate as lab                   # 실험실의 회사 매출도 이 자료다
+    lab()
     print(f"화면 {regenerate()}장을 다시 그렸습니다", flush=True)
     return 0
 
