@@ -1208,6 +1208,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_calls_get()
         if raw == "/api/earn_card":
             return self._handle_earn_card()
+        if raw == "/api/compare":
+            return self._handle_compare()
         if raw == "/api/targets":
             return self._handle_targets()
         if raw == "/api/data_qa":
@@ -2894,6 +2896,20 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._reply_json(200, once(f"earn_card:{ticker}:{d}", lambda: card(ticker, d)))
         except Exception as exc:                                # noqa: BLE001
             log.exception("earn_card: %s 실패", ticker)
+            self._reply_json(500, {"ok": False, "error": f"서버 오류({type(exc).__name__})"})
+
+    def _handle_compare(self) -> None:
+        """GET /api/compare?ticker= — 비교 화면의 회사 한 칸(현재가·재무·목표가·발표). 화면이 회사마다 따로 부른다."""
+        import urllib.parse as _uparse
+        ticker = (_uparse.parse_qs(_uparse.urlparse(self.path).query).get("ticker", [""])[0] or "").strip().upper()
+        if not _TICKER_RE.match(ticker):
+            return self._reply_json(400, {"ok": False, "error": "종목 주소가 올바르지 않습니다"})
+        try:
+            from bot.compare import one
+            from bot.singleflight import once
+            self._reply_json(200, once(f"compare:{ticker}", lambda: one(ticker)))
+        except Exception as exc:                                # noqa: BLE001
+            log.exception("compare: %s 실패", ticker)
             self._reply_json(500, {"ok": False, "error": f"서버 오류({type(exc).__name__})"})
 
     def _handle_targets(self) -> None:

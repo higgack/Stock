@@ -5628,6 +5628,10 @@ def build_live_quote(ticker: str, full: bool = False,
     return {
         "mode": "light",
         "fmt": fmt,
+        # 비교 화면(`bot.compare`)이 쓰는 숫자 원본 — 위에서 정한 규칙(시총 모집단·국내 추정치)을 그대로 따른다.
+        "raw": {"price": price, "mcap": mcap, "currency": currency, "name": info.get("shortName") or info.get("longName"),
+                "forwardPE": vals.get("forwardPE") if "forwardPE" in fmt else None, "dy": _lq_dy, "w52h": w52h, "w52l": w52l, "target": target_mean,
+                "ts": datetime.datetime.now(_kst).strftime("%m-%d %H:%M")},
         "pos": pos,
         "meta": {"source": source, "delayed": delayed,
                  "ts": datetime.datetime.now(_kst).strftime("%H:%M")},
@@ -20174,7 +20178,7 @@ def _render_market_page(data: dict) -> str:
 
     parts.append(f"""
   <div class="section-hd" style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap">
-    <h2>최근 리서치 액션</h2> <a class="ts" href="targets.html">🎯 증권사 목표가 변화 보기 →</a>
+    <h2>최근 리서치 액션</h2> <a class="ts" href="targets.html">🎯 증권사 목표가 변화 보기 →</a> <a class="ts" href="compare.html">⚖️ 종목 비교 →</a>
     <span class="ts" style="margin-left:auto">{_html.escape(_res_ts)}</span>
   </div>
   <div class="tbl-filter">
