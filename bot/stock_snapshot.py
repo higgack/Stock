@@ -637,6 +637,8 @@ def _collect_stock_snapshot_uncached(ticker: str) -> dict | None:
             out: dict = {}
             ud = yf.Ticker(ticker).upgrades_downgrades
             if ud is not None and not ud.empty:
+                from bot.targets import keep as _keep_targets
+                _keep_targets(ticker, yahoo=ud)
                 rows = []
                 for idx, row in ud.head(15).iterrows():
                     entry: dict = {}
@@ -1248,6 +1250,8 @@ def _enrich_kr(ticker: str, snap: dict) -> None:
         if _kr_research:
             if _kr_research.get("reports"):
                 out.setdefault("kr", {})["research_reports"] = _kr_research["reports"]
+                from bot.targets import keep as _keep_targets
+                _keep_targets(ticker, naver=_kr_research["reports"])
             if _kr_research.get("target_price"):
                 # A3: yfinance 유무 무관 항상. consensus 는 FnGuide 우선 —
                 # 병합 순서(setdefault)가 보장(FnGuide 먼저 set 되면 유지).

@@ -1375,6 +1375,13 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 - 반응 창: 장전 (전날→그날) · 장후 (그날→다음 거래일) · 모름 (전날→다음 거래일). 한국은 DART 가 시각을 주지 않아 늘 이틀. 시장 등락은 빼지 않는다.
 - 메인 메뉴에 새로 넣지 않았다 — 들어가는 길은 실적 캘린더의 탭과 날짜 칸.
 
+## 🎯 증권사 목표가 — TenQ 방식 개편 4단계 (2026-12-26)
+- `bot/targets.py`(저장·셈) · `targets_page.py`(`targets.html` + 종목 화면 '리서치' 탭 맨 위 카드) · `GET /api/targets`(저장분만). 저장 `~/.tradingagents/targets.db`. 비용 0.
+- 원천은 이미 받던 것: `market_overview` 의 날짜별 `kr_*.json`(네이버) · 야후 `upgrades_downgrades`(`targets.keep` 을 메인 위젯·종목 스냅샷이 부른다 — 새 호출 0) · 관심·보유 해외만 하루 한 번.
+- 야후 목표가 칸(`currentPriceTarget`·`priorPriceTarget`)은 문서로 확인하지 못했다 — 있으면 쓰고 없으면 화면·감사가 '의견 변화만' 이라고 말한다.
+- 평균 = 증권사마다 180일 안의 마지막 하나 · 한 달 변화 = 같은 증권사끼리만 · 2.2배 넘게 벌어지면 '기준 바뀜'(분할).
+- 들어가는 길: 실적 화면 탭 줄 · 메인 '최근 리서치 액션' 옆 링크 · 종목 화면. 메인 메뉴에는 넣지 않았다.
+
 ## 🧪 실험실 — 3D 모형 (2026-12-26)
 - `bot/lab.py`(모형 다섯: AI 칩 속·HBM 만들기·하이브리드 본딩·AI 서버 랙·휴머노이드 — 상자·원통·공 목록) · `lab_page.py`(`lab.html`, AI 5단 안의 탭). 비용 0: 새 원천·AI 호출이 없고 그리기는 보는 사람의 브라우저가 한다.
 - 3D 라이브러리 three.js 0.170.0(MIT)은 `bot/vendor` 에 넣어 두고 처음 그릴 때 화면 폴더의 `vendor/` 로 복사한다(바깥 CDN 에 기대지 않는다).

@@ -8069,7 +8069,9 @@ def _render_stock_info_html(rec: dict) -> str:
                 else "Kabutan" if (is_jp and (mkt.get("consensus") or {}).get("target_mean"))
                 else "鉅亨網" if (is_tw and (mkt.get("consensus") or {}).get("target_mean"))
                 else "yfinance")
+    from bot.targets_page import pane as _target_card
     research_pane = f"""<div class="si-pane" id="si-research">
+  {_target_card()}
   <div class="si-section">
     <div class="si-section-title">리서치 액션</div>
     {research_target_html}
@@ -20172,7 +20174,7 @@ def _render_market_page(data: dict) -> str:
 
     parts.append(f"""
   <div class="section-hd" style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap">
-    <h2>최근 리서치 액션</h2>
+    <h2>최근 리서치 액션</h2> <a class="ts" href="targets.html">🎯 증권사 목표가 변화 보기 →</a>
     <span class="ts" style="margin-left:auto">{_html.escape(_res_ts)}</span>
   </div>
   <div class="tbl-filter">
