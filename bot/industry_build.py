@@ -84,6 +84,8 @@ SCHP.SW|쉰들러|Schindler|elv|승강기
 039020.KQ|이건홀딩스|Eagon Holdings;이건창호|mat|이건창호 지주
 008250.KS|이건산업|Eagon Industrial|mat|마루·합판
 5201.T|AGC|AGC|mat|건축 유리
+AGCO|AGCO|아그코|agr|펜트·매시퍼거슨 트랙터
+CNH|CNH인더스트리얼|CNH Industrial|agr|뉴홀랜드·케이스 농기계
 """)
 
 CLAIMS = _claims("""

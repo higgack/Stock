@@ -86,6 +86,7 @@ VSH|비셰이|Vishay|mlc|수동부품
 161580.KQ|필옵틱스|Philoptics|deq|레이저 가공
 255440.KQ|야스|YAS|deq|OLED 증착원
 5201.T|AGC|AGC|dmt|덮개 유리·기판 유리
+5706.T|미쓰이금속|Mitsui Kinzoku;三井金属|cfl|얇은 전해 구리 포일
 """)
 
 CLAIMS = _claims("""

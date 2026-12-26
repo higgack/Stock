@@ -33,7 +33,6 @@ COS = _cos("""
 282330.KS|BGF리테일|BGF Retail|cvs|CU
 007070.KS|GS리테일|GS Retail|cvs hom|GS25
 CPNG|쿠팡|Coupang|onl log|로켓배송
-057050.KS|현대홈쇼핑|Hyundai Home Shopping|hom|홈쇼핑
 071840.KS|롯데하이마트|Lotte Himart|hom|가전 매장
 021240.KS|코웨이|Coway|hom|정수기 렌탈
 003490.KS|대한항공|Korean Air|air|아시아나 합병
@@ -79,6 +78,13 @@ FDX|페덱스|FedEx|log|택배
 2912.TW|프레지던트체인|President Chain;統一超|cvs|대만 세븐일레븐
 LHA.DE|루프트한자|Lufthansa|air|유럽 항공
 AF.PA|에어프랑스KLM|Air France|air|유럽 항공
+3099.T|미쓰코시이세탄|Isetan Mitsukoshi|dep|일본 백화점
+M|메이시스|Macy's|dep|미국 백화점
+DDS|딜라즈|Dillard's|dep|미국 백화점
+KSS|콜스|Kohl's|dep|미국 백화점
+CASY|케이시스|Casey's|cvs|미국 편의점
+950170.KQ|JTC|제이티씨|dty|일본 사후면세점
+204620.KQ|글로벌텍스프리|Global Tax Free|dty|외국인 세금 환급
 """)
 
 CLAIMS = _claims("""

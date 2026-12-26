@@ -41,6 +41,8 @@ _L = f"""
 3665|c|AMZN|아마존|서버용 고속 케이블|{_AWS}
 3017 2308|c|NVDA|엔비디아|베라 루빈 냉각판|{_COLD}
 3324|c|NVDA|엔비디아|베라 루빈 냉각판|https://www.aiposthub.com/en/auras-3324-november-revenue-hits-nt-4-186-billion-breaking-nt-4-billion-for-the-first-time-winning-nvidia-vera-rubin-cold-plates-asic-coolin-en-227de5/
+2059|c|NVDA|엔비디아|AI 서버 랙 레일 — 베라 루빈 공급 목록에 다시 올랐다|https://money.udn.com/money/story/5607/9278828
+1536|c|TSLA|테슬라|전기차 감속기 기어|https://topics.amcham.com.tw/2020/10/taiwan-tesla-boom/
 2449|c|NVDA|엔비디아|AI 칩 최종 검사|https://cryptobriefing.com/nvidia-kyec-high-volume-production-april-2027/
 3037 3189|c|NVDA|엔비디아|AI 칩용 패키지 기판|{_TF}2026/12/01/news-ibiden-eyes-jpy-2t-expansion-more-capacity-for-intel-emib-taiwan-firms-could-win-more-nvidia-substrate-orders/
 6488|p|MU|마이크론|10년 웨이퍼 공급계약과 5억 달러 지원|https://www.tomshardware.com/tech-industry/semiconductors/micron-commits-500-million-to-globalwafers-texas-wafer-plant-as-it-raises-us-spending-to-250-billion

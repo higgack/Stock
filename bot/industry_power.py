@@ -107,6 +107,12 @@ RR.L|롤스로이스|Rolls-Royce|smr|영국 SMR
 VWS.CO|베스타스|Vestas|ren|풍력터빈
 126720.KS|수산인더스트리|Soosan Industries|svc|발전소 정비·계측제어
 046120.KQ|오르비텍|Orbitech|svc|원전 방사선관리·검사
+NXE|넥스젠|NexGen Energy|fue|캐나다 우라늄 광산(개발 중)
+DNN|데니슨|Denison Mines|fue|캐나다 우라늄 광산(개발 중)
+KAP.L|카자톰프롬|Kazatomprom|fue|세계 최대 우라늄 생산
+DUK|듀크에너지|Duke Energy|gen|미국 원전·전력
+SO|서던컴퍼니|Southern Company|gen|미국 원전(보글)·전력
+301358.SZ|후난위넝|Hunan Yuneng;湖南裕能|mat|LFP 양극재
 """)
 
 CLAIMS = _claims("""

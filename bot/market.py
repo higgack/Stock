@@ -573,10 +573,10 @@ _KR_INDUSTRY_PEERS = {
         "036460.KS", "071320.KS",
     ],
     "Specialty Retail": [
-        "069960.KS", "057050.KS", "008770.KS", "TPR", "LULU",
+        "069960.KS", "008770.KS", "TPR", "LULU",
     ],
     "Department Stores": [
-        "004170.KS", "004990.KS", "069960.KS", "M", "JWN",
+        "004170.KS", "004990.KS", "069960.KS", "M", "DDS",
     ],
     "Internet Content & Information": [
         "035420.KS", "035720.KS", "067160.KQ", "035080.KQ", "4689.T",

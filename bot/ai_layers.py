@@ -85,7 +85,7 @@ BE|블룸에너지|Bloom Energy|fuel|데이터센터용 연료전지
 CAT|캐터필러|Caterpillar|fuel gas|발전용 엔진·소형 터빈
 CMI|커민스|Cummins|fuel|비상 발전기
 GNRC|제너락|Generac|fuel|비상 발전기
-CEG|컨스텔레이션 에너지|Constellation Energy;Constellation|nuke util|미국 최대 원전 회사
+CEG|콘스텔레이션 에너지|Constellation Energy;Constellation|nuke util|미국 최대 원전 회사
 VST|비스트라|Vistra|nuke util|원전·가스 발전
 TLN|탈렌 에너지|Talen|nuke util|서스퀘해나 원전
 NRG|NRG 에너지|NRG|util gas|발전·전력 소매
@@ -120,6 +120,9 @@ PRY.MI|프리즈미안|Prysmian|cable|초고압 케이블
 382900.KQ|범한퓨얼셀|Bumhan Fuel Cell|fuel|건물·잠수함 연료전지
 FCEL|퓨얼셀에너지|FuelCell Energy|fuel|연료전지 발전
 PLUG|플러그파워|Plug Power|fuel|수소 연료전지
+NXE|넥스젠|NexGen Energy|fuelg|캐나다 우라늄 광산(개발 중)
+DUK|듀크에너지|Duke Energy|util|미국 원전·전력
+SO|서던컴퍼니|Southern Company|util|미국 원전·전력
 """)
 _L1 = _claims("""
 298040.KS|trafo|미국 빅테크 두 곳(비공개)|order|2026-09|AI 데이터센터에 들어갈 초고압 변압기 3,865억원 공급 계약. 납품은 2028년 8월과 2029년 2월까지다.|https://www.etoday.co.kr/news/view/2634638
@@ -197,8 +200,8 @@ SNDK|샌디스크|Sandisk|hbm|낸드 저장장치
 AMAT|어플라이드 머티리얼즈|Applied Materials|eqp|증착·패키징 장비
 LRCX|램리서치|Lam Research|eqp|식각·증착
 KLAC|KLA|KLA|test|공정 검사
-TER|테러다인|Teradyne|test|칩 검사 장비
-ONTO|온투 이노베이션|Onto Innovation|test|패키징 검사
+TER|테라다인|Teradyne|test|칩 검사 장비
+ONTO|온토 이노베이션|Onto Innovation|test|패키징 검사
 FORM|폼팩터|FormFactor|test|프로브 카드
 AMKR|앰코|Amkor|pkg|패키징 외주
 KLIC|쿨리케앤소파|Kulicke|bond|본더
@@ -210,7 +213,7 @@ BESI.AS|베시|BE Semiconductor;Besi|bond|하이브리드 본더
 6857.T|어드반테스트|アドバンテスト;Advantest|test|AI 칩 검사 장비
 6146.T|디스코|ディスコ;Disco|bond|절단·연마
 7735.T|스크린|SCREEN|eqp|세정
-4063.T|신에츠화학|信越化学;Shin-Etsu|mat|웨이퍼
+4063.T|신에쓰화학|信越化学;Shin-Etsu|mat|웨이퍼
 4062.T|이비덴|イビデン;Ibiden|sub|AI 칩용 기판
 2330.TW|TSMC|台積電;Taiwan Semiconductor|fab pkg|파운드리·패키징 1위
 3711.TW|ASE|日月光;ASE Technology|pkg|패키징 외주 1위
@@ -220,6 +223,12 @@ BESI.AS|베시|BE Semiconductor;Besi|bond|하이브리드 본더
 3037.TW|유니마이크론|欣興;Unimicron|sub|고층 기판
 2408.TW|난야테크|南亞科;Nanya|hbm|D램
 0981.HK|SMIC|SMIC;中芯|fab|중국 파운드리
+688256.SS|캠브리콘|Cambricon;寒武纪|gpu|중국 AI칩
+688041.SS|하이곤|Hygon;海光|gpu|중국 서버용 CPU·AI칩
+600584.SS|JCET|장전과기;长电科技|pkg|중국 최대 후공정
+6239.TW|파워텍|Powertech;力成|pkg|메모리 패키징·검사
+8046.TW|난야PCB|Nan Ya PCB;南電|sub|AI칩용 패키지 기판
+3189.TW|킨서스|Kinsus;景碩|sub|AI칩용 패키지 기판
 """)
 _L2 = _claims("""
 000660.KS|hbm|엔비디아 등|sales|2026-10|3분기 매출 104.6조원으로 분기 첫 100조원. HBM4 양산 출하를 시작했고 2027~28년 생산능력의 절반 이상을 장기 계약으로 채웠다.|https://news.skhynix.co.kr/q3-2026-business-results/
@@ -331,6 +340,8 @@ SNDK|샌디스크|Sandisk;SanDisk|stor|낸드·SSD
 005930.KS|삼성전자|Samsung Electronics|stor|서버 SSD
 000660.KS|SK하이닉스|SK hynix;Solidigm|stor|서버 SSD(솔리다임)
 NTAP|넷앱|NetApp|stor|저장장치
+3665.TW|비즈링크|BizLink;貿聯|conn|서버용 고속 케이블
+3533.TW|로테스|LOTES;嘉澤|conn|서버 소켓·커넥터
 """)
 _L3 = _claims("""
 066570.KS|cool|에어컨트롤콘셉트(북미)|order|2026-10|북미 AI 데이터센터 5GW 냉각을 나눠 공급하는 장기 계약. 미국에 칠러 공장을 짓는다.|https://www.webeconomy.co.kr/news/articleView.html?idxno=2325131

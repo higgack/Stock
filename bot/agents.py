@@ -100,7 +100,10 @@ FIG|피그마|Figma|media|디자인
 COUR|코세라|Coursera|media|온라인 강의
 GETY|게티이미지|Getty|media|사진
 SNOW|스노우플레이크|Snowflake|work|기업 자료 저장·분석
+HUBS|허브스팟|HubSpot|work|고객 관리
+TEAM|아틀라시안|Atlassian;Jira|work|업무·문서 협업(지라)
 OKTA|옥타|Okta|id|에이전트 신원 관리
+SAIL|세일포인트|SailPoint|id|에이전트 권한 관리
 AMZN|아마존|Amazon;AWS|cloud|클라우드
 MSFT|마이크로소프트|Microsoft;Azure|cloud|클라우드
 GOOGL|알파벳|Google|cloud model|클라우드·모델
@@ -181,6 +184,9 @@ GOOGL|model|시리|order|2026-01|새 시리의 바탕 모델로 제미나이를 
 PYPL|pay|퍼플렉시티|sales|2025-05|퍼플렉시티 안에서 물건값을 낼 때 쓰인다.|https://www.pymnts.com/partnerships/2025/perplexity-picks-paypal-to-power-agentic-commerce-purchases/
 GETY|media|퍼플렉시티|order|2025-11|답변에 쓰는 사진의 사용 계약.|https://www.eweek.com/news/perplexity-ai-rewriting-rules-of-search/
 OKTA|id|에이전트포스|sales|2026-09|에이전트포스로 만든 에이전트를 가져와 신원과 권한을 관리한다.|https://siliconangle.com/?p=847680
+HUBS|work|클로드|sales|2026-12|클로드의 연결 목록에 있다. 고객 자료를 바로 읽는다.|https://claude.com/partners/mcp
+TEAM|work|클로드|sales|2026-12|클로드에서 지라·컨플루언스를 찾고 고친다.|https://claude.com/partners/mcp
+SAIL|id|에이전트포스|sales|2026-10|에이전트포스로 만든 에이전트를 찾아 권한을 관리한다.|https://campustechnology.com/articles/2026/10/12/sailpoint-rolls-out-new-capabilities-to-address-agentic-ai-identity-security-challenge.aspx
 OKTA|id|서비스나우|order|2026-09|문제가 생긴 에이전트를 멈추는 기능을 함께 만든다.|https://diginomica.com/gatekeeper-okta-expands-ai-agent-controls-ambitions-beyond-security
 007070.KS|shop|카카오 AI|order|2026-12|카카오의 사업자용 에이전트 연결 플랫폼에 GS25가 첫 협력사로 들어갔다.|https://www.etoday.co.kr/news/view/2661823
 CPNG|trip|카카오 AI|sales|2026-08|카카오톡 AI에서 쿠팡이츠로 주문과 배달까지 이어진다.|https://www.newsis.com/view/NISX20260806_0003738743

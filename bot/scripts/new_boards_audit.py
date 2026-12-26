@@ -416,10 +416,28 @@ def claude_line(now_ts: float | None = None) -> tuple[str, str]:
     return ("✅" if ok * 2 >= len(rows) else "❌"), f"Claude 구독 — 최근 이틀 {len(rows)}번 가운데 {ok}번 성공" + ("" if ok * 2 >= len(rows) else " (나머지는 Gemini 가 대신했습니다 — 유료)")
 
 
+def listed_line() -> tuple[str, str]:
+    """목록에 상장이 끝난 회사가 남아 있나."""
+    from bot import listing, targets
+    try:
+        con = _ro(targets.db_path())
+        try:
+            bad, skip, n = listing.gone(con)
+        finally:
+            con.close()
+    except (FileNotFoundError, sqlite3.OperationalError):
+        return "❓", "상장 여부 — 전 종목 시세를 아직 받지 않았습니다"
+    if bad:
+        return "❌", f"상장 여부 — 상장이 끝난 것으로 보이는 회사 {len(bad)}곳: {' · '.join(bad)} — 목록에서 빼거나 합병된 회사로 바꿀 것"
+    if skip:
+        return "❓", f"상장 여부 — {n:,}곳 확인, 시세 표가 덜 와서 판정하지 않은 시장: {' · '.join(skip)}"
+    return "✅", f"상장 여부 — 한국·미국 회사 {n:,}곳 모두 거래 중(일본·유럽 등은 대조할 표가 없음)"
+
+
 def main() -> int:
     now = datetime.now(KST)
     print(f"# new_boards_audit v{VER} · {now:%Y-%m-%d %H:%M} KST · 읽기 전용")
-    got = [judge(b, now) for b in BOARDS] + [claude_line()]
+    got = [judge(b, now) for b in BOARDS] + [listed_line(), claude_line()]
     for g, s in got:
         print(g, s)
     n = {g: sum(x == g for x, _s in got) for g in ("✅", "❓", "❌")}

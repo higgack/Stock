@@ -87,7 +87,7 @@ MU|마이크론|Micron|fab|미국·싱가포르·일본 증설
 067310.KQ|하나마이크론|Hana Micron|osat|메모리 패키징
 036540.KQ|SFA반도체|SFA Semicon|osat|메모리 패키징
 131970.KQ|두산테스나|Doosan Tesna|osat tst|시스템 반도체 테스트
-AMAT|어플라이드 머티어리얼즈|Applied Materials|dep cln hyb pol|증착·CMP, 베시와 본딩 라인
+AMAT|어플라이드 머티리얼즈|Applied Materials|dep cln hyb pol|증착·CMP, 베시와 본딩 라인
 LRCX|램리서치|Lam Research|dep pol|식각·증착
 KLAC|KLA|KLA|ins pol|검사·계측 1위
 ASML|ASML|ASML|lit pol|EUV 독점
@@ -112,11 +112,13 @@ WAF.DE|실트로닉|Siltronic|waf|웨이퍼
 6525.T|고쿠사이일렉트릭|Kokusai Electric|dep|배치 증착
 7729.T|도쿄정밀|Tokyo Seimitsu;東京精密|ins tst|웨이퍼 프로버
 6315.T|토와|TOWA|bond|몰딩
-4063.T|신에츠화학|Shin-Etsu;信越化学|waf mat|웨이퍼 1위·감광액
+4063.T|신에쓰화학|Shin-Etsu;信越化学|waf mat|웨이퍼 1위·감광액
 3436.T|섬코|SUMCO|waf|웨이퍼 2위
 4186.T|도쿄오카공업|Tokyo Ohka;東京応化|mat|감광액 1위
 4004.T|레조낙|Resonac;レゾナック|mat|HBM 접착 필름
 4062.T|이비덴|Ibiden;イビデン|sub|AI 칩 기판
+600584.SS|JCET|장전과기;长电科技|osat|중국 최대 후공정
+6239.TW|파워텍|Powertech Technology;力成|osat|메모리 패키징·검사
 3711.TW|ASE|ASE Technology;日月光|osat|후공정 외주 1위
 6488.TWO|글로벌웨이퍼스|GlobalWafers;環球晶|waf|웨이퍼 3위
 3131.TWO|GPTC(弘塑)|Grand Process;弘塑|cln bond|패키징 습식 장비

@@ -99,6 +99,8 @@ TEVA|테바|Teva|bsi cns pol|제네릭·바이오시밀러
 092040.KQ|아미코젠|Amicogen|tool|배지·정제 레진
 SRT3.DE|싸토리우스|Sartorius|tool|배양기·여과
 3407.T|아사히카세이|Asahi Kasei;旭化成|tool|바이러스 여과막
+0126Z0.KS|삼성에피스홀딩스|Samsung Epis;삼성바이오에피스|bsi|바이오시밀러(삼성바이오에피스 지주)
+HALO|할로자임|Halozyme|plt|정맥주사를 피하주사로 바꾸는 기술
 """)
 
 CLAIMS = _claims("""

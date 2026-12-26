@@ -80,6 +80,7 @@ GIVN.SW|지보단|Givaudan|ing|향료
 ATR|앱타|Aptar|pkg|펌프·스프레이
 SLGN|실간|Silgan|pkg|펌프·금속 용기
 078140.KQ|대봉엘에스|Daebong LS|ing|화장품 원료
+6630.T|YA-MAN|ヤーマン|dev|가정용 고주파 미용기기
 """)
 
 CLAIMS = _claims("""

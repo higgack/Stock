@@ -88,6 +88,9 @@ UBSG.SW|UBS|UBS|ast brk|자산관리
 ALV.DE|알리안츠|Allianz|non ins|보험
 601398.SS|공상은행|ICBC;工商银行|bnk|세계 최대 은행
 2318.HK|핑안보험|Ping An;平安|ins|보험
+006220.KS|제주은행|Jeju Bank|reg|지방은행
+MET|메트라이프|MetLife|ins|미국 생명보험
+PRU|푸르덴셜파이낸셜|Prudential Financial|ins|미국 생명보험·자산운용
 """)
 
 CLAIMS = _claims("""
