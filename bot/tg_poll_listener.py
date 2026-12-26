@@ -1,6 +1,6 @@
 """레딧·자산 상시 Telethon 리스너(사용자 2026-12-23 "해보자").
 
-옛 구조는 systemd 타이머 둘이 1분(레딧 `reddit-insider-watch`)·2분(자산 `portfolio-watch`)마다 파이썬을 새로 띄워
+옛 구조는 systemd 타이머 둘이 1분(레딧 `reddit-insider-watch`)·10분(자산 `portfolio-watch`)마다 파이썬을 새로 띄워
 같은 유저 세션으로 **매번 접속·인증**하고 끊었다(하루 약 2,200번). 이 프로세스는 한 번 접속한 채로 같은 주기에
 두 수집기(`reddit_insider_watch._run_async` · `portfolio_watch._run_async`)를 **그 연결로** 부른다 — 수집 로직
 (필터·seen·포워드·아카이브)은 한 글자도 복제하지 않는다(#38).
@@ -26,7 +26,7 @@ from pathlib import Path
 log = logging.getLogger("bot.tg_poll_listener")
 
 REDDIT_EVERY = 60          # 옛 타이머와 같은 주기(초)
-PORTFOLIO_EVERY = 120
+PORTFOLIO_EVERY = 600
 STALL_SEC = 15 * 60        # 이만큼 어느 수집도 성공하지 않으면 재시작
 EXIT_CONFIG = 78           # 설정·인증 문제 — systemd 가 다시 띄우지 않는다
 FALLBACK_UNITS = ("reddit-insider-watch.service", "portfolio-watch.service")

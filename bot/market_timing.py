@@ -1093,7 +1093,7 @@ def fetch_vkospi_rows(days: int = _VKOSPI_DAYS) -> list:
     """KIS 국내지수 일봉 → [{date, close}] 오름차순. 실패 시 [] (graceful).
 
     `kis_client.get_domestic_index_daily` 가 1시간 디스크 캐시를 갖고 있어
-    3시간 주기 재생성에서 실제 호출은 회당 1번뿐이다. 크리덴셜
+    6시간 주기 재생성에서 실제 호출은 회당 1번뿐이다. 크리덴셜
     (KIS_APP_KEY/KIS_APP_SECRET)이 없으면 None 을 돌려주고, 그러면 카드가
     통째로 생략된다(0 이나 VIX 값으로 채우지 않는다).
 
@@ -2157,7 +2157,7 @@ SPY-TLT(주식÷장기국채) · XLY-XLP(경기소비재÷필수소비재) · 10
 {_NAV}
 <h1>🚦 <em>시장타이밍</em> 보드</h1>
 <p class="sub">분산일(IBD)·팔로우스루데이(O'Neil)·시장폭·변동성·센티먼트·매크로 레짐·크립토·COT — 데이터 적용시각 {ts} ·
-소스 yfinance + FRED + CoinGecko + CFTC + 네이버(VIX) + CNN(센티먼트)(전부 무료, 3시간 주기 자동 갱신)</p>
+소스 yfinance + FRED + CoinGecko + CFTC + 네이버(VIX) + CNN(센티먼트)(전부 무료, 6시간 주기 자동 갱신)</p>
 <details class="guide"><summary>ℹ️ 사용법 — 처음이면 펼쳐 보세요</summary>
 <b>0) 기준일 옆 배지</b> — 배지가 없으면 그 시장의 <b>마지막 완결 세션</b>(종가 확정)
 기준입니다. <b>🕒 장중(미확정)</b> 은 오늘 봉이 아직 안 끝난 것, <b>⚠️ N거래일 지연</b> 은
@@ -2240,7 +2240,7 @@ MOVE=채권 변동성(ICE BofA, bp 단위). 종가 기반 카드는 '현재' 칸
 
 
 def regenerate_market_timing() -> None:
-    """market_timing.html 재생성 — 자정/3시간 주기 + startup. 실패해도 기존
+    """market_timing.html 재생성 — 자정/6시간 주기 + startup. 실패해도 기존
     파일 유지(graceful). ⚠️ 네트워크 다수콜 — to_thread 필수(이벤트루프 차단 금지)."""
     from bot.dashboard import ARCHIVE_ROOT, _inject_update_banner, _publish_page
     try:

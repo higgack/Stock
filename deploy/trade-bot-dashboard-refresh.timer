@@ -1,9 +1,9 @@
 [Unit]
-Description=Refresh trade dashboard every 5 minutes
+Description=Refresh trade dashboard every 10 minutes
 
 [Timer]
 OnBootSec=3min
-OnUnitActiveSec=5min
+OnUnitActiveSec=10min
 Unit=trade-bot-dashboard-refresh.service
 Persistent=true
 

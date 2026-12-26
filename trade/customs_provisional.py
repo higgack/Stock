@@ -827,7 +827,7 @@ def load_fetched_at(conn: sqlite3.Connection) -> Optional[datetime]:
     return newest
 
 
-# 수집 정지 판정 문턱 — refresh 타이머가 `--if-stale`(6h) 로 5분마다 묻고
+# 수집 정지 판정 문턱 — refresh 타이머가 `--if-stale`(6h) 로 10분마다 묻고
 # 旬 경계엔 prov-fetch 가 30분마다 돌므로, 12시간 넘게 새 수집이 없으면
 # 자격증명·API·유닛 중 무언가가 멈춘 것이다(#25·#260 늘 뜨는 배지 금지 —
 # 정상 운영에선 6h 안에 항상 갱신된다).

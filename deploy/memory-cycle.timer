@@ -1,0 +1,10 @@
+[Unit]
+Description=메모리 사이클 — 하루 한 번 08:00 KST
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 Asia/Seoul
+Persistent=true
+Unit=memory-cycle.service
+
+[Install]
+WantedBy=timers.target

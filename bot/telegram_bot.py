@@ -3228,25 +3228,25 @@ async def _periodic_paper_pending(application=None) -> None:
             log.exception("paper pending fill failed")
 
 
-async def _periodic_market_refresh() -> None:
-    """market.html 30초 주기 재생성 (사용자 2026-06-15 '실시간' — 라이브 틱이
-    받아갈 정적 파일을 30초 신선하게).
+MARKET_REGEN_SEC = 300              # 🌍 메인 · 🏯 ASIA (사용자 2026-12-26 엑셀 결정: 30초 → 5분)
 
-    주기 단축이 안전한 이유: 페이지는 각 소스의 **디스크 캐시에서 렌더**
+
+async def _periodic_market_refresh() -> None:
+    """market.html·asia.html 5분 주기 재생성(사용자 2026-12-26 30초→5분 — 부하 절감. 옛 30초는
+    2026-06-15 '실시간' 요청이었다).
+
+    페이지는 각 소스의 **디스크 캐시에서 렌더**
     하고, 외부 호출 빈도는 소스별 TTL 이 상한 — Naver 업종/테마 30초 · 글로벌
     스냅샷 1분 · Macro 1분 · Finviz 5분(데이터센터 IP 안티봇 한계) · 실적/리서치
     1~12h. 루프는 sequential(await)이라 겹침 불가, to_thread 라 폴링 비차단
-    (watchdog 영향 0). 효과: 위젯 최대 지연 = 소스 TTL + 30초.
-    ⚠️ **라이브 틱(_MARKET_LIVE_JS)**: market.html 이 #live-sections(스냅샷·
-    Macro·업종등락)를 30초마다 스스로 다시 받아 innerHTML 교체 → 사용자 새로고침
-    없이 자동 갱신. 정적 파일을 30초 재생성하므로 이 틱이 30초 신선도를 본다.
+    (watchdog 영향 0). 효과: 위젯 최대 지연 = 소스 TTL + 5분.
     ⚠️ 홈 스냅샷의 지수·FX·VIX·원자재·코인·Macro 는 **전부 네이버**(nvi:/nvk:/
     nvx: + _MACRO_NAVER). 남은 yahoo = **33개 KR 주요종목 시세 카드**(삼성전자
     등 .KS/.KQ, _all_yf_tickers)뿐 → 그래서 스냅샷 _CACHE_TTL_SEC 은 1분 유지
     (더 줄이면 그 KR 카드 fast_info 가 차단 재유발, _LIVE_TTL=60 도 동일 경계).
     이 33종목을 네이버 domestic 시세로 옮기면 홈 야후 완전 제거 가능(진행 예정)."""
     while True:
-        await asyncio.sleep(30)   # 30초 (사용자 2026-06-15 '실시간')
+        await asyncio.sleep(MARKET_REGEN_SEC)
         try:
             from bot.dashboard import regenerate_market_index
             await asyncio.to_thread(regenerate_market_index)
@@ -3397,7 +3397,7 @@ async def _periodic_highlow_prewarm() -> None:
 # 돌아야돼 · 스캔부하는 시간대별 배치로 분산 · 장종료엔 종가기준으로 멈춰 부하↓').
 # **비-네이버 컴퓨티드 보드**만 대상 — 네이버 직접(KR 52w/movers · JP/CN/HK movers ·
 # **US movers**=_compute_us_movers 네이버 1차)은 가벼워(1콜씩) **_periodic_light_
-# board_warm**(180초 워머)이 방문 없이도 장중 신선 유지하므로 여기(시간당 슬롯)서 제외.
+# board_warm**(5분 워머)이 방문 없이도 장중 신선 유지하므로 여기(시간당 슬롯)서 제외.
 # 무거운 Asia 52주(JP/HK/CN/TW yfinance 1년 벌크)를 시(時) 안에서 15분씩 떨어뜨려
 # (:00 / :15 / :30 / :45) 동시 부하 회피 — 4개 Asia 52주 겹침창(UTC 01:30-05:30 =
 # KST 10:30-14:30, JP·TW·HK·CN 모두 개장)에서도 서로 안 겹침(JP/HK/CN=peer ~50-100
@@ -3587,14 +3587,14 @@ def _warm_light_boards() -> None:
 async def _periodic_light_board_warm() -> None:
     """경량 동적 보드(무버·KR 52주·장전후·NXT·테마/업종) 서버사이드 워머 — 페이지
     방문 없이도 장중 자동 신선(사용자 2026-06-17 '모든 대시보드가 내가 안 들어가도
-    자기 주기로 갱신'). LIGHT_BOARD_WARM_SEC(기본 180초) 마다 daemon thread 로
+    자기 주기로 갱신'). LIGHT_BOARD_WARM_SEC(기본 300초 — 사용자 2026-12-26 3분→5분) 마다 daemon thread 로
     _warm_light_boards 발화. 무거운 yfinance 52주는 슬롯스캐너(시간당)가 담당 —
     분리. 단순 간격 sleep·daemon fire(실수 #6 shutdown-join 회피)·startup 늦춤
     (슬롯스캐너 120s·prewarm 과 startup 버스트 겹침 완화). ⚠️ 무버는 on-visit
-    SWR=30초지만 서버 워머는 부하(네이버 안티봇) 고려 기본 180초 — 더 조이려면
+    SWR=30초지만 서버 워머는 부하(네이버 안티봇) 고려 기본 300초 — 더 조이려면
     LIGHT_BOARD_WARM_SEC 낮춤, 네이버 차단 시 /naverpause 로 워머도 자동 skip."""
     await asyncio.sleep(170)
-    warm_sec = max(60, int(os.getenv("LIGHT_BOARD_WARM_SEC", "180")))
+    warm_sec = max(60, int(os.getenv("LIGHT_BOARD_WARM_SEC", "300")))
     while True:
         try:
             import threading as _lbt
@@ -4468,12 +4468,12 @@ async def _periodic_cost_alert(application) -> None:
 #     (finviz_client.yf_paused / fast_info_ok)이 있어 폭주해도 스스로 멈춘다.
 #   · CPU: 재생성은 to_thread 로 돌고 한 사이클이 수십 초다 — 3h 간격이면
 #     듀티사이클이 1% 미만이다.
-_BOARD_REGEN_HOURS = 3
+_BOARD_REGEN_HOURS = 6              # 사용자 2026-12-26 엑셀 결정(부하 절감): 3시간 → 6시간
 
 
 async def _periodic_fred_boards() -> None:
     """FRED 보드(ppi/liquidity.html) 주기 재생성(사용자 2026-07-02, 2026-08-20
-    6h→3h) — 유동성 일간 지표(VIX·스프레드·커브·환율 히스토리)가 당일
+    6h→3h, 2026-12-26 3h→6h) — 유동성 일간 지표(VIX·스프레드·커브·환율 히스토리)가 당일
     반영되게. 자정 regen(_periodic_dashboard_refresh)과 별개 태스크.
     첫 사이클은 한 주기 후(startup 스레드가 방금 생성)."""
     while True:
@@ -5322,7 +5322,7 @@ async def _on_startup(application) -> None:
     # 장중 1h force 재산출(페이지 방문 없이도 최신) + 장 밖 EOD 1회 후 freeze, 무거운
     # Asia 52주를 20분씩 분산 (사용자 2026-06-16, KR·네이버 직접 보드 제외 전 시장).
     application._highlow_scan_task = asyncio.create_task(_periodic_highlow_scan())
-    # 경량 동적 보드 워머 (180초) — 무버·KR 52주·장전후·NXT·테마/업종을 방문 없이도
+    # 경량 동적 보드 워머 (5분) — 무버·KR 52주·장전후·NXT·테마/업종을 방문 없이도
     # 장중 자동 신선 유지 (사용자 2026-06-17). 무거운 52주는 위 슬롯스캐너 담당.
     application._light_board_warm_task = asyncio.create_task(_periodic_light_board_warm())
     # 관심종목 DART 공시 알림 폴러 (75초, /dart_alert on 일 때만 발송)

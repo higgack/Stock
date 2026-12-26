@@ -31652,14 +31652,14 @@ class TestSecondSweep20260820:
         assert "7/14 발표의 실제치는" in page, "사용법 설명이 out-of-sync"
 
     # ── ④ 재생성 주기 6h→3h ────────────────────────────────────────
-    def test_board_regen_is_three_hours_and_cache_is_shorter(self):
+    def test_board_regen_is_six_hours_and_cache_is_shorter(self):
         """주기만 줄이고 캐시 TTL 을 그대로 두면 **하나도 안 신선해진다**
         (3h 사이클의 절반이 5h 캐시에 걸린다). 둘은 한 쌍이다."""
         import re
         from bot import fred_boards as fb
         tb = open("bot/telegram_bot.py", encoding="utf-8").read()
         m = re.search(r"^_BOARD_REGEN_HOURS = (\d+)", tb, re.M)
-        assert m and int(m.group(1)) == 3, "보드 주기가 3시간이 아니다"
+        assert m and int(m.group(1)) == 6, "보드 주기가 6시간이 아니다(사용자 2026-12-26)"
         assert "_BOARD_REGEN_HOURS * 3600" in tb, "상수가 실제 sleep 에 안 쓰인다"
         assert fb._HIST_TTL_H < int(m.group(1)), (
             f"캐시 TTL {fb._HIST_TTL_H}h 가 주기 {m.group(1)}h 이상 — "
@@ -31668,13 +31668,15 @@ class TestSecondSweep20260820:
             "bot/fred_boards.py", encoding="utf-8").read()
 
     def test_regen_period_text_matches_the_schedule(self):
-        """화면 설명이 '6시간 주기'로 남으면 동작과 out-of-sync = 버그."""
+        """화면이 적는 주기가 상수(`_BOARD_REGEN_HOURS`)와 다르면 버그."""
+        import re
+        h = re.search(r"^_BOARD_REGEN_HOURS = (\d+)", open("bot/telegram_bot.py", encoding="utf-8").read(), re.M).group(1)
         for f in ("bot/fred_boards.py", "bot/econ_calendar.py",
                   "bot/market_timing.py", "bot/breadth_strategy.py",
                   "bot/bollinger_board.py"):
             src = open(f, encoding="utf-8").read()
-            assert "6시간 주기 자동" not in src, f
-            assert "6시간마다 재계산" not in src, f
+            said = re.findall(r"(\d+)시간 주기 (?:자동|재계산)|(\d+)시간마다 재계산", src)
+            assert said and all((x or y) == h for x, y in said), (f, said)
 
     # ── ⑤ 관심종목 콜드 로드가 옛 값을 '현재'로 내보내던 것 ─────────
     def test_cold_load_does_not_serve_stale_derived_values(self, monkeypatch):
@@ -31789,7 +31791,7 @@ class TestSecondSweep20260820:
         assert "from bot.market_timing import fetch_index_history" in bs, \
             "Breadth 가 같은 경로를 안 쓴다 — 보강이 한쪽에만 걸린다"
 
-    def test_all_boards_share_the_three_hour_loop(self):
+    def test_all_boards_share_the_regen_loop(self):
         """사용자 2026-08-20: "시장타이밍+Breadth 모두 3시간으로 바뀐거야?"
         보드들이 **같은 루프**에 있어야 주기 상수 하나로 관리된다.
 
@@ -31806,7 +31808,7 @@ class TestSecondSweep20260820:
                    "breadth_strategy import regenerate",
                    "bollinger_board import regenerate",
                    "regenerate_econ_calendar"):
-            assert fn in loop, f"{fn} 이 3시간 루프 밖에 있다"
+            assert fn in loop, f"{fn} 이 보드 루프 밖에 있다"
 
     def test_audit_does_not_pass_a_missing_asof(self):
         """기준일이 **비었는데 ✅** 를 찍으면 거짓 안심이다(직접 실측)."""
@@ -55340,7 +55342,7 @@ class TestBollingerWiring20260909:
         """설명이 코드와 어긋나면 버그다(#55) — 3시간 루프인데 문서가 6시간."""
         doc = open("docs/automation.md", encoding="utf-8").read()
         row = [ln for ln in doc.split("\n") if "_periodic_fred_boards" in ln]
-        assert row and "| 3시간 |" in row[0], row
+        assert row and "| 6시간 |" in row[0], row
         assert "Bollinger" in row[0]
 
     def test_diagnostic_is_read_only(self, monkeypatch, tmp_path, capsys):
@@ -55550,7 +55552,7 @@ class TestBollingerScreenAsks20260909:
         uni, meta = bb._universe("JP")
         assert uni == {}
         assert "JPX/HKEX" in meta["reason"] and "--why JP" in meta["reason"]
-        assert "3시간" in meta["reason"], "재시도된다는 사실을 말해야 '불가'로 안 읽는다"
+        assert "6시간" in meta["reason"], "재시도된다는 사실을 말해야 '불가'로 안 읽는다"
         # US 는 다른 갈래 — JPX 문구가 붙으면 그게 거짓말이다(#34)
         import bot.finviz_client as fv
         monkeypatch.setattr(fv, "_us_universe_robust", lambda: [])
@@ -55862,7 +55864,7 @@ class TestBollingerGuideAnswersTheQuestions20260909:
         assert "N ÷ M" in g                                    # 카드 X% 정의
         assert "종가 ÷ 상단밴드 − 1" in g                       # 돌파폭
         assert "옅은 막대 = 백필" in g and "주황" in g and "점선" in g
-        assert "🕒 잠정" in g and "⚠️ 부분 스캔" in g and "3시간" in g
+        assert "🕒 잠정" in g and "⚠️ 부분 스캔" in g and "6시간" in g
         # 생성 표가 진짜 상수에서 왔는지 — 손으로 적은 표는 상수를 바꿔도 안 변한다
         assert bb._phase_table_html().count("<td>") == len(b.PHASE)
         assert bb._universe_table_html().count("<tr>") == len(bb._MARKET_META)

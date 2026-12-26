@@ -39,7 +39,7 @@ _WARNED: set = set()
 
 def _warn_once(what: str, exc: BaseException) -> None:
     """신원 목록을 못 불러 전 링크가 평문이 될 때 — **조용히** 평문이 되면
-    '없는 링크' 와 '못 읽은 목록' 이 같은 화면이다(#12·#82). 렌더가 5분마다
+    '없는 링크' 와 '못 읽은 목록' 이 같은 화면이다(#12·#82). 렌더가 10분마다
     돌므로 같은 사유는 프로세스당 한 번만 적는다."""
     key = f"{what}:{type(exc).__name__}"
     if key not in _WARNED:

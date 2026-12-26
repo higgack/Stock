@@ -17,9 +17,9 @@
   NEW 가 켜지지 않는다 — ingest 가 원 게시 시각을 먼저 쓰기 때문이고, 그 순서는
   ``trade/tests/test_link_new.py`` 가 ingest 를 태워 지킨다. ``updated_at`` 은 매 upsert
   마다 지금 시각으로 바뀌어(재포워드·재파싱 포함) 기준이 될 수 없다.
-- 판정 시각은 렌더 시각이다. 수출입 대시보드는 5분마다 다시 그려지므로 NEW 가 붙고
+- 판정 시각은 렌더 시각이다. 수출입 대시보드는 10분마다 다시 그려지므로 NEW 가 붙고
   떨어지는 것도 그 주기를 따른다.
-- ingest 는 5분마다 inbox 전체를 다시 upsert 하고 한 행의 posted_at 은 그 행에 마지막으로
+- ingest 는 10분마다 inbox 전체를 다시 upsert 하고 한 행의 posted_at 은 그 행에 마지막으로
   쓴 글의 값인데, 단위를 **원 게시 시각 순**으로 돈다(``ingest_inbox._unit_time``) — 같은
   (키, 월)을 늦게 회수된 옛 글이나 '옛 단독 글 + 새 앨범' 의 옛 글이 덮지 않는다. 같은
   시각끼리는 inbox 순서를 지킨다(안정 정렬). 2026-10-04 까지는 inbox 순서(앨범 먼저)라
@@ -116,7 +116,7 @@ def _latest(values, now: datetime | None, where: str) -> datetime | None:
     흔적 없이 사라진다). 먼 미래 값 하나가 최댓값으로 굳으면 NEW 가 영원히 켜지고
     진짜 마지막 게시 시각은 툴팁에서 사라진다. 빈 값(None·'')은 '없음' 이라 안 센다.
 
-    경고는 그 값이 DB 에 남아 있는 동안 렌더마다(5분마다) 한 줄씩 찍힌다 — 고칠
+    경고는 그 값이 DB 에 남아 있는 동안 렌더마다(10분마다) 한 줄씩 찍힌다 — 고칠
     때까지 사라지지 않는 것이 의도다(원천 시각이 아니므로 누군가 봐야 한다)."""
     limit = _aware(now if now is not None else now_utc()) + FUTURE_SLACK
     best: datetime | None = None

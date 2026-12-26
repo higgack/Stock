@@ -207,8 +207,9 @@ var a=rd.innerHTML;L.click({target:{closest:function(){return {getAttribute:func
     assert "D램 수출 단가" in a and "+50.0%" in a and "확장" in a and "낸드 수출 단가" in b and "2026년 11월" in b and "2026년 11월" not in c and 'class="b-확장"' in svg
 
 
-def test_it_runs_after_the_trade_data():
-    s = open("deploy/consumer-growth.service", encoding="utf-8").read()
-    assert re.findall(r"^ExecStart=(-?)\S+ -m (\S+) --sync$", s, re.M) == [("-", "bot.consumer_growth"), ("", "bot.memory_cycle")]
+def test_it_has_its_own_service():
+    s = open("deploy/memory-cycle.service", encoding="utf-8").read()
+    assert re.findall(r"^ExecStart=(-?)\S+ -m (\S+) --sync$", s, re.M) == [("", "bot.memory_cycle")]
+    assert "memory_cycle" not in open("deploy/consumer-growth.service", encoding="utf-8").read()
     from bot import data_digest as dg
     assert "mc" in dg.KINDS

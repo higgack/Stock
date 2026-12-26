@@ -21,7 +21,7 @@ READ-ONLY 다리. 주문/매매는 절대 안 함(봇 철학: 표시 전용·bla
     custtype P. output에서 stck_prpr(현재가)·stck_sdpr(전일종가)·
     hts_kor_isnm(종목명). 등락은 price-prev로 직접 산출(부호필드 의존 X).
   - 시세 캐시: ~/.trade/kis_quotes.json, 심볼별 TTL(미지정시 recommended_ttl:
-    장중 90s/마감·주말 6h, 렌더와 동일)로 5분 렌더가 반복 호출 안 하게.
+    장중 90s/마감·주말 6h, 렌더와 동일)로 10분 렌더가 반복 호출 안 하게.
 
 안전:
   - 키 없거나 어떤 예외든 빈 결과({}/None) — 호출자는 그냥 가격 줄을 안 그림.
@@ -155,11 +155,11 @@ def _fnum(v) -> float:
 
 def recommended_ttl(now: Optional[datetime] = None) -> int:
     """시세 캐시/렌더 표시 기준 TTL. 장중(평일 09:00–15:30 KST) 기본 30분(1800s),
-    그 외(마감 후·주말) 6h. 대시보드 HTML은 5분마다 정적 재생성이라 '초 단위
+    그 외(마감 후·주말) 6h. 대시보드 HTML은 10분마다 정적 재생성이라 '초 단위
     라이브'는 환상 — 짧은 TTL(옛 90s)은 워머가 매 틱 전 종목을 재워밍하게 만들어
     저빈도 꼬리가 60초 예산에 잘려 영구히 안 뜨던 함정의 원인이었다. 30분이면
     워머가 라운드로빈으로 한 바퀴 도는 동안 시세가 안 빠져 전 종목이 표시된다
-    (체감 동일: 어차피 5분 정적). TRADE_PRICE_LIVE_TTL로 조정 가능."""
+    (체감 동일: 어차피 10분 정적). TRADE_PRICE_LIVE_TTL로 조정 가능."""
     now = now or datetime.now(_KST)
     live = int(os.environ.get("TRADE_PRICE_LIVE_TTL") or "1800")
     eod = int(os.environ.get("TRADE_PRICE_EOD_TTL") or "21600")

@@ -4,7 +4,7 @@
 엔드포인트(수출/수입 × 품목/국가)를 작년 1월~올해 12월 창으로 한 번씩
 긁어, 각 종류의 '최신 누적창 + 작년 동월·동순 YoY'를 계산해 스냅샷으로
 저장한다. 대시보드 렌더(_load_industry_html)는 이 스냅샷만 읽으므로
-5분 새로고침마다 API를 때리지 않는다.
+10분 새로고침마다 API를 때리지 않는다.
 
 SILENT by design — Telegram 0. 잠정 속보는 '표시'만 하는 참고 박스라
 DM/채널 알림 없음(확정 ±30% 알림과 달리 blast-radius 없음). 무료 OpenAPI,
@@ -34,7 +34,7 @@ from trade import customs, customs_provisional as prov
 
 load_dotenv()
 
-# 5분마다 도는 대시보드 새로고침에서 --if-stale로 호출할 때, 이 시간 안에
+# 10분마다 도는 대시보드 새로고침에서 --if-stale로 호출할 때, 이 시간 안에
 # 이미 수집했고 4종 시계열이 다 차 있으면 API를 안 때리고 건너뛴다(잠정치는
 # 10일 단위라 자주 긁을 필요 없음). env로 조정.
 MAX_AGE_H_DEFAULT = float(os.environ.get("TRADE_PROV_MAX_AGE_H") or "6")
@@ -59,7 +59,7 @@ def run(if_stale: bool = False, max_age_h: float = MAX_AGE_H_DEFAULT) -> int:
         log.info("TRADE_DATA_GO_KR_KEY not set — skipping (silent, no alert)")
         return 0
 
-    # --if-stale: 신선하면 API 0콜로 건너뜀(5분 새로고침에 끼워도 무해).
+    # --if-stale: 신선하면 API 0콜로 건너뜀(10분 새로고침에 끼워도 무해).
     if if_stale:
         with customs.session() as conn:
             if not prov.is_stale(conn, max_age_h):
@@ -109,7 +109,7 @@ def main() -> int:
     ap.add_argument(
         "--if-stale", action="store_true",
         help=("신선하면(4종 시계열 완비 + 최근 수집 ≤TRADE_PROV_MAX_AGE_H) "
-              "API 0콜로 건너뜀. 5분 대시보드 새로고침에 끼워 self-heal용."))
+              "API 0콜로 건너뜀. 10분 대시보드 새로고침에 끼워 self-heal용."))
     ap.add_argument(
         "--max-age-h", type=float, default=MAX_AGE_H_DEFAULT, metavar="H",
         help=f"--if-stale 신선도 기준 시간(기본 {MAX_AGE_H_DEFAULT})")

@@ -15,7 +15,7 @@
     `MAX_BODY_PER_STOCK` · 실행당 `MAX_BODY_PER_RUN` · 화면엔 싣지 않는다 — 판단 재료일 뿐 재게시가 아니다).
   · 해외: Yahoo Finance 종목 뉴스(yfinance) — 못 받거나 0건이면 구글 뉴스(시장 locale · 검색어가 한글이면
     한국어 locale).
-  · 텔레그램: 'Noah의 RAG' 채널(`TG_RAG_CHANNEL`)에 올라온 글 — `bot.portfolio_watch` 가 2분마다
+  · 텔레그램: 'Noah의 RAG' 채널(`TG_RAG_CHANNEL`)에 올라온 글 — `bot.portfolio_watch` 가 10분마다
     이미 그 채널을 읽고 있으므로 거기서 텍스트를 `TG_INBOX` 에 남기게 했다(추가 텔레그램 요청 0,
     해석성 요청 0 — #258). 이 모듈은 그 파일에서 종목 이름·코드가 **낱말로** 나온 글만 고른다.
 - Pros/Cons: 종목마다 모은 항목을 Gemini flash-lite 에 묶어 보내 **그 항목에 쓰인 사실만** 근거로

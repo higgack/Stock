@@ -171,7 +171,7 @@ def _macro_label(key: str) -> str:
 
 
 def _macro(key: str) -> tuple[float, str]:
-    """메인 화면 매크로 카드의 저장분(봇이 30초마다 다시 만든다). 6시간 넘게 낡았으면 쓰지 않는다."""
+    """메인 화면 매크로 카드의 저장분(봇이 5분마다 다시 만든다). 6시간 넘게 낡았으면 쓰지 않는다."""
     from bot import macro_snapshot as ms
     p = ms._CACHE_DIR / "snapshot.json"
     try:
