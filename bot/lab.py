@@ -147,7 +147,7 @@ def robot() -> dict:
 
 
 SCENES = (chip, hbm, bond, *MODELS[:1], rack, robot, *MODELS[1:])      # 화면에 놓이는 순서 — 같은 묶음(grp)끼리 붙어 있어야 한다
-TOP = 10                           # 부품마다 보여 주는 회사 수
+TOP, ADD, NEWS = 10, 5, 3          # 부품마다 보여 주는 회사 · 새로 들어온 회사 · 최근 소식 수
 
 
 def split(ref: str) -> tuple[str, str, tuple[str, ...]]:
@@ -167,31 +167,78 @@ def sources() -> dict[str, tuple]:
 
 def firms(d: dict, key: str, stage, only: tuple[str, ...] = ()) -> list[dict]:
     """한 자료(`payload`)에서 그 부품의 회사들 — 매출·주문 근거가 있는 곳부터(자료의 순서 그대로)."""
-    return [{"n": c["n"], "t": c["t"], "m": c["m"], "s": stage(c["s"]) if c["s"] else "", "y": c["num"][3] if c.get("num") else None}
-            for c in d["cos"] if key in c["p"] and (not only or c["n"] in only)]
+    return [_row(c, stage) for c in d["cos"] if key in c["p"] and (not only or c["n"] in only)]
+
+
+def _row(c: dict, stage) -> dict:
+    return {"n": c["n"], "t": c["t"], "m": c["m"], "s": stage(c["s"]) if c["s"] else "", "y": c["num"][3] if c.get("num") else None}
+
+
+def joined(d: dict, key: str, cos) -> dict[str, str]:
+    """처음 명부에는 이 분야로 없었는데 조사나 공시로 들어온 회사 → 근거의 달. 오래된 근거·취소된 근거·용도 미상 계약만 있으면 뺀다."""
+    home = {c.tk for c in cos if key in c.parts}
+    out = {}
+    for c in d["cos"]:
+        ym = [x["ym"] for x in c.get("c") or () if x["p"] == key and x["at"] and not x["old"] and x["s"] not in ("", "rb") and (x.get("gone") or [""])[0] != "end"]
+        if ym and c["t"] not in home:
+            out[c["t"]] = max(ym)
+    return out
+
+
+def news(d: dict, key: str, stage, page: str, who: set[str]) -> list[dict]:
+    """그 분야의 최근 근거(1년 안) — 취소·축소된 것은 그 소식으로 바꿔 적는다. `ok` 1 = 원문과 맞음, 2 = 원문을 못 읽음, 0 = 아직 대조 전."""
+    out = []
+    for c in d["cos"]:
+        for x in c.get("c") or ():
+            if c["t"] in who and x["p"] == key and not x["old"]:
+                s, ym, text, url = x.get("gone") or (x["s"], x["ym"], x["x"], x["u"])
+                out.append({"n": c["n"], "h": f"{page}#c={c['t']}", "s": {"end": "취소", "cut": "축소·지연"}.get(s) or (stage(s) if s else ""), "ym": ym, "x": text, "u": url, "ok": x["ok"] or 0})
+    return out
+
+
+def load() -> dict[str, tuple]:
+    """모형이 쓰는 자료만 저장된 데서 읽는다 — {"2": (payload, 단계 이름 함수, 화면 파일, 명부), …}."""
+    use = {split(r)[0] for f in SCENES for p in f()["parts"].values() for r in p[2]}
+    return {k: (m.payload(), m.stage, page, m.T) for k, (m, page) in sources().items() if k in use}
+
+
+def unseen(maps: dict[str, tuple]) -> list[dict]:
+    """조사가 찾았지만 어느 모형에도 없는 새 분야 — 회사가 많은 것부터."""
+    out = []
+    for d, _s, page, T in maps.values():
+        for p in d.get("new") or ():
+            cs = [c for c in d["cos"] if p["k"] in c["p"]]
+            out.append({"n": p["n"], "w": p["w"], "in": T.short, "u": page + (f"#c={cs[0]['t']}" if cs else ""), "cos": [c["n"] for c in cs]})
+    return sorted(out, key=lambda x: -len(x["cos"]))
 
 
 def payload(maps: dict[str, tuple] | None = None) -> list[dict]:
-    """화면에 넣을 장면들. `maps` 는 {"2": (payload, 단계 이름 함수, 화면 파일), …} — 없으면 쓰는 자료만 저장된 데서 읽는다."""
-    scenes = [f() for f in SCENES]
-    if maps is None:
-        use = {split(r)[0] for s in scenes for p in s["parts"].values() for r in p[2]}
-        maps = {k: (m.payload(), m.stage, page) for k, (m, page) in sources().items() if k in use}
+    """화면에 넣을 장면들. `maps` 는 `load()` 의 꼴."""
+    maps = load() if maps is None else maps
     out = []
-    for s in scenes:
+    for s in (f() for f in SCENES):
         parts = []
         for k, (name, what, refs) in s["parts"].items():
-            cos, seen, info = [], set(), []
+            cos, info, add, home, nw = {}, [], {}, set(), []
             for ref in refs:
                 mk, pk, only = split(ref)
-                d, stage, page = maps[mk]
+                d, stage, page, T = maps[mk]
                 info.append((next(p for p in d["parts"] if p["k"] == pk), page))
-                for c in firms(d, pk, stage, only):
-                    if c["t"] not in seen:
-                        seen.add(c["t"])
-                        cos.append(c | {"u": f"{page}#c={c['t']}"})
-            ys = [c["y"] for c in cos if c["y"] is not None]
-            parts.append({"k": k, "n": name, "w": what or info[0][0]["w"], "watch": info[0][0]["t"], "cos": cos[:TOP], "of": len(cos), "med": round(median(ys), 1) if len(ys) >= 2 else None, "ny": len(ys),
-                          "more": [[page, p["n"]] for p, page in info]})
+                mine = firms(d, pk, stage, only)
+                late = joined(d, pk, T.cos)
+                for c in mine:
+                    cos.setdefault(c["t"], c | {"u": f"{page}#c={c['t']}"})
+                home |= {c["t"] for c in mine} - set(late)
+                for c in d["cos"]:
+                    if c["t"] in late:
+                        add.setdefault(c["t"], _row(c, stage) | {"u": f"{page}#c={c['t']}", "ym": late[c["t"]], "in": info[-1][0]["n"]})
+                nw += news(d, pk, stage, page, {c["t"] for c in mine} | set(late))
+            ys = [c["y"] for c in cos.values() if c["y"] is not None]
+            add = {t: c | ({"in": ""} if t in cos else {}) for t, c in add.items() if t not in home}      # 분야 전체를 보이는 부품이면 분야 이름을 따로 적지 않는다
+            old = [c for t, c in cos.items() if t not in add]
+            seen: set[str] = set()
+            nw = [x for x in sorted(nw, key=lambda x: x["ym"], reverse=True) if not (x["u"] in seen or seen.add(x["u"]))]
+            parts.append({"k": k, "n": name, "w": what or info[0][0]["w"], "watch": info[0][0]["t"], "cos": old[:TOP], "of": len(cos), "med": round(median(ys), 1) if len(ys) >= 2 else None, "ny": len(ys),
+                          "add": sorted(add.values(), key=lambda c: c["ym"], reverse=True)[:ADD], "na": len(add), "news": nw[:NEWS], "more": [[page, p["n"]] for p, page in info]})
         out.append({**s, "parts": parts})
     return out
