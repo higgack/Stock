@@ -60,6 +60,7 @@ for unit in \
     humanoid.service                humanoid.timer \
     calls.service                   calls.timer \
     earn-results.service            earn-results.timer \
+    targets.service                 targets.timer \
     blog-watch.service              blog-watch.timer \
     realestate-byte.service         realestate-byte.timer \
     realestate-byte-monthly.service realestate-byte-monthly.timer \
@@ -202,6 +203,7 @@ if [ -f "$DEPLOY_DIR/consumer-growth.timer" ]; then
     systemctl enable --now humanoid.timer
     systemctl enable --now calls.timer
     systemctl enable --now earn-results.timer
+    systemctl enable --now targets.timer
 fi
 if [ -f "$DEPLOY_DIR/expert-view.timer" ]; then
     systemctl enable --now expert-view.timer

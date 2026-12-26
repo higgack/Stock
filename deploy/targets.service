@@ -1,0 +1,16 @@
+[Unit]
+Description=증권사 목표가 — 리포트와 의견 이력을 모아 targets.html 을 다시 만든다
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# 무료 원천만 쓴다(네이버 리포트 저장분·야후·KRX·나스닥). AI 호출 없음.
+Type=oneshot
+User=higgack
+WorkingDirectory=/home/higgack/stock
+EnvironmentFile=/home/higgack/stock/.env
+Nice=10
+ExecStart=/home/higgack/stock/.venv/bin/python -m bot.targets --sync
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=3600

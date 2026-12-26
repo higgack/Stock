@@ -1933,6 +1933,8 @@ def fetch_recent_research_us(limit: int = 25) -> list[dict]:
             ud = t.upgrades_downgrades
             if ud is None or ud.empty:
                 return []
+            from bot.targets import keep as _keep_targets
+            _keep_targets(tk, yahoo=ud)                 # 증권사별 목표가 화면이 같은 응답을 쓴다(새 호출 0)
             # 목표가(.info targetMeanPrice) 생략 — 검색·상세탭과 **동일 quote API**라
             # 슬라이스당 72 .info 콜이 야후 차단 가중(사용자 2026-06-14 '계속 블락').
             # 'TP(컨센서스)' 칸은 대신 Finnhub 추천분포(별도 API·야후 무관)로 채움(A2 아래).
@@ -2034,6 +2036,8 @@ def fetch_recent_research_intl(market: str, limit: int = 25) -> list[dict]:
             ud = yf.Ticker(tk).upgrades_downgrades
             if ud is None or ud.empty:
                 return []
+            from bot.targets import keep as _keep_targets
+            _keep_targets(tk, yahoo=ud)
             items = []
             for idx, row in ud.head(10).iterrows():
                 d = str(idx.date()) if hasattr(idx, "date") else str(idx)[:10]

@@ -9,12 +9,12 @@ from bot import chain_page as cp
 from bot import earn_results as er
 
 PAGE = "earnings_results.html"
-TABS = (("earnings", "📅 월 달력"), ("earnings_week", "🗓️ 주간(미국)"), (PAGE, "📊 발표 결과"), ("calls.html", "🎙️ 컨콜 찾기"))
+TABS = (("earnings", "📅 월 달력"), ("earnings_week", "🗓️ 주간(미국)"), (PAGE, "📊 발표 결과"), ("calls.html", "🎙️ 컨콜 찾기"), ("targets.html", "🎯 증권사 목표가"))
 FLAG = {"kr": "🇰🇷", "us": "🇺🇸", "jp": "🇯🇵", "hk": "🇭🇰", "tw": "🇹🇼", "cn": "🇨🇳"}
 
 
 def bar(page: str) -> str:
-    """실적 화면 넷이 같이 쓰는 탭 줄(글자 크기·색은 화면마다 다르지 않게 여기서 정한다)."""
+    """실적·목표가 화면이 같이 쓰는 탭 줄(글자 크기·색은 화면마다 다르지 않게 여기서 정한다)."""
     return ("<div style='display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px'>" + "".join(
         f"<a href='{p}'{' aria-current=page' if p == page else ''} style='font-size:13px;padding:6px 12px;border-radius:999px;text-decoration:none;border:1px solid var(--{'accent' if p == page else 'border'});"
         f"color:var(--{'accent' if p == page else 'text'});font-weight:{650 if p == page else 400}'>{n}</a>" for p, n in TABS) + "</div>")

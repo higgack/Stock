@@ -222,6 +222,26 @@ def results(now):
     return _when(at), " · ".join(f"{t} {len(n[m])}건(예상 {sum(bool(x['v']) for x in n[m])} · 반응 {sum(x['x'] is not None for x in n[m])})" for m, t in (("kr", "한국"), ("us", "미국"))), bad
 
 
+def targets(now):
+    from bot import targets as tg
+    con = _ro(tg.db_path())
+    con.row_factory = sqlite3.Row
+    try:
+        at, notes = tg.meta(con, "at"), json.loads(tg.meta(con, "notes") or "{}")
+        n = {m: con.execute("SELECT count(*), count(t), max(d) FROM rep WHERE m=? AND d>=?", (m, f"{now - timedelta(days=30):%Y-%m-%d}")).fetchone() for m in ("kr", "us")}
+    finally:
+        con.close()
+    if not at:
+        raise FileNotFoundError
+    bad = [f"{t}: {notes[k]}" for k, t in (("kr", "한국"), ("us", "해외"), ("px", "현재가")) if notes.get(k) and "일시정지" not in notes[k]]
+    # 미국 목표가 칸은 야후가 안 주면 우리가 고칠 수 없다 — 건수로만 말하고 경고하지 않는다
+    if n["kr"][0] >= 20 and n["kr"][1] < n["kr"][0] * .2:
+        bad.append(f"한국 리포트 {n['kr'][0]}건 중 목표가가 있는 것이 {n['kr'][1]}건뿐입니다")
+    if (n["kr"][2] or "") < f"{now - timedelta(days=6):%Y-%m-%d}":
+        bad.append(f"한국 리포트가 {n['kr'][2] + '에서 멈췄습니다' if n['kr'][2] else '30일 동안 한 건도 없습니다'}")
+    return _when(at), f"최근 30일 한국 {n['kr'][0]:,}건(목표가 {n['kr'][1]:,}) · 미국 {n['us'][0]:,}건(목표가 {n['us'][1]:,})", bad
+
+
 def questions(now):
     from bot import data_qa as qa
     rows = qa.load()
@@ -267,6 +287,7 @@ BOARDS = (
     Board("🕸 에이전트 겹침", "humanoid", "agents.html", 200, _chain("agents", _ag)),
     Board("🎙 컨콜", "calls", "calls.html", 50, calls),
     Board("📊 실적 발표 결과", "earn-results", "earnings_results.html", 26, results),
+    Board("🎯 증권사 목표가", "targets", "targets.html", 26, targets),
     Board("🔬 실험실", "", "lab.html", 1e9, static),
     Board("💬 자료 질문", "", "ask.html", 1e9, questions),
     Board("🔔 조건 알림·자동 요약", "watchlist-check", "", 1e9, alerts),

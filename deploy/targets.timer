@@ -1,0 +1,12 @@
+[Unit]
+Description=증권사 목표가 — 매일 07:40·12:10·18:50 KST
+
+[Timer]
+OnCalendar=*-*-* 07:40:00 Asia/Seoul
+OnCalendar=*-*-* 12:10:00 Asia/Seoul
+OnCalendar=*-*-* 18:50:00 Asia/Seoul
+Persistent=true
+Unit=targets.service
+
+[Install]
+WantedBy=timers.target
