@@ -1,6 +1,6 @@
 """브리프 한 편 받기 — Claude 구독 먼저, 못 받으면 Gemini Pro(사용자 2026-12-24 "Gemini 줄이고 클로드를 사용하고 싶어").
 
-공급망 트래커 · 한국/미국 시황판 · 주간 시황 다섯 작업이 같이 쓴다. 둘 다 웹 검색을 켠다. Claude 답은 `ok`(형식 판정)를 통과해야 쓴다 —
+공급망 트래커 · 한국/미국 시황판 · 주간 시황 · 부동산(주간·월간) · 청약이 같이 쓴다. 청약(`search=False`)만 빼고 둘 다 웹 검색을 켠다. Claude 답은 `ok`(형식 판정)를 통과해야 쓴다 —
 형식이 깨진 글을 그대로 보내느니 쓰던 Gemini 로 다시 받는다. Claude 로 쓴 편은 요금이 없어 토큰·비용이 0 이고 원장에도 적지 않는다.
 """
 from __future__ import annotations
@@ -67,7 +67,7 @@ def has_heads(*heads: str, least: int = 400):
     return lambda t: len(t) >= least and all(h in t for h in heads) and t.find(heads[0]) <= PREFACE
 
 
-def write(prompt: str, *, api_key: str, ok, label: str, thinking_budget: int | None = None) -> tuple[str, int, int, str]:
+def write(prompt: str, *, api_key: str, ok, label: str, thinking_budget: int | None = None, search: bool = True) -> tuple[str, int, int, str]:
     """(글, 입력 토큰, 출력 토큰, 쓴 AI). 토큰은 **요금이 나간 것만** — Claude 면 0 이다. Gemini 의 예외는 그대로 올린다."""
     from bot import claude_sub
     miss = ""
@@ -75,7 +75,7 @@ def write(prompt: str, *, api_key: str, ok, label: str, thinking_budget: int | N
         try:
             with _turn(WAIT_SEC) as mine:
                 if mine:
-                    txt, miss, model = claude_sub.ask(prompt, system=SYSTEM, timeout=CLAUDE_SEC, search=True, models=MODELS, label=label)
+                    txt, miss, model = claude_sub.ask(prompt, system=SYSTEM, timeout=CLAUDE_SEC, search=search, models=MODELS, label=label)
                 else:
                     txt, miss, model = "", "다른 브리프가 Claude 를 쓰는 중", ""
             if txt:
@@ -89,5 +89,5 @@ def write(prompt: str, *, api_key: str, ok, label: str, thinking_budget: int | N
         log.warning("%s: Claude 대신 Gemini 로 씁니다: %s", label, miss)
     from bot.screener import _call_pro
     kw = {} if thinking_budget is None else {"thinking_budget": thinking_budget}
-    raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True, **kw)
+    raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=search, **kw)
     return raw, pt, ot, GEMINI
