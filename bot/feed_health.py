@@ -42,6 +42,7 @@ _MAX_GAP_H: dict[str, float] = {
     "humanoid": 200.0,      # 매주 월 07:30
     "ai_stack": 200.0,
     "agents": 200.0,
+    "supply_chain": 110.0,  # 화·금 08:30 — 가장 긴 간격 96시간
 }
 
 

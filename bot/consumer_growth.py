@@ -279,6 +279,8 @@ def sync(*, out=print, src: dict | None = None, now: datetime | None = None, bud
                         xml, names = s.read(oid, d)
                         n = save(con, cid, d["acc"], xs.facts(xml), names) if xml else 0
                         w = "" if n else "부문별 매출이 XBRL 로 적혀 있지 않습니다"
+                        if not xml and d["filed"].replace("-", "") >= (now - timedelta(days=14)).strftime("%Y%m%d"):
+                            ok, w = 0, "XBRL 이 아직 올라오지 않았습니다(다음에 다시 확인)"
                     except Blocked:
                         raise
                     except Exception as exc:                     # noqa: BLE001 — 한 보고서의 오류가 나머지를 막지 않게

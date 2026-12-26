@@ -1020,12 +1020,17 @@ def test_question_falls_back_to_gemini(ev, qa, wired, claude, monkeypatch, case)
     monkeypatch.setattr("bot.claude_sub.token", lambda: "tok-" + "x" * 30)
     claude["reply"](sonnet=_fail("You've hit your session limit", 429) if case == "한도" else _ok("형식 아님"))
     if case == "바쁨":
-        with qa._CLAUDE:
+        from bot import brief_ai
+        monkeypatch.setattr(brief_ai, "ASK_WAIT", 0)
+        with brief_ai._turn(0) as mine:                       # 다른 프로세스(타이머)가 쓰는 중이어도 같은 잠금이다
+            assert mine
             p = _ask(qa)
         assert claude["calls"]() == []
     else:
         p = _ask(qa)
-        assert not qa._CLAUDE.locked()
+        from bot import brief_ai
+        with brief_ai._turn(0) as free:
+            assert free
     assert p["status"] == "done" and p["engine"].startswith("Gemini Pro — Claude 는 못 씀(")
 
 

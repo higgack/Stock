@@ -361,20 +361,14 @@ def ai(prompt: str, check, meter, *, claude: bool = True) -> tuple[object, str, 
     """(결과, 실패 사유, 쓴 AI). Claude 구독이 먼저, 막히면 Gemini(이때만 요금)."""
     from bot import claude_sub
     from bot import expert_view as ev
-    from bot.expert_view_qa import _CLAUDE
+    from bot import brief_ai
     miss = "구독 연결 없음"
     if claude and claude_sub.ready():
-        if _CLAUDE.acquire(timeout=120):
-            try:
-                txt, miss, _m = claude_sub.ask(prompt, system=SYSTEM, timeout=CLAUDE_SEC, models=ev.CLAUDE_MODELS, label="컨콜")
-            finally:
-                _CLAUDE.release()
-            r = check(txt) if txt else None
-            if r is not None:
-                return r, "", "Claude Sonnet(구독)"
-            miss = miss or "답 형식을 읽지 못함"
-        else:
-            miss = "다른 작업이 Claude 를 쓰는 중"
+        txt, miss, _m = brief_ai.ask_in_turn(prompt, system=SYSTEM, timeout=CLAUDE_SEC, models=ev.CLAUDE_MODELS, label="컨콜")
+        r = check(txt) if txt else None
+        if r is not None:
+            return r, "", "Claude Sonnet(구독)"
+        miss = miss or "답 형식을 읽지 못함"
         log.warning("calls: Claude 대신 Gemini: %s", miss)
     txt, why = ev.call_ai(prompt, model=ev.MODEL_READ, meter=meter, thinking=2048, retries=(20,), subsystem="calls")
     r = check(txt) if txt else None

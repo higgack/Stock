@@ -43,6 +43,20 @@ def _turn(wait: float):
         yield True                                             # 닫힐 때 풀린다
 
 
+BUSY = "다른 작업이 Claude 를 쓰는 중"
+ASK_WAIT = 60             # 사람이 화면에서 기다리는 질문 — 이만큼 기다려도 차례가 안 오면 Gemini 가 답한다
+
+
+def ask_in_turn(prompt: str, *, wait: float | None = None, **kw) -> tuple[str, str, str]:
+    """차례를 기다려 `claude_sub.ask` 한 번 → (글, 실패 사유, 모델). 대시보드·타이머가 서로 다른 프로세스라 파일 잠금으로만 한 줄이 된다."""
+    from bot import claude_sub
+    try:
+        with _turn(WAIT_SEC if wait is None else wait) as mine:
+            return claude_sub.ask(prompt, **kw) if mine else ("", BUSY, "")
+    except Exception as exc:                                    # noqa: BLE001 — Claude 쪽 문제로 백업까지 막히면 안 된다
+        return "", f"{type(exc).__name__}: {str(exc)[:100]}", ""
+
+
 def trim(raw: str) -> str:
     """검색 도구가 붙이라고 시키는 'Sources:' 꼬리를 뗀다 — 브리프 형식에 없는 칸이다."""
     return re.split(r"\n+\s*(?:#+\s*|\*\*)?(?:Sources|출처 목록)\s*:?\s*(?:\*\*)?\s*:?\s*\n\s*[-*•\[]", raw or "", maxsplit=1)[0].strip()
