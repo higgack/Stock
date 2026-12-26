@@ -335,6 +335,40 @@ def test_the_api_adds_lists_and_removes(box, monkeypatch):
     assert "/dart_alert on" in page.api_post("/api/watch_add", {"text": "NVDA 주가 100 아래"})["why"]
 
 
+def test_one_alert_record_can_be_removed(box):
+    for i in range(3):
+        wl._log_alert("LRCX", 77, [f"h{i}"])
+    with wl.ALERTS_PATH.open("a", encoding="utf-8") as f:
+        f.write("{깨진 줄\n")
+    got = page.api_list()
+    assert [h["text"] for h in got["hist"]] == ["LRCX h2", "LRCX h1", "LRCX h0"] and got["hist_n"] == 3
+    mid = got["hist"][1]["id"]
+    assert page.api_post("/api/watch_hist_del", {"id": mid}) == {"ok": True}
+    assert [h["text"] for h in page.api_list()["hist"]] == ["LRCX h2", "LRCX h0"]
+    assert "{깨진 줄" in wl.ALERTS_PATH.read_text(encoding="utf-8")                                 # 못 읽은 줄은 그대로
+    before = wl.ALERTS_PATH.read_bytes()
+    assert "이미" in page.api_post("/api/watch_hist_del", {"id": mid})["why"] and not page.api_post("/api/watch_hist_del", {})["ok"]
+    assert wl.ALERTS_PATH.read_bytes() == before
+
+
+def test_a_record_added_while_one_is_removed_is_kept(box, monkeypatch):
+    """지우는 동안 타이머가 덧붙인 줄이 사라지지 않는다 — 덧붙이기는 지우기가 끝날 때까지 기다린다."""
+    import threading
+    wl._log_alert("A", 1, ["x"])
+    key, t, real = wl.alert_id(wl.load_alerts()[0]), [], wl.alert_id
+
+    def slow(rec):
+        if not t:
+            t.append(threading.Thread(target=wl._log_alert, args=("B", 1, ["y"])))
+            t[0].start()
+            t[0].join(0.3)                                                                      # 잠금이 없으면 이 사이 덧붙고, 곧 옛 목록에 덮인다
+        return real(rec)
+    monkeypatch.setattr(wl, "alert_id", slow)
+    assert wl.remove_alert(key) == 1
+    t[0].join(5)
+    assert [a["ticker"] for a in wl.load_alerts()] == ["B"]
+
+
 def test_the_server_answers_with_the_reason(box):
     import io
     from bot.dashboard_server import DashboardHandler as H
@@ -354,13 +388,13 @@ def test_the_server_answers_with_the_reason(box):
     F(b"")._handle_watch(None)
     assert "알아듣지" in out[0][1]["why"] and "형식" in out[1][1]["why"] and out[2][1]["ok"]
     src = open("bot/dashboard_server.py", encoding="utf-8").read()
-    assert 'raw == "/api/watch"' in src and '"/api/watch_add", "/api/watch_del", "/api/watch_auto"' in src
+    assert 'raw == "/api/watch"' in src and '"/api/watch_add", "/api/watch_del", "/api/watch_auto", "/api/watch_hist_del"' in src
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
 def test_the_browser_draws_escapes_and_posts(box, tmp_path):
     data = {"ok": True, "rows": [{"id": "a1", "text": "<b>x", "now": "90", "hit": True, "sub": "s"}, {"id": "b2", "text": "y", "now": "—", "hit": False, "sub": "s"}],
-            "auto": [{"k": "tw", "name": "대만", "on": True}, {"k": "ex", "name": "수출", "on": False}], "hist": [{"at": "t", "text": "울림"}], "chat": "채팅 없음"}
+            "auto": [{"k": "tw", "name": "대만", "on": True}, {"k": "ex", "name": "수출", "on": False}], "hist_n": 41, "hist": [{"id": "h<1", "at": "t", "text": "울림"}], "chat": "채팅 없음"}
     html = page.render()
     js = html[html.rindex("<script>") + 8:html.rindex("</script>")]
     h = tmp_path / "h.js"
@@ -373,8 +407,9 @@ global.fetch=(p,o)=>{calls.push([p,o.method||'GET',o.body||'']);return Promise.r
 (async()=>{const w=()=>new Promise(r=>setTimeout(r,5));await w();
 el('#al-in').value=' 환율 1500 위 ';L['#al-formsubmit']({preventDefault(){}});await w();const m1=el('#al-msg').textContent,v=el('#al-in').value;
 L.click({target:{closest:s=>s=='[data-del]'?{getAttribute:()=>'a1'}:null}});await w();
+L.click({target:{closest:s=>s=='[data-hdel]'?{getAttribute:()=>'h1'}:null}});await w();
 L.change({target:{checked:true,getAttribute:()=>'ex'}});await w();
-console.log(JSON.stringify({list:el('#al-list').innerHTML,auto:el('#al-auto').innerHTML,hist:el('#al-hist').innerHTML,chat:el('#al-chat'),m1,v,m2:el('#al-msg').textContent,calls,busy:el('#al-go').disabled}))})();
+console.log(JSON.stringify({list:el('#al-list').innerHTML,auto:el('#al-auto').innerHTML,hist:el('#al-hist').innerHTML,chat:el('#al-chat'),hn:el('#al-hn').textContent,m1,v,m2:el('#al-msg').textContent,calls,busy:el('#al-go').disabled}))})();
 """ % (json.dumps(data), js), encoding="utf-8")
     p = subprocess.run(["node", str(h)], capture_output=True, text=True, timeout=30)
     assert p.returncode == 0, p.stderr[-800:]
@@ -382,6 +417,9 @@ console.log(JSON.stringify({list:el('#al-list').innerHTML,auto:el('#al-auto').in
     assert "&lt;b&gt;x" in g["list"] and "<b>x" not in g["list"] and g["list"].count("닿음") == 1 and g["auto"].count("checked") == 1 and "울림" in g["hist"]
     assert g["chat"]["textContent"] == "채팅 없음" and not g["chat"]["hidden"] and (g["m1"], g["v"], g["m2"], g["busy"]) == ("걸었습니다", "", "사유", False)
     assert ["api/watch_add", "POST", '{"text":"환율 1500 위"}'] in g["calls"] and ["api/watch_del", "POST", '{"id":"a1"}'] in g["calls"]
+    assert ["api/watch_hist_del", "POST", '{"id":"h1"}'] in g["calls"] and 'data-hdel="h&lt;1"' in g["hist"]
+    assert g["hn"] == "41건 · 최근 t · 최근 1건만 표시"
+    assert re.search(r"<details class='al-box al-fold'><summary>울린 기록", html)                     # 기본은 접힘(open 없음)
     assert ["api/watch_auto", "POST", '{"kind":"ex","on":true}'] in g["calls"]
     used = {c for m in re.findall(r"class=[\"']([^\"']+)", html[html.index("<body>"):] + "".join(g[k] for k in ("list", "auto", "hist"))) for c in m.split()}
     css = html[:html.index("</style>")]

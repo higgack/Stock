@@ -8,6 +8,7 @@ import logging
 
 log = logging.getLogger("bot.alerts_page")
 PAGE = "alerts.html"
+HIST_MAX = 30
 NO_CHAT = "알림을 받을 텔레그램 채팅이 아직 없습니다. 봇과의 개인 대화에서 /dart_alert on 을 한 번 보내 주십시오."
 
 CSS = """
@@ -28,6 +29,8 @@ CSS = """
 .al-now{white-space:nowrap;font-variant-numeric:tabular-nums}
 .al-hit{color:var(--al-hot);font-weight:600}
 .al-x{font:inherit;font-size:12.5px;color:var(--fg-soft);background:none;border:0;cursor:pointer;padding:4px 6px}
+.al-fold summary{cursor:pointer;font-size:15px;font-weight:700}
+.al-fold summary small{font-weight:400;font-size:12.5px;color:var(--fg-soft)}
 .al-empty{color:var(--fg-soft);margin:0}
 .al-sw{display:flex;gap:8px;align-items:center;padding:6px 0;cursor:pointer}
 .al-box li{margin:3px 0;font-size:13.5px}
@@ -57,7 +60,8 @@ function draw(d){
  $('#al-list').innerHTML=d.rows.length?d.rows.map(function(r){
   return '<div class="al-row"><div class="al-main"><b>'+esc(r.text)+'</b><small>'+esc(r.sub)+'</small></div><div class="al-now'+(r.hit?' al-hit':'')+'">'+esc(r.now)+(r.hit?' · 닿음':'')+'</div><button class="al-x" data-del="'+esc(r.id)+'" aria-label="'+esc(r.text)+' 삭제">삭제</button></div>'}).join(''):'<p class="al-empty">아직 건 조건이 없습니다. 위 칸에 한 문장으로 적어 보십시오.</p>';
  $('#al-auto').innerHTML=d.auto.map(function(a){return '<label class="al-sw"><input type="checkbox" data-auto="'+esc(a.k)+'"'+(a.on?' checked':'')+'> <span>'+esc(a.name)+'</span></label>'}).join('');
- $('#al-hist').innerHTML=d.hist.length?d.hist.map(function(h){return '<div class="al-row"><div class="al-main">'+esc(h.text)+'<small>'+esc(h.at)+'</small></div></div>'}).join(''):'<p class="al-empty">아직 울린 알림이 없습니다.</p>';
+ $('#al-hist').innerHTML=d.hist.length?d.hist.map(function(h){return '<div class="al-row"><div class="al-main">'+esc(h.text)+'<small>'+esc(h.at)+'</small></div><button class="al-x" data-hdel="'+esc(h.id)+'" aria-label="'+esc(h.text)+' 기록 지우기">지우기</button></div>'}).join(''):'<p class="al-empty">아직 울린 알림이 없습니다.</p>';
+ $('#al-hn').textContent=d.hist.length?d.hist_n+'건 · 최근 '+d.hist[0].at+(d.hist_n>d.hist.length?' · 최근 '+d.hist.length+'건만 표시':''):'없음';
  $('#al-chat').textContent=d.chat||'';$('#al-chat').hidden=!d.chat;
 }
 function load(){return call('api/watch').then(draw).catch(function(){$('#al-list').innerHTML='<p class="al-empty">'+down()+'</p>'})}
@@ -68,8 +72,9 @@ function add(){
 }
 $('#al-form').addEventListener('submit',function(e){e.preventDefault();add()});
 document.addEventListener('click',function(e){
- var c=e.target.closest('[data-ex]'),x=e.target.closest('[data-del]');
+ var c=e.target.closest('[data-ex]'),x=e.target.closest('[data-del]'),h=e.target.closest('[data-hdel]');
  if(c){$('#al-in').value=c.textContent;$('#al-in').focus()}
+ if(h){h.disabled=true;$('#al-hmsg').textContent='';call('api/watch_hist_del',{id:h.getAttribute('data-hdel')}).then(function(d){$('#al-hmsg').textContent=d.ok?'':d.why;return load()}).catch(function(){h.disabled=false;$('#al-hmsg').textContent=down()})}
  if(x&&confirm('이 조건을 지울까요?'))call('api/watch_del',{id:x.getAttribute('data-del')}).then(function(d){msg.textContent=d.ok?'지웠습니다.':d.why;return load()}).catch(function(){msg.textContent=down()});
 });
 document.addEventListener('change',function(e){
@@ -96,7 +101,7 @@ def render() -> str:
             f"<div class='al-chips'>{chips}</div><p class='al-msg' id='al-msg' role='status'></p><p class='al-msg al-hit' id='al-chat' hidden></p></section>"
             "<section class='al-box'><h2>지켜보는 조건</h2><div id='al-list'><p class='al-empty'>불러오는 중입니다…</p></div></section>"
             "<section class='al-box'><h2>자동 요약</h2><p class='al-empty'>새 자료가 나오면 조건 없이도 보냅니다. 보유·관심종목과 이어지는 것이 맨 위에 옵니다.</p>"
-            "<div id='al-auto'></div></section><section class='al-box'><h2>울린 기록</h2><div id='al-hist'></div></section>"
+            "<div id='al-auto'></div></section><details class='al-box al-fold'><summary>울린 기록 <small id='al-hn'></small></summary><p class='al-msg' id='al-hmsg' role='status'></p><div id='al-hist'></div></details>"
             f"{GUIDE}</div><script>{JS}</script></body></html>")
 
 
@@ -124,9 +129,10 @@ def api_list() -> dict:
     ws = wl.all_watches()
     old = [{"id": w["id"], "text": f"{w.get('ticker')} {' '.join(w.get('conditions') or [])}", "now": "", "hit": bool(w.get("fired")), "sub": "기호 조건 · 30분마다 확인"}
            for w in ws if not w.get("data")]
+    hist = [a for a in wl.load_alerts(100_000) if isinstance(a, dict)]
     off = set(dd.load_state().get("off") or [])
     return {"ok": True, "rows": [_row(w) for w in ws if w.get("data")] + old, "auto": [{"k": k, "name": n, "on": k not in off} for k, n in dd.KINDS.items()],
-            "hist": [{"at": str(a.get("ts") or "")[:16].replace("T", " "), "text": f"{a.get('ticker') or ''} {' · '.join(a.get('hits') or [])}".strip()} for a in wl.load_alerts(30)],
+            "hist_n": len(hist), "hist": [{"id": wl.alert_id(a), "at": str(a.get("ts") or "")[:16].replace("T", " "), "text": f"{a.get('ticker') or ''} {' · '.join(a.get('hits') or [])}".strip()} for a in hist[:HIST_MAX]],
             "chat": "" if dd.chat() else NO_CHAT}
 
 
@@ -144,5 +150,8 @@ def api_post(path: str, p: dict) -> dict:
         w = next((x for x in wl.all_watches() if x.get("id") == str(p.get("id") or "")), None)
         n = wl.remove_watch(w["chat_id"], w["id"]) if w else 0
         return {"ok": bool(n)} | ({} if n else {"why": "이미 지워진 조건입니다."})
+    if path == "/api/watch_hist_del":
+        n = wl.remove_alert(str(p.get("id") or ""))
+        return {"ok": bool(n)} | ({} if n else {"why": "이미 지워진 기록입니다."})
     dd.set_on(str(p.get("kind") or ""), p.get("on") is True)
     return {"ok": True}

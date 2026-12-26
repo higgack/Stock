@@ -1312,7 +1312,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_data_qa_post()
         if self.path in ("/api/expert_ask", "/api/expert_qa_delete"):
             return self._handle_expert_post()
-        if self.path in ("/api/watch_add", "/api/watch_del", "/api/watch_auto"):
+        if self.path in ("/api/watch_add", "/api/watch_del", "/api/watch_auto", "/api/watch_hist_del"):
             return self._handle_watch(self.path)
         if self.path != "/api/delete":
             self.send_error(404, "Not Found")
