@@ -123,6 +123,15 @@ route();
 """
 
 
+# 🎂 AI 5단 안의 화면 묶음 — 메인에는 'AI 5단' 하나만 두고 여기서 오간다(사용자 2026-12-26 "대시보드가 너무 많이 생겼어").
+TABS = [("ai_stack.html", "🎂 전체"), ("ai_layer1.html", "1층 에너지"), ("ai_layer2.html", "2층 칩"), ("ai_layer3.html", "3층 인프라"), ("ai_layer4.html", "4층 모델"),
+        ("ai_layer5.html", "5층 응용·에이전트"), ("humanoid.html", "🤖 휴머노이드"), ("agents.html", "🕸️ 에이전트 겹침"), ("memory_cycle.html", "🔁 메모리 사이클"), ("ask.html", "💬 자료 질문")]
+
+
+def tabs(page: str) -> str:
+    return "<div class='lay'>" + "".join(f"<a href='{p}'{' class=on' if p == page else ''}>{n}</a>" for p, n in TABS) + "</div>"
+
+
 def shell(title: str, body: str, css: str = "") -> str:
     from bot.tw_revenue_page import CSS as BASE
     from bot.tw_revenue_page import THEME_JS

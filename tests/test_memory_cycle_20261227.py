@@ -18,7 +18,13 @@ NOW = datetime(2026, 12, 26, 12, 0, tzinfo=mc.KST)
 
 @pytest.fixture
 def box(tmp_path, monkeypatch):
+    from bot import tw_revenue as tr
+    from trade import customs
+    from trade import export_flow as ef
+    monkeypatch.setattr(customs, "DEFAULT_DB", tmp_path / "none" / "customs.db")
     monkeypatch.setattr(mc, "db_path", lambda: tmp_path / "m.db")
+    monkeypatch.setattr(tr, "db_path", lambda: tmp_path / "none" / "tw.db")                  # 앞 테스트가 만든 DB 를 읽지 않게
+    monkeypatch.setattr(ef, "db_path", lambda: tmp_path / "none" / "ef.db")
     return tmp_path
 
 

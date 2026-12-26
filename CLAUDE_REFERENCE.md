@@ -1351,6 +1351,15 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 설치가 google-cloud-aiplatform 를 끌어와 **protobuf 7→6 다운그레이드**(양 venv)
 — Gemini 외 이상 동작 시 1순위 의심.
 
+## 🔢 10년 재무 — TenQ 방식 개편 1단계 (2026-12-27)
+
+사용자가 TenQ(개인이 만든 주식 분석 도구, 14쪽 소개) 화면을 주며 "이미 어느정도는 우리쪽에서도 하고 있는거야 … 우리쪽에 좀 부족한게 숫자쪽이랑 컨콜쪽". 일곱 걸음 = 일정 → 발표 → 컨콜 → 숫자 → 비교 → 흐름 → 기록.
+- `bot/longfin.py`(수집·계산·검산) · `longfin_page.py`(종목 화면 '10년 재무' 탭) · `GET /api/longfin?ticker=`. 저장 `~/.tradingagents/longfin/<종목>.json` 12시간.
+- 원천: 미국 SEC companyfacts · 한국 DART(`get_normalized_financials` 11년 + `get_quarterly_series` 16분기) · 대만 FinMind · 그 밖 야후. 공시 원본이 막히면 야후로, 사유를 표에.
+- 규칙: 비율은 저장하지 않는다 · 계산값은 `*` · 기간마다 나중에 낸 값, 4분기 뺄셈만 처음 낸 값끼리 · 분할은 보고서를 낸 날 기준 · 표 아래에 검산 세 가지.
+- 엔비디아 FY2016~2026 이 TenQ 화면의 숫자(매출·영업이익·EBITDA·순이익)와 일치. 엔비디아 FY2021 이전 설비투자처럼 표준 이름으로 내지 않은 칸은 비워 둔다.
+- DART 계정 다섯(현금성자산·매출채권·장기차입금·배당금지급·감가상각비)을 `dart_client` 에 더해 재무 캐시 14판.
+
 ## 💬 자료 질문란 (2026-12-27)
 
 `bot/data_qa.py` · `data_qa_page.py` → `ask.html`. 질문 → 코드가 저장된 화면의 자료(각 화면의 `<script id='data'>`, 한국 수출은 DB)에서 가까운 것을 골라 번호를 붙임 → Claude Sonnet(구독), 못 쓰면 Gemini Pro(`data_qa` 비용) → 번호·숫자를 다시 대조해 저장(`~/.tradingagents/data_qa.json`, 100개).

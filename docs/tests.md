@@ -3221,6 +3221,19 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 
 못 보는 것: 회사 티커가 지금도 거래되는지 — `python -m bot.consumer_trends --tickers` 로 본다.
 
+## 🔢 10년 재무 (`tests/test_longfin_20261227.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 분기 단독·누적 어느 쪽으로 내도 같은 분기 값 · 우리가 뺀 값만 `*` | `test_quarters_are_made_…` |
+| 최근 열두 달 합을 회계연도로 읽지 않는다 · 법인이 바뀐 옛 해는 남긴다 | `test_twelve_month_…` · `test_years_reported_…` |
+| 분할은 그 전에 낸 보고서에만 | `test_splits_reach_…` |
+| 고쳐 낸 연간에서 고치기 전 분기를 빼지 않는다 | `test_a_renamed_line_…` |
+| 한국 순이익은 한 종류로만, 어느 쪽인지 말한다 | `test_korea_uses_…` |
+| 원천이 막히면 옛 저장분 또는 야후 + 사유 | `test_saved_tables_…` · `test_a_blocked_…` |
+
+실측(2026-12-26): 미국 12종의 SEC 원본으로 검산. 못 보는 것: 한국 계정 이름이 회사마다 다른 경우 — 서버에서 `python -m bot.longfin <종목>`.
+
 ## 💬 자료 질문란 (`tests/test_data_qa_20261227.py`)
 
 | 계약 | 테스트 |

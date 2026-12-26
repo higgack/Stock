@@ -10,7 +10,7 @@ JS = cp.JS
 
 
 def render(d: dict) -> str:
-    nav = "<div class='lay'><a href='ai_stack.html'>🎂 AI 5단</a><a href='ai_layer5.html'>5층 응용·에이전트</a></div>"
+    nav = cp.tabs(PAGE)
     return cp.render(d, MAP.T, sub="어느 부위를 누가 맡고, 납품이 어디까지 왔나", market=MARKET, hint="삼현, 테슬라, 2049", nav=nav)
 
 

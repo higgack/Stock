@@ -58,7 +58,7 @@ load();
 
 def render() -> str:
     ex = "".join(f"<button type='button' data-ex='1'>{html.escape(x)}</button>" for x in EX)
-    return cp.shell("💬 자료 질문", (f"<h1>💬 자료 질문</h1><p class='sub'>모아 둔 숫자에게 묻습니다. 답마다 어느 자료를 썼는지 번호로 적습니다</p>{GUIDE}"
+    return cp.shell("💬 자료 질문", (f"<h1>💬 자료 질문</h1><p class='sub'>모아 둔 숫자에게 묻습니다. 답마다 어느 자료를 썼는지 번호로 적습니다</p>{cp.tabs(PAGE)}{GUIDE}"
                                  f"<div class='card ask'><textarea id='q' maxlength='500' aria-label='질문' placeholder='예: 대만 월매출로 보면 삼성전기는 어떤가'></textarea><div class='go'><button type='button' id='send'>묻기</button><span id='msg' class='note' aria-live='polite'></span></div><div class='ex'>{ex}</div></div>"
                                  f"<div id='list'><p class='empty'>불러오는 중입니다.</p></div><script>{JS}</script>"), CSS)
 

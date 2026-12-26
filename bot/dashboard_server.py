@@ -1112,6 +1112,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         # 풋볼필드). 무료·LLM 0. 탭 클릭 lazy fetch.
         if self.path.split("?", 1)[0] == "/api/vlab":
             return self._handle_vlab_api()
+        # /api/longfin?ticker=.. — 10년 재무 탭(공시 원본, 무과금)
+        if self.path.split("?", 1)[0] == "/api/longfin":
+            return self._handle_longfin_api()
         # /api/quarterly?ticker=..[&run=1] — 분기실적 탭(KR). DART 분기 숫자·
         # 인포그래픽(무료) + run=1 시 성장동력/리스크 요약(Gemini 1콜, 분기당
         # 1회 캐시). technical 과 동일 비용 게이트.
@@ -1801,6 +1804,19 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         except Exception as exc:
             log.warning("quarterly_api: failed — %s", exc)
             self._reply_json(500, {"ok": False, "error": "internal"})
+
+    def _handle_longfin_api(self) -> None:
+        import urllib.parse as _uparse
+        ticker = (_uparse.parse_qs(_uparse.urlparse(self.path).query).get("ticker", [""])[0] or "").strip().upper()
+        if not _TICKER_RE.match(ticker):
+            return self._reply_json(400, {"ok": False, "error": "종목 주소가 올바르지 않습니다"})
+        try:
+            from bot.longfin_page import api
+            from bot.singleflight import once
+            self._reply_json(200, once(f"longfin:{ticker}", lambda: api(ticker)))
+        except Exception as exc:
+            log.warning("longfin_api: %s 실패", ticker, exc_info=True)
+            self._reply_json(500, {"ok": False, "error": f"서버 오류({type(exc).__name__})"})
 
     def _handle_vlab_api(self) -> None:
         """가치평가 랩 탭. ?ticker= → {"ok", "html"}. 읽기 전용 GET.

@@ -6,7 +6,7 @@ import html
 from bot import ai_stack as st
 from bot import chain_page as cp
 from bot.ai_layers import LAYERS
-from bot.feed_health import note
+from bot.feed_health import last, note
 
 HINT = {1: "효성중공업, 메타, VST", 2: "한미반도체, 엔비디아, MU", 3: "LG전자, 아마존, 2382", 4: "네이버, 앤트로픽, SNOW", 5: "엠로, 팔란티어, 에이전트"}
 e = html.escape
@@ -43,7 +43,7 @@ def _p(v: float | None) -> str:
 
 
 def nav(no: int) -> str:
-    return "<div class='lay'><a href='ai_stack.html'>🎂 전체</a>" + "".join(f"<a href='ai_layer{y.no}.html'{' class=on' if y.no == no else ''}>{y.no}층 {e(y.topic.title.split('· ', 1)[1])}</a>" for y in LAYERS) + "<a href='humanoid.html'>🤖 휴머노이드</a></div>"
+    return cp.tabs(f"ai_layer{no}.html" if no else "ai_stack.html")
 
 
 def _verdict(rows: list[dict]) -> str:
@@ -74,7 +74,7 @@ def render(d: dict) -> str:
     news = "".join(f"<div class='card'><div class='hd'><h2>{r['emoji']} {r['no']}층 {e(r['name'])}</h2><a class='link' href='ai_layer{r['no']}.html'>자세히 →</a></div>"
                    + "".join(f"<div class='nw'><span class='vd {x['s']}'>{e(st.STAGES[x['s']])}</span> <a class='link' href='ai_layer{r['no']}.html#c={e(x['t'])}'>{e(x['n'])}</a> <small>{x['ym'][2:4]}년 {int(x['ym'][5:])}월</small><p>{e(x['x'])} <a class='link' target='_blank' rel='noopener noreferrer' href='{e(x['u'])}'>원문</a></p></div>" for x in r["news"])
                    + "</div>" for r in rows)
-    return cp.shell("🎂 AI 5단", (f"<h1>🎂 AI 5단 케이크</h1><p class='sub'>에너지부터 에이전트까지, 돈이 어느 층에서 늘고 있나 · {e(note('ai_stack'))}</p>{nav(0)}<p class='lead'><b>{e(_verdict(d['rows']))}</b></p>{GUIDE}<div class='cake'>{cake}</div>"
+    return cp.shell("🎂 AI 5단", (f"<h1>🎂 AI 5단 케이크</h1><p class='sub'>에너지부터 에이전트까지, 돈이 어느 층에서 늘고 있나 · {e(note('ai_stack') if last('ai_stack') else '첫 자동 갱신은 월요일 07:30')}</p>{nav(0)}<p class='lead'><b>{e(_verdict(d['rows']))}</b></p>{GUIDE}<div class='cake'>{cake}</div>"
                                  f"<div class='card'><div class='hd'><h2>층별 매출 성장</h2><small class='flat'>상장사 매출 전년비의 가운데값</small></div><div class='scroll'><table><thead><tr><th>층</th><th>전체</th><th>+20% 넘는 비중</th><th>한국</th><th>미국</th><th class='l'>4주 전 대비</th></tr></thead><tbody>{table}</tbody></table></div></div>"
                                  f"{cap}<h2>한국·미국 최근 근거</h2>{news}<details class='guide'><summary>이번 주 AI 조사 결과</summary><ul>{scans}</ul></details>"), CSS)
 
