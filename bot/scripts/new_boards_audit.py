@@ -179,6 +179,27 @@ def _st():
     return [(f"{no}층 ", c) for no, c in CHAINS.items()]
 
 
+def _ind():
+    from bot.industry import ALL
+    return [(f"{c.T.title} ", c) for c in ALL.values()]
+
+
+def industry(now):
+    from bot import industry as ind
+    at, info, bad = _chain("industry", _ind)(now)
+    want = _back(now, 1 if now.day >= 18 else 2)                 # 관세청 확정치는 다음 달 15일
+    for c in ind.ALL.values():
+        p = ind.pulse(c.payload(now))
+        info += f" · {c.T.title} 이익률 {p['m']}곳"
+        if c.Y.margin:
+            d = ind.prices(c.Y)
+            n = sum(r["sp"] is not None for r in d["rows"]) if d else 0
+            info += f" 마진 {n}/{len(c.Y.margin.items)}개({d['ym'] if d else '없음'})"
+            if n < len(c.Y.margin.items) * .7 or d["ym"] < want:
+                bad.append(f"{c.T.title} 제품 마진이 {n}개·{d['ym'] if d else '없음'}까지뿐입니다({want}까지 나와 있을 때입니다)")
+    return at, info, bad
+
+
 def _ag():
     from bot.agents import MAP
     return [("", MAP)]
@@ -287,6 +308,7 @@ BOARDS = (
     Board("🤖 휴머노이드", "humanoid", "humanoid.html", 200, _chain("humanoid", _hm)),
     Board("🎂 AI 5단", "humanoid", "ai_stack.html", 200, _chain("ai_stack", _st)),
     Board("🕸 에이전트 겹침", "humanoid", "agents.html", 200, _chain("agents", _ag)),
+    Board("🏭 산업분석", "industry", "industry.html", 26, industry),
     Board("🎙 컨콜", "calls", "calls.html", 50, calls),
     Board("📊 실적 발표 결과", "earn-results", "earnings_results.html", 26, results),
     Board("🎯 증권사 목표가", "targets", "targets.html", 26, targets),

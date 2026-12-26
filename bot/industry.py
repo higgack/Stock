@@ -1,0 +1,301 @@
+"""🏭 산업분석 — 산업마다 '누가 무엇을 만들고, 마진이 넓은가, 설비가 늘고 주는가' 를 같은 틀(`bot.chain_map`)로 본다.
+
+목록은 `bot.industry_catalog`(등록부)와 산업별 파일(`bot.industry_petro` …)에 있다. 날마다 07:45 에 화면을 다시 그리고(외부 호출 0),
+수요일에만 원문 대조·공시·회사 실적·새 소식 찾기(Claude 구독, 산업마다 한 번)를 한다. 단가는 `trade.unit_price` 가 관세청에서 받아 둔 것을 읽는다.
+
+  cd ~/stock && .venv/bin/python -m bot.industry --check
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import re
+import sqlite3
+import statistics
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from bot.chain_map import KST, RANK, STAGES, Chain, _meta, digest_all
+from bot.industry_catalog import Industry, Margin, industries
+
+log = logging.getLogger("bot.industry")
+SCAN_DAY = 2                      # 수요일 — 월(AI 5단·전문가뷰), 화·금(공급망 트래커)과 겹치지 않게
+FIRST = "2015-01"
+MIN_KG = 500_000                  # 한 달 수출이 이보다 적으면 단가가 몇 건에 흔들려 값으로 쓰지 않는다
+MIN_N = 5
+
+
+class IndustryChain(Chain):
+    """매출과 함께 영업이익도 남긴다 — 원가 산업은 매출 증가가 값이 오른 탓일 수 있다."""
+
+    def __init__(self, y: Industry):
+        super().__init__(y.topic)
+        self.Y, self.LABELS, self.STEPS = y, STAGES | y.labels, y.steps
+        self._says = {k: re.compile(v, re.I) for k, v in y.says.items()}
+
+    def grade(self, quote: str, stage: str) -> str:                      # type: ignore[override]
+        for s in ("sales", "order", "test"):
+            if RANK[stage] >= RANK[s] and self._says[s].search(quote):
+                return s
+        return "plan"
+
+    def num_path(self) -> Path:
+        return Path.home() / ".tradingagents" / "industry" / "num.db"
+
+    def num_connect(self) -> sqlite3.Connection:
+        con = super().num_connect()
+        con.execute("CREATE TABLE IF NOT EXISTS op(tk TEXT PRIMARY KEY, label TEXT, op REAL, rev REAL, op0 REAL, rev0 REAL, at TEXT)")
+        return con
+
+    def numbers(self, tk: str) -> tuple:
+        """매출 한 줄을 돌려주고 같은 표의 영업이익을 따로 적는다."""
+        rows = quarters(tk)
+        cur, old = rows[0], rows[1]
+        con = self.num_connect()
+        try:
+            with con:
+                if cur[2] is not None:
+                    con.execute("INSERT OR REPLACE INTO op VALUES(?,?,?,?,?,?,?)", (tk, cur[0], cur[2], cur[1], old[2] if old else None, old[1] if old else None, datetime.now(KST).isoformat(timespec="minutes")))
+                else:                                                    # 새 분기에 영업이익 칸이 없으면 옛 분기 값이 남아 매출과 짝이 안 맞는다
+                    con.execute("DELETE FROM op WHERE tk=?", (tk,))
+        finally:
+            con.close()
+        from bot.consumer_growth import pct
+        return cur[0], cur[1], cur[3], pct(cur[1], old[1]) if old else None, cur[4]
+
+    def payload(self, now: datetime | None = None) -> dict:
+        d = super().payload(now)
+        con = self.num_connect()
+        try:
+            op = {r[0]: r[1:] for r in con.execute("SELECT tk, label, op, rev, op0, rev0 FROM op")}
+        finally:
+            con.close()
+        for c in d["cos"]:
+            r = op.get(c["t"])
+            c["op"] = None if not r or not r[2] else [r[0], r[1], round(r[1] / r[2] * 100, 1), round(r[3] / r[4] * 100, 1) if r[3] is not None and r[4] else None]
+        return d
+
+
+def quarters(tk: str) -> tuple:
+    """(최근 분기, 한 해 전 같은 분기 또는 None) — 각각 (기간, 매출, 영업이익, 통화, 출처)."""
+    if tk.endswith((".KS", ".KQ")):
+        from bot.dart_client import dart_ready, get_dart
+        from bot.dart_quarterly import get_quarterly_series
+        dart = get_dart()
+        if not dart_ready(dart):
+            raise LookupError("DART 인증키 없음")
+        qs = [q for q in get_quarterly_series(dart, tk, n=5) or [] if (q.get("financials") or {}).get("매출")]
+        if not qs:
+            raise LookupError("분기 매출 없음")
+
+        def row(q):
+            f = q["financials"]
+            return q["label"], float(f["매출"]), None if f.get("영업이익") is None else float(f["영업이익"]), "KRW", "DART"
+        q = qs[-1]
+        old = next((p for p in qs if (p["year"], p["quarter"]) == (q["year"] - 1, q["quarter"])), None)
+        return row(q), row(old) if old else None
+    import yfinance as yf
+    t = yf.Ticker(tk)
+    df = t.quarterly_income_stmt
+    if df is None or df.empty or "Total Revenue" not in df.index:
+        raise LookupError("분기 매출 없음")
+    rev = {d.date(): float(v) for d, v in df.loc["Total Revenue"].items() if v == v}
+    ops = {d.date(): float(v) for d, v in df.loc["Operating Income"].items() if v == v} if "Operating Income" in df.index else {}
+    if not rev:
+        raise LookupError("분기 매출 없음")
+    e = max(rev)
+    o = next((d for d in rev if 350 <= (e - d).days <= 380), None)
+    cur = str((t.fast_info or {}).get("currency") or "")
+    return (e.strftime("%Y-%m"), rev[e], ops.get(e), cur, "Yahoo"), (o.strftime("%Y-%m"), rev[o], ops.get(o), cur, "Yahoo") if o else None
+
+
+ALL: dict[str, IndustryChain] = {y.key: IndustryChain(y) for y in industries()}
+
+
+# ── 마진 ─────────────────────────────────────────────────────────────
+def _months(a: str, b: str) -> list[str]:
+    out, (y, m) = [], (int(a[:4]), int(a[5:]))
+    while f"{y}-{m:02d}" <= b:
+        out.append(f"{y}-{m:02d}")
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+    return out
+
+
+def _unit(rows: list[dict[str, tuple[int, int]]], ms: list[str]) -> list[float | None]:
+    """달마다 톤당 달러. 여러 품목이면 금액·중량을 더해서 나눈다."""
+    out: list[float | None] = []
+    for m in ms:
+        u, k = sum(r.get(m, (0, 0))[0] for r in rows), sum(r.get(m, (0, 0))[1] for r in rows)
+        out.append(round(u / k * 1000) if k >= MIN_KG else None)
+    return out
+
+
+def margins(mg: Margin, got: dict) -> dict | None:
+    """제품 수출단가 − 원료 수입단가. 원료가 있는 가장 최근 달이 기준이고, 그 달 값이 없는 제품은 비워 둔다."""
+    base = got.get(mg.code) or {}
+    ym = max((m for m, (_u, k) in base.items() if k >= MIN_KG), default="")
+    if not ym:
+        return None
+    ms = _months(FIRST, ym)
+    b = _unit([base], ms)
+    rows = []
+    for p in mg.items:
+        v = _unit([got.get(("exp", c)) or {} for c in p.codes], ms)
+        sp = [None if x is None or y is None else x - y for x, y in zip(v, b, strict=True)]
+        old = [x for x in sp if x is not None]
+        at = (lambda s, n: s[-1 - n] if len(s) > n else None)
+        now, was = at(sp, 0), at(sp, 12)
+
+        def ch(n, v=v):
+            x, y = at(v, 0), at(v, n)
+            return round((x - y) / y * 100, 1) if x is not None and y else None
+        rows.append({"k": p.key, "g": p.group, "n": p.name, "p": p.part, "v": v, "now": at(v, 0), "m": ch(1), "y": ch(12), "sp": now, "sp0": was,
+                     "pos": round(sum(x < now for x in old) / (len(old) - 1) * 100) if now is not None and len(old) >= 36 else None,
+                     "avg": round(statistics.mean(old)) if len(old) >= 36 else None})
+    if not any(r["now"] is not None for r in rows):
+        return None
+    return {"base": mg.base, "note": mg.note, "ms": ms, "b": b, "ym": ym, "rows": rows, "say": verdict(mg.base, rows)}
+
+
+def verdict(base: str, rows: list[dict]) -> str:
+    xs = [r for r in rows if r["avg"] is not None and r["sp"] is not None]
+    if len(xs) < MIN_N:
+        return "제품 단가를 아직 모으는 중입니다."
+    lo = sum(r["sp"] < r["avg"] for r in xs)
+    s = f"{len(xs)}개 제품 가운데 {lo}개의 마진이 2015년 이후 평균보다 좁습니다."
+    ys = [r for r in xs if r["sp0"] is not None]
+    if ys:
+        up, dn = max(ys, key=lambda r: r["sp"] - r["sp0"]), min(ys, key=lambda r: r["sp"] - r["sp0"])
+        if up["sp"] > up["sp0"]:
+            s += f" 1년 전보다 가장 넓어진 제품은 {up['n']}({up['sp'] - up['sp0']:+,}달러)"
+            s += f", 가장 좁아진 제품은 {dn['n']}({dn['sp'] - dn['sp0']:+,}달러)입니다." if dn["sp"] < dn["sp0"] else "입니다."
+        else:
+            s += f" 1년 전보다 넓어진 제품이 없고, 가장 좁아진 것은 {dn['n']}({dn['sp'] - dn['sp0']:+,}달러)입니다."
+    return s
+
+
+def prices(y: Industry) -> dict | None:
+    if not y.margin:
+        return None
+    from trade.unit_price import read
+    try:
+        return margins(y.margin, read([y.margin.code, *(("exp", c) for p in y.margin.items for c in p.codes)]))
+    except sqlite3.Error as exc:
+        log.warning("industry: 단가를 못 읽었습니다(%s)", exc)
+        return None
+
+
+# ── 산업 하나의 요약(모아 보는 화면) ────────────────────────────────────
+def pulse(d: dict) -> dict:
+    """매출 전년비·영업이익률의 가운데값, 적자 회사 수. 다섯 곳이 안 되면 비운다."""
+    ys = [c["num"][3] for c in d["cos"] if c["num"] and c["num"][3] is not None]
+    pair = [(c["op"][2], c["op"][3]) for c in d["cos"] if c["op"] and c["op"][3] is not None]
+    med = lambda s: round(statistics.median(s), 1) if len(s) >= MIN_N else None          # noqa: E731
+    return {"n": len(d["cos"]), "rev": med(ys), "op": med([a for a, _b in pair]), "op0": med([b for _a, b in pair]), "m": len(pair),
+            "red": sum(a < 0 for a, _b in pair), "red0": sum(b < 0 for _a, b in pair)}
+
+
+def news(d: dict, n: int = 4) -> list[dict]:
+    """한국·미국 회사의 최근 근거. 같은 원문은 한 번만."""
+    xs = sorted(((x, c) for c in d["cos"] if c["m"] in ("KR", "US") for x in c["c"] if x["s"] and x["s"] != "rb"), key=lambda t: (t[0]["ym"], RANK[t[0]["s"]]), reverse=True)
+    out, seen = [], set()
+    for x, c in xs:
+        if x["u"] not in seen:
+            seen.add(x["u"])
+            out.append({"t": c["t"], "n": c["n"], "s": x["s"], "ym": x["ym"], "x": x["x"], "u": x["u"]})
+    return out[:n]
+
+
+# ── 실행 ─────────────────────────────────────────────────────────────
+def due(c: Chain, now: datetime) -> bool:
+    """이 산업의 조사를 오늘 할까 — 수요일이거나, 처음이거나, 여드레 넘게 못 했거나, 지난번에 실패했을 때."""
+    con = c.connect()
+    try:
+        at, said = _meta(con, "at"), _meta(con, "scan")
+    finally:
+        con.close()
+    return now.weekday() == SCAN_DAY or not at or now - datetime.fromisoformat(at) > timedelta(days=8) or "못했습니다" in said
+
+
+def _seen(c: Chain) -> str:
+    con = c.connect()
+    try:
+        return _meta(con, "dart_at")
+    finally:
+        con.close()
+
+
+def sync(*, out=print, now: datetime | None = None, redraw=lambda: None, ask=None, get=None, num=None, items=None) -> int:
+    """오늘 조사할 산업만. 돌린 산업 수."""
+    now, n = now or datetime.now(KST), 0
+    todo = [c for c in ALL.values() if due(c, now)]
+    if todo and items is None:                                   # 공시 보관함은 한 번만 읽는다
+        from bot.dart_feed import load_all_archives
+        try:
+            items = [x for v in load_all_archives(400 if any(not _seen(c) for c in todo) else 30).values() for x in v]
+        except Exception:                                        # noqa: BLE001 — 공시를 못 읽어도 나머지는 한다
+            log.exception("industry: 공시 보관함을 못 읽었습니다")
+    for c in todo:
+        kw = {k: v for k, v in (("ask", ask), ("get", get), ("items", items)) if v is not None}
+        try:
+            c.sync(out=lambda s, c=c: out(f"{c.T.title} — {s}"), now=now, num=num or c.numbers, **kw)
+            n += 1
+        except Exception:                                        # noqa: BLE001 — 한 산업의 오류가 다른 산업을 막지 않게
+            log.exception("industry: %s 실패", c.T.title)
+            out(f"{c.T.title} — 실패(로그 참고)")
+        redraw()
+    if not todo:
+        out("오늘은 조사하는 날이 아닙니다 — 화면만 다시 그립니다")
+    return n
+
+
+def digest(done: str) -> tuple[str, str]:
+    return digest_all(ALL, "🏭 <b>산업분석 — 이번 주 새 소식</b>\n\n", done)
+
+
+def check(out=print) -> int:
+    from bot.feed_health import note
+    out(note("industry"))
+    bad = 0
+    for k, c in ALL.items():
+        out(f"\n━━ {c.T.emoji} {c.T.title}")
+        bad += c.check(out=out) == 1
+        if c.db_path().exists():
+            p = pulse(c.payload())
+            out(f"{'✅' if p['m'] >= MIN_N else '❌'} 영업이익률 {p['m']}/{p['n']}곳 · 가운데값 {p['op']}%(1년 전 {p['op0']}%) · 적자 {p['red']}곳")
+            bad += p["m"] < MIN_N
+        if c.Y.margin:
+            d = prices(c.Y)
+            n = sum(r["sp"] is not None for r in d["rows"]) if d else 0
+            out(f"{'✅' if n >= len(c.Y.margin.items) * .7 else '❌'} 제품 마진 {n}/{len(c.Y.margin.items)}개" + (f" · {d['ym']} · {d['say']}" if d else " — 단가가 아직 없습니다: cd ~/stock-trade && .venv/bin/python -m trade.unit_price --sync"))
+            bad += n < len(c.Y.margin.items) * .7
+    return int(bad > 0)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="산업분석")
+    ap.add_argument("--sync", action="store_true")
+    ap.add_argument("--check", action="store_true", help="읽기 전용 점검")
+    a = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+    if not a.sync:
+        return check()
+    from bot.env_keys import env_key
+    from bot.industry_page import regenerate
+    env_key("DART_API_KEY")
+    regenerate()
+    n = sync(out=lambda s: print(s, flush=True), redraw=regenerate)
+    from bot.feed_health import mark
+    mark("industry")
+    if n:
+        try:
+            from bot.data_digest import deliver
+            deliver("ind", digest)
+        except Exception:                                        # noqa: BLE001 — 알림이 막혀도 화면은 그린다
+            log.exception("industry: 알림 실패")
+    print(f"화면 {regenerate()}장을 다시 그렸습니다", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

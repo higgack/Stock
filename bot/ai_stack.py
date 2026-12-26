@@ -17,7 +17,7 @@ import time
 from datetime import datetime, timedelta
 
 from bot.ai_layers import BY_NO, CAPEX, LAYERS
-from bot.chain_map import GAP, KST, RANK, STAGES, Chain, _meta          # noqa: F401 — STAGES 는 화면이 쓴다
+from bot.chain_map import GAP, KST, RANK, STAGES, Chain, _meta, digest_all          # noqa: F401 — STAGES 는 화면이 쓴다
 
 log = logging.getLogger("bot.ai_stack")
 CHAINS: dict[int, Chain] = {y.no: Chain(y.topic) for y in LAYERS}
@@ -148,28 +148,7 @@ def sync(*, out=print, now: datetime | None = None, redraw=lambda: None, ask=Non
 
 def digest(done: str) -> tuple[str, str]:
     """다섯 층의 새 근거를 한 번에. (글, 층별로 어디까지 알렸나)."""
-    try:
-        was = json.loads(done) if done else {}
-    except ValueError:
-        was = {}
-    marks, out = {}, []
-    for y in LAYERS:
-        c = CHAINS[y.no]
-        con = c.connect()
-        try:
-            text, marks[str(y.no)] = c.digest(con, was.get(str(y.no), ""), limit=4)
-        finally:
-            con.close()
-        if text:
-            out.append(text)
-    head = "🎂 <b>AI 5단 — 이번 주 새 소식</b>\n\n"
-    body = ""
-    for t in out:                                                # 텔레그램 한 통(4096자)을 넘기지 않는다
-        if len(head + body + t) > 3900:
-            body += "<i>나머지는 화면에 있습니다.</i>"
-            break
-        body += t + "\n\n"
-    return (head + body.rstrip() if out else ""), json.dumps(marks)
+    return digest_all({str(no): c for no, c in CHAINS.items()}, "🎂 <b>AI 5단 — 이번 주 새 소식</b>\n\n", done)
 
 
 def check(out=print) -> int:

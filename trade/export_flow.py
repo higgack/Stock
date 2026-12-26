@@ -170,19 +170,19 @@ def _ym(s: str) -> str:
     return s.strip().replace(".", "-")
 
 
-def _checked(kind: str, hs: str, a: str, b: str, path: Path | None) -> list[dict]:
-    """item·country — '총계' 행과 합이 맞을 때만 돌려준다. 어긋나면(행이 잘려 온 것) 기간을 반으로 나눠 다시 묻는다."""
+def _checked(kind: str, hs: str, a: str, b: str, path: Path | None, col: str = "expDlr") -> list[dict]:
+    """item·country — '총계' 행과 합(`col` — 수출은 expDlr, 수입은 impDlr)이 맞을 때만 돌려준다. 어긋나면(행이 잘려 온 것) 기간을 반으로 나눠 다시 묻는다."""
     rows = call(kind, {"strtYymm": a.replace("-", ""), "endYymm": b.replace("-", ""), "hsSgn": hs}, path=path)
     total = next((r for r in rows if r.get("year") == "총계"), None)
     body = [r for r in rows if r.get("year") != "총계"]
     if not body:
         return []
-    got = sum(_num(r.get("expDlr")) for r in body)
-    if total is not None and abs(got - _num(total.get("expDlr"))) > max(1000, got * 1e-4):
+    got = sum(_num(r.get(col)) for r in body)
+    if total is not None and abs(got - _num(total.get(col))) > max(1000, got * 1e-4):
         if a == b:
-            raise customs.CustomsAPIError(f"{a} 행 합 {got:,} 이 총계 {_num(total.get('expDlr')):,} 와 다릅니다(행이 잘려 옴)")
+            raise customs.CustomsAPIError(f"{a} 행 합 {got:,} 이 총계 {_num(total.get(col)):,} 와 다릅니다(행이 잘려 옴)")
         mid = add_months(a, len(months(a, b)) // 2 - 1)
-        return _checked(kind, hs, a, mid, path) + _checked(kind, hs, add_months(mid, 1), b, path)
+        return _checked(kind, hs, a, mid, path, col) + _checked(kind, hs, add_months(mid, 1), b, path, col)
     return body
 
 
