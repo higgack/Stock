@@ -4,13 +4,14 @@
   cd ~/stock && .venv/bin/python -m bot.scripts.fill_all --check  # 어디까지 했나(읽기 전용)
 
 배포가 한 번 자동으로 시작한다(`first-fill.service`). 순서: 무료 자료 → 산업분석 18 → AI 5단 5 → 휴머노이드 → 에이전트 → 소비 트렌드 새 후보.
-AI 는 Claude 구독만 쓴다 — 한도가 차면 다섯 시간을 기다렸다가 막힌 곳부터 잇고, 유료 Gemini 로 넘어가지 않는다. 03~09시에는 쉰다(아침 브리핑 몫). 알림은 보내지 않는다.
+AI 는 Claude 구독만 쓴다 — 한도가 차면 메시지가 적은 시각(없으면 다섯 시간)까지 기다렸다가 막힌 곳부터 잇고, 유료 Gemini 로 넘어가지 않는다. 03~09시에는 쉰다(아침 브리핑 몫). 알림은 보내지 않는다.
 정기 실행과 겹쳐도 같은 곳을 두 번 조사하지 않는다(하루에 한 번만 묻는 표시를 같이 쓴다).
 """
 from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import logging
 import re
 import subprocess
@@ -23,10 +24,11 @@ log = logging.getLogger("bot.scripts.fill_all")
 KST = timezone(timedelta(hours=9))
 FRESH = timedelta(hours=20)
 WAIT_SEC = 5 * 3600 + 300                                        # 구독 한도는 다섯 시간마다 풀린다
-ROUNDS = 5                                                       # 기다려 다시 하는 횟수 — 하루를 넘기면 남은 것은 정기 실행이 한다
+ROUNDS = 6                                                       # 기다려 다시 하는 횟수 — 하루를 넘기면 남은 것은 정기 실행이 한다
 FREE = ("bot.tw_revenue", "bot.memory_cycle", "bot.consumer_growth", "bot.earn_results", "bot.targets")
 QUIET = (3, 9)                                                   # 03~09시에는 새로 묻지 않는다 — 아침 Daily Byte·월요일 정리가 쓸 한도를 남긴다
 LIMIT = re.compile(r"limit|한도|quota|usage", re.I)
+_RESET = re.compile(r"resets\s+(?:([A-Z][a-z]{2})[a-z]*\s+(\d{1,2})(?:,|\s+at)?\s+)?(?:at\s+)?(\d{1,2})(?::(\d\d))?\s*([ap])m\s*\(Asia/Seoul\)", re.I)
 
 
 def _home() -> Path:
@@ -39,6 +41,42 @@ def maps() -> list[tuple[str, object, dict]]:
     out = [(c.T.title, c, {"num": c.numbers}) for c in industry.ALL.values()]
     out += [(f"AI 5단 {no}층", c, {}) for no, c in ai_stack.CHAINS.items()]
     return out + [("휴머노이드", humanoid.MAP, {}), ("에이전트 겹침", agents.MAP, {"items": []})]
+
+
+def resets_at(said: str, now: datetime) -> datetime | None:
+    """한도 메시지가 적은 풀리는 시각('resets 11:20pm (Asia/Seoul)' · 주간 한도는 'resets Dec 30, 3pm'). 못 읽으면 None."""
+    if not (m := _RESET.search(said)):
+        return None
+    mon, day, h, mi, ap = m.groups()
+    t = now.replace(hour=int(h) % 12 + (12 if ap.lower() == "p" else 0), minute=int(mi or 0), second=0, microsecond=0)
+    if not mon:
+        t += timedelta(days=t <= now)
+        return t if t - now <= timedelta(seconds=WAIT_SEC) else now    # 다섯 시간 한도인데 더 멀면 방금 지난 시각이다
+    try:
+        t = t.replace(month=datetime.strptime(mon.title(), "%b").month, day=int(day))
+    except ValueError:
+        return None
+    return t if t > now - timedelta(days=30) else t.replace(year=t.year + 1)
+
+
+def _waiting(at: datetime | None, name: str = "") -> None:
+    """기다리는 중이라는 표시 — `--check` 가 언제 잇는지 말하게."""
+    f = _home() / "fill_all.wait"
+    try:
+        f.write_text(json.dumps({"until": at.isoformat(), "name": name}), encoding="utf-8") if at else f.unlink(missing_ok=True)
+    except OSError as exc:
+        log.warning("fill_all: 대기 표시를 못 남겼습니다(%s)", exc)
+
+
+def running() -> bool:
+    try:
+        with (_home() / "fill_all.lock").open() as fh:
+            fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            return False
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
 
 
 def state(c, now: datetime, within: timedelta = FRESH) -> tuple[str, str]:
@@ -78,6 +116,17 @@ def free(out) -> None:
         out(f"{m} — {'끝' if rc == 0 else f'끝까지 못 함({rc}) — 정기 실행이 잇습니다'} · {time.time() - t0:.0f}초")
 
 
+def again(c) -> None:
+    """실패 뒤 네 시간 동안 다시 묻지 않는 표시를 지운다 — 한도가 풀리는 시각을 알고 기다린 것이다."""
+    from bot.chain_map import _meta
+    con = c.connect()
+    try:
+        _meta(con, "scan_at", "")
+        con.commit()
+    finally:
+        con.close()
+
+
 def survey(out, items: list, *, redraw, sleep=time.sleep, clock=lambda: datetime.now(KST)) -> list[str]:
     """지도마다 조사 한 번. 한도에 막히면 거기서 멈춰 기다렸다가 막힌 곳부터. 끝내 못 한 이름들."""
     waits = 0
@@ -92,7 +141,9 @@ def survey(out, items: list, *, redraw, sleep=time.sleep, clock=lambda: datetime
         if QUIET[0] <= now.hour < QUIET[1]:
             until = now.replace(hour=QUIET[1], minute=0, second=0, microsecond=0)
             out(f"🌙 아침 브리핑이 쓸 한도를 남기려고 {until:%H:%M}까지 쉽니다(남은 {len(todo)}곳)")
+            _waiting(until, name)
             sleep((until - now).total_seconds() + 1)
+            _waiting(None)
             continue
         try:
             c.sync(out=lambda s: out(f"{name} — {s}"), now=clock(), ask=claude_only, **kw)
@@ -104,8 +155,16 @@ def survey(out, items: list, *, redraw, sleep=time.sleep, clock=lambda: datetime
             if waits >= ROUNDS:
                 return [n for n, _c, _k in todo]
             waits += 1
-            out(f"⏸ Claude 구독 한도가 찼습니다 — {clock() + timedelta(seconds=WAIT_SEC):%m-%d %H:%M}에 {name}부터 잇습니다(남은 {len(todo)}곳)")
-            sleep(WAIT_SEC)
+            now = clock()
+            until = (resets_at(said, now) or now + timedelta(seconds=WAIT_SEC - 120)) + timedelta(minutes=2)
+            if until - now > timedelta(days=1):                  # 주간 한도 — 이 실행으로는 못 기다린다
+                out(f"⏸ Claude 주간 한도가 찼습니다 — {until:%m-%d %H:%M}에 풀립니다")
+                return [n for n, _c, _k in todo]
+            out(f"⏸ Claude 구독 한도가 찼습니다 — {until:%m-%d %H:%M}에 {name}부터 잇습니다(남은 {len(todo)}곳)")
+            _waiting(until, name)
+            sleep((until - now).total_seconds())
+            _waiting(None)
+            again(c)
             continue
         todo.pop(0)
     return []
@@ -148,7 +207,15 @@ def check(out=print) -> int:
     for n, st, said in got:
         out(f"{ {'done': '✅', 'fail': '⏸', 'todo': '⏳'}[st]} {n}{' · ' + said if said else ''}")
     n = sum(st == "done" for _n, st, _s in got)
-    out(f"이번 주에 조사한 곳 {n}/{len(got)} · {'한 번에 채우기 끝' if (_home() / 'first_fill.done').exists() else '한 번에 채우기 진행 중이거나 아직'}")
+    say = "한 번에 채우기 끝" if (_home() / "first_fill.done").exists() else "한 번에 채우기가 돌고 있지 않습니다"
+    if running():
+        say = "한 번에 채우기 도는 중"
+        try:
+            w = json.loads((_home() / "fill_all.wait").read_text(encoding="utf-8"))
+            say += f" — {datetime.fromisoformat(w['until']):%m-%d %H:%M}까지 기다렸다가 {w['name']}부터 잇습니다"
+        except (OSError, ValueError, KeyError):
+            pass
+    out(f"이번 주에 조사한 곳 {n}/{len(got)} · {say}")
     return int(n < len(got))
 
 
