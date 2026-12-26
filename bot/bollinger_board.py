@@ -43,7 +43,7 @@ _SERIES_DIR = _HOME / ".tradingagents" / "bollinger"
 MARKETS = ("KR", "US", "JP", "HK", "CN_A", "TW")
 
 # 배치 크기·간격은 52주 신고저 스캐너(`finviz_client._compute_highlow_from`)에서
-# 검증된 값 그대로. 이 보드는 3시간에 한 번 ~1,800종목을 도므로 그 스캐너
+# 검증된 값 그대로. 이 보드는 6시간에 한 번 ~1,800종목을 도므로 그 스캐너
 # (:00 슬롯 9,358종목)의 1/5 부하다.
 _CHUNK = 120
 _BATCH_GAP_SEC = 0.2
@@ -734,7 +734,7 @@ def _universe(market: str) -> tuple[dict, dict]:
             # 깃발이 안 서고 화면이 "공식 상장목록 기준" 이라고만 말했다(2026-09-09
             # VM 실측: 9일 전 목록인데 캐시 문구가 사라짐. #43·#306 두 번째 캐시
             # 층이 첫 층의 사실을 지운다). intl_universe 의 7일 캐시가 있어 평소
-            # 비용은 같고, 원천이 죽어 있을 땐 3시간마다 다시 묻는다(그래야
+            # 비용은 같고, 원천이 죽어 있을 땐 6시간마다 다시 묻는다(그래야
             # 목록 페이지 탐색·복구도 돈다).
             from bot.intl_universe import full_universe, full_universe_names
             from bot.stock_screener import _cap_by_liq
@@ -775,7 +775,7 @@ def _universe(market: str) -> tuple[dict, dict]:
         why = "유니버스 원천이 빈 목록"
         if m in ("JP", "HK"):
             why += (" — 공식 상장목록(JPX/HKEX) 조회 실패 또는 100종목 이하, "
-                    f"다음 3시간 주기에 재시도 · `--why {m}` 로 갈래 확인")
+                    f"다음 6시간 주기에 재시도 · `--why {m}` 로 갈래 확인")
         return {}, {"label": meta["label"], "reason": why}
     cap = _universe_cap(m, _DEFAULT_CAP.get(m, 300))
     if len(tickers) > cap:
@@ -1992,7 +1992,7 @@ def render_page(data: dict, now=None) -> str:
 {_NAV}
 <h1>🔋 <em>Bollinger</em> — 상단 돌파 종목수로 보는 시장 에너지</h1>
 <div class="sub">각 종목에 볼린저 밴드(20일, 2σ)를 씌워 <b>종가가 상단밴드 위에서
-마감한 종목 수</b>를 매 거래일 셉니다 · 갱신 {_h.escape(ts)} · 3시간 주기 재계산
+마감한 종목 수</b>를 매 거래일 셉니다 · 갱신 {_h.escape(ts)} · 6시간 주기 재계산
 (값은 거래일당 한 번, 종가가 확정된 뒤 바뀝니다)</div>
 <details class="guide"><summary>ℹ️ 이 보드 읽는 법</summary>
 <b>선행 지표가 아닙니다</b> — 상단 돌파 종목수는 <b>지금 시장의 에너지</b>를
@@ -2064,7 +2064,7 @@ def render_page(data: dict, now=None) -> str:
 <b>"🧩 …로 채움"이면</b> — 원천 응답에 기준일 봉이 없을 때 그 하루 종가를 시장의
 벌크 원천(한국: KRX 공식 종가)으로 채워 그날 표·카드를 만든 것입니다. 벌크 원천이
 없는 시장은 채우지 않고 그렇게 적습니다.<br>
-<b>기준일 · 잠정 · 갱신</b> — 보드는 3시간마다 갱신되지만 <b>기록은 마지막 완결
+<b>기준일 · 잠정 · 갱신</b> — 보드는 6시간마다 갱신되지만 <b>기록은 마지막 완결
 세션(종가 확정)만</b> 남깁니다. 장중에는 "🕒 잠정" 줄에 그 시각까지의 개수를 따로
 보여 주고, 종가가 확정된 다음 갱신에서 기록합니다(장중 값은 카드·차트에 섞이지
 않습니다). "⚠️ 부분 스캔" 이 뜨면 시세 다운로드가 모자라 그 값을 기록하지 않고

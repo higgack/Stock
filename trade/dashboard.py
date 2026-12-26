@@ -402,7 +402,7 @@ def _stock_quotes_for(payload: list[dict]) -> dict:
     종가에 자동 매칭. 공급자 off(키 없음)/예외/미발견 → 그 종목 생략 또는 {}.
 
     EOD는 하루 1회만 바뀌므로 TTL을 길게(기본 6h, TRADE_PRICE_EOD_TTL)
-    잡아 5분 렌더가 data.go.kr를 반복 호출 안 하게(일일 트래픽 보호). 어떤
+    잡아 10분 렌더가 data.go.kr를 반복 호출 안 하게(일일 트래픽 보호). 어떤
     실패든 {} → 칩은 가격 없이 그대로 렌더(표시 전용, 절대 안 깨짐)."""
     try:
         from trade import price_provider
@@ -875,7 +875,7 @@ def _build_html(
         f'<div class="meta meta-backlog">{backlog_inner}</div>'
         f'<div class="meta meta-cost">{_cost_line_html()}</div>'
         f'<div class="meta meta-quote">💹 관련종목 시세 네이버 실시간 · 장중 라이브'
-        f'(렌더 5분 주기) · 장종료 후엔 당일 종가 고정 · 미제공 종목은 공란</div>'
+        f'(렌더 10분 주기) · 장종료 후엔 당일 종가 고정 · 미제공 종목은 공란</div>'
         f"</header>"
     )
 
@@ -3291,7 +3291,7 @@ def main() -> int:
         logging.getLogger("trade-dashboard").warning(
             "%s 재생성 실패: %s: %s", "industry_archive(월별 아카이브·공유 스냅샷)", type(exc).__name__, exc)
     # 🟢 잠정 타임라인 — 저장된 잠정 스냅샷에서 매 렌더마다 재빌드(API 0콜).
-    # fetch가 아니라 렌더가 아카이브 HTML을 소유 → 렌더 코드 변경이 ~5분 내
+    # fetch가 아니라 렌더가 아카이브 HTML을 소유 → 렌더 코드 변경이 ~10분 내
     # 반영(6h stale-fetch 대기 불필요). 데이터 없으면 빈 색인 보장만.
     try:
         from trade import provisional_archive, customs as _customs2

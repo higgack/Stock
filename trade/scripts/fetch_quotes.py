@@ -15,7 +15,7 @@ KIS/data.go.kr에 직렬 호출하면 렌더 1회가 100초+ 걸려 systemd 타�
   - 공급자 off(키 없음)/예외 → 조용히 0종목.
 
 평상시 SILENT. 단, 워밍이 전건 0(KIS·EOD 양쪽 무응답)인 '전면 블랙아웃'으로
-진입/복구하는 전환에만 운영자 DM 1회(5분 스팸 X — 마커 파일로 상태 유지).
+진입/복구하는 전환에만 운영자 DM 1회(10분 스팸 X — 마커 파일로 상태 유지).
 dashboard-refresh.service의 렌더 직전 패스로 돌아, 다음 렌더가 채워진 캐시를
 즉시 읽는다.
 
@@ -106,7 +106,7 @@ def _notify(text: str) -> None:
 
 def _update_blackout_state(blackout: bool, *, total: int) -> None:
     """전면 블랙아웃 진입/복구 전환에만 운영자 DM 1회. 그 외(계속 정상·계속
-    블랙아웃)는 무음 — 5분 워머가 매 틱 스팸하지 않게 마커로 전환만 감지."""
+    블랙아웃)는 무음 — 10분 워머가 매 틱 스팸하지 않게 마커로 전환만 감지."""
     m = _marker()
     was = m.exists()
     if blackout and not was:

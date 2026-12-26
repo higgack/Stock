@@ -63,11 +63,11 @@ class _Clock:
 def test_one_connection_drives_both_collectors_at_their_own_pace(monkeypatch):
     client, calls, clk = _Client(), [], _Clock()
     _patch(monkeypatch, client, calls)
-    rc = asyncio.run(L.run_forever(clock=clk, sleep=clk.sleep, max_ticks=5))
+    rc = asyncio.run(L.run_forever(clock=clk, sleep=clk.sleep, max_ticks=21))
     assert rc == 0
     names = [n for n, _ in calls if n in ("reddit", "portfolio")]
-    # 4분(틱 5개·60초 간격): 레딧 매 분 5회, 자산 2분마다 3회(0·120·240초)
-    assert names.count("reddit") == 5 and names.count("portfolio") == 3, names
+    # 20분(틱 21개·60초 간격): 레딧 매 분 21회, 자산 10분마다 3회(0·600·1200초)
+    assert names.count("reddit") == 21 and names.count("portfolio") == 3, names
     assert all(c is client for n, c in calls if n in ("reddit", "portfolio")), "같은 연결을 넘겨야 한다"
     assert client.disconnects == 1, "끝날 때 한 번만 끊는다(수집마다 끊지 않는다)"
     assert ("rematch", None) in calls
@@ -97,7 +97,7 @@ def test_one_collector_raising_does_not_stop_the_other(monkeypatch):
     async def boom(c):
         raise RuntimeError("x")
     monkeypatch.setattr(R, "_run_async", boom)
-    assert asyncio.run(L.run_forever(clock=clk, sleep=clk.sleep, max_ticks=3)) == 0
+    assert asyncio.run(L.run_forever(clock=clk, sleep=clk.sleep, max_ticks=11)) == 0
     assert [n for n, _ in calls].count("portfolio") == 2
     assert ("mark", None) in calls
 

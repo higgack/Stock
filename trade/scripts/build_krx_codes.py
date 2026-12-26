@@ -69,7 +69,7 @@ def run(if_stale: bool = False) -> int:
         log.info("KRX master fresh — skip (use --if-stale off to force)")
         return 0
     fail = pp._KRX_MASTER.with_suffix(".fail")
-    try:   # 직전 실패 뒤 1시간은 다시 걷지 않는다 — 원천 장애 중 5분마다 전수 페이지를 치지 않게(#303)
+    try:   # 직전 실패 뒤 1시간은 다시 걷지 않는다 — 원천 장애 중 10분마다 전수 페이지를 치지 않게(#303)
         if if_stale and time.time() - fail.stat().st_mtime < _FAIL_BACKOFF_S:
             log.info("KRX master: last build failed <%ds ago — backoff", _FAIL_BACKOFF_S)
             return 0

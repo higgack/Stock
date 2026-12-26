@@ -26,7 +26,7 @@ surface 는 건드리지 않음 → "봇은 깨끗하게".
   BANKSALAD_ZIP_PW                   — 뱅샐 export zip 비번
   TELEGRAM_BOT_TOKEN / CHANNEL_CHAT_IDS — confirm push 용 (이미 설정됨)
 
-systemd: deploy/portfolio-watch.timer (2분 간격).
+systemd: deploy/portfolio-watch.timer (10분 간격).
 """
 from __future__ import annotations
 
@@ -184,7 +184,7 @@ async def _run_async(client=None) -> int:
         try:
             # 초기화 후엔 last_msg_id 이후 새 메시지를 min_id 로 전부(상한 _NEW_MSG_CAP)
             # 가져와 고트래픽 RAG 채널('뭐든지 포워드돼 쌓이는')에서도 폴링 사이 업로드를
-            # 놓치지 않음 — 최근 N개 윈도 방식은 2분 내 N개 초과 유입 시 zip 을 흘림.
+            # 놓치지 않음 — 최근 N개 윈도 방식은 10분 내 N개 초과 유입 시 zip 을 흘림.
             # 첫 run 은 seed 라 최근 _FETCH_LIMIT 개만.
             if initialized and last_msg_id:
                 it = client.iter_messages(chan_arg, min_id=last_msg_id, limit=_NEW_MSG_CAP)

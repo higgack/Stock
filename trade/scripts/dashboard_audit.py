@@ -12,7 +12,7 @@
 
 보는 것:
   ① index.html 헤더 vs store.db — 총/최신/수출/수입/잠정/확정/품목 7개 숫자
-  ② 갱신 신선도 — 5분 재렌더 주기(trade-bot-dashboard-refresh.timer) 대비
+  ② 갱신 신선도 — 10분 재렌더 주기(trade-bot-dashboard-refresh.timer) 대비
   ③ 참조 파일 무결성 — lazy 패널·nav 형제 페이지가 실재하고 비어있지 않은가
      (regen 실패는 WARNING 로그뿐이라 끝상태는 아무도 안 본다 — 여기서 본다)
   ④ 아카이브 카운트 — report/industry 아카이브 '총 N건' vs jsonl 로더
@@ -39,7 +39,7 @@ _PROBE_VER = 2   # 2026-09-10 ⑧ 원천 침묵(잠정 기한 · 소스별 마�
 _KST = timezone(timedelta(hours=9))
 _OK, _NG, _WARN = "✅", "❌", "⚠️"
 
-# 5분 재렌더(trade-bot-dashboard-refresh.timer) — 여유 6배.
+# 10분 재렌더(trade-bot-dashboard-refresh.timer, 2026-12-26 5분→10분) — 여유 3배.
 _INDEX_MAX_AGE_MIN = 30
 
 # nav 형제 페이지(dashboard.main 이 **매 렌더 보장** — 404 방지 정책).
@@ -79,7 +79,7 @@ def parse_header(html: str) -> dict | None:
     """index.html 헤더의 7개 숫자 + 갱신시각. 파싱 실패 = None(호출부가 ❌).
 
     갱신시각은 2026-09-09 부터 **KST 표기**(`갱신 2026-09-09 21:40 KST`, 규칙
-    10a — 그 전엔 이 페이지만 UTC 였다). 옛 렌더(UTC)도 배포 직후 5분 동안은
+    10a — 그 전엔 이 페이지만 UTC 였다). 옛 렌더(UTC)도 배포 직후 10분 동안은
     살아 있으므로 둘 다 받고 `updated` 에 접미를 그대로 남긴다 — 비교하는 쪽이
     접미로 타임존을 정한다. 처음 쓴 정규식은 숫자·기호만 받아 'UTC' 글자에서
     통째로 미매칭됐다 — 픽스처를 실제 렌더 문자열로 안 만들었으면 이 감사는
@@ -156,7 +156,7 @@ def audit_index(dash_dir: Path, db_path: Path) -> list[str]:
         _p(f"{_NG} visible-count 파싱 0건")
     # ② 신선도 — 갱신시각(KST)
     _p("")
-    _p("② 갱신 신선도 (5분 재렌더 주기)")
+    _p("② 갱신 신선도 (10분 재렌더 주기)")
     try:
         # 접미(KST/UTC)가 타임존을 정한다 — 가정하면 9시간 오차(규칙 10a).
         tz = _KST if hdr["updated"].endswith("KST") else timezone.utc
@@ -206,7 +206,7 @@ def audit_siblings(dash_dir: Path) -> list[str]:
             # 감사 — cheongyak.html 화석이 그 상태로 두 달을 살았다, 실수 #53).
             # 나쁜양파 형제 페이지는 asof_footer 가 '페이지 생성 …KST' 를
             # 찍으므로, 그 줄이 없거나(구버전/렌더 경로 이탈) 생성시각이
-            # 24h 를 넘으면(재생성 5분 주기가 멈춤) ❌.
+            # 24h 를 넘으면(재생성 10분 주기가 멈춤) ❌.
             note = sibling_staleness(
                 fp.read_text(encoding="utf-8", errors="replace"), n,
                 datetime.now(_KST),
@@ -270,7 +270,7 @@ def sibling_staleness(html: str, name: str, now_kst: datetime,
         return f"{name} as-of 시각 파싱 실패: {m.group(1)!r}"
     age_h = (now_kst - gen).total_seconds() / 3600
     if age_h > 24:
-        return (f"{name} 페이지 생성 {age_h:.0f}h 전 — 5분 주기 재생성이 "
+        return (f"{name} 페이지 생성 {age_h:.0f}h 전 — 10분 주기 재생성이 "
                 f"멈춘 것(화석)")
     return None
 

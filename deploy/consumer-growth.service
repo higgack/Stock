@@ -1,18 +1,16 @@
 [Unit]
-Description=소비 트렌드 + 메모리 사이클 → consumer_growth.html · memory_cycle.html
+Description=소비 트렌드 → consumer_growth.html
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-# UN 무역통계·SEC·DART(무료). 새 후보 찾기만 주 1회 Claude 구독 한도를 쓴다. 처음에는 나눠서 채운다.
+# UN 무역통계·SEC·DART(무료). 새 후보 찾기(AI)는 consumer-find.service 가 금요일에 따로 한다. 처음에는 나눠서 채운다.
 Type=oneshot
 User=higgack
 WorkingDirectory=/home/higgack/stock
 EnvironmentFile=/home/higgack/stock/.env
 Nice=10
-ExecStart=-/home/higgack/stock/.venv/bin/python -m bot.consumer_growth --sync
-# 이미 받아 둔 수출·대만 자료로 다시 판정(회사 분기 실적만 주 1회 새로 받는다)
-ExecStart=/home/higgack/stock/.venv/bin/python -m bot.memory_cycle --sync
+ExecStart=/home/higgack/stock/.venv/bin/python -m bot.consumer_growth --sync
 StandardOutput=journal
 StandardError=journal
 TimeoutStartSec=4800

@@ -832,7 +832,7 @@ def _yf_daily_change(tickers: list[str]) -> dict[str, dict]:
 # 나이가 1분 이내지만, yf 월간 배치는 TTL 1시간이라 같은 문턱을 쓰면 한 시간 중
 # 45분이 '지연'으로 뜬다(독립 리뷰 실측 DXY 40분 → stale). 늘 뜨는 배지는
 # 아무것도 안 재는 것과 같다(#25·#260) — 문턱은 주기의 배수로 잡는다.
-_LIVE_STALE_SEC = 900.0            # 네이버 값 풀(TTL 30초) — 30사이클
+_LIVE_STALE_SEC = 900.0            # 네이버 값 풀(TTL 30초 · 재생성 5분) — 세 사이클
 _LIVE_STALE_YFBATCH_SEC = 10800.0  # yf 배치(월간·일봉 둘 다 TTL 1시간) — 3주기
 _LIVE_STALE_YFM_SEC = _LIVE_STALE_YFBATCH_SEC   # 옛 이름(호출부 보존)
 
@@ -1139,7 +1139,7 @@ def fetch_macro_snapshot() -> dict[str, Any]:
     동일 주기) — 하위 시계열은 각자 캐시한다: FRED 는 헤드라인·스파크 둘 다 1시간
     (`market_overview._fred_ttl_h`, 실패하면 같은 날 사본 + 10분 실패 기억), ECOS 는
     `bok_ecos_client` 의 날짜별 캐시. (옛 문구 '각자 12h' 는 사실이 아니었다 — 스파크는
-    캐시가 없었고 월간·분기 헤드라인은 24시간이었다, #55.) _periodic_market_refresh 가 30초마다
+    캐시가 없었고 월간·분기 헤드라인은 24시간이었다, #55.) _periodic_market_refresh 가 5분마다
     market.html 재생성.
 
     Returns {"domestic": [...], "global": [...], "charts": {...}, "ts": str}
@@ -1265,7 +1265,7 @@ def fetch_macro_snapshot() -> dict[str, Any]:
                     # 무관, 매크로 야후 차트 0). 카드=최근 1개월(뒤 22점). **라인 끝점을
                     # 현재값(macro_nv)으로 교체** → 값과 차트 끝점이 실시간 싱크(사용자
                     # 2026-06-15 '네이버 다 실시간'). 일봉 history 는 1h 캐시(일 1회
-                    # 갱신이라 충분), 끝점만 매 regen(30초) 시 현재값 반영.
+                    # 갱신이라 충분), 끝점만 매 regen(5분) 시 현재값 반영.
                     _ser = list(nv_spark.get(sid) or [])
                     if value is None and _ser:
                         value = _ser[-1]

@@ -186,7 +186,7 @@ _HELP_TEXT = """🌏 <b>수출입 데이터 대쉬보드 봇</b>
 BeOn(<code>t.me/BeOn_BeClear</code>) 수출입 알림 자동 수집·정리 — 원본 이미지 보존, 메타(품목·지역·국가·종목·기간·잠정/확정)만 regex 파싱(OCR·가공 0).
 
 <b>📊 대쉬보드</b> <a href="http://136.115.27.77:8765/dashboard/">http://136.115.27.77:8765/dashboard/</a>
-모바일·데이터 5분 갱신+새 업데이트 하단알림(1분 체크·30분 자동반영)·BasicAuth·다크모드(19~07 KST). 📡플로우노트 + 잠정/확정 D-N·미파싱백로그·비용 + 📦관세청(📌핀·📈급등률·💵급증액 TOP30·🗄아카이브).
+모바일·데이터 10분 갱신+새 업데이트 하단알림(1분 체크·30분 자동반영)·BasicAuth·다크모드(19~07 KST). 📡플로우노트 + 잠정/확정 D-N·미파싱백로그·비용 + 📦관세청(📌핀·📈급등률·💵급증액 TOP30·🗄아카이브).
 
 <b>발표 사이클(KST)</b> 11일경 1-10일 잠정 · 21일경 1-20일 잠정(누적·주요만) · 익월1일경 전월 잠정(주요 요약) · 잠정 세부는 익월 상순 API 적재(수일 지연) · 익월15일경 확정=세부 정제(관세청 공식)
 
@@ -1225,7 +1225,7 @@ async def cmd_map(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(
         f"✅ 등록: <code>{_html.escape(name)}</code> → <code>{code}</code>"
         f"{suffix} · {q.price:,.0f}원\n"
-        f"<i>다음 시세 워밍(≤5분)부터 대시보드 표시 · 해제 /unmap "
+        f"<i>다음 시세 워밍(≤10분)부터 대시보드 표시 · 해제 /unmap "
         f"{_html.escape(name)}</i>", parse_mode=ParseMode.HTML)
 
 

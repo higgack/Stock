@@ -194,7 +194,7 @@ def batch_resolve(names: list[str], now: float | None = None) -> dict[str, tuple
 
     batch = todo[:_MAX_BATCH]
     # 묻기 **전에** '조회 중' 을 기록한다 — 프로세스가 중간에 죽어도(유닛 시간 상한) 다음 주기가 같은 묶음을 곧바로
-    # 다시 묻지 않는다(그러면 2분마다 Flash 값을 낸다, 독립 리뷰 2026-10-16)
+    # 다시 묻지 않는다(그러면 주기마다 Flash 값을 낸다, 독립 리뷰 2026-10-16)
     for key, _ in batch:
         cache[key] = _miss("조회 중 중단됨(프로세스가 끝나기 전에 결과를 못 남김)", final=False, now=now)
     _save()

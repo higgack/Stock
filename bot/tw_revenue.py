@@ -414,7 +414,7 @@ def ticker(c: dict) -> str:
 def check(out=print) -> int:
     """읽기 전용 점검. 0 정상 · 1 문제 · 2 판정 불가."""
     if not db_path().exists():
-        out("❓ 아직 한 번도 받지 않았습니다(타이머가 매시 받습니다)")
+        out("❓ 아직 한 번도 받지 않았습니다(매달 1~12일은 매시, 그 밖은 하루 한 번 받습니다)")
         return 2
     con = sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True)
     try:
@@ -434,7 +434,7 @@ def check(out=print) -> int:
             out(f"  {'⚠️' if w else '✅'} {nm:<7} {sum(d['mk'] == m for d in cos.values()):>5,}곳 · 확인 {meta(con, f'at_{m}')[:16] or '없음'}{' · ' + w if w else ''}")
         ok, no = (con.execute("SELECT COUNT(*) FROM hist WHERE ok=?", (k,)).fetchone()[0] for k in (1, 0))
         left = len(cos) - ok - no
-        out(f"  {'✅' if not left else '⏳'} 과거 매출 {ok:,}곳 · FinMind 에 없음 {no:,}곳 · 남음 {left:,}곳(매시 {HIST_PER_RUN}곳씩)")
+        out(f"  {'✅' if not left else '⏳'} 과거 매출 {ok:,}곳 · FinMind 에 없음 {no:,}곳 · 남음 {left:,}곳(한 번에 {HIST_PER_RUN}곳씩)")
         miss = [c for s in STAGES for c in s.codes if c not in cos]
         bad += bool(miss)
         out(f"  {'⚠️ 명부에 없는 공급망 회사 ' + ', '.join(miss) if miss else '✅ 공급망 단계 회사 모두 명부에 있음'}")

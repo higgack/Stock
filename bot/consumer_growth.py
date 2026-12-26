@@ -354,7 +354,7 @@ def rows(con: sqlite3.Connection) -> list[dict]:
 def check(out=print) -> int:
     """읽기 전용 점검. 0 정상 · 1 문제 · 2 판정 불가."""
     if not db_path().exists():
-        out("❓ 아직 한 번도 받지 않았습니다(타이머가 매일 받습니다)")
+        out("❓ 아직 한 번도 받지 않았습니다(타이머가 매일 08:30에 받습니다)")
         return 2
     con = sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True)
     try:
@@ -423,7 +423,7 @@ def main(argv: list[str] | None = None) -> int:
     from bot.consumer_growth_page import regenerate
     regenerate()                                                 # 첫 실행이 끝나기 전에도 화면이 열리게
     from bot import consumer_trends
-    consumer_trends.sync(out=lambda s: print("트렌드:", s, flush=True))
+    consumer_trends.sync(out=lambda s: print("트렌드:", s, flush=True), find=False)      # 새 후보는 consumer-find.timer(금)
     regenerate()
     sync(out=lambda s: print(s, flush=True))
     print("화면:", "다시 그렸습니다" if regenerate() else "바뀐 것이 없습니다", flush=True)

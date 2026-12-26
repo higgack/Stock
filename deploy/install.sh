@@ -57,6 +57,8 @@ for unit in \
     expert-view.service             expert-view.timer \
     tw-revenue.service              tw-revenue.timer \
     consumer-growth.service         consumer-growth.timer \
+    consumer-find.service           consumer-find.timer \
+    memory-cycle.service            memory-cycle.timer \
     humanoid.service                humanoid.timer \
     industry.service                industry.timer \
     calls.service                   calls.timer \
@@ -201,6 +203,8 @@ if [ -f "$DEPLOY_DIR/tw-revenue.timer" ]; then
 fi
 if [ -f "$DEPLOY_DIR/consumer-growth.timer" ]; then
     systemctl enable --now consumer-growth.timer
+    systemctl enable --now consumer-find.timer
+    systemctl enable --now memory-cycle.timer
     systemctl enable --now humanoid.timer
     systemctl enable --now industry.timer
     systemctl enable --now calls.timer

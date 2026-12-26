@@ -261,12 +261,19 @@ def test_the_weekly_search_runs_once_a_week_and_only_on_the_subscription(db):
         return json.dumps([GOOD], ensure_ascii=False), "", "sonnet"
     s = UN(grow)
     ct.sync(out=lambda *_: None, src=s, now=NOW, ask=ask, wiki_get=_wiki({}))
-    ct.sync(out=lambda *_: None, src=s, now=NOW + timedelta(days=3), ask=ask, wiki_get=_wiki({}))
+    ct.sync(out=lambda *_: None, src=s, now=NOW + timedelta(hours=6), ask=ask, wiki_get=_wiki({}))
     assert len(asked) == 1 and asked[0][1]["search"] and "말차" in asked[0][0]
     c = ct.payload()["cand"][0]
     assert c["n"] == "버섯 커피" and "210112" in {h for x in s.asked for h in x[1]} and c["m"]          # 후보 품목도 통계를 받아 붙인다
     ct.sync(out=lambda *_: None, src=s, now=NOW + timedelta(days=7), ask=lambda *a, **k: ("", "한도", ""), wiki_get=_wiki({}))
     assert "한도" in ct.payload()["why"]["scan"] and ct.payload()["cand"]
+    ct.sync(out=lambda *_: None, src=s, now=NOW + timedelta(days=7, hours=6), ask=ask, wiki_get=_wiki({}))
+    assert len(asked) == 2                                        # 아침에 막혔으면 같은 날 13:30 실행이 다시 묻는다
+    ct.sync(out=lambda *_: None, src=s, now=NOW + timedelta(days=14), ask=ask, wiki_get=_wiki({}), find=False)
+    assert len(asked) == 2                                        # 매일 받는 실행은 AI 를 부르지 않는다
+    n = len(s.asked)
+    ct.discover(out=lambda *_: None, now=NOW + timedelta(days=14), ask=ask)
+    assert len(asked) == 3 and len(s.asked) == n                  # 금요일 실행은 AI 만 부른다
     src = open("bot/consumer_trends.py", encoding="utf-8").read()
     assert "genai" not in src and "gemini" not in src.lower()
 

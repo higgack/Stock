@@ -216,8 +216,9 @@ def test_financials_are_compared_by_net_income(tmp_path, monkeypatch):
     assert "<small>순이익</small>" in hub
 
 
-def test_the_industries_are_split_over_two_days(tmp_path, monkeypatch):
+def test_the_industries_are_split_over_tuesday_to_friday(tmp_path, monkeypatch):
     days = [ind.scan_day(c) for c in ind.ALL.values()]
+    assert set(days) == {1, 2, 3, 4} and days.count(1) == days.count(4) == 4       # 화~금, 공급망 트래커가 있는 화·금은 적은 쪽
     assert set(days) == set(ind.SCAN_DAYS) and max(days.count(x) for x in ind.SCAN_DAYS) <= ind.MAX_RUN
     ran = []
     for k, c in ind.ALL.items():
@@ -240,12 +241,12 @@ def test_the_industries_are_split_over_two_days(tmp_path, monkeypatch):
     ind.sync(now=WED, **kw)
     assert set(ran) == {k for k, c in ind.ALL.items() if ind.scan_day(c) == 2}
     from pathlib import Path
-    assert "OnCalendar=Wed,Thu,Sat,Sun *-*-* 13:30:00" in Path("deploy/industry.timer").read_text(encoding="utf-8")
+    assert "OnCalendar=Tue..Fri *-*-* 13:30:00" in Path("deploy/industry.timer").read_text(encoding="utf-8")
     assert ind.MAX_RUN * 1500 < int(re.search(r"TimeoutStartSec=(\d+)", Path("deploy/industry.service").read_text(encoding="utf-8"))[1])
 
 
 def test_it_researches_on_wednesday_or_when_overdue(petro, monkeypatch):
-    now = {"n": 0}
+    now, DAY = {"n": 0}, WED
 
     def ask(prompt, **k):
         now["n"] += 1
@@ -254,16 +255,16 @@ def test_it_researches_on_wednesday_or_when_overdue(petro, monkeypatch):
     kw = {"out": lambda s: None, "ask": ask, "get": lambda u: PAD, "items": [], "num": lambda t: ("26.3Q", 1.0, "KRW", 1.0, "DART")}
     assert ind.sync(now=SAT, **kw) == 1 and now["n"] == 1                             # 처음은 바로
     assert ind.sync(now=SAT + timedelta(days=1), **kw) == 0 and now["n"] == 1         # 다음 날은 화면만
-    assert ind.sync(now=WED, **kw) == 1 and now["n"] == 2                             # 수요일
-    assert ind.sync(now=WED + timedelta(hours=6), **kw) == 1 and now["n"] == 2        # 같은 날 두 번째는 AI 를 다시 부르지 않는다
-    assert ind.sync(now=WED + timedelta(days=9), **kw) == 1                           # 여드레 넘게 못 했으면 다른 요일에도
-    ind.sync(now=WED + timedelta(days=14), **{**kw, "ask": lambda p, **k: ("", "한도", "")})
-    assert ind.due(petro, WED + timedelta(days=15)) is True                           # 지난번에 못 찾았으면 이튿날 다시
-    ind.sync(now=WED + timedelta(days=15), **kw)
-    assert ind.due(petro, WED + timedelta(days=16)) is False
+    assert ind.sync(now=DAY, **kw) == 1 and now["n"] == 2                             # 수요일
+    assert ind.sync(now=DAY + timedelta(hours=6), **kw) == 1 and now["n"] == 2        # 같은 날 두 번째는 AI 를 다시 부르지 않는다
+    assert ind.sync(now=DAY + timedelta(days=9), **kw) == 1                           # 여드레 넘게 못 했으면 다른 요일에도
+    ind.sync(now=DAY + timedelta(days=14), **{**kw, "ask": lambda p, **k: ("", "한도", "")})
+    assert ind.due(petro, DAY + timedelta(days=15)) is True                           # 지난번에 못 찾았으면 이튿날 다시
+    ind.sync(now=DAY + timedelta(days=15), **kw)
+    assert ind.due(petro, DAY + timedelta(days=16)) is False
     seen = []
     monkeypatch.setattr(petro, "numbers", lambda t: seen.append(t) or ("26.3Q", 1.0, "KRW", 1.0, "DART"))
-    ind.sync(now=WED + timedelta(days=21), **{k: v for k, v in kw.items() if k != "num"})
+    ind.sync(now=DAY + timedelta(days=21), **{k: v for k, v in kw.items() if k != "num"})
     assert "051910.KS" in seen                                                        # 실제 실행은 영업이익까지 적는 쪽을 쓴다
 
 

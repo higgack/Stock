@@ -75,7 +75,7 @@ function trends(){
  var h='<div class="hd"><span class="segs">'+seg('s',[['','전체']].concat(VS.slice(0,5).map(function(s){return [s,VD[s]]})))+seg('mk',[['','모든 회사'],['KR','한국 회사'],['US','미국 회사']])+'</span><select id="tg" aria-label="분야"><option value="">모든 분야</option>'+gs.map(function(g){return '<option'+(F.g===g?' selected':'')+'>'+esc(g)+'</option>'}).join('')+'</select></div>';
  h+='<p class="note">'+(T.end?'기준 '+win(T.end)+' · '+T.ccs.length+'개국 수입 · 1년 전 같은 석 달과 비교 · 소비재 전체 평균 '+pc(T.base):'교역 통계를 처음 받는 중입니다. 숫자는 받는 대로 채워집니다.')+'</p>'+why();
  h+='<div class="trs">'+a.map(function(x){return tcard(x[0],x[1])}).join('')+'</div>'+(a.length?'':'<div class="card"><p class="empty">해당하는 트렌드가 없습니다.</p></div>');
- if(!F.g&&!F.s&&!F.mk)h+='<div class="hd"><h2>새 후보</h2><small class="flat">'+esc((T.why&&T.why.scan)||'매주 한 번 찾습니다')+'</small></div>'+(T.cand.length?'<p class="note">AI가 웹에서 찾아 근거를 붙인 후보입니다. 수입 통계가 붙기 전에는 미확인으로 둡니다.</p><div class="trs">'+T.cand.map(function(t,i){return tcard(t,i,1)}).join('')+'</div>':'<div class="card"><p class="empty">아직 찾은 후보가 없습니다.</p></div>');
+ if(!F.g&&!F.s&&!F.mk)h+='<div class="hd"><h2>새 후보</h2><small class="flat">'+esc((T.why&&T.why.scan)||'매주 금요일에 찾습니다')+'</small></div>'+(T.cand.length?'<p class="note">AI가 웹에서 찾아 근거를 붙인 후보입니다. 수입 통계가 붙기 전에는 미확인으로 둡니다.</p><div class="trs">'+T.cand.map(function(t,i){return tcard(t,i,1)}).join('')+'</div>':'<div class="card"><p class="empty">아직 찾은 후보가 없습니다.</p></div>');
  return h}
 function prods(){var gs=[];T.pr.forEach(function(p){if(gs.indexOf(p.g)<0)gs.push(p.g)});
  var a=T.pr.filter(function(p){return !F.g||p.g===F.g}).sort(function(x,y){return y.m.g-x.m.g});

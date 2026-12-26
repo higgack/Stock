@@ -482,7 +482,7 @@ def render_econ_calendar_page(data: dict, now=None) -> str:
 {_NAV}
 <h1>📅 <em>경제 캘린더</em></h1>
 <p class="sub">CPI·Core CPI·PPI·고용·AHE·실업률·실업수당(신규/연속)·소매·ECI·GDP·PCE·Core PCE·FOMC·JOLTS·소비자심리·산업생산·메가테크 실적 — 데이터 적용시각 {_h.escape(ts)} ·
-소스 FRED release-dates API + Finnhub(무료, 3시간 주기 자동 갱신)</p>
+소스 FRED release-dates API + Finnhub(무료, 6시간 주기 자동 갱신)</p>
 <details class="guide"><summary>ℹ️ 사용법 — 처음이면 펼쳐 보세요</summary>
 거시지표 발표일 전후는 변동성이 커지는 구간 — 진입/청산 타이밍 참고용.
 '다음 발표일'이 임박했다면 신규 진입 전 리스크 인지, '최근 발표일'은 직후
@@ -505,7 +505,7 @@ treasurydirect.gov 재무부 공지 직접 확인 권장.
 
 
 def regenerate_econ_calendar() -> None:
-    """econ_calendar.html 재생성 — 자정/3시간 주기 + startup. 실패해도 기존
+    """econ_calendar.html 재생성 — 자정/6시간 주기 + startup. 실패해도 기존
     파일 유지(graceful). ⚠️ 네트워크 호출 — to_thread 필수(이벤트루프 차단 금지)."""
     from bot.dashboard import ARCHIVE_ROOT, _inject_update_banner, _publish_page
     try:
