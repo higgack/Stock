@@ -55,6 +55,42 @@ def test_a_full_limit_waits_and_resumes_from_the_same_board(two, monkeypatch):
     assert any("한도가 찼습니다" in s for s in said) and timedelta(seconds=f.WAIT_SEC) > cm.RETRY
 
 
+def test_it_waits_only_until_the_time_the_message_gives(two, monkeypatch):
+    monkeypatch.setattr(f, "QUIET", (0, 0))
+    monkeypatch.setitem(globals(), "NOW", NOW.replace(hour=22, minute=40))
+    left, said, asked, slept = _go(two, monkeypatch, [("", "sonnet: You've hit your 5-hour limit · resets 11:20pm (Asia/Seoul) (HTTP 429)", "")])
+    assert left == [] and slept == [42 * 60] and [a[0] for a in asked] == ["ind_semi_scan", "ind_semi_scan", "ind_bio_scan"]      # 네 시간 안이어도 다시 묻는다
+    assert any("23:22에 semi부터" in s for s in said)
+
+
+@pytest.mark.parametrize("said,h,want", [("resets 11:20pm (Asia/Seoul)", 22, (27, 23, 20)), ("resets 1am (Asia/Seoul)", 23, (28, 1, 0)), ("resets 12:10am (Asia/Seoul)", 23, (28, 0, 10)),
+                                         ("resets 11:20pm (Asia/Seoul)", 23.5, (27, 23, 30)), ("resets Dec 30, 3pm (Asia/Seoul)", 22, (30, 15, 0)), ("resets 3pm (UTC)", 22, None), ("limit", 22, None)])
+def test_the_reset_time_is_read(said, h, want):
+    t = f.resets_at(said, NOW.replace(hour=int(h), minute=int(h % 1 * 60)))
+    assert (t and (t.day, t.hour, t.minute)) == want
+
+
+def test_a_weekly_limit_is_not_waited_for(two, monkeypatch):
+    left, said, _a, slept = _go(two, monkeypatch, [("", "You've hit your weekly limit · resets Dec 30, 3pm (Asia/Seoul)", "")])
+    assert left == ["semi", "bio"] and not slept and any("주간 한도" in s for s in said)
+
+
+def test_check_says_when_it_resumes(two, monkeypatch, tmp_path):
+    import fcntl
+    monkeypatch.setattr(f, "_home", lambda: tmp_path)
+    monkeypatch.setattr(f, "maps", lambda: two)
+    said = []
+    f.check(said.append)
+    assert "돌고 있지 않습니다" in said[-1]
+    f._waiting(NOW, "bio")
+    with (tmp_path / "fill_all.lock").open("a+") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        f.check(said.append)
+    assert "도는 중 — 12-27 00:30까지 기다렸다가 bio부터" in said[-1]
+    f._waiting(None)
+    assert not (tmp_path / "fill_all.wait").exists()
+
+
 def test_it_gives_up_after_a_day_and_says_what_is_left(two, monkeypatch):
     monkeypatch.setattr(f, "QUIET", (0, 0))
     left, _s, _a, slept = _go(two, monkeypatch, [("", "한도 초과", "")] * 20)
