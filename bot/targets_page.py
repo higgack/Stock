@@ -10,7 +10,7 @@ from bot import chain_page as cp
 from bot import targets as tg
 
 PAGE = "targets.html"
-FLAG = {"kr": "🇰🇷", "us": "🇺🇸", "jp": "🇯🇵", "hk": "🇭🇰", "tw": "🇹🇼", "cn": "🇨🇳"}
+FLAG = {"kr": "🇰🇷", "us": "🇺🇸", "jp": "🇯🇵", "hk": "🇭🇰", "tw": "🇹🇼", "cn": "🇨🇳", "etc": "🌍"}
 
 CARD_CSS = """
 .tg-card{--tg-up:#c4161c;--tg-dn:#0a58d8;font-size:13.5px;line-height:1.5}
@@ -126,7 +126,7 @@ JS = r"""
   return '<svg class="rg" viewBox="0 0 120 16" aria-hidden="true"><line x1="'+X(c.lo)+'" x2="'+X(c.hi)+'" y1="8" y2="8"/><circle r="4" cx="'+X(c.avg)+'" cy="8"/>'+(c.c?'<rect width="4" height="12" y="2" x="'+(X(c.c)-2)+'"/>':'')+'</svg>'}
  function who(c,m,sub){return (c.own?'<span class="star">★</span> ':'')+FL[m]+' <button type="button" class="link" data-id="'+esc(m+'|'+c.tk)+'">'+esc(c.name||c.tk)+'</button><small>'+esc(sub||c.tk)+'</small>'}
  function draw(){var asia=C.some(function(c){return c.m!=='kr'&&c.m!=='us'}),co=S.w==='co';
-  $('seg').innerHTML=seg('m',[['kr','🇰🇷 한국'],['us','🇺🇸 미국']].concat(asia?[['asia','🌏 아시아']]:[],[['all','전체']]))+seg('w',[['co','회사별'],['rep','리포트별']])+seg('v',[['all','전체'],['up','상향'],['dn','하향']])+(co?'':seg('n',[[3,'3일'],[7,'7일'],[14,'14일'],[30,'30일']]));
+  $('seg').innerHTML=seg('m',[['kr','🇰🇷 한국'],['us','🇺🇸 미국']].concat(asia?[['asia','🌏 그 밖']]:[],[['all','전체']]))+seg('w',[['co','회사별'],['rep','리포트별']])+seg('v',[['all','전체'],['up','상향'],['dn','하향']])+(co?'':seg('n',[[3,'3일'],[7,'7일'],[14,'14일'],[30,'30일']]));
   var L,h;
   var base=C.filter(function(c){return inM(c.m)&&(!S.own||c.own)});
   $('stat').innerHTML=(function(){var u=base.filter(function(c){return c.up>c.dn}).length,d=base.filter(function(c){return c.dn>c.up}).length;return '<div>'+base.length.toLocaleString()+'<small>최근 45일 리포트가 나온 회사</small></div><div><span class="up">'+u+'</span> · <span class="down">'+d+'</span><small>최근 30일 상향이 많은 곳 · 하향이 많은 곳</small></div>'})();
@@ -192,7 +192,7 @@ def render(d: dict | None = None) -> str:
     warn = [f"{t}: {ns[k]}" for k, t in (("kr", "한국"), ("us", "해외"), ("px", "현재가")) if ns.get(k)]
     if not d["us_t"]:
         warn.append("미국: 야후가 증권사별 목표가를 주지 않아 의견 변화만 나옵니다.")
-    foot = ("한국 네이버 종목 리포트 · 미국·아시아 야후 증권사별 이력 · 현재가 KRX·나스닥·야후" + (f" · 마지막 갱신 {d['at']} KST" if d["at"] else " · 아직 첫 갱신 전입니다")
+    foot = ("한국 네이버 종목 리포트 · 해외 야후 증권사별 이력 · 현재가 KRX·나스닥·야후" + (f" · 마지막 갱신 {d['at']} KST" if d["at"] else " · 아직 첫 갱신 전입니다")
             + " · 매일 07:40, 12:10, 18:50에 갱신")
     return cp.shell("🎯 증권사 목표가", (
         f"{bar(PAGE)}<h1>🎯 증권사 목표가</h1><p class='sub'>누가 언제 목표가를 올리고 내렸나 · 최근 {tg.BACK}일 안에 리포트가 나온 회사</p>"

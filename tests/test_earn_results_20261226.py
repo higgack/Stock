@@ -340,4 +340,51 @@ def test_audit_reads_the_saved_results(con):
     con.execute("INSERT INTO kv VALUES('notes', '{\"px\": \"막힘\"}')")
     con.commit()
     at, info, bad = nb.results(NOW)
-    assert at == NOW and "미국 4건(예상 4 · 반응 4)" in info and bad == ["주가 반응: 막힘"]
+    assert at == NOW and "미국 4건(예상 4 · 반응 4)" in info and "예정 한국 0 미국 0" in info
+    assert [b[:9] for b in bad] == ["한국 발표 예정일", "미국 발표 예정일", "주가 반응: 막힘"]
+    con.executemany("INSERT INTO due(m, tk, d) VALUES(?,?,?)", [("us", "NVDA", "2026-12-01"), ("kr", "005930", "2026-11-01")])
+    con.commit()
+    _at, info, bad = nb.results(NOW)                                 # 지난 날짜는 예정이 아니다
+    assert "예정 한국 0 미국 1" in info and len(bad) == 2 and bad[0].startswith("한국")
+
+
+# ── 2026-12-26 전체 검토 — 종목 화면 '일정'·홈 '곧 발표' 가 읽는 표 ─────────────────
+def test_upcoming_dates_cover_korea_and_the_us(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRADINGAGENTS_EARN_DB", str(tmp_path / "due.db"))
+    us = {(2026, 12): [{"symbol": "MU", "date": "2026-12-17", "eps_actual": 3.}, {"symbol": "NKE", "date": "2026-12-28"}, {"symbol": "EPS", "date": "2026-12-26", "eps_actual": 1.}, {"symbol": "REV", "date": "2026-12-26", "revenue_actual": 5.}, {"symbol": "OLD", "date": "2026-12-01"}], (2027, 1): [{"symbol": "nvda", "date": "2027-01-20", "name": "엔비디아"}]}
+    kr = [{"symbol": "000660.KS", "date": "2027-01-28", "name": "SK하이닉스"}]
+    with closing(er.connect()) as con:
+        assert er.sync_due(con, date(2026, 12, 26), month=lambda y, m: (us[(y, m)], ""), kr=lambda: kr) == (2, 1)
+        got = sorted(tuple(r) for r in con.execute("SELECT m, tk, d FROM due"))
+        assert got == [("kr", "000660", "2027-01-28"), ("us", "NKE", "2026-12-28"), ("us", "NVDA", "2027-01-20")]
+        assert er.sync_due(con, date(2026, 12, 26), month=lambda y, m: ([], "http"), kr=lambda: []) == (0, 0)
+        assert con.execute("SELECT count(*) FROM due").fetchone()[0] == 3                       # 못 받은 날 지우지 않는다
+        kr[0]["date"] = "2027-02-02"
+        er.sync_due(con, date(2027, 1, 5), month=lambda y, m: ([], ""), kr=lambda: kr)
+        assert [r[0] for r in con.execute("SELECT d FROM due WHERE m='kr'")] == ["2027-02-02"]
+        asked = []
+        con.execute("UPDATE due SET d='2026-12-28' WHERE tk='NKE'")
+        er.sync_asia(con, date(2027, 1, 5), cal=lambda mk: [], table=lambda t: asked.append(t) or [], paused=lambda: False)
+        assert not asked                                                                          # 미국·한국 예정일을 야후에 되묻지 않는다
+
+
+def test_korean_dates_come_from_the_file_the_main_page_writes(tmp_path, monkeypatch):
+    import json as _j
+    from bot import market_overview as mo
+    monkeypatch.setattr(mo, "_CACHE_DIR", tmp_path)
+    d = tmp_path / "finnhub"
+    d.mkdir()
+    (d / f"earnings_kr_2026-12-26_{mo._CODE_SALT}.json").write_text(_j.dumps([{"symbol": "005930.KS", "date": "2027-01-07"}]))
+    (d / "earnings_JP_2026-12-26_x.json").write_text(_j.dumps([{"symbol": "7203.T", "date": "2027-01-07"}]))
+    assert [x["symbol"] for x in er._kr_soon()] == ["005930.KS"]
+
+
+def test_sync_runs_the_upcoming_step(tmp_path, monkeypatch):
+    monkeypatch.setenv("TRADINGAGENTS_EARN_DB", str(tmp_path / "s.db"))
+    for f, v in (("sync_us", (0, 0, "")), ("sync_kr", (0, 0, 0)), ("sync_asia", (0, 0)), ("sync_px", (0, 0, "")), ("sync_due", (5, 0))):
+        monkeypatch.setattr(er, f, lambda *a, _v=v, **k: _v)
+    out = []
+    er.sync(NOW, out.append)
+    assert any("앞으로 발표 미국 5건" in x for x in out)
+    with closing(er.connect()) as con:
+        assert "한국 예정일을 못 받아" in er.meta(con, "notes")

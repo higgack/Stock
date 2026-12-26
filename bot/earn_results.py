@@ -265,6 +265,32 @@ def sync_kr(con, today: date, *, load=None, wise=None, sleep=time.sleep, now: fl
     return n, full, late
 
 
+# ── 한국·미국 예정일 ───────────────────────────────────────────────────
+def _kr_soon() -> list[dict]:
+    """메인 화면이 6시간마다 받는 국내 예정일(저장분만 — 여기서 450종목을 다시 묻지 않는다)."""
+    from bot.market_overview import _CACHE_DIR, _intl_earn_prior
+    return _intl_earn_prior(_CACHE_DIR / "finnhub", "kr", None)
+
+
+def sync_due(con, today: date, *, month=None, kr=_kr_soon) -> tuple[int, int]:
+    """앞으로 발표할 날(종목 화면 '일정'·홈 '곧 발표' 가 읽는다). (미국, 한국) 수. 못 받은 시장은 지난번 것을 둔다."""
+    if month is None:
+        from bot.earnings_calendar import us_month as month
+    nxt = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
+    us = [(str(e.get("symbol") or "").upper(), str(e.get("date") or ""), e.get("name") or "") for y, m in ((today.year, today.month), (nxt.year, nxt.month))
+          for e in month(y, m)[0] if num(e.get("eps_actual")) is None and num(e.get("revenue_actual")) is None]
+    ko = [(re.sub(r"\.K[SQ]$", "", str(e.get("symbol") or "").upper()), str(e.get("date") or ""), e.get("name") or "") for e in kr() or []]
+    n = []
+    for m, xs in (("us", us), ("kr", ko)):
+        xs = sorted({x for x in xs if x[0] and x[1] >= today.isoformat()}, key=lambda x: x[1])
+        n.append(len(xs))
+        if xs:
+            con.execute("DELETE FROM due WHERE m=?", (m,))
+            con.executemany("INSERT OR IGNORE INTO due(m, tk, d, name) VALUES(?,?,?,?)", [(m, *x) for x in xs])
+    con.commit()
+    return n[0], n[1]
+
+
 # ── 일본·홍콩·대만·중국 ───────────────────────────────────────────────
 def _asia_table(tk: str) -> list[dict]:
     import yfinance as yf
@@ -285,7 +311,7 @@ def sync_asia(con, today: date, *, cal=None, table=_asia_table, paused=None) -> 
                 con.execute("DELETE FROM due WHERE m=? AND tk=? AND d>=? AND d<>?", (m, e["symbol"], today.isoformat(), e["date"]))
                 con.execute("INSERT INTO due(m, tk, d, name) VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET name=excluded.name", (m, e["symbol"], e["date"], e.get("name") or ""))
     n = 0
-    todo = con.execute("SELECT * FROM due WHERE d<? AND d>=? AND n<12 ORDER BY n, d DESC", (today.isoformat(), (today - timedelta(days=21)).isoformat())).fetchall()
+    todo = con.execute("SELECT * FROM due WHERE m NOT IN ('us','kr') AND d<? AND d>=? AND n<12 ORDER BY n, d DESC", (today.isoformat(), (today - timedelta(days=21)).isoformat())).fetchall()
     for r in [] if paused() else todo[:ASIA_MAX]:
         try:
             xs = table(r["tk"])
@@ -521,7 +547,7 @@ def sync(now: datetime | None = None, out=print) -> int:
     now = now or datetime.now(KST)
     today, notes, bad = now.astimezone(KST).date(), {}, 0
     with closing(connect()) as con:
-        for name, f in (("us", lambda: sync_us(con, today)), ("kr", lambda: sync_kr(con, today)), ("asia", lambda: sync_asia(con, today)), ("px", lambda: sync_px(con, now))):
+        for name, f in (("us", lambda: sync_us(con, today)), ("due", lambda: sync_due(con, today)), ("kr", lambda: sync_kr(con, today)), ("asia", lambda: sync_asia(con, today)), ("px", lambda: sync_px(con, now))):
             try:
                 got = f()
             except Exception as exc:                             # noqa: BLE001 — 한 시장의 고장이 나머지를 막지 않게
@@ -533,6 +559,9 @@ def sync(now: datetime | None = None, out=print) -> int:
                 out(f"🇺🇸 미국 {got[0]:,}건(예상이 없어 뺀 것 {got[1]:,}건){' — ' + _US_REASON[got[2]] if got[2] else ''}")
                 notes["us"], notes["us_none"] = _US_REASON[got[2]] if got[2] else "", got[1]
                 bad += bool(got[2])
+            elif name == "due":
+                out(f"📅 앞으로 발표 미국 {got[0]:,}건 · 한국 {got[1]:,}건")
+                notes["due"] = " · ".join(f"{t} 예정일을 못 받아 지난번 것을 씁니다" for t, k in zip(("미국", "한국"), got, strict=True) if not k)
             elif name == "kr":
                 out(f"🇰🇷 한국 새로 {got[0]:,}건(예상까지 {got[1]:,}건) · 다음 실행으로 {got[2]:,}건")
                 notes["kr"] = f"공시 {got[2]:,}건은 다음 실행에서 받습니다" if got[2] else ""
