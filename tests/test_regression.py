@@ -45787,6 +45787,7 @@ def _render_all_pages():
         ("agents_page", _agents_html()),
         ("lab_page", __import__("bot.lab_page", fromlist=["render"]).render(__import__("bot.lab", fromlist=["payload"]).payload())),
         ("calls_page", __import__("bot.calls_page", fromlist=["render"]).render()),
+        ("compare_page", __import__("bot.compare_page", fromlist=["render"]).render()),
         ("targets_page", __import__("bot.targets_page", fromlist=["render"]).render()),
         ("earn_results_page", __import__("bot.earn_results_page", fromlist=["render"]).render()),
         ("data_qa_page", __import__("bot.data_qa_page", fromlist=["x"]).render()),

@@ -95,6 +95,7 @@ JS = r"""
    if(!j.ok){if(s)s.textContent='재무 자료를 불러오지 못했습니다: '+(j.error||'')+' · 탭을 다시 누르면 다시 받습니다.';return}T=j.t;if(!T.a.length&&T.q.length)F.k='q';draw();if(s)s.style.display='none'})
   .catch(function(){busy=false;var s=$('si-lf-status');if(s)s.textContent='재무 자료를 불러오지 못했습니다. 탭을 다시 눌러 주십시오.'})}
  document.addEventListener('click',function(e){var c=e.target.closest;if(!c)return;
+  if(e.target.id==='si-lf-cmp'){e.preventDefault();if(tkr())location.href=base()+'compare.html#add='+encodeURIComponent(tkr());return}
   if(e.target.closest('.si-tab[data-pane="si-longfin"]')){setTimeout(load,30);return}
   var s=e.target.closest('[data-lfset]');if(s){var a=s.getAttribute('data-lfset').split(':');F[a[0]]=a[0]==='n'?+a[1]:a[1];if(a[0]==='st')F.sel={is:['rev','op'],bs:['inv','eq'],cf:['ocf','fcf']}[a[1]];draw();return}
   var r=e.target.closest('tr[data-lf]');if(r){var k=r.getAttribute('data-lf'),i=F.sel.indexOf(k);if(i>=0)F.sel.splice(i,1);else{F.sel.push(k);if(F.sel.length>2)F.sel.shift()}var y=$('si-lf-body').querySelector('.lf-wrap').scrollLeft;draw();$('si-lf-body').querySelector('.lf-wrap').scrollLeft=y}});
@@ -110,7 +111,7 @@ def js() -> str:
 
 def pane() -> str:
     """종목 화면에 끼우는 탭 내용(자료는 탭을 열 때 받는다)."""
-    return ("<div class=\"si-pane\" id=\"si-longfin\"><style>" + CSS + "</style><div class=\"si-section\"><div class=\"si-section-title\">긴 재무 — 연간 10년 · 분기 12개</div>"
+    return ("<div class=\"si-pane\" id=\"si-longfin\"><style>" + CSS + "</style><div class=\"si-section\"><div class=\"si-section-title\">긴 재무 — 연간 10년 · 분기 12개 <a href=\"#\" id=\"si-lf-cmp\" class=\"lf-note\">⚖️ 다른 회사와 비교</a></div>"
             "<div id=\"si-lf-status\" class=\"lf-note\">탭을 열면 불러옵니다…</div><div id=\"si-lf-body\"></div></div><script>" + js() + "</script></div>")
 
 
