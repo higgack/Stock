@@ -273,8 +273,10 @@ def test_the_weekly_search_runs_once_a_week_and_only_on_the_subscription(db):
 
 # ── 관심 ─────────────────────────────────────────────────────────────
 def _wiki(views, code=200):
+    from urllib.parse import unquote
+
     def get(url, headers=None, timeout=0):
-        t = url.split("/user/")[1].split("/")[0]
+        t = unquote(url.split("/user/")[1].split("/")[0]).replace("_", " ")
 
         class R:
             status_code = code if t in views or code != 200 else 404
@@ -294,7 +296,35 @@ def test_interest_is_a_side_signal(db):
     assert t["w"] == 100.0 and t["wym"] == "2026-11" and "제목을 못 찾은" in d["why"]["wiki"]
     ct.sync(out=lambda *_: None, src=UN(grow), now=NOW, ask=lambda *a, **k: ("[]", "", ""), wiki_get=_wiki({}, 429))
     d2 = ct.payload()
-    assert "HTTP 429" in d2["why"]["wiki"] and next(t for t in d2["tr"] if t["k"] == "matcha")["s"] == t["s"] == "hot"
+    assert "위키백과가 요청을 제한함" in d2["why"]["wiki"] and "55개 중 1개" in d2["why"]["wiki"] and next(t for t in d2["tr"] if t["k"] == "matcha")["s"] == t["s"] == "hot"
+
+
+def test_wikipedia_is_waited_for_as_it_asks(db):
+    """429 의 Retry-After 를 지키고, 기다린 합이 상한을 넘으면 멈췄다가 다음 실행이 남은 것부터 잇는다."""
+    ok, asked, slept = _wiki({t.wiki: {"2026-11": 5} for t in ct.TRENDS if t.wiki}), [], []
+
+    class Busy:
+        status_code, headers = 429, {"retry-after": "4"}
+
+    def twice(url, **k):
+        asked.append(url)
+        return Busy if len(asked) % 2 else ok(url)
+    con = ct.connect()
+    assert ct.pull_wiki(con, now=NOW, get=twice, sleep=slept.append) == ""
+    n = sum(bool(t.wiki) for t in ct.TRENDS)
+    assert con.execute("SELECT COUNT(DISTINCT title) FROM wiki").fetchone()[0] == n and slept.count(4) == n and slept.count(ct.WIKI_PACE) == n
+    con.execute("DELETE FROM wiki")
+    got = []
+
+    def dries_up(url, **k):
+        got.append(url)
+        return ok(url) if len(got) <= 3 else Busy
+    slept.clear()
+    assert f"{n}개 중 3개" in ct.pull_wiki(con, now=NOW, get=dries_up, sleep=slept.append) and sum(x for x in slept if x == 4) <= ct.WIKI_WAIT
+    got.clear()
+    ct.pull_wiki(con, now=NOW, get=lambda u, **k: got.append(u) or ok(u), sleep=lambda _s: None)
+    assert len(got) == n - 3
+    con.close()
 
 
 def test_a_blocked_source_keeps_what_was_read(db):
