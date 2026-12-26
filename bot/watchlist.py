@@ -23,6 +23,7 @@ Cost: ₩0 (yfinance only). LLM only when the user later runs /<TICKER>.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -353,6 +354,42 @@ def _push(chat_id, text: str) -> bool:
         return False
 
 
+@contextmanager
+def _alerts_lock():
+    """타이머가 덧붙이는 사이 화면이 기록을 지우면 새 줄이 사라진다 — 쓰는 쪽은 모두 이 잠금을 쓴다."""
+    import fcntl
+    ALERTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with open(ALERTS_PATH.with_suffix(".lock"), "w") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        yield
+
+
+def alert_id(rec: dict) -> str:
+    """기록 한 줄의 이름 — 줄에 번호가 없어 내용에서 만든다(옛 기록도 그대로 지울 수 있다)."""
+    return hashlib.sha1(json.dumps(rec, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def remove_alert(key: str) -> int:
+    """울린 기록 하나를 지운다. 지운 줄 수(0 = 이미 없음). 읽지 못한 줄은 건드리지 않는다."""
+    if not key or not ALERTS_PATH.exists():
+        return 0
+    with _alerts_lock():
+        lines = ALERTS_PATH.read_text(encoding="utf-8").splitlines()
+        keep = []
+        for ln in lines:
+            try:
+                rec = json.loads(ln)
+            except ValueError:
+                rec = None
+            if not (isinstance(rec, dict) and alert_id(rec) == key):
+                keep.append(ln)
+        if len(keep) < len(lines):
+            tmp = ALERTS_PATH.with_suffix(".tmp")
+            tmp.write_text("".join(ln + "\n" for ln in keep), encoding="utf-8")
+            tmp.replace(ALERTS_PATH)
+        return len(lines) - len(keep)
+
+
 def _log_alert(ticker: str, chat_id, hits: list[str]) -> None:
     """Append a fired alert to the history log (dashboard 알림 이력)."""
     try:
@@ -363,7 +400,7 @@ def _log_alert(ticker: str, chat_id, hits: list[str]) -> None:
             "chat_id": str(chat_id),
             "hits": hits,
         }
-        with ALERTS_PATH.open("a", encoding="utf-8") as f:
+        with _alerts_lock(), ALERTS_PATH.open("a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     except Exception as exc:
         log.warning("watchlist: alert log failed: %s", exc)
