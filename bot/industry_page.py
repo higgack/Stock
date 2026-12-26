@@ -28,7 +28,7 @@ PAGE_GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</su
 {margin}<li><b>단계</b>는 근거가 말하는 만큼만 적습니다. {steps}</li>
 <li><b>매출 전년비와 영업이익률은 회사 전체 숫자</b>입니다. 원가 산업은 값이 오르기만 해도 매출이 늘어, 이익률을 함께 봐야 합니다. 한국은 DART, 미국은 SEC, 대만은 최근 석 달 월매출(이익률 없음), 나머지는 Yahoo 분기입니다.</li>
 <li><b>원문 확인</b>은 서버가 기사·공시를 받아 회사 이름과 {word} 이야기, 숫자가 있는지 대조한 결과입니다. 내용 해석까지 보증하지는 않습니다. 원문과 어긋난 근거는 화면에서 빠집니다.</li>
-<li><b>매주 수요일 07:45</b>에 새 소식·공시·회사 실적을 갱신합니다. 새 소식 찾기는 Claude 구독 한도를 쓰고, 오후까지 막히면 Gemini가 대신합니다(이때만 요금).</li></ul></details>"""
+<li><b>매주 {day} 07:45</b>에 새 소식·공시·회사 실적을 갱신합니다. 새 소식 찾기는 Claude 구독 한도를 쓰고, 오후까지 막히면 Gemini가 대신합니다(이때만 요금).</li></ul></details>"""
 MARGIN_GUIDE = """<li><b>마진</b>은 우리나라 세관 자료로 계산합니다: 제품 1톤 수출단가 − {note}. 달마다 15일쯤 확정치가 나오면 갱신합니다.</li>
 <li>실제 이익과는 다릅니다. 제품 1톤을 만드는 데 드는 원료가 1톤이 아니고 가공비·운임이 빠져 있습니다. <b>방향과 과거 대비 위치</b>를 보십시오. 계약 뒤 한두 달 지나 통관되므로 시세보다 늦습니다.</li>
 <li><b>위치</b>는 2015년 이후 모든 달 가운데 지금 마진이 어디쯤인지입니다. 0이면 가장 좁고 100이면 가장 넓습니다. 한 달 수출이 500톤이 안 되면 단가가 흔들려 비워 둡니다.</li>
@@ -50,11 +50,11 @@ def _p(v: float | None, unit: str = "%") -> str:
 
 
 def render_one(c: ind.IndustryChain, d: dict, px: dict | None, ex: dict | None = None) -> str:
-    y, st = c.Y, c.LABELS
+    y, st, day = c.Y, c.LABELS, "월화수목금토일"[ind.scan_day(c)] + "요일"
     what = {"sales": "이미 했거나 실적으로 나옴", "order": "의결·계약·승인으로 정해짐", "test": "협의하거나 시험 중", "plan": "하겠다고 밝힘", "": "이 분야 회사지만 최근 근거가 없음"}
     steps = " · ".join(f"<span class='vd {k or 'none'}'>{e(st[k])}</span> {w}" for k, w in what.items())
-    guide = PAGE_GUIDE.format(margin=(MARGIN_GUIDE.format(note=e(y.margin.note)) if y.margin else "") + (EXPORT_GUIDE if y.exports else ""), steps=steps, word=e(c.T.about_word))
-    d = {**d, "st": {k: st[k] for k in ("sales", "order", "test", "plan", "")}, "sw": f"{st['sales']}·{st['order']}", "day": "새 근거는 매주 수요일에 찾습니다", "op": 1, "tab": "px" if px else "ex" if ex else "part"}
+    guide = PAGE_GUIDE.format(margin=(MARGIN_GUIDE.format(note=e(y.margin.note)) if y.margin else "") + (EXPORT_GUIDE if y.exports else ""), steps=steps, day=day, word=e(c.T.about_word))
+    d = {**d, "st": {k: st[k] for k in ("sales", "order", "test", "plan", "")}, "sw": f"{st['sales']}·{st['order']}", "day": f"새 근거는 매주 {day}에 찾습니다", "op": 1, "tab": "px" if px else "ex" if ex else "part"}
     d["cos"] = [{**x, "h": HOME[x["t"]] + "(미국 상장)"} if x["t"] in HOME else x for x in d["cos"]]
     if px:
         d["px"] = px
