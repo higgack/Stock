@@ -202,7 +202,7 @@ def search(ws: list[str], names: list[str], sources=None) -> tuple[list[dict], l
             xs = fn(ws, names)
         except Exception as exc:                                         # noqa: BLE001 — 한 곳이 막혀도 나머지로
             log.info("qa_library: %s 를 못 읽음: %s: %s", lab, type(exc).__name__, exc)
-            bad.append(f"{lab}({'시간 초과' if isinstance(exc, TimeoutError) or 'interrupted' in str(exc) else '아직 없음' if isinstance(exc, FileNotFoundError) else type(exc).__name__})")
+            bad.append(f"{lab}({'시간 초과' if isinstance(exc, TimeoutError) or 'interrupted' in str(exc) else '아직 없음' if isinstance(exc, FileNotFoundError) else f'{type(exc).__name__}: {str(exc)[:80]}'})")
             continue
         log.info("qa_library: %s %d건 %.1f초", lab, len(xs), time.monotonic() - t0)
         got += xs

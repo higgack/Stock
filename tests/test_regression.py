@@ -6384,7 +6384,10 @@ class TestQuarterlyMultiMarket20260816:
             assert s.url not in dash, f"대시보드에 URL 을 직접 박았다: {s.url}"
 
     def test_external_nav_sits_after_realestate(self):
-        """사용자 지정 위치 — 부동산 다음, `|` 로 나눈 뒤."""
+        """사용자 지정 위치 — 부동산 다음. 2026-12-26 부터 우리 메뉴와 섞이지 않게 줄을 바꾼다."""
+        from bot.external_sites import nav_html
+        nav = nav_html()
+        assert nav.startswith("<div ") and nav.endswith("</div>") and "다른 사이트" in nav
         dash = open("bot/dashboard.py", encoding="utf-8").read()
         i = dash.index('href="realestate.html"')
         j = dash.index("{_ext_nav}", i)
