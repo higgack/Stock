@@ -1,4 +1,4 @@
-"""전략 공급망·정책 통제 트래커(Daily Byte 갈래, 매일 08:30 — 사용자 2026-12-23)."""
+"""전략 공급망·정책 통제 트래커(Daily Byte 갈래, 화·금 08:30 — 사용자 2026-12-26)."""
 import json
 from datetime import date
 
@@ -95,7 +95,7 @@ def test_generate_end_to_end(monkeypatch, tmp_path):
     rec = json.loads(next((tmp_path / "arch").rglob("*_supply_chain.json")).read_text())
     assert rec["kind"] == "supply_chain" and rec["new"] == 2
     sc.generate()
-    assert "2026-12-20 ~ 2026-12-23" in seen["p"] and "BIS Entity List" in seen["p"]
+    assert "2026-12-15 ~ 2026-12-23" in seen["p"] and "BIS Entity List" in seen["p"]
     assert seen["tb"] == sc.THINKING_BUDGET                     # 사고 토큰 상한(비용 절감)   # 다음부턴 3일 + 중복 목록
 
 
@@ -188,3 +188,15 @@ def test_regenerate_page_wires_runs(monkeypatch, tmp_path):
         {"kind": "supply_chain", "date": sc.today_kst().isoformat(), "ts": "x", "cost_krw": 77}])
     sc.regenerate_page({"events": [], "cliffs": []})
     assert "₩77</div><div class=\"stat-l\">오늘 비용" in (tmp_path / sc.PAGE).read_text(encoding="utf-8")
+
+
+def test_the_search_window_covers_the_longest_gap_between_runs():
+    """검색 창은 타이머의 요일에서 나온다 — 한 번 거르거나 실패해도 그 사이 보도를 놓치지 않는다."""
+    import re
+    from pathlib import Path
+    from bot import supply_chain_tracker as sc
+    t = (Path(sc.__file__).parents[1] / "deploy" / "supply-chain-tracker.timer").read_text(encoding="utf-8")
+    d = [("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun").index(x) for x in re.search(r"OnCalendar=([\w,]+) \*-\*-\* 08:30:00 Asia/Seoul", t)[1].split(",")]
+    assert d == [1, 4] and "매일" not in t
+    k = sorted(d + [x + 7 for x in d] + [x + 14 for x in d])
+    assert sc.RUN_DAYS > max(b - a for a, b in zip(k, k[2:], strict=False))

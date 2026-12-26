@@ -46,7 +46,7 @@
 | `daily-byte.timer` | 평일 19:00 KST | `bot.daily_kr_flow` | 한국 수급 Daily Byte |
 | `daily-byte-weekly.timer` / `-us.timer` | 일 22:00 KST | `bot.daily_kr_weekly` / `bot.us_market_weekly` | 주간 요약(한/미) |
 | `us-market-daily.timer` | 평일 08:00 KST | `bot.us_market_daily` | 미국 마감 시황판(2026-12-23 개편) |
-| `supply-chain-tracker.timer` | 매일 08:30 KST | `bot.supply_chain_tracker` | 전략 공급망·정책 통제 트래커 — 5개 버킷 키워드로 웹 검색(Claude 구독 먼저 → 못 쓰면 Gemini Pro) → 새 기록 누적(`~/.tradingagents/supply_chain/events.json`) → `supply_chain.html` + Daily Byte 목록 카드 + 채널 푸시 |
+| `supply-chain-tracker.timer` | 화·금 08:30 KST | `bot.supply_chain_tracker` | 전략 공급망·정책 통제 트래커 — 5개 버킷 키워드로 웹 검색(Claude 구독 먼저 → 못 쓰면 Gemini Pro) → 새 기록 누적(`~/.tradingagents/supply_chain/events.json`) → `supply_chain.html` + Daily Byte 목록 카드 + 채널 푸시 |
 | `tw-revenue.timer` | 매시 12분(설치 2분 뒤 첫 실행) | `bot.tw_revenue --sync` | 🇹🇼 대만 월매출 — 회사별 새 발표(FinMind — 아직 안 낸 회사만, 공급망·큰 회사 먼저) + 거래소 공개 API 네 시장(한 달에 한 번 나오는 표, 하루 한 번 확인) + 과거 매출, 합쳐서 매시 240콜(과거는 처음 11시간쯤) → `tw_revenue.html`. 무료 · AI 0. 점검 `python -m bot.tw_revenue --check` |
 | `expert-view.timer` | 월 07:00 KST(2027-01-04 부터 · 그 전은 2026-12-25 09:20, 12-31 목 07:00 한 번씩) | `bot.expert_view` | 👁️ 전문가뷰 — 전문가별 최근 31일 유튜브·뉴스·웹·13F 수집(`~/.tradingagents/expert_view/<key>.json`) → Claude 구독(`bot.claude_sub`, 안 되면 Gemini Pro) 종합 해설 → `expert_view.html` + 채널 푸시. 질문란은 대시보드 서버(`/api/expert_ask`)가 답한다(Claude 구독 먼저, 안 되면 Gemini). 진단 `--check`(저장 상태)·`--show`(정리·답 전문)·`--probe`(원천 응답, AI 0) |
 | `cheongyak-byte.timer` | 평일 10·14시 KST | `bot.cheongyak_brief` | 청약 피드 |

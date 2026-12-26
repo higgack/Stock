@@ -13248,7 +13248,7 @@ def _render_daily_byte_page(runs: list[dict]) -> str:
     · <a href="daily_inst.html">🏦 Daily 기관매수</a>
   </div>
   <h1>📰 Daily Byte — Archive</h1>
-  <p class="sub">장 마감 후 시장 시황판 · 🇰🇷 19:00 / 🇺🇸 08:00 / 🧭 <a href="supply_chain.html">공급망·정책 트래커</a> 매일 08:30 / 📅 Weekly 22:00 (KST) · 수급·시황 관찰(교육·정보), 투자 권유 아님</p>
+  <p class="sub">장 마감 후 시장 시황판 · 🇰🇷 19:00 / 🇺🇸 08:00 / 🧭 <a href="supply_chain.html">공급망·정책 트래커</a> 화·금 08:30 / 📅 Weekly 22:00 (KST) · 수급·시황 관찰(교육·정보), 투자 권유 아님</p>
 
   <div class="stats">
     <div class="stat"><div class="stat-v">{total_runs}</div><div class="stat-l">총 브리프</div></div>
@@ -19766,7 +19766,7 @@ def _relative_time(ts_str: str) -> str:
 def _supply_chain_home_card() -> str:
     """홈 가운데 카드 — 저장된 트래커 기록에서 렌더 때 만든다(D-N 이 매번 오늘 기준). 실패해도 카드는 남는다(#335)."""
     head = ('<div class="md-label">🧭 공급망·정책 트래커 '
-            '<span class="md-time">⏰ 매일 08:30 KST</span></div>')
+            '<span class="md-time">⏰ 화·금 08:30 KST</span></div>')
     try:
         from bot import supply_chain_tracker as _sc
         store = _sc.load_store()
@@ -19774,7 +19774,7 @@ def _supply_chain_home_card() -> str:
         evs = store.get("events") or []
         if not evs:
             return (f'<div class="md-card">{head}<div class="md-empty">아직 수집한 기록이 없습니다 — '
-                    '매일 08:30 KST 에 웹 검색으로 수집합니다.</div></div>')
+                    '화·금 08:30 KST 에 웹 검색으로 수집합니다.</div></div>')
         last_add = max((e.get("added") or "") for e in evs)
         new = [e for e in evs if (e.get("added") or "") == last_add]
         when = "오늘" if last_add == today.isoformat() else (last_add or "—")

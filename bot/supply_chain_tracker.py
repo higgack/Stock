@@ -1,4 +1,4 @@
-"""전략 공급망·정책 통제 트래커 — Daily Byte 의 한 갈래(매일 08:30 KST, 사용자 2026-12-23).
+"""전략 공급망·정책 통제 트래커 — Daily Byte 의 한 갈래(화·금 08:30 KST, 사용자 2026-12-26).
 
 사용자가 첨부한 「전략 공급망·정책 통제 트래커」 형식: 5개 버킷(핵심광물·영구자석 / 반도체 소재·장비 통제 /
 방산·조선·드론 / 에너지·전력 / 의약품·바이오시큐어) · 다가오는 정책 절벽(D-N) · 버킷별 주별 추이 · 일별·주별
@@ -27,12 +27,12 @@ _KST = timezone(timedelta(hours=9))
 STORE = Path.home() / ".tradingagents" / "supply_chain" / "events.json"
 PAGE = "supply_chain.html"
 SEED_DAYS = 30          # 처음(저장분 없음)은 최근 30일을 한 번에 찾는다
-DAILY_DAYS = 3          # 그 뒤로는 최근 3일(주말·휴일·늦은 보도까지)
+RUN_DAYS = 8            # 그 뒤로는 최근 8일 — 화·금 수집이라 가장 긴 간격이 4일(금→화), 한 번 거르면 7일(#269)
 MAX_NEW = 40            # 한 번에 받는 새 기록 상한
 KEEP_DAYS = 365         # 이보다 오래된 기록은 저장에서 뺀다
 # 비용 절감(사용자 2026-12-23 "품질에 영향 없는 선에서"): Pro 의 내부 사고(thinking) 토큰은 출력 요금으로 청구되는데
 # 이 작업은 검색 결과를 정해진 JSON 으로 옮겨 적는 일이라 긴 추론이 필요 없다 — 상한을 건다. 답 자체(JSON)의 길이는
-# 건드리지 않는다. 중복 방지 목록도 검색 창 근처(최근 14일)만 넘긴다 — 3일 창 밖 기사와는 겹칠 수 없다.
+# 건드리지 않는다. 중복 방지 목록도 검색 창 근처(검색 창 앞 14일까지)만 넘긴다 — 창 밖 기사와는 겹칠 수 없다.
 THINKING_BUDGET = 4096
 KNOWN_DAYS = 14
 
@@ -224,7 +224,7 @@ def merge(store: dict, got: dict, today: _date) -> list[dict]:
 # ── 프롬프트 ────────────────────────────────────────────────────────────────────
 def build_prompt(store: dict, today: _date) -> tuple[str, _date]:
     first = not store["events"]
-    days = SEED_DAYS if first else DAILY_DAYS
+    days = SEED_DAYS if first else RUN_DAYS
     oldest = today - timedelta(days=days)
     near = (today - timedelta(days=days + KNOWN_DAYS)).isoformat()
     known = "\n".join([f"- {e['date']} {e['title']}" for e in store["events"]
@@ -420,7 +420,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
     span = f"{min(e['date'] for e in evs)} ~ {max(e['date'] for e in evs)}" if evs else "—"
     P = ['<div class="sc-head"><div><h1 style="margin:0">전략 공급망·정책 통제 트래커</h1>'
          f'<div class="sc-sub">기준 {today.isoformat()}(KST) · 수록 기간 {_e(span)} · 5개 버킷</div>'
-         '<div class="sc-sub">AI가 웹 검색으로 찾은 실제 보도·공시·정부 발표를 매일 08:30 에 누적합니다 — '
+         '<div class="sc-sub">AI가 웹 검색으로 찾은 실제 보도·공시·정부 발표를 화·금 08:30 에 누적합니다 — '
          '사실 여부는 각 기록의 원문 링크로 확인하십시오.</div></div>'
          f'<div class="sc-total">{total}건<small>누적</small></div></div>']
     # 비용 — 다른 대시보드와 같은 오늘/이번 달/누적(KST). 기록을 못 읽으면 ₩0 대신 사유를 적는다(#43).
@@ -497,7 +497,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
     P.append(dist("신호 유형별", "뉴스·보도 / 사업·투자 / 정책·규제 비중",
                   [(t, by_t.get(t, 0), c) for t, c in zip(TYPES, ("#3c6e8f", "#2e7d4f", "#6b4fa0"), strict=True)]))
     # 키워드 사전
-    kw = ['<div class="sc-card"><h2>모니터링 키워드</h2><div class="sc-sub">버킷별 검색 키워드·법안·감시 기관 — 매일 수집은 이 사전으로 돕니다.</div>']
+    kw = ['<div class="sc-card"><h2>모니터링 키워드</h2><div class="sc-sub">버킷별 검색 키워드·법안·감시 기관 — 정기 수집은 이 사전으로 돕니다.</div>']
     for b in BUCKETS:
         kw.append(f'<h3 style="margin:14px 0 4px"><span class="sc-dot" style="background:{b["color"]}"></span>{_e(b["name"])}'
                   f' <span class="sc-src">수록 {by_b.get(b["key"], 0)}건</span></h3>')
@@ -522,7 +522,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
             '<div class="sc-chips">' + "".join(f'<span class="sc-chip">{_e(t)}</span>' for t in e.get("tags") or []) + '</div>'
             f'<div class="sc-src">{src}</div></div>')
     P.append(f'<div class="sc-card"><h2>기록 목록 {total}건</h2>'
-             + ("".join(items) or '<div class="sc-sub">아직 기록이 없습니다 — 매일 08:30 KST 에 수집합니다.</div>') + '</div>')
+             + ("".join(items) or '<div class="sc-sub">아직 기록이 없습니다 — 화·금 08:30 KST 에 수집합니다.</div>') + '</div>')
     P.append('<div class="sc-foot">수집: Claude(구독) 또는 Gemini 2.5 Pro 의 웹 검색. 날짜는 각국 관보·보도 기준이며 연장·유예 여부는 '
              '수시로 바뀔 수 있습니다. 투자 권유가 아닙니다.</div>')
     head = _SCREENER_CSS.replace("<title>Screener — Archive</title>", "<title>공급망·정책 통제 트래커</title>", 1)
