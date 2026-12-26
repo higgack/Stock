@@ -1379,6 +1379,7 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 - `bot/targets.py`(저장·셈) · `targets_page.py`(`targets.html` + 종목 화면 '리서치' 탭 맨 위 카드) · `GET /api/targets`(저장분만). 저장 `~/.tradingagents/targets.db`. 비용 0.
 - 원천은 이미 받던 것: `market_overview` 의 날짜별 `kr_*.json`(네이버) · 야후 `upgrades_downgrades`(`targets.keep` 을 메인 위젯·종목 스냅샷이 부른다 — 새 호출 0) · 관심·보유 해외만 하루 한 번.
 - 야후 목표가 칸(`currentPriceTarget`·`priorPriceTarget`)은 문서로 확인하지 못했다 — 있으면 쓰고 없으면 화면·감사가 '의견 변화만' 이라고 말한다.
+- 미국 현재가: 나스닥 표가 막히면 목표가가 있는 종목만 야후 일봉으로 받고, 둘 다 안 되면 사유(HTTP 코드)를 남긴다. 점검은 야후 요청 제한을 사흘 넘게 하나도 못 받았을 때만 ❌ 로 센다(2026-12-26).
 - 평균 = 증권사마다 180일 안의 마지막 하나 · 한 달 변화 = 같은 증권사끼리만 · 2.2배 넘게 벌어지면 '기준 바뀜'(분할).
 - 들어가는 길: 실적 화면 탭 줄 · 메인 '최근 리서치 액션' 옆 링크 · 종목 화면. 메인 메뉴에는 넣지 않았다.
 
