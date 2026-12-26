@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, NamedTuple
 
 KST = timezone(timedelta(hours=9))
-VER = 1
+VER = 2
 
 
 class Board(NamedTuple):
@@ -207,19 +207,21 @@ def results(now):
     try:
         at, notes = er.meta(con, "at"), json.loads(er.meta(con, "notes") or "{}")
         xs = er.rows(con, f"{now - timedelta(days=30):%Y-%m-%d}")
+        due = {m: con.execute("SELECT COUNT(*) FROM due WHERE m=? AND d>=?", (m, f"{now:%Y-%m-%d}")).fetchone()[0] for m in ("kr", "us")}
     finally:
         con.close()
     if not at:
         raise FileNotFoundError
     n = {m: [x for x in xs if x["m"] == m] for m in ("kr", "us")}
     bad = [f"미국: {notes['us']}"] if notes.get("us") else []
+    bad += [f"{t} 발표 예정일이 하나도 없습니다(종목 화면 '일정'·홈 '곧 발표' 가 비어 있습니다)" for m, t in (("kr", "한국"), ("us", "미국")) if not due[m]]
     if notes.get("px"):
         bad.append(f"주가 반응: {notes['px']}")
     if n["us"] and not any(x["v"] for x in n["us"]):
         bad.append("미국 발표에 예상과 견준 것이 하나도 없습니다")
     if len(n["kr"]) >= 30 and not any(x["op_e"] is not None for x in n["kr"]):
         bad.append(f"한국 발표 {len(n['kr'])}건에 증권사 예상이 하나도 없습니다")
-    return _when(at), " · ".join(f"{t} {len(n[m])}건(예상 {sum(bool(x['v']) for x in n[m])} · 반응 {sum(x['x'] is not None for x in n[m])})" for m, t in (("kr", "한국"), ("us", "미국"))), bad
+    return _when(at), " · ".join(f"{t} {len(n[m])}건(예상 {sum(bool(x['v']) for x in n[m])} · 반응 {sum(x['x'] is not None for x in n[m])})" for m, t in (("kr", "한국"), ("us", "미국"))) + f" · 예정 한국 {due['kr']:,} 미국 {due['us']:,}", bad
 
 
 def targets(now):

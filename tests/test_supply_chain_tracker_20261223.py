@@ -200,3 +200,10 @@ def test_the_search_window_covers_the_longest_gap_between_runs():
     assert d == [1, 4] and "매일" not in t
     k = sorted(d + [x + 7 for x in d] + [x + 14 for x in d])
     assert sc.RUN_DAYS > max(b - a for a, b in zip(k, k[2:], strict=False))
+
+
+def test_article_numbers_in_the_query_are_not_the_same_article():
+    from bot.supply_chain_tracker import event_key as k
+    a = "https://www.korea.kr/briefing/pressReleaseView.do?newsId="
+    assert k({"url": a + "1"}) != k({"url": a + "2"})
+    assert k({"url": a + "1&utm_source=x"}) == k({"url": a + "1#top"}) and k({"url": "https://a.b/c/?utm_medium=z"}) == k({"url": "https://A.b/c"})

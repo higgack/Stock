@@ -76,6 +76,8 @@ def market(tk: str) -> tuple[str, str]:
     if re.fullmatch(r"\d[0-9A-Z]{5}(\.K[SQ])?", tk):
         return "kr", tk[:6]
     m = MK.get(detect_market(tk), "us")
+    if m == "us" and re.search(r"\.[A-Z]{1,3}$", tk) and not re.search(r"\.[A-C]$", tk):      # ASML.AS·SIE.DE — BRK.B 는 미국 주식 종류다
+        return "etc", tk
     return m, tk.replace(".", "-") if m == "us" else tk
 
 
@@ -208,7 +210,7 @@ def of_nasdaq(js: dict) -> dict[str, float]:
             if (p := num(str(x.get("lastsale") or "").replace("$", "")))}
 
 
-def sync_px(con, today: date, *, kr=None, us=None, asia=None) -> str:
+def sync_px(con, today: date, *, now: datetime | None = None, kr=None, us=None, asia=None) -> str:
     """현재가. 못 받은 시장의 사유(빈 문자열 = 다 받음)."""
     why = []
     if kr is None:
@@ -236,8 +238,12 @@ def sync_px(con, today: date, *, kr=None, us=None, asia=None) -> str:
     con.executemany("INSERT OR REPLACE INTO px VALUES('kr',?,?,?)", [(k, d, v) for k, v in t.items()])
     if not t:
         why.append("한국")
+    from bot.earn_results import confirmed
+    from bot.market_calendar import last_session_on_or_before
+    d = confirmed("us", now or datetime.now(KST))
+    d = last_session_on_or_before("US", d) or d                    # 나스닥 표는 날짜를 주지 않는다 — 마감이 확정된 마지막 거래일로 적는다
     t = run("미국", us or _nasdaq) or {}
-    con.executemany("INSERT OR REPLACE INTO px VALUES('us',?,?,?)", [(k, today.isoformat(), v) for k, v in t.items()])
+    con.executemany("INSERT OR REPLACE INTO px VALUES('us',?,?,?)", [(k, d, v) for k, v in t.items()])
     if not t:
         why.append("미국")
     rest = [(r["m"], r["tk"]) for r in con.execute("SELECT DISTINCT m, tk FROM rep WHERE m NOT IN ('kr','us') AND t IS NOT NULL AND d>=?", ((today - timedelta(days=SPAN)).isoformat(),))][:80]
@@ -375,7 +381,7 @@ def sync(now: datetime | None = None, out=print) -> int:
     now = now or datetime.now(KST)
     today, notes, bad = now.astimezone(KST).date(), {}, 0
     with closing(connect()) as con:
-        for name, f in (("kr", lambda: sync_kr(con)), ("us", lambda: sync_own(con)), ("px", lambda: sync_px(con, today))):
+        for name, f in (("kr", lambda: sync_kr(con)), ("us", lambda: sync_own(con)), ("px", lambda: sync_px(con, today, now=now))):
             try:
                 got = f()
             except Exception as exc:                             # noqa: BLE001
@@ -393,6 +399,7 @@ def sync(now: datetime | None = None, out=print) -> int:
                 notes["px"] = f"{got} 현재가를 못 받아 이전 값으로 견줍니다" if got else ""
         lo = (today - timedelta(days=KEEP)).isoformat()
         con.execute("DELETE FROM rep WHERE d<?", (lo,))
+        con.execute("DELETE FROM rep WHERE m='us' AND tk GLOB '*-[A-Z][A-Z]'")      # 유럽 종목을 미국 표기로 넣었던 첫날의 줄
         con.execute("INSERT OR REPLACE INTO kv VALUES('notes', ?)", (json.dumps(notes, ensure_ascii=False),))
         con.execute("INSERT OR REPLACE INTO kv VALUES('at', ?)", (now.isoformat(timespec="seconds"),))
         con.commit()
@@ -409,7 +416,7 @@ def check(out=print) -> int:
     today = datetime.now(KST).date()
     with closing(connect()) as con:
         out(f"마지막 실행 {meta(con, 'at')[:16] or '없음'}")
-        for m, nm in (("kr", "🇰🇷 한국"), ("us", "🇺🇸 미국"), ("jp", "🇯🇵 일본"), ("hk", "🇭🇰 홍콩"), ("tw", "🇹🇼 대만"), ("cn", "🇨🇳 중국")):
+        for m, nm in (("kr", "🇰🇷 한국"), ("us", "🇺🇸 미국"), ("jp", "🇯🇵 일본"), ("hk", "🇭🇰 홍콩"), ("tw", "🇹🇼 대만"), ("cn", "🇨🇳 중국"), ("etc", "🌍 유럽 등")):
             n, t, tk, lo, hi = con.execute("SELECT count(*), count(t), count(DISTINCT tk), min(d), max(d) FROM rep WHERE m=?", (m,)).fetchone()
             if n:
                 out(f"  {nm} {n:,}건 · 목표가 있는 것 {t:,}({t / n:.0%}) · {tk:,}종목 · {lo} ~ {hi} · 현재가 {con.execute('SELECT count(*) FROM px WHERE m=?', (m,)).fetchone()[0]:,}종목")

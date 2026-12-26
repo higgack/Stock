@@ -126,8 +126,10 @@ def _norm(s: str) -> str:
 
 
 def event_key(ev: dict) -> str:
-    """겹침 판정 키 — 원문 주소가 있으면 주소(쿼리 제외), 없으면 날짜+제목."""
-    url = str(ev.get("url") or "").split("?")[0].rstrip("/").lower()
+    """겹침 판정 키 — 원문 주소가 있으면 주소, 없으면 날짜+제목. 꼬리표(utm_…)만 뗀다: 정부 보도자료는 글 번호가 `?newsId=` 에 있다."""
+    url, _, qs = str(ev.get("url") or "").split("#")[0].partition("?")
+    qs = "&".join(sorted(x for x in qs.split("&") if x and not re.match(r"utm_|fbclid|gclid|ref=|cmpid|mod=|sid=", x, re.I)))
+    url = (url.rstrip("/") + (f"?{qs}" if qs else "")).lower()
     return url if url.startswith("http") else f"{ev.get('date')}|{_norm(ev.get('title'))}"
 
 
@@ -198,13 +200,14 @@ def parse_ai(raw: str, today: _date, *, oldest: _date) -> dict | None:
 def merge(store: dict, got: dict, today: _date) -> list[dict]:
     """새 기록을 누적에 더하고 **실제로 새로 들어간 기록**을 돌려준다(순수 — store 를 바꾼다).
     절벽은 새 답으로 갈아 끼우되(일정이 바뀐다) 답이 비면 지난 목록에서 아직 안 지난 것만 남긴다."""
-    seen = {event_key(e) for e in store["events"]}
+    same = lambda e: (e.get("date"), _norm(e.get("title")))     # noqa: E731 — 주소의 꼬리만 다른 같은 기사
+    seen = {event_key(e) for e in store["events"]} | {same(e) for e in store["events"]}
     added = []
     for e in got.get("events") or []:
         k = event_key(e)
-        if k in seen:
+        if k in seen or same(e) in seen:
             continue
-        seen.add(k)
+        seen |= {k, same(e)}
         e = dict(e, added=today.isoformat())
         store["events"].append(e)
         added.append(e)

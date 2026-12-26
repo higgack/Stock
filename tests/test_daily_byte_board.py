@@ -308,3 +308,27 @@ def test_sector_heat_text_is_readable_in_both_themes():
         for *rgb, a in cells:
             bg = "#" + "".join(f"{round(int(c) * float(a) + b * (1 - float(a))):02x}" for c, b in zip(rgb, base))
             assert contrast_ratio(fg, bg) >= 4.5, (fg, bg)
+
+
+def test_us_brief_is_not_sent_twice_for_one_session(tmp_path):
+    """미국 휴장 다음 날 — 원천의 마지막 장이 이미 보낸 장이면 건너뛴다."""
+    import json as _j
+    from bot import us_market_daily as u
+    d = tmp_path / "2026-12-25"
+    d.mkdir()
+    f = d / "080000_us_daily_byte.json"
+    f.write_text(_j.dumps({"session_date": "2026-12-24", "ai": {"summary": "x"}}))
+    assert u.already("2026-12-24", str(tmp_path)) and not u.already("2026-12-28", str(tmp_path))
+    f.write_text(_j.dumps({"session_date": "2026-12-24"}))
+    assert not u.already("2026-12-24", str(tmp_path))                  # AI 글이 빠진 판은 다시 쓴다
+
+
+def test_us_brief_failure_is_a_failure(tmp_path):
+    """키도 자료도 없으면 종료 코드가 1 이어야 타이머 점검이 안다."""
+    import os as _o
+    import subprocess as _s
+    import sys as _y
+    (tmp_path / "yfinance.py").write_text("raise ImportError('시험')")       # curl_cffi 는 소켓 그물 밖이다
+    env = {**_o.environ, "PYTHONPATH": f"{tmp_path}{_o.pathsep}{_o.environ.get('PYTHONPATH', '')}", "HOME": str(tmp_path), "GOOGLE_API_KEY": "", "GEMINI_API_KEY": ""}
+    r = _s.run([_y.executable, "-m", "bot.us_market_daily"], env=env, capture_output=True, text=True, timeout=100)
+    assert r.returncode == 1, r.stdout + r.stderr[-800:]

@@ -186,12 +186,12 @@ def test_sync_reports_each_part_and_marks_the_run(con, monkeypatch):
     monkeypatch.setattr(feed_health, "mark", marks.append)
     monkeypatch.setattr(tg, "sync_kr", lambda c: 1 / 0)
     monkeypatch.setattr(tg, "sync_own", lambda c: (3, 0, "야후 일시정지"))
-    monkeypatch.setattr(tg, "sync_px", lambda c, d: "미국")
+    monkeypatch.setattr(tg, "sync_px", lambda c, d, **k: "미국")
     assert tg.sync(NOW, out.append) == 0 and marks == ["targets"]
     n = json.loads(tg.meta(con, "notes"))
     assert "ZeroDivisionError" in n["kr"] and n["us"] == "야후 일시정지" and n["px"].startswith("미국 현재가")
     monkeypatch.setattr(tg, "sync_own", lambda c: 1 / 0)
-    monkeypatch.setattr(tg, "sync_px", lambda c, d: 1 / 0)
+    monkeypatch.setattr(tg, "sync_px", lambda c, d, **k: 1 / 0)
     assert tg.sync(NOW, out.append) == 1 and len(marks) == 1
 
 
@@ -361,7 +361,7 @@ def test_a_part_that_breaks_midway_leaves_nothing_half_written(con, monkeypatch)
         raise RuntimeError("중간")
     monkeypatch.setattr(tg, "sync_kr", half)
     monkeypatch.setattr(tg, "sync_own", lambda c: (0, 0, ""))
-    monkeypatch.setattr(tg, "sync_px", lambda c, d: "")
+    monkeypatch.setattr(tg, "sync_px", lambda c, d, **k: "")
     monkeypatch.setattr("bot.feed_health.mark", lambda *a: None)
     assert tg.sync(NOW, lambda *a: None) == 0 and rows(con) == []
 
@@ -376,3 +376,15 @@ def test_snapshot_and_route_wiring():
     t = ast.parse(open(os.path.join(root, "bot/dashboard_server.py"), encoding="utf-8").read())
     hit = [n for n in ast.walk(t) if isinstance(n, ast.If) and "'/api/targets'" in ast.unparse(n.test)]
     assert len(hit) == 1 and "self._handle_targets()" in ast.unparse(hit[0].body[0])
+
+
+# ── 2026-12-26 전체 검토 ───────────────────────────────────────────────
+def test_european_tickers_are_not_filed_as_american():
+    assert [tg.market(x) for x in ("ASML.AS", "SIE.DE", "VOD.L", "BRK.B", "NVDA")] == [("etc", "ASML.AS"), ("etc", "SIE.DE"), ("etc", "VOD.L"), ("us", "BRK-B"), ("us", "NVDA")]
+    assert set(page.FLAG) >= {"etc", "us", "kr"}
+
+
+def test_us_price_carries_the_last_closed_session():
+    with closing(tg.connect()) as con:                              # 12/26(토) 아침 — 성탄절 휴장이라 마지막 장은 12/24
+        tg.sync_px(con, date(2026, 12, 26), now=datetime(2026, 12, 26, 7, 40, tzinfo=tg.KST), kr=lambda: ("", {}), us=lambda: {"NVDA": 188.}, asia=lambda t: {})
+        assert con.execute("SELECT d FROM px WHERE m='us'").fetchone()[0] == "2026-12-24"

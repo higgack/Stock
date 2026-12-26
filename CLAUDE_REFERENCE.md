@@ -1396,6 +1396,7 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 - `GET /api/notes·note_docs·ticker_flow·my_day` · `POST /api/note_do`. 점검 `python -m bot.notes --check`.
 - 종목 상세는 core→full 두 번 들어온다: 탭 내용은 두 번째에도 다시 그려야 하고(컨콜·실적·리서치가 '불러옵니다' 에 멈춰 있었다), 보던 탭은 걸음 줄 스크립트가 되살린다.
 - 메인 메뉴에 새로 넣지 않았다 — 들어가는 길은 홈의 '오늘 챙길 것', 실적 화면 탭 줄, 종목 화면.
+- '일정'·'곧 발표' 는 `earn_results.db` 의 `due` 표를 읽는다: 미국 = 나스닥·Finnhub 달력(이번 달·다음 달), 한국 = 메인 화면이 받아 둔 예정일 저장분, 일본·홍콩·대만·중국 = 야후. 하루 두 번(07:20·18:40).
 
 ## 🧪 실험실 — 3D 모형 (2026-12-26)
 - `bot/lab.py`(모형 다섯: AI 칩 속·HBM 만들기·하이브리드 본딩·AI 서버 랙·휴머노이드 — 상자·원통·공 목록) · `lab_page.py`(`lab.html`, AI 5단 안의 탭). 비용 0: 새 원천·AI 호출이 없고 그리기는 보는 사람의 브라우저가 한다.

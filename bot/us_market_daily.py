@@ -555,6 +555,21 @@ def _post_process(text: str) -> str:
     return text.strip()
 
 
+def already(session_date: str, root: str | None = None) -> bool:
+    """그 장의 시황판을 이미 보냈나 — 미국 휴장 다음 날에는 원천이 아직 앞 거래일을 준다(같은 장을 두 번 보내지 않게)."""
+    import glob
+    import json as _json
+    for p in sorted(glob.glob(os.path.join(root or _ARCHIVE_DIR, "20*", "*_us_daily_byte.json")))[-8:]:
+        try:
+            with open(p, encoding="utf-8") as f:
+                r = _json.load(f)
+        except (OSError, ValueError):
+            continue
+        if r.get("session_date") == session_date and r.get("ai"):
+            return True
+    return False
+
+
 def generate() -> tuple[str, float] | None:
     """US 데이터 fetch → Pro narrate → guard → archive → (본문, cost_krw).
     데이터 없거나 키 부재 시 None."""
@@ -691,6 +706,11 @@ if __name__ == "__main__":
         feed_health.mark("daily_byte_us")
     except Exception:                                          # noqa: BLE001
         pass
+    import sys
+    from bot.daily_byte_board import us_session_date
+    if "--force" not in sys.argv[1:] and already(_sd := us_session_date(_now_kst().date())):
+        print(f"{_sd} 장은 이미 보냈습니다 — 미국 휴장으로 보입니다(다시 쓰려면 --force)")
+        raise SystemExit(0)
     result = generate()
     if result:
         body, cost = result
@@ -698,4 +718,5 @@ if __name__ == "__main__":
         print(body[:500])
         print(f"\n--- cost: ₩{cost:.1f}")
     else:
-        print("No data or missing key.")
+        print("수집 실패 또는 키 없음 — 위 로그를 보십시오.")
+        raise SystemExit(1)                                    # 성공으로 끝나면 systemd 도 감사도 실패를 모른다
