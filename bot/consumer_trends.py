@@ -32,6 +32,7 @@ ROWS = 480                    # 한 번에 500행까지만 온다 — 품목 × 
 PACE = 2.5
 BUDGET_SEC = 1000
 SCAN_DAYS = 6.5
+WIKI_PACE, WIKI_WAIT = 2, 600        # 문서 사이 간격 · 한 번 실행에서 위키백과가 기다리라는 시간을 지켜 줄 합계(초)
 UA = "Mozilla/5.0 (compatible; consumer-trend-reader)"
 
 
@@ -172,30 +173,44 @@ def pull(con: sqlite3.Connection, src, *, now: datetime, until: float) -> int:
     return n
 
 
-def pull_wiki(con: sqlite3.Connection, *, now: datetime, get=None) -> str:
-    """위키백과(영어) 월별 조회수. 막히면 사유를 돌려주고 그만둔다 — 재촉하지 않는다."""
+def pull_wiki(con: sqlite3.Connection, *, now: datetime, get=None, sleep=time.sleep) -> str:
+    """위키백과(영어) 월별 조회수. 429 면 원천이 적어 준 시간(Retry-After)만큼 기다렸다 다시 묻고, 그래도 막히면 받은 데까지 두고 다음 실행이 잇는다."""
     import requests
     from urllib.parse import quote
     get = get or requests.get
     ua = UA + (f" {os.environ['WIKIMEDIA_CONTACT']}" if os.environ.get("WIKIMEDIA_CONTACT") else "")
     last = cg.back(now.strftime("%Y-%m"), 1)
-    miss = []
-    for t in TRENDS:
-        if not t.wiki or con.execute("SELECT 1 FROM wiki WHERE title=? AND ym=?", (t.wiki, last)).fetchone():
+    miss, waited = [], 0.0
+    want = [t for t in TRENDS if t.wiki]
+    have = {x for x, in con.execute("SELECT title FROM wiki WHERE ym=?", (last,))}
+
+    def stop(why: str) -> str:
+        return f"위키백과 관심도는 {len(want)}개 중 {len(have)}개까지 받았고 나머지는 다음 갱신에서 이어 받습니다({why}). 보조 자료라 판정에는 영향이 없습니다."
+    for t in want:
+        if t.wiki in have:
             continue
-        time.sleep(0 if get is not requests.get else 1)
+        sleep(WIKI_PACE)
         url = f"https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/{quote(t.wiki.replace(' ', '_'), safe='')}/monthly/{cg.back(last, 26).replace('-', '')}01/{now:%Y%m}01"
         try:
             r = get(url, headers={"User-Agent": ua}, timeout=20)
+            while r.status_code == 429:
+                w = str((getattr(r, "headers", None) or {}).get("retry-after") or "")
+                w = max(int(w), 1) if w.isdigit() else 30
+                if waited + w > WIKI_WAIT:
+                    return stop("위키백과가 요청을 제한함")
+                waited += w
+                sleep(w)
+                r = get(url, headers={"User-Agent": ua}, timeout=20)
         except OSError as exc:
-            return f"위키백과 조회수를 못 받았습니다({type(exc).__name__})"
+            return stop(type(exc).__name__)
         if r.status_code == 404:
             miss.append(t.wiki)
             continue
         if r.status_code != 200:
-            return f"위키백과 조회수를 못 받았습니다(HTTP {r.status_code})"
+            return stop(f"HTTP {r.status_code}")
         with con:
             con.executemany("INSERT OR REPLACE INTO wiki VALUES(?,?,?)", [(t.wiki, f"{x['timestamp'][:4]}-{x['timestamp'][4:6]}", int(x["views"])) for x in r.json().get("items") or [] if f"{x['timestamp'][:4]}-{x['timestamp'][4:6]}" <= last])
+        have.add(t.wiki)
     return "" if not miss else "제목을 못 찾은 문서: " + ", ".join(miss)
 
 
@@ -465,7 +480,7 @@ def sync(*, out=print, src=None, now: datetime | None = None, budget_sec: float 
             log.warning("consumer_trends: 교역 수집 실패", exc_info=True)
             why = f"UN 무역통계를 읽다 멈췄습니다({type(exc).__name__})"
         _meta(con, "trade", why)
-        w = _meta(con, "wiki", pull_wiki(con, now=now, get=wiki_get))
+        w = _meta(con, "wiki", pull_wiki(con, now=now, get=wiki_get, sleep=(lambda _s: None) if wiki_get else time.sleep))
         s = scan(con, now=now, ask=ask) if con.execute("SELECT 1 FROM done LIMIT 1").fetchone() else ""
         _meta(con, "at", now.isoformat(timespec="minutes"))
         out(" · ".join(x for x in (f"교역 {n}묶음 받음", why, w, s, f"{time.time() - t0:.0f}초") if x))

@@ -68,7 +68,7 @@ function win(e){if(!e)return '';var m=+e.slice(5),a=(m+9)%12+1;return e.slice(2,
 function co1(t){var a=t.cos.filter(function(c){return c[3]&&c[3].y!=null}).sort(function(x,y){return y[3].y-x[3].y})[0];return a?esc(a[0])+' '+pc(a[3].y):''}
 function tcard(t,i,c){var m=t.m,a=m?[(m.own?'한국산 수입 ':'수입 ')+pc(m.g),m.kg==null?'':'물량 '+pc(m.kg),m.of?m.up+'/'+m.of+'개국 증가':'']:[],b=co1(t);if(t.kx)a.push('한국 수출 '+pc(t.kx.g));if(b)a.push(b);if(t.w!=null)a.push('관심 '+pc(t.w));
  return '<div class="tr" data-tr="'+(c?'c':'')+i+'"><h3><span>'+esc(t.n)+'</span>'+(c&&!m?'<span class="vd none">미확인</span>':vd(t.s))+'</h3><div class="nums">'+(a.filter(Boolean).join(' · ')||'<span class="flat">확인된 숫자가 아직 없습니다</span>')+'</div><p>'+esc(t.tr)+'</p><div class="cs">'+t.cos.slice(0,5).map(function(c){return esc(c[0])}).join(' · ')+(t.cos.length>5?' 외 '+(t.cos.length-5):'')+'</div></div>'}
-function why(){return [T.why&&T.why.trade,T.why&&T.why.wiki].filter(Boolean).map(function(x){return '<p class="warn">⚠️ '+esc(x)+'</p>'}).join('')}
+function why(){var y=T.why||{};return (y.trade?'<p class="warn">⚠️ '+esc(y.trade)+'</p>':'')+(y.wiki?'<p class="note">'+esc(y.wiki)+'</p>':'')}
 function trends(){
  var gs=[];T.tr.forEach(function(t){if(gs.indexOf(t.g)<0)gs.push(t.g)});
  var a=T.tr.map(function(t,i){return [t,i]}).filter(function(x){return(!F.g||x[0].g===F.g)&&(!F.s||x[0].s===F.s)&&(!F.mk||x[0].cos.some(function(c){return F.mk==='KR'?/\.K[SQ]$/.test(c[1]):c[1].indexOf('.')<0}))}).sort(function(x,y){return VS.indexOf(x[0].s)-VS.indexOf(y[0].s)||((y[0].m||{}).g||-1e9)-((x[0].m||{}).g||-1e9)});

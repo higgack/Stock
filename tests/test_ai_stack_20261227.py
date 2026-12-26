@@ -343,16 +343,20 @@ def test_the_pages_exist_before_the_first_monday(box, tmp_path, monkeypatch):
     from bot.humanoid import MAP
     monkeypatch.setattr(MAP, "db_path", lambda: tmp_path / "h.db")
     monkeypatch.setattr(MAP, "num_path", lambda: tmp_path / "num.db")
+    from bot import memory_cycle as mc
     monkeypatch.setattr(db, "ARCHIVE_ROOT", tmp_path / "a")
-    assert page.regenerate_all() == 7 and page.regenerate_all() == 0
-    assert {p.name for p in (tmp_path / "a").glob("*.html")} == {"humanoid.html", "ai_stack.html", *(f"ai_layer{n}.html" for n in range(1, 6))}
+    monkeypatch.setattr(mc, "db_path", lambda: tmp_path / "m.db")
+    d = mc.payload(NOW)
+    monkeypatch.setattr(mc, "payload", lambda now=None: d)
+    assert page.regenerate_all() == 10 and page.regenerate_all() == 0
+    assert {p.name for p in (tmp_path / "a").glob("*.html")} == {"humanoid.html", "memory_cycle.html", "agents.html", "ask.html", "ai_stack.html", *(f"ai_layer{n}.html" for n in range(1, 6))}
     s = open("bot/telegram_bot.py", encoding="utf-8").read()
     assert s.index("startup: watchlist.html regenerated") < s.index("regenerate_chain_pages())") < s.index("startup: reddit_insider.html regenerated")
 
 
 def test_the_weekly_run_covers_both():
     s = open("deploy/humanoid.service", encoding="utf-8").read()
-    assert re.findall(r"^ExecStart=(-?)\S+ -m (\S+) --sync$", s, re.M) == [("-", "bot.humanoid"), ("", "bot.ai_stack")]     # 휴머노이드가 실패해도 5단은 돈다
+    assert re.findall(r"^ExecStart=(-?)\S+ -m (\S+) --sync$", s, re.M) == [("-", "bot.humanoid"), ("-", "bot.ai_stack"), ("", "bot.agents")]     # 휴머노이드가 실패해도 5단은 돈다
     from bot import data_digest as dg
     assert "ai" in dg.KINDS
 

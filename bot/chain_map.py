@@ -303,8 +303,11 @@ class Chain:
         self.ABOUT, self.CORE, self.DART_STRONG, self.DART_WEAK, self.KIND = t.about, t.core, t.strong, t.weak, t.kinds
         self.SYSTEM = f"당신은 {t.short} 산업 조사원입니다. 웹 검색으로 원문을 확인한 것만 적습니다. 추측·증권사 목표가·종목 추천은 적지 않습니다. 요청한 JSON 만 출력합니다."
 
+    LABELS = STAGES                       # 단계의 화면 이름과
+    grade = staticmethod(grade)           # 인용문으로 단계를 정하는 규칙 — 주제에 따라 갈아 끼운다(`bot.agents`)
+
     def stage(self, k: str) -> str:
-        return self.T.weak_word if k == "rb" else STAGES[k]
+        return self.T.weak_word if k == "rb" else self.LABELS[k]
 
     def num_path(self) -> Path:
         """회사 매출은 여러 화면이 같이 쓴다 — 같은 회사를 두 번 받지 않는다."""
@@ -361,7 +364,7 @@ class Chain:
 
     def scan_prompt(self, known: list[Claim], today: str) -> str:
         cos = ", ".join(f"{c.name}={c.tk}" for c in self.COS)
-        old = "\n".join(f"- [{cid(c)}] {c.tk} · {c.part.removeprefix(NEW)} · {c.who} · {STAGES[c.stage]} · {c.ym}" for c in known if not c.of)
+        old = "\n".join(f"- [{cid(c)}] {c.tk} · {c.part.removeprefix(NEW)} · {c.who} · {self.LABELS[c.stage]} · {c.ym}" for c in known if not c.of)
         new = sorted({c.part.removeprefix(NEW) for c in known if c.part.startswith(NEW)})
         return (f"오늘은 {today} 입니다. 최근 45일 안에 나온, 상장사의 {self.T.what} 소식을 찾으십시오. 한국과 미국 상장사를 먼저, 그다음 대만·일본·중국·유럽.\n"
                 f"회사 공시·실적 발표·보도자료를 먼저 보고, 없으면 주요 언론. 주식 추천 글·블로그·커뮤니티는 쓰지 마십시오. {self.T.skip}\n"
@@ -415,7 +418,7 @@ class Chain:
             raise ValueError(why)
         if not self.CORE.search(f["quote"] + " " + f["text"]) or not self.CORE.search(t):
             raise ValueError(f"{self.T.short} 소식이 아님")
-        return Claim(f["tk"], f["part"], f["who"][:40] or "비공개", f["stage"] if old else grade(f["quote"], f["stage"]), f["ym"], f["text"][:220], f["url"], cid(old) if old else ""), f["quote"][:300], co
+        return Claim(f["tk"], f["part"], f["who"][:40] or "비공개", f["stage"] if old else self.grade(f["quote"], f["stage"]), f["ym"], f["text"][:220], f["url"], cid(old) if old else ""), f["quote"][:300], co
 
     def scan(self, con: sqlite3.Connection, *, now: datetime, ask=None, get=fetch) -> str:
         """실행마다 한 번. 아침에는 구독 한도만, 오후 1시부터는 막히면 Gemini 가 대신한다."""

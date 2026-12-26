@@ -486,8 +486,8 @@ _ANALYSIS_COST_SUBSYSTEMS = (None, "", "chart_translate")
 # 종목분석 밖의 보조 AI 호출 — 종목조회 화면의 지배구조·기술지표·화면 번역과 자산 종목 매칭.
 # 옛 판의 비용 카드·/usage 는 모르는 subsystem 을 전부 '분석' 에 접어, 이 몫이 종목분석
 # 비용처럼 보였다(#45 한 칸이 두 모집단을 센다). 두 화면이 이 한 목록을 쓴다(#38).
-AUX_COST_SUBSYSTEMS = ("gov", "technical", "dashboard_translate", "portfolio", "chain_scan")     # chain_scan = 휴머노이드·AI 5단 조사를 Gemini 가 대신했을 때
-AUX_COST_LABEL = "보조(지배구조·기술지표·번역·자산매칭·AI 5단 백업)"
+AUX_COST_SUBSYSTEMS = ("gov", "technical", "dashboard_translate", "portfolio", "chain_scan", "data_qa")     # chain_scan = 휴머노이드·AI 5단 조사를 Gemini 가 대신했을 때
+AUX_COST_LABEL = "보조(지배구조·기술지표·번역·자산매칭·AI 5단·자료 질문 백업)"
 
 
 def sum_analysis_cost_krw(since_ts: float, until_ts: float | None = None) -> int:

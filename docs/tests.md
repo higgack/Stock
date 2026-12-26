@@ -3221,6 +3221,50 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 
 못 보는 것: 회사 티커가 지금도 거래되는지 — `python -m bot.consumer_trends --tickers` 로 본다.
 
+## 💬 자료 질문란 (`tests/test_data_qa_20261227.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 이름이 나온 회사·품목이 먼저 온다 · 산업 낱말이 남의 회사를 부르지 않는다 | `test_the_named_things_…` · `test_company_names_…` |
+| 화면 하나가 깨져도 이름을 대고 나머지로 답한다 · 주는 양에 상한 | `test_a_broken_page_…` · `test_the_amount_…` |
+| 답의 번호와 숫자를 준 자료와 다시 맞춘다 | `test_the_answer_is_checked_…` |
+| 구독이 먼저, 못 쓸 때만 Gemini | `test_the_subscription_answers_…` |
+| 깨진 기록을 빈 목록으로 덮지 않는다 | `test_questions_are_kept_…` |
+
+못 보는 것: 실제 AI 답의 질 — 서버에서 한 번 물어봐야 안다.
+
+## 🕸️ 에이전트 겹침 (`tests/test_agents_20261227.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 여러 이름(오픈AI·ChatGPT)을 에이전트 하나로 모으고 비공개는 세지 않는다 | `test_agent_names_are_joined` |
+| 서로 다른 에이전트만 세고, 중단된 연결과 자기 에이전트는 뺀다 | `test_overlap_counts_…` |
+| '쓰는 중' 은 인용문이 말할 때만 · 다른 주제의 단계 뜻은 그대로 | `test_in_use_needs_…` · `test_other_topics_…` |
+| 주간 조사도 원문 대조를 거친다 · 공시는 읽지 않는다 | `test_the_weekly_scan_…` · `test_the_run_reads_no_filings` |
+
+못 보는 것: 첫 목록의 원문이 실제로 열리는지 — 서버에서 `python -m bot.agents --check`.
+
+## 🔗 대만 ↔ 한국·미국 연결 (`tests/test_tw_links_20261227.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 거래 관계(고객·지분·장기계약)는 근거 주소가 있어야 한다 · 종목마다 이름 하나 | `test_the_table_is_well_formed` |
+| 먼저 움직인 달을 찾고, 모든 어긋남을 같은 달들로 잰다 | `test_the_lag_is_found` · `test_every_lag_…` |
+| 탭·검색·회사와 단계 상세에서 이어진 종목이 나온다 | `test_the_tab_…` · `test_a_company_and_a_stage_…` · `test_a_korean_name_…` |
+| 상관을 못 재도 화면은 나온다 | `test_a_broken_side_table_…` |
+
+## 🔁 메모리 사이클 (`tests/test_memory_cycle_20261227.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 국면은 높이(전년비 부호)와 방향(석 달 전과의 차)만으로 | `test_the_phase_is_…` |
+| 한 달이라도 비면 판정하지 않는다 · 3분의 2가 모여야 이름을 붙인다 | `test_a_missing_month_…` · `test_the_verdict_…` |
+| 지난 구간은 두 달 끊김을 잇고 짧은 것을 뺀다 | `test_past_upturns_…` |
+| 결산월이 달라도 1년 전 분기를 찾는다 · 못 받은 회사만 이튿날 다시 | `test_company_phase_…` |
+| 원천 하나가 막혀도 나머지는 나오고 사유를 적는다 | `test_one_source_down_…` |
+| 실제 저장소(관세청·대만·잠정치)를 읽는다 | `test_the_real_stores_…` |
+| 국면이 바뀔 때만 알린다 | `test_an_alert_only_…` |
+
 ## 🎂 AI 5단 (`tests/test_ai_stack_20261227.py`)
 
 | 계약 | 테스트 |
