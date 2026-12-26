@@ -394,3 +394,30 @@ def test_it_stands_on_its_own_in_the_main_menu():
     assert "ask.html" not in dict(cp.TABS) and "class='lay'" not in page.render()
     s = open("bot/dashboard.py", encoding="utf-8").read()
     assert s.count('href="ask.html"') == 2
+
+
+def test_an_idle_database_in_someone_elses_folder_still_opens(tmp_path, monkeypatch):
+    """아무도 안 열고 있는 WAL 파일은 폴더에 못 쓰면 읽기도 막힌다(2026-12-26 VM bookmarks.db). 쓰는 중이면 우회하지 않는다."""
+    import sqlite3
+    from bot import expert_library as el
+    db = tmp_path / "b.db"
+    c = sqlite3.connect(db)
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("CREATE TABLE t(a)")
+    c.execute("INSERT INTO t VALUES(7)")
+    c.commit()
+    c.close()
+    real, seen = sqlite3.connect, []
+
+    class Shut:
+        def execute(self, *_a):
+            raise sqlite3.OperationalError("attempt to write a readonly database")
+
+        def close(self):
+            pass
+    monkeypatch.setattr(el.sqlite3, "connect", lambda u, **k: seen.append(u) or (real(u, **k) if "immutable" in u else Shut()))
+    assert el._ro(db).execute("SELECT a FROM t").fetchone()["a"] == 7 and seen[1].endswith("?mode=ro&immutable=1")
+    assert [p.name for p in tmp_path.iterdir()] == ["b.db"]
+    (tmp_path / "b.db-wal").write_bytes(b"x")
+    with pytest.raises(sqlite3.OperationalError):
+        el._ro(db)

@@ -34,6 +34,15 @@ def thesis_data() -> Path:
 
 def _ro(db: Path) -> sqlite3.Connection:
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
+    try:
+        con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+    except sqlite3.OperationalError as exc:
+        con.close()
+        # 아무도 열고 있지 않은 WAL 파일은 읽기만 해도 옆에 보조 파일을 만들려 한다 — 남의 폴더라 못 만들어 막힌다(2026-12-26 bookmarks.db).
+        # 쓰는 중인 기록(-wal)이 없을 때만 파일을 그대로 읽는다. 아무것도 만들지 않는다.
+        if not re.search(r"readonly|unable to open", str(exc)) or not db.exists() or db.with_name(db.name + "-wal").exists():
+            raise
+        con = sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True, timeout=10)
     con.row_factory = sqlite3.Row
     return con
 

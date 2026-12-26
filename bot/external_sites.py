@@ -92,7 +92,7 @@ SITES: tuple[Site, ...] = (
 
 
 def nav_html() -> str:
-    """부동산 뒤에 붙는 nav 조각(`|` 구분자 포함). 없으면 빈 문자열.
+    """우리 화면 메뉴 아래 **따로 한 줄**(사용자 2026-12-26 "내가 만든 대시보드가 아니라 다른 사람꺼 … 헷갈리니까"). 없으면 빈 문자열.
 
     ⚠️ 외부로 나가는 링크라 `target="_blank"` + `rel="noopener"` — 새 탭이
     우리 대시보드를 `window.opener` 로 건드리지 못하게 한다."""
@@ -102,4 +102,5 @@ def nav_html() -> str:
         f'<a href="{_html.escape(s.url, quote=True)}" target="_blank" '
         f'rel="noopener noreferrer">{_html.escape(s.nav_label)}</a>'
         for s in SITES)
-    return ('<span style="white-space:nowrap">&nbsp;|&nbsp;</span>' + links)
+    return ('<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);font-size:13px">'
+            '<span style="opacity:.6">다른 사이트</span> &nbsp;' + links + '</div>')
