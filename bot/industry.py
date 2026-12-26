@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from bot.chain_map import KST, RANK, STAGES, Chain, _meta, digest_all
-from bot.industry_catalog import Industry, Margin, industries
+from bot.industry_catalog import Industry, Margin, Price, industries, side
 
 log = logging.getLogger("bot.industry")
 SCAN_DAY = 2                      # 수요일 — 월(AI 5단·전문가뷰), 화·금(공급망 트래커)과 겹치지 않게
@@ -174,15 +174,73 @@ def verdict(base: str, rows: list[dict]) -> str:
     return s
 
 
+# ── 수출 ─────────────────────────────────────────────────────────────
+def _yoy(a: float, b: float) -> float | None:
+    return round((a / b - 1) * 100, 1) if b else None
+
+
+def flows(items: tuple[Price, ...], got: dict) -> dict | None:
+    """최근 석 달 금액을 1년 전과 견주고, 그 차이를 물량(무게)과 단가로 가른다. 달마다 들쭉날쭉해 석 달을 묶는다."""
+    ym = max((m for v in got.values() for m in v), default="")
+    if not ym:
+        return None
+    ms, rows = _months(FIRST, ym), []
+    for p in items:
+        src = [got.get(side(c)) or {} for c in p.codes]
+        r = {"k": p.key, "g": p.group, "n": p.name, "p": p.part, "imp": int(p.codes[0].startswith("<")), "u": [], "w": [], "now": None, "d": None, "y": None, "q": None, "c": None, "pos": None}
+        rows.append(r)
+        if not any(src):
+            continue
+        us, ks = ([sum(s.get(m, (0, 0))[i] for s in src) for m in ms] for i in (0, 1))
+        r["u"], r["w"] = [round(u / 1e6, 2) for u in us], [round(u / k, 2) if k else None for u, k in zip(us, ks, strict=True)]
+        if max(m for v in src for m in v) < ym:                      # 새 달을 아직 못 받은 품목 — 0 으로 읽으면 수출이 끊긴 것처럼 보인다
+            continue
+        roll = [sum(us[i - 2:i + 1]) for i in range(2, len(us))]
+        r["now"] = round(roll[-1] / 1e6, 1)
+        if len(us) >= 15 and roll[-13]:
+            k1, k0 = sum(ks[-3:]), sum(ks[-15:-12])
+            r["d"], r["y"], r["q"] = round((roll[-1] - roll[-13]) / 1e6, 1), _yoy(roll[-1], roll[-13]), _yoy(k1, k0)
+            r["c"] = _yoy(roll[-1] / k1, roll[-13] / k0) if k1 and k0 else None
+        old = roll[next(i for i, x in enumerate(us) if x):]           # 첫 수출이 있는 달부터 — 앞의 반쪽 석 달은 뺀다
+        r["pos"] = round(sum(x < roll[-1] for x in old) / (len(old) - 1) * 100) if len(old) >= 36 else None
+    return {"ms": ms, "ym": ym, "rows": rows, "say": flow_say(rows)}
+
+
+def _split(r: dict) -> str:
+    return f"{r['n']}({r['y']:+.0f}%, 물량 {r['q']:+.0f}%·단가 {r['c']:+.0f}%)" if r["q"] is not None and r["c"] is not None else f"{r['n']}({r['y']:+.0f}%)"
+
+
+def flow_say(rows: list[dict]) -> str:
+    xs = [r for r in rows if r["y"] is not None and not r["imp"]]
+    if not xs:
+        return "품목별 수출을 아직 모으는 중입니다."
+    n = sum(r["d"] > 0 for r in xs)
+    s = f"최근 석 달 수출이 1년 전보다 는 품목은 {len(xs)}개 가운데 {n}개입니다."
+    up, dn = max(xs, key=lambda r: r["d"]), min(xs, key=lambda r: r["d"])
+    if up["d"] > 0:
+        s += f" 금액이 가장 많이 는 것은 {_split(up)}입니다."
+    if dn["d"] < 0:
+        s += f" 가장 많이 준 것은 {_split(dn)}입니다."
+    return s
+
+
+def exports(y: Industry) -> dict | None:
+    return flows(y.exports, _read([side(c) for p in y.exports for c in p.codes])) if y.exports else None
+
+
+def _read(codes: list[tuple[str, str]]) -> dict:
+    from trade.unit_price import read
+    try:
+        return read(codes)
+    except sqlite3.Error as exc:
+        log.warning("industry: 단가를 못 읽었습니다(%s)", exc)
+        return {}
+
+
 def prices(y: Industry) -> dict | None:
     if not y.margin:
         return None
-    from trade.unit_price import read
-    try:
-        return margins(y.margin, read([y.margin.code, *(("exp", c) for p in y.margin.items for c in p.codes)]))
-    except sqlite3.Error as exc:
-        log.warning("industry: 단가를 못 읽었습니다(%s)", exc)
-        return None
+    return margins(y.margin, _read([y.margin.code, *(side(c) for p in y.margin.items for c in p.codes)]))
 
 
 # ── 산업 하나의 요약(모아 보는 화면) ────────────────────────────────────
@@ -269,6 +327,11 @@ def check(out=print) -> int:
             n = sum(r["sp"] is not None for r in d["rows"]) if d else 0
             out(f"{'✅' if n >= len(c.Y.margin.items) * .7 else '❌'} 제품 마진 {n}/{len(c.Y.margin.items)}개" + (f" · {d['ym']} · {d['say']}" if d else " — 단가가 아직 없습니다: cd ~/stock-trade && .venv/bin/python -m trade.unit_price --sync"))
             bad += n < len(c.Y.margin.items) * .7
+        if c.Y.exports:
+            d = exports(c.Y)
+            n = sum(r["now"] is not None for r in d["rows"]) if d else 0
+            out(f"{'✅' if n >= len(c.Y.exports) * .7 else '❌'} 품목별 수출 {n}/{len(c.Y.exports)}개" + (f" · {d['ym']} · {d['say']}" if d else " — 아직 받지 않았습니다: cd ~/stock-trade && .venv/bin/python -m trade.unit_price --sync"))
+            bad += n < len(c.Y.exports) * .7
     return int(bad > 0)
 
 

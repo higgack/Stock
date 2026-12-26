@@ -191,12 +191,12 @@ def industry(now):
     for c in ind.ALL.values():
         p = ind.pulse(c.payload(now))
         info += f" · {c.T.title} 이익률 {p['m']}곳"
-        if c.Y.margin:
-            d = ind.prices(c.Y)
-            n = sum(r["sp"] is not None for r in d["rows"]) if d else 0
-            info += f" 마진 {n}/{len(c.Y.margin.items)}개({d['ym'] if d else '없음'})"
-            if n < len(c.Y.margin.items) * .7 or d["ym"] < want:
-                bad.append(f"{c.T.title} 제품 마진이 {n}개·{d['ym'] if d else '없음'}까지뿐입니다({want}까지 나와 있을 때입니다)")
+        for what, items, d, k in (("제품 마진", c.Y.margin.items if c.Y.margin else (), ind.prices(c.Y), "sp"), ("품목별 수출", c.Y.exports, ind.exports(c.Y), "now")):
+            if items:
+                n = sum(r[k] is not None for r in d["rows"]) if d else 0
+                info += f" {what.split()[-1]} {n}/{len(items)}개({d['ym'] if d else '없음'})"
+                if n < len(items) * .7 or d["ym"] < want:
+                    bad.append(f"{c.T.title} {what}이 {n}개·{d['ym'] if d else '없음'}까지뿐입니다({want}까지 나와 있을 때입니다)")
     return at, info, bad
 
 

@@ -10,7 +10,7 @@ class Price(NamedTuple):
     key: str
     group: str
     name: str
-    codes: tuple[str, ...]         # 관세청 10자리 — 수출단가
+    codes: tuple[str, ...]         # 관세청 6~10자리. 수출이고, 앞에 < 를 붙이면 수입
     part: str
 
 
@@ -25,7 +25,7 @@ class Plant(NamedTuple):
     site: str
     name: str
     tk: str
-    delta: int | None              # 늘고 주는 양. 정해지지 않았으면 None
+    delta: int | str | None        # 늘고 주는 양(또는 시기). 정해지지 않았으면 None
     state: str
     note: str
 
@@ -44,18 +44,27 @@ class Industry(NamedTuple):
     margin: Margin | None = None
     plants: tuple[Plant, ...] = ()
     plant_note: str = ""
+    plant_head: tuple[str, str, str, str] = ("설비 변화", "국내 설비 변화", "설비", "만톤/년")     # 탭·제목·이름 칸·숫자 칸
+    exports: tuple[Price, ...] = ()
+    export_note: str = ""
+    fact: str = "마진이 넓은가, 설비가 늘고 주는가, 누가 버티나"
 
 
 def _prices(s: str) -> tuple[Price, ...]:
     return tuple(Price(k, g, n, tuple(c.split()), p) for k, g, n, c, p in (ln.split("|") for ln in s.strip().splitlines()))
 
 
+def side(code: str) -> tuple[str, str]:
+    return ("imp", code[1:]) if code.startswith("<") else ("exp", code)
+
+
 def industries() -> tuple[Industry, ...]:
+    from bot.industry_auto import AUTO
     from bot.industry_petro import PETRO
-    return (PETRO,)
+    return (PETRO, AUTO)
 
 
-SOON = ("🚗 자동차·전기차", "💊 제약·바이오", "🩺 의료기기", "💄 화장품")     # 차례로 만든다(사용자 2026-12-26)
+SOON = ("💊 제약·바이오", "🩺 의료기기", "💄 화장품")     # 차례로 만든다(사용자 2026-12-26)
 
 
 def price_codes() -> list[tuple[str, str]]:
@@ -63,5 +72,6 @@ def price_codes() -> list[tuple[str, str]]:
     out = []
     for y in industries():
         if y.margin:
-            out += [y.margin.code, *(("exp", c) for p in y.margin.items for c in p.codes)]
+            out += [y.margin.code, *(side(c) for p in y.margin.items for c in p.codes)]
+        out += [side(c) for p in y.exports for c in p.codes]
     return list(dict.fromkeys(out))

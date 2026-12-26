@@ -1399,8 +1399,9 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 - '일정'·'곧 발표' 는 `earn_results.db` 의 `due` 표를 읽는다: 미국 = 나스닥·Finnhub 달력(이번 달·다음 달), 한국 = 메인 화면이 받아 둔 예정일 저장분, 일본·홍콩·대만·중국 = 야후. 하루 두 번(07:20·18:40).
 
 ## 🏭 산업분석 (2026-12-26)
-- `industry.html`(모아 보기, 메인 메뉴 하나) + 산업마다 한 장. 지금은 🛢️ 석유화학(`ind_petro.html`) — 자동차·제약바이오·의료기기·화장품은 차례로(사용자 2026-12-26).
+- `industry.html`(모아 보기, 메인 메뉴 하나) + 산업마다 한 장. 석유화학·자동차·제약바이오·의료기기·화장품 순(사용자 2026-12-26) — 등록된 산업은 `industry_catalog.industries()`.
 - 산업 더하기: `bot/industry_<이름>.py`(분야·회사·근거·단계 낱말·마진 품목·설비) → `industry_catalog.industries()` 한 줄, `SOON` 에서 빼기. 엔진·화면은 `chain_map`·`chain_page` 를 같이 쓴다.
+- 원료 마진이 뜻있는 산업만 `margin`, 나머지는 `exports`(품목별 수출 — 최근 석 달 전년비를 물량·단가로 가른다, `industry.flows`). 코드 앞 `<` 는 수입.
 - 마진 = 관세청 수출단가 − 원료 수입단가(`trade/unit_price.py`, 2015년부터 월별, `export_flow.db` 의 `price` 표). 한 달 500톤 미만은 비운다. 수율·가공비가 빠진 값이라 방향과 과거 위치로만 읽는다.
 - 회사 숫자는 매출 전년비 + 영업이익률(`~/.tradingagents/industry/num.db` 의 `op` 표). 대만은 월매출이라 이익률이 없다.
 - 단계 이름은 산업마다 다르다(석유화학 = 시행·실적 / 확정 / 협의·시운전 / 계획). 인용문에 그 단계의 말이 없으면 낮춘다(`says`).
