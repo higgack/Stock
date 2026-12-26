@@ -1208,6 +1208,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_calls_get()
         if raw == "/api/earn_card":
             return self._handle_earn_card()
+        if raw in ("/api/notes", "/api/note_docs", "/api/ticker_flow", "/api/my_day"):
+            return self._handle_notes(raw)
         if raw == "/api/compare":
             return self._handle_compare()
         if raw == "/api/targets":
@@ -1304,6 +1306,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_run()
         if self.path == "/api/calls_do":
             return self._handle_calls_post()
+        if self.path == "/api/note_do":
+            return self._handle_notes(None)
         if self.path in ("/api/data_ask", "/api/data_qa_delete"):
             return self._handle_data_qa_post()
         if self.path in ("/api/expert_ask", "/api/expert_qa_delete"):
@@ -2896,6 +2900,33 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._reply_json(200, once(f"earn_card:{ticker}:{d}", lambda: card(ticker, d)))
         except Exception as exc:                                # noqa: BLE001
             log.exception("earn_card: %s 실패", ticker)
+            self._reply_json(500, {"ok": False, "error": f"서버 오류({type(exc).__name__})"})
+
+    def _handle_notes(self, path: str | None) -> None:
+        """🗒️ 노트(목록·쓰기·내 자료 찾기), 종목 화면의 일곱 걸음, 홈의 오늘 챙길 것. `path` 가 None 이면 쓰기(POST)."""
+        import urllib.parse as _uparse
+        from bot import notes_page as _np
+        try:
+            if path is None:
+                n = int(self.headers.get("Content-Length", 0))
+                p = json.loads(self.rfile.read(n)) if 0 < n <= 200_000 else None
+                return self._reply_json(200, _np.api_post(p) if isinstance(p, dict) else {"ok": False, "error": "글이 너무 길거나 요청 형식이 다릅니다"})
+            if path == "/api/my_day":
+                from bot.singleflight import once
+                from bot.ticker_flow import my_day
+                return self._reply_json(200, once("my_day", my_day))
+            ticker = (_uparse.parse_qs(_uparse.urlparse(self.path).query).get("ticker", [""])[0] or "").strip().upper()
+            if (ticker or path != "/api/notes") and not _TICKER_RE.match(ticker):
+                return self._reply_json(400, {"ok": False, "error": "종목 주소가 올바르지 않습니다"})
+            if path == "/api/ticker_flow":
+                from bot.ticker_flow import steps
+                return self._reply_json(200, {"ok": True, "steps": steps(ticker)})
+            if path == "/api/note_docs":
+                from bot.notes import docs
+                return self._reply_json(200, docs(ticker))
+            self._reply_json(200, _np.api_list(ticker))
+        except Exception as exc:                                # noqa: BLE001
+            log.exception("notes: 요청 실패")
             self._reply_json(500, {"ok": False, "error": f"서버 오류({type(exc).__name__})"})
 
     def _handle_compare(self) -> None:

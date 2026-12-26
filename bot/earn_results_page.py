@@ -9,12 +9,12 @@ from bot import chain_page as cp
 from bot import earn_results as er
 
 PAGE = "earnings_results.html"
-TABS = (("earnings", "📅 월 달력"), ("earnings_week", "🗓️ 주간(미국)"), (PAGE, "📊 발표 결과"), ("calls.html", "🎙️ 컨콜 찾기"), ("targets.html", "🎯 증권사 목표가"), ("compare.html", "⚖️ 종목 비교"))
+TABS = (("earnings", "📅 월 달력"), ("earnings_week", "🗓️ 주간(미국)"), (PAGE, "📊 발표 결과"), ("calls.html", "🎙️ 컨콜 찾기"), ("targets.html", "🎯 증권사 목표가"), ("compare.html", "⚖️ 종목 비교"), ("notes.html", "🗒️ 내 노트"))
 FLAG = {"kr": "🇰🇷", "us": "🇺🇸", "jp": "🇯🇵", "hk": "🇭🇰", "tw": "🇹🇼", "cn": "🇨🇳"}
 
 
 def bar(page: str) -> str:
-    """실적·목표가·비교 화면이 같이 쓰는 탭 줄(글자 크기·색은 화면마다 다르지 않게 여기서 정한다)."""
+    """실적·목표가·비교·노트 화면이 같이 쓰는 탭 줄(글자 크기·색은 화면마다 다르지 않게 여기서 정한다)."""
     return ("<div style='display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px'>" + "".join(
         f"<a href='{p}'{' aria-current=page' if p == page else ''} style='font-size:13px;padding:6px 12px;border-radius:999px;text-decoration:none;border:1px solid var(--{'accent' if p == page else 'border'});"
         f"color:var(--{'accent' if p == page else 'text'});font-weight:{650 if p == page else 400}'>{n}</a>" for p, n in TABS) + "</div>")
@@ -78,9 +78,9 @@ CARD_JS = r"""
 """
 
 PANE_JS = r"""
-(function(){if(window.__erWired)return;window.__erWired=1;var on=false;
- function load(){var b=document.getElementById('si-er');if(on||!b||typeof NOAH_TICKER==='undefined'||!NOAH_TICKER)return;on=true;b.textContent='발표 카드를 불러오는 중…';var u=typeof NOAH_BASE!=='undefined'?NOAH_BASE:'../';
-  fetch(u+'api/earn_card?ticker='+encodeURIComponent(NOAH_TICKER),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(!j.ok)throw 0;erCard(b,j,u,false)}).catch(function(){on=false;b.textContent='발표 카드를 불러오지 못했습니다. 탭을 다시 눌러 주십시오.'})}
+(function(){if(window.__erWired)return;window.__erWired=1;
+ function load(){var b=document.getElementById('si-er');if(!b||b.__on||typeof NOAH_TICKER==='undefined'||!NOAH_TICKER)return;b.__on=1;b.textContent='발표 카드를 불러오는 중…';var u=typeof NOAH_BASE!=='undefined'?NOAH_BASE:'../';
+  fetch(u+'api/earn_card?ticker='+encodeURIComponent(NOAH_TICKER),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(!j.ok)throw 0;erCard(b,j,u,false)}).catch(function(){b.__on=0;b.textContent='발표 카드를 불러오지 못했습니다. 탭을 다시 눌러 주십시오.'})}
  document.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('.si-tab[data-pane="si-earnings"]'))setTimeout(load,30)})})();
 """
 

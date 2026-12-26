@@ -7120,7 +7120,8 @@ def _render_stock_info_html(rec: dict) -> str:
     financials_tab = '  <button type="button" class="si-tab" data-pane="si-financials">재무제표</button>\n'
     has_peers = True  # enrichment overlay always fills this
     peers_tab = '  <button type="button" class="si-tab" data-pane="si-peers">동종비교</button>\n'
-    tabs_html = f"""<div class="si-tabs" id="si-tab-bar">
+    from bot.notes_page import strip as _flow_strip
+    tabs_html = _flow_strip() + f"""<div class="si-tabs" id="si-tab-bar">
   <button type="button" class="si-tab active" data-pane="si-overview">종합</button>
   <button type="button" class="si-tab" data-pane="si-company">기업</button>
   <button type="button" class="si-tab" data-pane="si-consensus">컨센서스</button>
@@ -7133,6 +7134,7 @@ def _render_stock_info_html(rec: dict) -> str:
   <button type="button" class="si-tab" data-pane="si-holders">주주</button>
 {flow_tab}{disclosure_tab}{risk_tab}  <button type="button" class="si-tab" data-pane="si-news">뉴스</button>
   <button type="button" class="si-tab" data-pane="si-timeline">타임라인</button>
+  <button type="button" class="si-tab" data-pane="si-notes">기록</button>
   <button type="button" class="si-tab" data-pane="si-technical">기술 분석</button>
 </div>"""
 
@@ -9456,6 +9458,7 @@ def _render_stock_info_html(rec: dict) -> str:
 
     from bot.calls_page import pane as _calls_pane
     from bot.longfin_page import pane as _longfin_pane
+    from bot.notes_page import pane as _notes_pane
     # ── 분기실적 pane (분기 스코어카드) ─────────────────────────────
     # 설명문은 실제 소스와 동기(out-of-sync = 버그, CLAUDE.md).
     if is_kr:
@@ -10229,7 +10232,7 @@ def _render_stock_info_html(rec: dict) -> str:
                        research_pane + "\n" + holders_pane + "\n" +
                        flow_pane + "\n" + disclosures_pane + "\n" +
                        risk_pane + "\n" + news_pane + "\n" + timeline_pane + "\n" +
-                       technical_pane + f"\n<script>{_TECHNICAL_JS}</script>",
+                       _notes_pane() + "\n" + technical_pane + f"\n<script>{_TECHNICAL_JS}</script>",
         "panes": {
             "si-financials": financials_pane,
             "si-peers": peers_pane,
@@ -19990,6 +19993,7 @@ def _render_market_page(data: dict) -> str:
     # `bot/external_sites` 단일 레지스트리(= /sites 와 같은 출처)에서 온다.
     from bot.external_sites import nav_html as _ext_nav_html
     _ext_nav = _ext_nav_html()
+    from bot.notes_page import home as _my_day
 
     parts: list[str] = [_MARKET_CSS]
     parts.append(f"""
@@ -20040,6 +20044,7 @@ def _render_market_page(data: dict) -> str:
     <button id="mkt-go" type="button">검색</button>
   </div>
 
+{_my_day()}
 {_render_market_daily_cards()}
 
   <div id="live-sections">
