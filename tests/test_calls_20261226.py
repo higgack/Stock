@@ -249,4 +249,5 @@ def test_the_tab_and_the_search_page_are_wired():
         assert set(re.findall(r'class=["\']([a-z][\w -]*)["\']', re.sub(r"<script>.*?</script>", "", h, flags=re.S))) and "None" not in h
     used = {x for k in re.findall(r'class="([^"\'+]+)', page.JS) for x in k.split() if x.startswith("cl-")}
     assert used and not [x for x in used if f".{x}" not in page.CSS and x not in ("cl-no",)]
-    assert 'href="calls.html"' in open("bot/earnings_calendar.py", encoding="utf-8").read()
+    from bot.earn_results_page import bar                        # 실적 화면 넷이 같은 탭 줄을 쓴다
+    assert "href='calls.html'" in bar("earnings") and "aria-current=page" in page.render() and "'#calls'" in page.JS

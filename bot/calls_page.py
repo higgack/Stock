@@ -102,7 +102,7 @@ JS = r"""
   var d=e.target.closest('[data-cldo]');if(d){act(d.getAttribute('data-cldo'));return}
   var s=e.target.closest('[data-clset]');if(s){var a=s.getAttribute('data-clset').split(':');if(a[0]==='q'){F.find='';load(a[1],D.src)}else if(a[0]==='src'){F.find='';load('',a[1])}else{F[a[0]]=a[1];draw()}}});
  document.addEventListener('input',function(e){if(e.target.id==='cl-find'){F.find=e.target.value;$('cl-t').innerHTML=lines()}});
- function open(){var t=document.querySelector('.si-tab[data-pane="si-calls"]');if(want[0]&&t)t.click()}
+ function open(){var t=document.querySelector('.si-tab[data-pane="si-calls"]');if((want[0]||location.hash==='#calls')&&t)t.click()}
  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',function(){setTimeout(open,80)});else setTimeout(open,80);
 })();
 """
@@ -139,7 +139,8 @@ SHELF_JS = r"""
 
 
 def render() -> str:
-    return cp.shell("🎙️ 컨콜 찾기", ("<h1>🎙️ 컨콜 찾기</h1><p class='sub'>모아 둔 컨콜 전체에서 낱말을 찾습니다. 줄을 누르면 그 발언으로 갑니다</p>"
+    from bot.earn_results_page import bar
+    return cp.shell("🎙️ 컨콜 찾기", (bar(PAGE) + "<h1>🎙️ 컨콜 찾기</h1><p class='sub'>모아 둔 컨콜 전체에서 낱말을 찾습니다. 줄을 누르면 그 발언으로 갑니다</p>"
                                     "<form class='cs' id='f'><input id='w' type='search' placeholder='예: HBM, capex, 감산' aria-label='찾을 낱말'><button type='submit'>찾기</button></form>"
                                     f"<p class='note' id='n'></p><div class='card' id='list'></div><script>{SHELF_JS}</script>"), SHELF_CSS)
 

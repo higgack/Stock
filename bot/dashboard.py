@@ -7980,7 +7980,9 @@ def _render_stock_info_html(rec: dict) -> str:
     # CN=AKShare 로 표기했으나 실제 소스와 불일치 → yfinance 로 정정(사용자 2026-06-16).
     earn_src = ("WISEreport(FnGuide)" if _kr_earn else "yfinance") + (
         " · FinMind/TWSE(월매출)" if (is_tw and tw_revenue_html) else "")
+    from bot.earn_results_page import pane as _earn_card
     earnings_pane = f"""<div class="si-pane" id="si-earnings">
+  {_earn_card()}
   <div class="si-section">
     <div class="si-section-title">최근 실적</div>
     {_e_warn}{earnings_table}

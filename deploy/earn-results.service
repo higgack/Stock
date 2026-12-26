@@ -1,0 +1,16 @@
+[Unit]
+Description=실적 발표 결과 — 예상·실제·주가 반응을 모아 earnings_results.html 을 다시 만든다
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# 무료 원천만 쓴다(Finnhub·DART 저장분·WISEreport·KRX·야후). AI 호출 없음.
+Type=oneshot
+User=higgack
+WorkingDirectory=/home/higgack/stock
+EnvironmentFile=/home/higgack/stock/.env
+Nice=10
+ExecStart=/home/higgack/stock/.venv/bin/python -m bot.earn_results --sync
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=3600

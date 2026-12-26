@@ -1,0 +1,11 @@
+[Unit]
+Description=실적 발표 결과 — 매일 07:20(미국 마감 뒤)·18:40(국내 공시 뒤) KST
+
+[Timer]
+OnCalendar=*-*-* 07:20:00 Asia/Seoul
+OnCalendar=*-*-* 18:40:00 Asia/Seoul
+Persistent=true
+Unit=earn-results.service
+
+[Install]
+WantedBy=timers.target

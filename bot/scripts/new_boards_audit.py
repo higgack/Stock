@@ -200,6 +200,28 @@ def calls(now):
     return _when(last("calls").replace(" ", "T")), f"미국 원문 {n}건 · 정리 {b}건", [] if n else ["키는 있는데 받은 원문이 하나도 없습니다"]
 
 
+def results(now):
+    from bot import earn_results as er
+    con = _ro(er.db_path())
+    con.row_factory = sqlite3.Row
+    try:
+        at, notes = er.meta(con, "at"), json.loads(er.meta(con, "notes") or "{}")
+        xs = er.rows(con, f"{now - timedelta(days=30):%Y-%m-%d}")
+    finally:
+        con.close()
+    if not at:
+        raise FileNotFoundError
+    n = {m: [x for x in xs if x["m"] == m] for m in ("kr", "us")}
+    bad = [f"미국: {notes['us']}"] if notes.get("us") else []
+    if notes.get("px"):
+        bad.append(f"주가 반응: {notes['px']}")
+    if n["us"] and not any(x["v"] for x in n["us"]):
+        bad.append("미국 발표에 예상과 견준 것이 하나도 없습니다")
+    if len(n["kr"]) >= 30 and not any(x["op_e"] is not None for x in n["kr"]):
+        bad.append(f"한국 발표 {len(n['kr'])}건에 증권사 예상이 하나도 없습니다")
+    return _when(at), " · ".join(f"{t} {len(n[m])}건(예상 {sum(bool(x['v']) for x in n[m])} · 반응 {sum(x['x'] is not None for x in n[m])})" for m, t in (("kr", "한국"), ("us", "미국"))), bad
+
+
 def questions(now):
     from bot import data_qa as qa
     rows = qa.load()
@@ -244,6 +266,7 @@ BOARDS = (
     Board("🎂 AI 5단", "humanoid", "ai_stack.html", 200, _chain("ai_stack", _st)),
     Board("🕸 에이전트 겹침", "humanoid", "agents.html", 200, _chain("agents", _ag)),
     Board("🎙 컨콜", "calls", "calls.html", 50, calls),
+    Board("📊 실적 발표 결과", "earn-results", "earnings_results.html", 26, results),
     Board("🔬 실험실", "", "lab.html", 1e9, static),
     Board("💬 자료 질문", "", "ask.html", 1e9, questions),
     Board("🔔 조건 알림·자동 요약", "watchlist-check", "", 1e9, alerts),
