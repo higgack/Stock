@@ -432,3 +432,20 @@ def test_every_listed_code_is_collected():
 
 def test_a_date_can_stand_in_the_change_column():
     assert "typeof r[3]==='string'?esc(r[3])" in cp.JS
+
+
+def test_a_foreign_company_listed_in_new_york_is_not_called_american():
+    c = ind.ALL["bio"]
+    d = c.payload(SAT)
+    h = {x["t"]: x.get("h") for x in json.loads(re.search(r"<script id='data'[^>]*>(.*?)</script>", page.render_one(c, d, None), re.S).group(1))["cos"]}
+    assert h["NVO"] == "덴마크(미국 상장)" and h["LLY"] is None and all("h" not in x for x in d["cos"])
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
+def test_a_schedule_row_without_a_company_cannot_be_clicked():
+    c = ind.ALL["bio"]
+    r = subprocess.run(["node", "-e", NODE], input=json.dumps([page.render_one(c, c.payload(SAT), None), [["data-t", "cap"], ["data-t", "co"]]]), capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr[-600:]
+    _a, cap, co = json.loads(r.stdout)
+    assert cap.count('class="pick"') == sum(bool(p.tk) for p in c.Y.plants) < len(c.Y.plants) and "복제약 값 단계 인하" in cap
+    assert "NVO · 덴마크(미국 상장)" in co and "LLY · 미국 ·" in co

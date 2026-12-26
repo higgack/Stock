@@ -61,11 +61,15 @@ def side(code: str) -> tuple[str, str]:
 def industries() -> tuple[Industry, ...]:
     from bot.industry_auto import AUTO
     from bot.industry_bio import BIO
+    from bot.industry_med import MED
     from bot.industry_petro import PETRO
-    return (PETRO, AUTO, BIO)
+    return (PETRO, AUTO, BIO, MED)
 
 
-SOON = ("🩺 의료기기", "💄 화장품")     # 차례로 만든다(사용자 2026-12-26)
+# 미국에 상장했지만 다른 나라 회사 — 코드에 나라 표시가 없어 화면이 '미국' 으로 적는다
+HOME = {"NVO": "덴마크", "AZN": "영국", "GSK": "영국", "NVS": "스위스", "SNY": "프랑스", "ONC": "스위스", "TEVA": "이스라엘", "INMD": "이스라엘", "MBLY": "이스라엘",
+        "PHG": "네덜란드", "NXPI": "네덜란드", "ALC": "스위스", "UL": "영국", "STLA": "네덜란드"}
+SOON = ("💄 화장품",)     # 차례로 만든다(사용자 2026-12-26)
 
 
 def price_codes() -> list[tuple[str, str]]:
