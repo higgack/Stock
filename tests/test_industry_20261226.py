@@ -54,7 +54,7 @@ def test_every_industry_list_is_complete():
         assert {p.tk for p in y.plants if p.tk} <= set(cos) and set(y.says) == {"sales", "order", "test"} and set(y.labels) == {"sales", "order", "test", "plan", ""}
         if y.margin:
             assert {p.part for p in y.margin.items} <= parts and len({p.key for p in y.margin.items}) == len(y.margin.items)
-        assert {p.part for p in y.exports} <= parts and len({p.key for p in y.exports}) == len(y.exports) and bool(y.margin) != bool(y.exports)
+        assert {p.part for p in y.exports} <= parts and len({p.key for p in y.exports}) == len(y.exports) and (bool(y.margin) + bool(y.exports) + bool(y.no_export)) == 1 and (not y.net or bool(y.no_export))
         assert all(len({c.startswith('<') for c in p.codes}) == 1 for p in y.exports)              # 한 줄에 수출과 수입을 섞지 않는다
         assert t.emoji + ' ' + t.title not in SOON
 
@@ -197,9 +197,28 @@ def test_the_stage_follows_this_industry_words(petro):
     assert "분기 실적으로 나왔다" in p and "시제품" not in p and "sales=매출이 이미 난다" in cm.Chain(Y.topic).scan_prompt([], "2026-12-30")
 
 
+def test_financials_are_compared_by_net_income(tmp_path, monkeypatch):
+    import bot.dart_client as dc
+    import bot.dart_quarterly as dq
+    monkeypatch.setattr(dc, "get_dart", lambda: object())
+    monkeypatch.setattr(dc, "dart_ready", lambda d: True)
+    q = lambda y, own, tot: {"year": y, "quarter": 3, "label": f"{y % 100}.3Q", "financials": {"매출": 9e12, "영업이익": 1e12, "당기순이익": tot} | ({} if own is None else {"지배주주순이익": own})}      # noqa: E731
+    monkeypatch.setattr(dq, "get_quarterly_series", lambda d, t, n: [q(2025, 100.0, 120.0), q(2026, 150.0, 180.0)])
+    assert [r[1] for r in ind.nets("105560.KS")] == [150.0, 100.0] and ind.nets("105560.KS")[0][2] is None
+    monkeypatch.setattr(dq, "get_quarterly_series", lambda d, t, n: [q(2025, None, 120.0), q(2026, 150.0, 180.0)])
+    assert [r[1] for r in ind.nets("105560.KS")] == [180.0, 120.0]                    # 한쪽에 지배주주 몫이 없으면 둘 다 총액으로
+    fin = ind.ALL["fin"]
+    monkeypatch.setattr(fin, "db_path", lambda: tmp_path / "fin.db")
+    assert fin.numbers("105560.KS")[1:4] == (180.0, "KRW", 50.0)
+    h = page.render_one(fin, fin.payload(SAT), None, None)
+    assert '"net":1' in h.replace(" ", "") and '"op":0' in h.replace(" ", "") and "순이익 전년비로 견줍니다" in h and "영업이익률은 회사 전체" not in h and fin.Y.no_export in h
+    hub = page.render_hub([(fin, fin.payload(SAT), None, None)])
+    assert "<small>순이익</small>" in hub
+
+
 def test_the_industries_are_split_over_two_days(tmp_path, monkeypatch):
     days = [ind.scan_day(c) for c in ind.ALL.values()]
-    assert set(days) == {2, 5} and abs(days.count(2) - days.count(5)) <= 1
+    assert set(days) == set(ind.SCAN_DAYS) and max(days.count(x) for x in ind.SCAN_DAYS) <= ind.MAX_RUN
     ran = []
     for k, c in ind.ALL.items():
         monkeypatch.setattr(c, "db_path", lambda k=k: tmp_path / f"{k}.db")
@@ -213,13 +232,15 @@ def test_the_industries_are_split_over_two_days(tmp_path, monkeypatch):
     kw = {"out": lambda s: None, "items": []}
     sun = SAT + timedelta(days=1)
     assert ind.sync(now=sun, **kw) == ind.MAX_RUN < len(ind.ALL)                      # 처음엔 모두 밀려 있어도 상한까지만
-    ind.sync(now=sun + timedelta(days=1), **kw)
-    assert sorted(ran) == sorted(ind.ALL)                                             # 남은 것은 다음 날, 한 번씩만
+    for i in (1, 2):
+        ind.sync(now=sun + timedelta(days=i), **kw)
+    ind.sync(now=sun + timedelta(days=3), **kw)
+    assert len(set(ran[:15])) == 15 and set(ran) == set(ind.ALL)                      # 남은 것은 다음 날들에 — 안 한 산업이 먼저다
     ran.clear()
     ind.sync(now=WED, **kw)
     assert set(ran) == {k for k, c in ind.ALL.items() if ind.scan_day(c) == 2}
     from pathlib import Path
-    assert "OnCalendar=Wed,Sat *-*-* 13:30:00" in Path("deploy/industry.timer").read_text(encoding="utf-8")
+    assert "OnCalendar=Wed,Thu,Sat,Sun *-*-* 13:30:00" in Path("deploy/industry.timer").read_text(encoding="utf-8")
     assert ind.MAX_RUN * 1500 < int(re.search(r"TimeoutStartSec=(\d+)", Path("deploy/industry.service").read_text(encoding="utf-8"))[1])
 
 

@@ -44,6 +44,8 @@ td.nm{white-space:normal;min-width:130px}
 .bodyfig .ln{stroke:var(--border);stroke-width:2}
 .lay{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 10px}
 .lay a{border:1px solid var(--border);border-radius:999px;padding:4px 11px;font-size:12.5px;color:var(--text);text-decoration:none;background:var(--card)}
+.lay a{white-space:nowrap}
+@media(max-width:700px){.lay.many{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}}
 .lay a.on{border-color:var(--accent);color:var(--accent);font-weight:700}
 .lead{margin:2px 0 8px;line-height:1.6}
 .pxc svg{display:block;width:100%;touch-action:pan-y}
@@ -93,7 +95,7 @@ function dead(x){return !!x.gone&&x.gone[0]==='end'}
 function part1(c,k){var b=c.c.filter(function(x){return x.p===k&&!dead(x)}),a=b.filter(function(x){return !x.old});if(!a.length)a=b;for(var i=0;i<SO.length;i++)for(var j=0;j<a.length;j++)if(a[j].s===SO[i])return SO[i];return ''}
 function row(c,k){var x=c.c.filter(function(x){return !k||x.p===k})[0]||c.c[0],s=k?part1(c,k):c.s;return '<tr class="pick" data-c="'+esc(c.t)+'"><td class="nm"><b>'+esc(c.n)+'</b> <span class="ph">'+vd(s)+'</span><small>'+esc(c.t)+' · '+(c.h||MK[c.m])+' · '+(k?esc(c.w):c.p.map(pn).map(esc).join(', '))+'</small></td><td class="l">'+vd(s)+'</td><td class="l nm">'+(x&&(!k||x.p===k)?esc(x.who)+'<small>'+ym(x.ym)+'</small>':'<span class="flat">—</span>')+'</td><td>'+pc(c.num&&c.num[3])+(c.num?'<small>'+esc(c.num[0])+'</small>':'')+'</td>'+(D.op?'<td>'+opm(c)+'</td>':'')+'</tr>'}
 function opm(c){var o=c.op;return !o?'<span class="flat">—</span>':'<span class="'+(o[2]<0?'down':'')+'">'+o[2].toFixed(1)+'%</span>'+(o[3]==null?'':'<small>1년 전 '+o[3].toFixed(1)+'%</small>')}
-function table(a,k){return '<div class="scroll"><table><thead><tr><th>회사</th><th class="l">단계</th><th class="l">상대</th><th>매출 전년비</th>'+(D.op?'<th>영업이익률</th>':'')+'</tr></thead><tbody>'+a.map(function(c){return row(c,k)}).join('')+'</tbody></table></div>'}
+function table(a,k){return '<div class="scroll"><table><thead><tr><th>회사</th><th class="l">단계</th><th class="l">상대</th><th>'+(D.net?'순이익':'매출')+' 전년비</th>'+(D.op?'<th>영업이익률</th>':'')+'</tr></thead><tbody>'+a.map(function(c){return row(c,k)}).join('')+'</tbody></table></div>'}
 function seg(k,o){return '<span class="seg">'+o.map(function(x){return '<button data-f="'+k+'" data-v="'+x[0]+'"'+(String(F[k])===String(x[0])?' class="on"':'')+'>'+x[1]+'</button>'}).join('')+'</span>'}
 function fig(){if(D.bands)return bands();var b=function(x,y,w,h,r){return '<rect class="b" x="'+x+'" y="'+y+'" width="'+w+'" height="'+h+'" rx="'+r+'"/>'};
  return '<svg class="bodyfig" viewBox="0 0 220 410" role="img" aria-label="휴머노이드 부위">'+b(88,34,44,46,16)+b(102,80,16,12,3)+b(70,92,80,96,16)+b(80,192,60,26,9)+b(48,94,20,70,10)+b(152,94,20,70,10)+b(42,168,18,58,9)+b(160,168,18,58,9)+b(36,230,24,26,9)+b(160,230,24,26,9)+b(80,222,26,82,12)+b(114,222,26,82,12)+b(82,308,22,66,10)+b(116,308,22,66,10)+b(74,378,34,16,7)+b(112,378,34,16,7)
@@ -160,7 +162,7 @@ function home(){var h=tabs();
 function cl(x,c){var ok=x.dart?'DART 공시':x.ok===1?'✅ 원문 확인':x.ok===2?'원문을 서버가 못 읽음':'원문 확인 전';
  return '<div class="cl">'+vd(x.s)+' '+(c?'<button class="link" data-c="'+esc(c.t)+'">'+esc(c.n)+'</button> ':'')+'<small>'+ym(x.ym)+' · '+esc(pn(x.p))+' · 상대 '+esc(x.who)+(x.old?' · ⚠️ 1년 넘은 근거':'')+'</small><p'+(dead(x)?' class="off"':'')+'>'+esc(x.x)+'</p>'+(x.gone?'<p class="gone">'+vd(x.gone[0])+' '+ym(x.gone[1])+' · '+esc(x.gone[2])+' <a class="link" target="_blank" rel="noopener noreferrer" href="'+esc(x.gone[3])+'">원문</a></p>':'')+(x.q?'<q>'+esc(x.q)+'</q>':'')+'<small><a class="link" target="_blank" rel="noopener noreferrer" href="'+esc(x.u)+'">'+esc(x.u.split('/')[2])+' 원문</a> · '+ok+(x.at?' · '+esc(x.at)+' 추가':'')+'</small></div>'}
 function detail(t){var c=C.filter(function(x){return x.t===t})[0];if(!c)return home();var n=c.num;
- $('#main').innerHTML='<div class="card"><div class="top"><div><button class="link" data-home="1">← 목록</button><h2>'+esc(c.n)+' '+vd(c.s)+'</h2><small>'+esc(c.t)+' · '+(c.h||MK[c.m])+' · '+esc(c.w)+'</small></div><a class="link" href="lookup/'+encodeURIComponent(c.t)+'">종목 보기 →</a></div><div class="stats"><div><small>맡는 '+D.unit+'</small>'+c.p.map(function(k){return '<button class="link" data-p="'+esc(k)+'">'+esc(pn(k))+'</button>'}).join(' ')+'</div>'+(n?'<div><small>'+esc(n[0])+(n[4]==='월매출'?'까지 석 달':'')+' 매출</small>'+money(n)+'</div><div><small>전년비</small>'+pc(n[3])+'</div>':'')+(c.op?'<div><small>영업이익률('+esc(c.op[0])+')</small>'+opm(c)+'</div>':'')+'</div><p class="note">매출은 회사 전체 숫자입니다'+(n?'('+esc(n[4])+')':'. 아직 받지 못했습니다')+'.</p></div><div class="card"><div class="hd"><h2>'+esc(D.short)+' 근거</h2></div>'+(c.c.length?c.c.map(function(x){return cl(x)}).join(''):'<p class="empty">계약이나 매출이 확인된 근거가 없습니다. 이 분야 회사라 후보로만 적었습니다.</p>')+'</div>'}
+ $('#main').innerHTML='<div class="card"><div class="top"><div><button class="link" data-home="1">← 목록</button><h2>'+esc(c.n)+' '+vd(c.s)+'</h2><small>'+esc(c.t)+' · '+(c.h||MK[c.m])+' · '+esc(c.w)+'</small></div><a class="link" href="lookup/'+encodeURIComponent(c.t)+'">종목 보기 →</a></div><div class="stats"><div><small>맡는 '+D.unit+'</small>'+c.p.map(function(k){return '<button class="link" data-p="'+esc(k)+'">'+esc(pn(k))+'</button>'}).join(' ')+'</div>'+(n?'<div><small>'+esc(n[0])+(n[4]==='월매출'?'까지 석 달':'')+(D.net?' 순이익':' 매출')+'</small>'+money(n)+'</div><div><small>전년비</small>'+pc(n[3])+'</div>':'')+(c.op?'<div><small>영업이익률('+esc(c.op[0])+')</small>'+opm(c)+'</div>':'')+'</div><p class="note">'+(D.net?'순이익':'매출')+'은 회사 전체 숫자입니다'+(n?'('+esc(n[4])+')':'. 아직 받지 못했습니다')+'.</p></div><div class="card"><div class="hd"><h2>'+esc(D.short)+' 근거</h2></div>'+(c.c.length?c.c.map(function(x){return cl(x)}).join(''):'<p class="empty">계약이나 매출이 확인된 근거가 없습니다. 이 분야 회사라 후보로만 적었습니다.</p>')+'</div>'}
 function route(){var m=/^#c=(.+)$/.exec(location.hash);if(m)detail(decodeURIComponent(m[1]));else home()}
 document.addEventListener('click',function(e){var t=e.target.closest('a,[data-t],[data-p],[data-x],[data-f],[data-c],[data-more],[data-home]');if(!t||t.tagName==='A')return;
  if(t.hasAttribute('data-t')){F.t=t.getAttribute('data-t');F.n=40;home()}
@@ -176,6 +178,7 @@ $('#q').addEventListener('input',function(){var q=this.value.replace(/\s/g,'').t
 window.addEventListener('hashchange',function(){route();window.scrollTo(0,0)});
 window.addEventListener('resize',function(){if(F.t==='px')pxdraw();if(F.t==='ex')exdraw()});
 route();
+var on=$('.lay .on');if(on&&on.parentNode)on.parentNode.scrollLeft=on.offsetLeft-60;
 """
 
 

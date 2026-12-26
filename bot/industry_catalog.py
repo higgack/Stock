@@ -47,6 +47,8 @@ class Industry(NamedTuple):
     plant_head: tuple[str, str, str, str] = ("설비 변화", "국내 설비 변화", "설비", "만톤/년")     # 탭·제목·이름 칸·숫자 칸
     exports: tuple[Price, ...] = ()
     export_note: str = ""
+    net: bool = False              # 은행·보험·증권 — 매출에 파생·외환 거래가 섞여 순이익으로 견준다
+    no_export: str = ""            # 수출 통계가 없는 산업이면 왜 없는지
     fact: str = "마진이 넓은가, 설비가 늘고 주는가, 누가 버티나"
 
 
@@ -61,18 +63,27 @@ def side(code: str) -> tuple[str, str]:
 def industries() -> tuple[Industry, ...]:
     from bot.industry_auto import AUTO
     from bot.industry_bio import BIO
+    from bot.industry_build import BUILD
     from bot.industry_cos import COSM
     from bot.industry_def import DEF
+    from bot.industry_fin import FIN
+    from bot.industry_food import FOOD
     from bot.industry_med import MED
+    from bot.industry_metal import METAL
+    from bot.industry_net import NETCO
+    from bot.industry_parts import PARTSCO
     from bot.industry_petro import PETRO
+    from bot.industry_play import PLAY
     from bot.industry_power import POWER
     from bot.industry_semi import SEMI
     from bot.industry_ship import SHIP
-    return (SEMI, SHIP, DEF, POWER, AUTO, PETRO, BIO, MED, COSM)
+    from bot.industry_shop import SHOP
+    from bot.industry_wear import WEAR
+    return (SEMI, PARTSCO, NETCO, AUTO, SHIP, DEF, POWER, BIO, MED, FIN, BUILD, METAL, PETRO, COSM, FOOD, WEAR, SHOP, PLAY)
 
 
 # 미국에 상장했지만 다른 나라 회사 — 코드에 나라 표시가 없어 화면이 '미국' 으로 적는다
-HOME = {"CCJ": "캐나다", "ASML": "네덜란드", "CAMT": "이스라엘", "NVMI": "이스라엘", "ZIM": "이스라엘", "FRO": "노르웨이", "FLNG": "노르웨이", "NVO": "덴마크", "AZN": "영국", "GSK": "영국", "NVS": "스위스", "SNY": "프랑스", "ONC": "스위스", "TEVA": "이스라엘", "INMD": "이스라엘", "MBLY": "이스라엘",
+HOME = {"CPNG": "한국", "SPOT": "스웨덴", "CRH": "아일랜드", "ONON": "스위스", "SHOP": "캐나다", "AS": "핀란드", "MELI": "우루과이", "CCJ": "캐나다", "ASML": "네덜란드", "CAMT": "이스라엘", "NVMI": "이스라엘", "ZIM": "이스라엘", "FRO": "노르웨이", "FLNG": "노르웨이", "NVO": "덴마크", "AZN": "영국", "GSK": "영국", "NVS": "스위스", "SNY": "프랑스", "ONC": "스위스", "TEVA": "이스라엘", "INMD": "이스라엘", "MBLY": "이스라엘",
         "PHG": "네덜란드", "NXPI": "네덜란드", "ALC": "스위스", "UL": "영국", "STLA": "네덜란드"}
 SOON: tuple[str, ...] = ()     # 차례로 만든다(사용자 2026-12-26)
 

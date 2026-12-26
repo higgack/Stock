@@ -190,7 +190,7 @@ def industry(now):
     want = _back(now, 1 if now.day >= 18 else 2)                 # 관세청 확정치는 다음 달 15일
     for c in ind.ALL.values():
         p = ind.pulse(c.payload(now))
-        info += f" · {c.T.title} 이익률 {p['m']}곳"
+        info += "" if c.Y.net else f" · {c.T.title} 이익률 {p['m']}곳"
         for what, items, d, k in (("제품 마진", c.Y.margin.items if c.Y.margin else (), ind.prices(c.Y), "sp"), ("품목별 수출", c.Y.exports, ind.exports(c.Y), "now")):
             if items:
                 n = sum(r[k] is not None for r in d["rows"]) if d else 0
