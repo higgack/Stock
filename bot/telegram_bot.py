@@ -421,10 +421,10 @@ async def on_channel_post(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
     if first_word == "realestate_cost":
         data = _read_realestate_cost_today_month()
         text_out = (
-            "💰 <b>부동산 Byte 비용</b> (Gemini Pro · 웹 검색 grounding)\n"
+            "💰 <b>부동산 Byte 비용</b> (Gemini 백업이 쓴 것만 — Claude 구독은 ₩0)\n"
             f"오늘: <b>₩{float(data.get('today_krw',0)):,.1f}</b> · {int(data.get('today_calls',0))}회\n"
             f"이번 달: <b>₩{float(data.get('month_krw',0)):,.0f}</b> · {int(data.get('month_calls',0))}회\n"
-            "<i>모델: gemini-2.5-pro · 금 09:00 주간 + 매월 1일 Monthly</i>"
+            "<i>모델: Claude(구독) 먼저 → 못 쓰면 gemini-2.5-pro · 금 09:00 주간 + 매월 1일 Monthly</i>"
         )
         await ctx.bot.send_message(
             chat_id=post.chat.id, text=text_out, parse_mode=ParseMode.HTML,
@@ -435,10 +435,10 @@ async def on_channel_post(update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> Non
     if first_word == "cheongyak_cost":
         data = _read_cheongyak_cost_today_month()
         text_out = (
-            "💰 <b>청약 Byte 비용</b> (Gemini Pro · 신규 분양 피드)\n"
+            "💰 <b>청약 Byte 비용</b> (Gemini 백업이 쓴 것만 — Claude 구독은 ₩0)\n"
             f"오늘: <b>₩{float(data.get('today_krw',0)):,.1f}</b> · {int(data.get('today_calls',0))}회\n"
             f"이번 달: <b>₩{float(data.get('month_krw',0)):,.0f}</b> · {int(data.get('month_calls',0))}회\n"
-            "<i>모델: gemini-2.5-pro · 평일 10:00·14:00 신규 분양 모집공고</i>"
+            "<i>모델: Claude(구독) 먼저 → 못 쓰면 gemini-2.5-pro · 평일 10:00·14:00 신규 분양 모집공고</i>"
         )
         await ctx.bot.send_message(
             chat_id=post.chat.id, text=text_out, parse_mode=ParseMode.HTML,
@@ -2089,11 +2089,11 @@ async def cmd_realestate_cost(update: Update, _: ContextTypes.DEFAULT_TYPE) -> N
         return
     data = _read_realestate_cost_today_month()
     text = (
-        "💰 <b>부동산 Byte 비용</b> (Gemini Pro · 웹 검색 grounding)\n"
+        "💰 <b>부동산 Byte 비용</b> (Gemini 백업이 쓴 것만 — Claude 구독은 ₩0)\n"
         f"오늘: <b>₩{float(data.get('today_krw',0)):,.1f}</b> · {int(data.get('today_calls',0))}회\n"
         f"이번 달: <b>₩{float(data.get('month_krw',0)):,.0f}</b> · {int(data.get('month_calls',0))}회\n"
         f"오늘 tokens: in {int(data.get('today_prompt_tok',0)):,} / out {int(data.get('today_output_tok',0)):,}\n"
-        "<i>모델: gemini-2.5-pro · 금 09:00 주간 + 매월 1일 Monthly · "
+        "<i>모델: Claude(구독) 먼저 → 못 쓰면 gemini-2.5-pro · 금 09:00 주간 + 매월 1일 Monthly · "
         "수치는 MOLIT 실거래 정확값</i>"
     )
     await update.message.reply_text(text, parse_mode=ParseMode.HTML)
@@ -2105,11 +2105,11 @@ async def cmd_cheongyak_cost(update: Update, _: ContextTypes.DEFAULT_TYPE) -> No
         return
     data = _read_cheongyak_cost_today_month()
     text = (
-        "💰 <b>청약 Byte 비용</b> (Gemini Pro · 신규 분양 피드)\n"
+        "💰 <b>청약 Byte 비용</b> (Gemini 백업이 쓴 것만 — Claude 구독은 ₩0)\n"
         f"오늘: <b>₩{float(data.get('today_krw',0)):,.1f}</b> · {int(data.get('today_calls',0))}회\n"
         f"이번 달: <b>₩{float(data.get('month_krw',0)):,.0f}</b> · {int(data.get('month_calls',0))}회\n"
         f"오늘 tokens: in {int(data.get('today_prompt_tok',0)):,} / out {int(data.get('today_output_tok',0)):,}\n"
-        "<i>모델: gemini-2.5-pro · 평일 10:00·14:00 신규 분양 모집공고 (청약홈)</i>"
+        "<i>모델: Claude(구독) 먼저 → 못 쓰면 gemini-2.5-pro · 평일 10:00·14:00 신규 분양 모집공고 (청약홈)</i>"
     )
     await update.message.reply_text(text, parse_mode=ParseMode.HTML)
 

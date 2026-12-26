@@ -49,9 +49,9 @@
 | `supply-chain-tracker.timer` | 화·금 08:30 KST | `bot.supply_chain_tracker` | 전략 공급망·정책 통제 트래커 — 5개 버킷 키워드로 웹 검색(Claude 구독 먼저 → 못 쓰면 Gemini Pro) → 새 기록 누적(`~/.tradingagents/supply_chain/events.json`) → `supply_chain.html` + Daily Byte 목록 카드 + 채널 푸시 |
 | `tw-revenue.timer` | 매달 1~12일 매시 12분 · 13일부터 하루 한 번 07:12 KST(2026-12-26) | `bot.tw_revenue --sync` | 🇹🇼 대만 월매출 — 회사별 새 발표(FinMind — 아직 안 낸 회사만, 공급망·큰 회사 먼저) + 거래소 공개 API 네 시장(한 달에 한 번 나오는 표, 하루 한 번 확인) + 과거 매출, 합쳐서 한 번에 240콜 → `tw_revenue.html`. 무료 · AI 0. 점검 `python -m bot.tw_revenue --check` |
 | `expert-view.timer` | 월 07:00 KST(2027-01-04 부터 · 그 전은 2026-12-25 09:20, 12-31 목 07:00 한 번씩) | `bot.expert_view` | 👁️ 전문가뷰 — 전문가별 최근 31일 유튜브·뉴스·웹·13F 수집(`~/.tradingagents/expert_view/<key>.json`) → Claude 구독(`bot.claude_sub`, 안 되면 Gemini Pro) 종합 해설 → `expert_view.html` + 채널 푸시. 질문란은 대시보드 서버(`/api/expert_ask`)가 답한다(Claude 구독 먼저, 안 되면 Gemini). 진단 `--check`(저장 상태)·`--show`(정리·답 전문)·`--probe`(원천 응답, AI 0) |
-| `cheongyak-byte.timer` | 평일 10·14시 KST | `bot.cheongyak_brief` | 청약 피드 |
-| `realestate-byte.timer` | 금 09:00 KST | `bot.realestate_brief` | 부동산 주간 |
-| `realestate-byte-monthly.timer` | 매월 1일 09:00 KST | `bot.realestate_monthly` | 부동산 월간 |
+| `cheongyak-byte.timer` | 평일 10·14시 KST | `bot.cheongyak_brief` | 청약 피드 — Claude 구독 먼저, 못 쓰면 Gemini |
+| `realestate-byte.timer` | 금 09:00 KST | `bot.realestate_brief` | 부동산 주간 — Claude 구독 먼저, 못 쓰면 Gemini |
+| `realestate-byte-monthly.timer` | 매월 1일 09:00 KST | `bot.realestate_monthly` | 부동산 월간 — Claude 구독 먼저, 못 쓰면 Gemini |
 | `screener-gics-check.timer` | 분기(3/6/9/12월 5일 09:00) | `bot.screener_gics_check` | GICS 분류 정합성 점검 |
 | `blog-watch.timer` | 30분 | `bot.blog_watch` | 감시 블로그 신규글 수집 |
 | `reddit-insider-watch.timer` | 1분 | `bot.reddit_insider_watch` | 레딧 인사이더 감시 · `tg-poll-listener` 가 돌면 건너뜀(폴백) |

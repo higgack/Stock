@@ -1,8 +1,8 @@
 """부동산 Byte Monthly — 월간 부동산 종합 (매월 1일 09:00 KST).
 
 부동산 주간 브리프(금)가 weekly cadence 이므로, Daily Byte 의 Weekly(주간
-종합)에 대응하는 건 월간 종합. 이번 달 주간 아카이브 본문을 모아 Gemini
-Pro 로 월간 추세 종합 → push + 아카이브(kind="monthly"). daily_kr_weekly
+종합)에 대응하는 건 월간 종합. 이번 달 주간 아카이브 본문을 모아 AI
+(Claude 구독 먼저, 못 쓰면 Gemini)로 월간 추세 종합 → push + 아카이브(kind="monthly"). daily_kr_weekly
 패턴 mirror. 수치는 주간 브리프 인용 — 월간은 재계산 없이 추세만.
 
 systemd: realestate-byte-monthly.timer (매월 1일 09:00 KST).
@@ -88,24 +88,26 @@ def generate() -> tuple[str, float] | None:
     briefs_txt = "\n\n".join(f"=== {b['date']} ===\n{b['body']}" for b in briefs)
     prompt = _PROMPT.format(briefs=briefs_txt)
 
-    from bot.screener import _call_pro, REALESTATE_PRO_THINKING
+    from bot import brief_ai
+    from bot.screener import REALESTATE_PRO_THINKING
     from bot.realestate_brief import (_post_process, _log_usage, _save_archive,
                                       _now_kst, _PRO_IN, _PRO_OUT, _USD_TO_KRW)
     try:
-        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True,
-                                 thinking_budget=REALESTATE_PRO_THINKING)
+        raw, pt, ot, engine = brief_ai.write(prompt, api_key=api_key, ok=brief_ai.has_heads("🏠", "🎯"), label="realestate_monthly",
+                                             thinking_budget=REALESTATE_PRO_THINKING)
     except Exception as exc:
-        log.exception("re-monthly: Pro call failed: %s", exc)
+        log.exception("re-monthly: AI call failed: %s", exc)
         return None
     if not raw:
         return None
     now = _now_kst()
     body = _post_process(raw)
     cost_krw = (pt * _PRO_IN + ot * _PRO_OUT) / 1e6 * _USD_TO_KRW
-    _log_usage(pt, ot, cost_krw)
+    if pt or ot:                                               # Claude 구독으로 썼으면 요금이 없다
+        _log_usage(pt, ot, cost_krw)
     ymd = now.strftime("%Y%m")
     _save_archive(body, cost_krw, ymd, _time.monotonic() - _t0,
-                  kind="monthly", png_rel=None)
+                  kind="monthly", png_rel=None, engine=engine)
     span = f"{briefs[0]['date'][5:]}~{briefs[-1]['date'][5:]}"
     title = f"🏠 <b>부동산 Monthly - {now.year}.{now.month:02d}</b>"
     full = (f"{title}\n<i>월간 부동산 종합 ({len(briefs)}주 · {span}) · 생성 "

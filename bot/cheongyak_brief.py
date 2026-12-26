@@ -5,7 +5,7 @@
 2026-05-31 "청약은 Daily"). ticker·5거래일과 완전 독립.
 
 수치(단지·지역·세대·일정·링크)는 청약홈 odcloud API 에서 정확 추출(환각 0),
-Gemini Pro 는 신규 분양 지역 분포·공급 규모·임박 청약 1-2줄 맥락만 narrate
+AI(Claude 구독 먼저, 못 쓰면 Gemini)는 신규 분양 지역 분포·공급 규모·임박 청약 1-2줄 맥락만 narrate
 (중립, 투자 권유 아님). Daily Byte 인프라 mirror.
 
 DATA_GO_KR_API_KEY 없으면 cheongyak_key_ready() gate 가 graceful skip.
@@ -127,6 +127,12 @@ _PROMPT = """당신은 한국 분양·청약 시장 전문 애널리스트입니
 """
 
 
+def _covers(new: list[dict]):
+    """Claude 답 판정 — 받은 공고가 **전부** 목록에 있고 면책 한 줄이 있다. 하나라도 빠지면 그 공고는 다시 안 나오므로 쓰지 않는다."""
+    flat = lambda s: "".join(str(s).replace("*", "").split())       # noqa: E731
+    return lambda t: "청약 권유 아님" in t and all(flat(a.get("name", "")) in flat(t) for a in new)
+
+
 def _post_process(text: str) -> str:
     try:
         from bot.daily_kr_flow import _post_process as _pp
@@ -157,7 +163,7 @@ def _log_usage(pt: int, ot: int, cost_krw: float) -> None:
             log.warning("cheongyak: usage log failed: %s", exc)
 
 
-def _save_archive(body: str, cost_krw: float, count: int, elapsed: float) -> None:
+def _save_archive(body: str, cost_krw: float, count: int, elapsed: float, engine: str = "") -> None:
     try:
         now = _now_kst()
         date_iso = now.date().isoformat()
@@ -167,7 +173,7 @@ def _save_archive(body: str, cost_krw: float, count: int, elapsed: float) -> Non
         with open(path, "w", encoding="utf-8") as f:
             json.dump({"ts": now.isoformat(timespec="seconds"), "date": date_iso,
                        "count": count, "body": body, "cost_krw": round(cost_krw, 4),
-                       "elapsed_sec": round(elapsed, 1)}, f, ensure_ascii=False)
+                       "elapsed_sec": round(elapsed, 1), "engine": engine}, f, ensure_ascii=False)
     except Exception as exc:
         log.warning("cheongyak: archive write failed: %s", exc)
         return
@@ -219,24 +225,26 @@ def generate() -> tuple[str, float, int] | None:
         return None
     new.sort(key=lambda a: a.get("notice_date", ""), reverse=True)
 
-    from bot.screener import _call_pro, REALESTATE_PRO_THINKING
+    from bot import brief_ai
+    from bot.screener import REALESTATE_PRO_THINKING
     summary = build_summary(new)
     comp_block = build_competition_block(comps)
     if comp_block:
         summary = f"{summary}\n\n{comp_block}"
     prompt = _PROMPT.format(summary=summary)
     try:
-        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=False,
-                                 thinking_budget=REALESTATE_PRO_THINKING)
+        raw, pt, ot, engine = brief_ai.write(prompt, api_key=api_key, ok=_covers(new), label="cheongyak",
+                                             thinking_budget=REALESTATE_PRO_THINKING, search=False)
     except Exception as exc:
-        log.exception("cheongyak: Pro call failed: %s", exc)
+        log.exception("cheongyak: AI call failed: %s", exc)
         return None
     if not raw:
         return None
     body = _post_process(raw)
     cost_krw = (pt * _PRO_IN + ot * _PRO_OUT) / 1e6 * _USD_TO_KRW
-    _log_usage(pt, ot, cost_krw)
-    _save_archive(body, cost_krw, len(new), _time.monotonic() - _t0)
+    if pt or ot:                                               # Claude 구독으로 썼으면 요금이 없다
+        _log_usage(pt, ot, cost_krw)
+    _save_archive(body, cost_krw, len(new), _time.monotonic() - _t0, engine)
 
     title = f"🎟️ <b>청약 Byte - {_now_kst():%Y.%m.%d}</b>"
     full = (f"{title}\n<i>신규 분양 모집공고 {len(new)}건 · "

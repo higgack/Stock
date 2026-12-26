@@ -1,7 +1,7 @@
 """부동산 Byte — 한국 아파트 실거래가 주간 브리프 (텔레그램, 금 09:00 KST).
 
 ticker·5거래일과 완전 독립한 standalone 분석. 수치는 MOLIT 실거래가에서
-Python 이 정확 산출(환각 0), Gemini Pro 는 지역별 가격대·거래량·전세 흐름
+Python 이 정확 산출(환각 0), AI(Claude 구독 먼저, 못 쓰면 Gemini)는 지역별 가격대·거래량·전세 흐름
 + 금리 연계 + 건설/부동산/REIT/은행 섹터 함의 narrative (중립, 투자 권유
 아님). Daily Byte 인프라 mirror.
 
@@ -194,7 +194,7 @@ def _log_usage(pt: int, ot: int, cost_krw: float) -> None:
 
 
 def _save_archive(body: str, cost_krw: float, ymd: str, elapsed: float,
-                  kind: str = "weekly", png_rel: str | None = None) -> None:
+                  kind: str = "weekly", png_rel: str | None = None, engine: str = "") -> None:
     try:
         now = _now_kst()
         date_iso = now.date().isoformat()
@@ -206,7 +206,7 @@ def _save_archive(body: str, cost_krw: float, ymd: str, elapsed: float,
             json.dump({"ts": now.isoformat(timespec="seconds"), "date": date_iso,
                        "ymd": ymd, "kind": kind, "body": body,
                        "cost_krw": round(cost_krw, 4),
-                       "elapsed_sec": round(elapsed, 1), "png": png_rel},
+                       "elapsed_sec": round(elapsed, 1), "png": png_rel, "engine": engine},
                       f, ensure_ascii=False)
     except Exception as exc:
         log.warning("realestate: archive write failed: %s", exc)
@@ -262,19 +262,21 @@ def generate() -> tuple[str, float, str | None] | None:
     if supply_block:
         summary = f"{summary}\n\n{supply_block}"
 
-    from bot.screener import _call_pro, REALESTATE_PRO_THINKING
+    from bot import brief_ai
+    from bot.screener import REALESTATE_PRO_THINKING
     prompt = _PROMPT.format(ymd=data["ymd"], summary=summary)
     try:
-        raw, pt, ot = _call_pro(api_key, prompt, enable_grounding=True,
-                                 thinking_budget=REALESTATE_PRO_THINKING)
+        raw, pt, ot, engine = brief_ai.write(prompt, api_key=api_key, ok=brief_ai.has_heads("🏠", "🎯"), label="realestate",
+                                             thinking_budget=REALESTATE_PRO_THINKING)
     except Exception as exc:
-        log.exception("realestate: Pro call failed: %s", exc)
+        log.exception("realestate: AI call failed: %s", exc)
         return None
     if not raw:
         return None
     body = _post_process(raw)
     cost_krw = (pt * _PRO_IN + ot * _PRO_OUT) / 1e6 * _USD_TO_KRW
-    _log_usage(pt, ot, cost_krw)
+    if pt or ot:                                               # Claude 구독으로 썼으면 요금이 없다
+        _log_usage(pt, ot, cost_krw)
 
     # 인포그래픽 PNG (MOLIT 정확값 직접 주입, 환각 0) — archive/realestate_img/
     png_path = None
@@ -289,7 +291,7 @@ def generate() -> tuple[str, float, str | None] | None:
         log.warning("realestate: infographic render failed: %s", exc)
 
     _save_archive(body, cost_krw, data["ymd"], _time.monotonic() - _t0,
-                  kind="weekly", png_rel=png_rel)
+                  kind="weekly", png_rel=png_rel, engine=engine)
     ymd = data["ymd"]
     title = f"🏠 <b>부동산 Byte - {ymd[:4]}.{ymd[4:6]}</b>"
     full = f"{title}\n<i>아파트 실거래 주간 브리프 · 생성 {_now_kst():%m.%d %H:%M} KST</i>\n\n{body}"

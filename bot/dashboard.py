@@ -13575,6 +13575,7 @@ def _render_realestate_page(runs: list[dict]) -> str:
                 ymd = r.get("ymd", "")
                 title = f"🏠 {ymd[:4]}.{ymd[4:6]} · {_html.escape(date)}" if ymd else _html.escape(date)
             cost = r.get("cost_krw", 0) or 0
+            eng = f" · {_html.escape(str(r['engine']))}" if r.get("engine") else ""      # 쓴 AI(Claude 구독이면 ₩0)
             ts_clock = (r.get("ts") or "").split("T", 1)[-1][:5] if "T" in (r.get("ts") or "") else ""
             filename = _html.escape(r.get("_filename", ""))
             plain = _re_r.sub(r"<[^>]+>", "", body)
@@ -13592,7 +13593,7 @@ def _render_realestate_page(runs: list[dict]) -> str:
   <details class="card"{" open" if _first_card else ""} id="{card_id}" data-date="{_html.escape(r.get('_date',''))}" data-filename="{filename}" data-del-api="{del_api}" data-search="{search_attr}" data-lines="{lines_attr}" data-default-open="{'true' if _first_card else 'false'}">
     <summary class="card-h">
       <span class="card-toggle">▸</span>
-      <span class="domain">{title} ({_html.escape(ts_clock)} · ₩{cost:,.1f})</span>
+      <span class="domain">{title} ({_html.escape(ts_clock)} · ₩{cost:,.1f}{eng})</span>
       <button class="del-btn" type="button" title="이 기록 삭제">🗑️</button>
     </summary>
     <div class="card-body">

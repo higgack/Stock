@@ -11,4 +11,5 @@ EnvironmentFile=/home/higgack/stock/.env
 ExecStart=/home/higgack/stock/.venv/bin/python -m bot.realestate_brief
 StandardOutput=journal
 StandardError=journal
-TimeoutStartSec=600
+# 다른 작업의 Claude 차례 대기 7분 + Claude 7분 + Gemini 백업
+TimeoutStartSec=1800
