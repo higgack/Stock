@@ -291,7 +291,7 @@ def test_a_long_digest_fits_one_message(box):
 def test_the_overview_says_what_it_has(box):
     d, _p = st.overview(NOW)
     h = page.render(d)
-    assert "점검 기록 없음" in h and "5층 — 아직 조사하지 않았습니다" in h
+    assert "첫 자동 갱신은 월요일 07:30" in h and "5층 — 아직 조사하지 않았습니다" in h
     assert "아직 모으는 중" in h and "아직 받지 못했습니다" in h and "None" not in h
     for i, y in enumerate(LAYERS):
         _nums({c.tk: 10.0 * (i + 1) for c in y.topic.cos})
@@ -369,3 +369,17 @@ def test_part_codes_are_collected_but_stay_out_of_the_consumer_average(tmp_path,
     hs = {h for y in LAYERS for p in y.topic.parts for h in p.hs}
     assert hs <= set(ct.codes(con)) and not hs & set(BY_HS)
     con.close()
+
+
+def test_every_page_in_the_group_shows_the_same_tabs(tmp_path, monkeypatch):
+    """메인에는 AI 5단 하나 — 어느 화면에 있든 나머지로 바로 갈 수 있다."""
+    import re
+    from bot import ai_stack_page as sp
+    from bot import chain_page as cp
+    got = {}
+    monkeypatch.setattr(cp, "save", lambda p, t: got.__setitem__(p, t) or True)
+    sp.regenerate_all()
+    assert set(got) == {p for p, _n in cp.TABS}
+    for p, h in got.items():
+        bar = re.search(r"<div class='lay'>(.*?)</div>", h, re.S)[1]
+        assert re.findall(r"href='([^']+)'", bar) == [q for q, _n in cp.TABS] and f"<a href='{p}' class=on>" in bar and bar.count("class=on") == 1, p

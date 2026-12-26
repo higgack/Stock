@@ -125,7 +125,7 @@ def render(d: dict) -> str:
                f"<td>{_n(f['inv'])}<small>앞 분기 {_n(f['pinv'])}</small></td><td>{_n(f['yinv'])}</td></tr>")
     fr = f"<div class='card'><div class='hd'><h2>메모리 회사</h2><small class='flat'>분기 실적</small></div><div class='scroll'><table><thead><tr><th>회사</th><th>국면</th><th>매출 전년비</th><th>영업이익률</th><th>재고 부담</th><th>재고 부담 1년 전</th></tr></thead><tbody>{fr}</tbody></table></div></div>"
     why = "".join(f"<p class='warn'>{e(w)}</p>" for w in d["why"])
-    nav = "<div class='lay'><a href='trade/export_flow.html'>🌏 한국 수출</a><a href='tw_revenue.html'>💹 대만 월매출</a><a href='ai_layer2.html'>🧠 AI 2층 칩</a><a href='alerts.html'>🔔 조건 알림</a></div>"
+    nav = cp.tabs(PAGE) + "<p class='note'>같이 볼 자료: <a class='link' href='trade/export_flow.html'>🌏 한국 수출</a> · <a class='link' href='tw_revenue.html'>💹 대만 월매출</a> · <a class='link' href='alerts.html'>🔔 조건 알림</a></p>"
     data = cp.blob({"ch": ch, "d": {**d, "sig": [{k: x for k, x in s.items() if k != "h"} for s in d["sig"]]}})      # d 는 자료 질문란이 읽는다
     return cp.shell("🔁 메모리 사이클", (f"<h1>🔁 메모리 사이클 한 장</h1><p class='sub'>수출 단가·물량, 대만 매출, 회사 이익률로 메모리 경기가 어디쯤인지</p>{nav}{why}<div class='card'>{lead}{wheel}</div>{GUIDE}{fast}{sigs}{chart}{cyc}{fr}{pl}"
                                          f"<script id='data' type='application/json'>{data}</script><script>{JS}</script>"), CSS)
