@@ -81,6 +81,7 @@ DGE.L|디아지오|Diageo|alc|위스키
 600519.SS|마오타이|Moutai;茅台|alc|바이주
 0322.HK|팅이|Tingyi;康師傅|ram dai|캉스푸 라면
 1216.TW|유니프레지던트|Uni-President;統一|ram dai eat|식품·편의점
+001130.KS|대한제분|Daehan Flour|ing|밀가루
 """)
 
 CLAIMS = _claims("""

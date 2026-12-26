@@ -83,6 +83,9 @@ VSH|비셰이|Vishay|mlc|수동부품
 000100.SZ|TCL테크|TCL;TCL科技|lcd oled|CSOT 모회사
 002475.SZ|럭스쉐어|Luxshare;立讯|set|애플 조립
 1810.HK|샤오미|Xiaomi;小米|set|스마트폰
+161580.KQ|필옵틱스|Philoptics|deq|레이저 가공
+255440.KQ|야스|YAS|deq|OLED 증착원
+5201.T|AGC|AGC|dmt|덮개 유리·기판 유리
 """)
 
 CLAIMS = _claims("""

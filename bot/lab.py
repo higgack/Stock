@@ -10,6 +10,7 @@ from __future__ import annotations
 from statistics import median
 
 from bot.lab_models import MODELS
+from bot.lab_more import MORE
 from bot.lab_shape import CU, DARK, DIE, GLASS, GOLD, GREEN, HOT, MEM, PURPLE, SI, STEEL, WHITE, o
 
 
@@ -146,7 +147,15 @@ def robot() -> dict:
     return {"id": "robot", "grp": "AI·반도체", "n": "휴머노이드", "lead": "관절마다 모터·감속기·베어링이, 다리에는 스크류가 들어갑니다. 막대를 밀면 부품이 떨어져 나옵니다.", "cam": (11, 7, 25), "aim": 2.2, "obj": x, "parts": {k: (n, "", (f"h:{k}",)) for k, n in p.items()}, "src": []}
 
 
-SCENES = (chip, hbm, bond, *MODELS[:1], rack, robot, *MODELS[1:])      # 화면에 놓이는 순서 — 같은 묶음(grp)끼리 붙어 있어야 한다
+def grouped(fs) -> tuple:
+    """같은 묶음끼리 붙인다 — 묶음은 처음 나온 차례, 그 안은 적은 차례."""
+    g: dict[str, list] = {}
+    for f in fs:
+        g.setdefault(f()["grp"], []).append(f)
+    return tuple(f for xs in g.values() for f in xs)
+
+
+SCENES = grouped((chip, hbm, bond, *MODELS[:1], rack, robot, *MODELS[1:], *MORE))
 TOP, ADD, NEWS = 10, 5, 3          # 부품마다 보여 주는 회사 · 새로 들어온 회사 · 최근 소식 수
 
 
@@ -218,7 +227,7 @@ def payload(maps: dict[str, tuple] | None = None) -> list[dict]:
     out = []
     for s in (f() for f in SCENES):
         parts = []
-        for k, (name, what, refs) in s["parts"].items():
+        for k, (name, what, refs, *own) in s["parts"].items():
             cos, info, add, home, nw = {}, [], {}, set(), []
             for ref in refs:
                 mk, pk, only = split(ref)
@@ -238,7 +247,7 @@ def payload(maps: dict[str, tuple] | None = None) -> list[dict]:
             old = [c for t, c in cos.items() if t not in add]
             seen: set[str] = set()
             nw = [x for x in sorted(nw, key=lambda x: x["ym"], reverse=True) if not (x["u"] in seen or seen.add(x["u"]))]
-            parts.append({"k": k, "n": name, "w": what or info[0][0]["w"], "watch": info[0][0]["t"], "cos": old[:TOP], "of": len(cos), "med": round(median(ys), 1) if len(ys) >= 2 else None, "ny": len(ys),
+            parts.append({"k": k, "n": name, "w": what or info[0][0]["w"], "watch": own[0] if own else info[0][0]["t"], "cos": old[:TOP], "of": len(cos), "med": round(median(ys), 1) if len(ys) >= 2 else None, "ny": len(ys),
                           "add": sorted(add.values(), key=lambda c: c["ym"], reverse=True)[:ADD], "na": len(add), "news": nw[:NEWS], "more": [[page, p["n"]] for p, page in info]})
         out.append({**s, "parts": parts})
     return out

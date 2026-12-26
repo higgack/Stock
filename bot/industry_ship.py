@@ -76,6 +76,17 @@ WRT1V.HE|바르질라|Wärtsilä;Wartsila|eng svc|중속 엔진·발전
 601919.SS|코스코해운|COSCO;中远海控|box con|중국 최대 컨테이너
 2603.TW|에버그린|Evergreen;長榮|box con|대만 컨테이너
 2609.TW|양밍|Yang Ming;陽明|box|대만 컨테이너
+064820.KQ|케이프|Cape Industries|eng|엔진 실린더라이너
+014940.KQ|오리엔탈정공|Oriental Precision|eqp|데크하우스·선박 크레인
+0008Z0.KQ|에스엔시스|S&SYS;SNSYS|eqp svc|배전반·평형수·운항제어
+092460.KQ|한라IMS|Hanla IMS|eqp svc|선박 계측·제어
+105740.KQ|디케이락|DK-Lok|eqp|배관 이음쇠·밸브
+086670.KQ|비엠티|BMT Co|eqp|배관 이음쇠·밸브
+382900.KQ|범한퓨얼셀|Bumhan Fuel Cell|nav|잠수함 연료전지
+272210.KS|한화시스템|Hanwha Systems|nav|함정 전투체계
+079550.KS|LIG D&A|LIG Nex1;LIG넥스원|nav|소나·어뢰
+100090.KS|SK오션플랜트|SK Oceanplant|off nav|해상풍력 하부구조물·호위함
+KOG.OL|콩스베르그|Kongsberg|svc|선박 자동화·항해
 """)
 
 CLAIMS = _claims("""

@@ -108,6 +108,27 @@ MBG.DE|메르세데스벤츠|Mercedes|oem ev|고급차
 CON.DE|콘티넨탈|Continental|tire|타이어
 FR.PA|발레오|Valeo|adas pow|센서·전동화 부품
 IFX.DE|인피니언|Infineon|pow sdv|차량용 반도체 1위
+078600.KQ|대주전자재료|Daejoo Electronic Materials|mat|실리콘 음극재
+093370.KS|후성|Foosung|mat|전해질
+278280.KQ|천보|Chunbo|mat|전해질 첨가제
+357780.KQ|솔브레인|Soulbrain|mat|전해액
+393890.KQ|더블유씨피|WCP|mat|분리막
+014820.KS|동원시스템즈|Dongwon Systems|mat|양극박·원통형 캔
+091580.KQ|상신이디피|Sangsin EDP|mat|배터리 캔
+243840.KQ|신흥에스이씨|Shinheung SEC|mat|배터리 뚜껑 부품
+3407.T|아사히카세이|Asahi Kasei;旭化成|mat|분리막
+002812.SZ|창신신소재(恩捷)|Yunnan Energy;恩捷股份|mat|분리막
+603659.SS|푸타이라이(璞泰來)|Putailai;璞泰来|mat|음극재
+002709.SZ|톈츠머티리얼즈(天賜)|Tinci;天赐材料|mat|전해액
+041650.KS|상신브레이크|Sangsin Brake|brk|브레이크 마찰재
+000430.KS|대원강업|Daewon Kang Up|brk|차량용 스프링
+BRE.MI|브렘보|Brembo|brk|브레이크
+7276.T|고이토제작소|Koito;小糸|body|램프 1위
+6923.T|스탠리전기|Stanley Electric;スタンレー電気|body|램프
+FRVIA.PA|포르비아|Forvia;Faurecia;Hella|body|시트·램프
+ADNT|애디언트|Adient|body|시트
+MGA|마그나|Magna International|body|차체·시트
+3116.T|도요타방직|Toyota Boshoku;トヨタ紡織|body|시트·내장
 """)
 
 CLAIMS = _claims("""

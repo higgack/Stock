@@ -44,7 +44,7 @@ CSS = """
 .lb-co small{color:var(--muted);margin-left:6px}
 .lb-co span{flex:none;font-variant-numeric:tabular-nums}
 .lb-heat{display:flex;gap:7px;align-items:center;font-size:13px;color:var(--muted);margin:10px 0 0;cursor:pointer}
-@media(max-width:820px){.lb-two{grid-template-columns:minmax(0,1fr)}.lb-seg{gap:9px}.lb-grp{width:100%}.lb-grp>small{width:100%}}
+@media(max-width:820px){.lb-two{grid-template-columns:minmax(0,1fr)}.lb-seg{gap:7px}.lb-grp{width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}.lb-grp>*{flex:none}}
 """
 
 JS = r"""
@@ -116,7 +116,7 @@ function info(){const p=part(sel);$('parts').innerHTML=cur.parts.map(q=>{const o
 const srcs=()=>cur.src.length?'<p class="note">모형 근거: '+cur.src.map(s=>'<a class="link" href="'+esc(s[1])+'" target="_blank" rel="noopener">'+esc(s[0])+' ↗</a>').join(' · ')+'</p>':'';
 function ctl(){const c=$('ctl'),n=cur.steps;if(!n){c.innerHTML='<label for="op">펼치기</label><input id="op" type="range" min="0" max="100" value="'+Math.round(open*100)+'">';return}
   c.innerHTML='<div class="lb-step"><button type="button" data-go="-1"'+(step<2?' disabled':'')+' aria-label="앞 단계">◀</button><div aria-live="polite"><b>'+step+'/'+n.length+' · '+esc(n[step-1][0])+'</b><small>'+esc(n[step-1][1])+'</small></div><button type="button" data-go="1"'+(step>=n.length?' disabled':'')+' aria-label="다음 단계">▶</button></div>'}
-function show(id){cur=S.find(s=>s.id===id)||S[0];step=1;open=0;sel='';zoom=1;fx=0;near=1;if(!cur.cam){cur.f0=fit(cur,0);cur.f1=cur.steps?cur.f0:fit(cur,1)}yaw=cur.steps?.35:.7;pitch=cur.steps?.32:.45;$('seg').innerHTML=[...new Set(S.map(s=>s.grp))].map(g=>'<div class="lb-grp"><small>'+esc(g)+'</small>'+S.filter(s=>s.grp===g).map(s=>'<button type="button" data-id="'+s.id+'" class="'+(s===cur?'on':'')+'" aria-pressed="'+(s===cur)+'">'+esc(s.n)+'</button>').join('')+'</div>').join('');build();ctl();info();history.replaceState(null,'','#'+cur.id)}
+function show(id){cur=S.find(s=>s.id===id)||S[0];step=1;open=0;sel='';zoom=1;fx=0;near=1;if(!cur.cam){cur.f0=fit(cur,0);cur.f1=cur.steps?cur.f0:fit(cur,1)}yaw=cur.steps?.35:.7;pitch=cur.steps?.32:.45;$('seg').innerHTML=[...new Set(S.map(s=>s.grp))].map(g=>'<div class="lb-grp"><small>'+esc(g)+'</small>'+S.filter(s=>s.grp===g).map(s=>'<button type="button" data-id="'+s.id+'" class="'+(s===cur?'on':'')+'" aria-pressed="'+(s===cur)+'">'+esc(s.n)+'</button>').join('')+'</div>').join('');{const b=$('seg').querySelector('.on'),r=b.parentNode;r.scrollLeft=b.offsetLeft-r.offsetLeft-70}build();ctl();info();history.replaceState(null,'','#'+cur.id)}
 $('seg').onclick=e=>{const b=e.target.closest('[data-id]');if(b)show(b.dataset.id)};
 $('parts').onclick=e=>{const b=e.target.closest('[data-k]');if(b){sel=sel===b.dataset.k?'':b.dataset.k;const o=cur.obj.filter(x=>x.k===sel);if(o.length&&cur.steps&&!o.some(inStep)){step=(o[0].st||[1])[0];ctl()}spin=false;info();want=true}};
 $('ctl').addEventListener('input',e=>{if(e.target.id==='op'){open=e.target.value/100;want=true}});

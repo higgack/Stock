@@ -77,6 +77,13 @@ VOLV-B.ST|볼보|Volvo|exc|트럭·건설기계
 600031.SS|싼이|Sany;三一|exc|중국 건설기계
 000425.SZ|쉬궁|XCMG;徐工|exc|중국 건설기계
 600585.SS|안후이콘치|Anhui Conch;海螺水泥|cem|시멘트
+KNEBV.HE|코네|KONE|elv|승강기
+SCHP.SW|쉰들러|Schindler|elv|승강기
+6501.T|히타치|Hitachi;日立|elv|승강기
+6503.T|미쓰비시전기|Mitsubishi Electric;三菱電機|elv|승강기
+039020.KQ|이건홀딩스|Eagon Holdings;이건창호|mat|이건창호 지주
+008250.KS|이건산업|Eagon Industrial|mat|마루·합판
+5201.T|AGC|AGC|mat|건축 유리
 """)
 
 CLAIMS = _claims("""

@@ -293,7 +293,7 @@ def test_the_hub_shows_numbers_news_and_what_is_next(petro):
     fill(petro)
     d = petro.payload(SAT)
     h = page.render_hub([(petro, d, px(), None)])
-    assert "제품 마진(26년 11월)" in h and "상장사 57곳" in h and "/57곳" in h and ("준비 중" in h) == bool(SOON) and "href='ind_petro.html#c=011170.KS'" in h
+    assert "제품 마진(26년 11월)" in h and f"상장사 {len(petro.COS)}곳" in h and f"/{len(petro.COS)}곳" in h and ("준비 중" in h) == bool(SOON) and "href='ind_petro.html#c=011170.KS'" in h
     n = ind.news(d)
     assert len(n) == 4 and len({x["u"] for x in n}) == 4 and n[0]["ym"] == "2026-12" and {x["t"].endswith((".KS", ".KQ")) or "." not in x["t"] for x in n} == {True}
     more = ind.news(d, 99)

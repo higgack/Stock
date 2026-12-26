@@ -95,6 +95,18 @@ RR.L|롤스로이스|Rolls-Royce|smr|영국 SMR
 601985.SS|중국핵전|CNNP;中国核电|gen big|중국 원전 운영
 1519.TW|포춘일렉트릭|Fortune Electric;華城|trf|대만 변압기
 1513.TW|중흥전기|Chung-Hsin Electric;中興電|dis trf|대만 송배전
+006910.KQ|보성파워텍|Bosung Power|dis|송전 철탑
+017510.KQ|세명전기|Semyung Electric|dis|송전선 연결 금구
+199820.KQ|제일일렉트릭|Cheil Electric|dis|누전·아크 차단 부품
+060370.KQ|LS마린솔루션|LS Marine Solution|cab|해저케이블 설치
+107640.KQ|한중엔시에스|Hanjung NCS|ess|ESS 수냉 부품
+416180.KQ|신성에스티|Shinsung ST|ess|ESS 부스바·모듈 부품
+018000.KQ|유니슨|Unison|ren|풍력터빈
+100130.KQ|동국S&C|Dongkuk S&C|ren|풍력 타워
+100090.KS|SK오션플랜트|SK Oceanplant|ren|해상풍력 하부구조물
+VWS.CO|베스타스|Vestas|ren|풍력터빈
+126720.KS|수산인더스트리|Soosan Industries|svc|발전소 정비·계측제어
+046120.KQ|오르비텍|Orbitech|svc|원전 방사선관리·검사
 """)
 
 CLAIMS = _claims("""
