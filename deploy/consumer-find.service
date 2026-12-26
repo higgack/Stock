@@ -1,0 +1,16 @@
+[Unit]
+Description=소비 트렌드 새 후보 찾기 → consumer_growth.html
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Claude 구독 한도로만 돈다. 막히면 다음 실행이 다시 하고 유료 AI 로 넘어가지 않는다.
+Type=oneshot
+User=higgack
+WorkingDirectory=/home/higgack/stock
+EnvironmentFile=/home/higgack/stock/.env
+Nice=10
+ExecStart=/home/higgack/stock/.venv/bin/python -m bot.consumer_trends --find
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=1800

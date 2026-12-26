@@ -1410,7 +1410,7 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 - `plants` 표는 산업마다 이름을 바꿔 쓴다(`plant_head`) — 설비 증감, 공장 변화, 허가·정책 일정. 회사가 없는 줄은 `tk` 를 비우면 눌리지 않는다.
 - 단계 이름은 산업마다 다르다(석유화학 = 시행·실적 / 확정 / 협의·시운전 / 계획). 인용문에 그 단계의 말이 없으면 낮춘다(`says`).
 - 은행·증권·보험(`Industry.net`)은 매출에 외환·파생 거래액이 섞여 순이익(지배주주)으로 견주고 이익률은 비운다. 수출이 없는 산업은 `no_export` 에 까닭을 적는다.
-- 조사는 산업을 나눠 수·목·토·일요일, 한 번에 5개까지(월=AI 5단, 화·금=공급망 트래커와 구독 한도를 나눠 쓰지 않게). 첫 목록의 근거 34건은 검색으로 찾았고 원문은 서버가 대조한다.
+- 조사는 산업을 나눠 화~금요일, 한 번에 5개까지(사용자 2026-12-26 — 옛 수·목·토·일. 월요일은 AI 5단·전문가뷰라 비우고, 공급망 트래커가 있는 화·금은 4개). 첫 목록의 근거 34건은 검색으로 찾았고 원문은 서버가 대조한다.
 
 ## ⏱ 갱신 주기 조정 (2026-12-26, 사용자 엑셀 '내 결정')
 
@@ -1423,7 +1423,7 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 | 52주·급등락·상한가·테마·업종·장전장후·NXT | 3분 | 5분 | `LIGHT_BOARD_WARM_SEC` 기본값 |
 | PPI·CPI·유동성·시장타이밍·Breadth·Bollinger·경제캘린더 | 3시간 | 6시간 | `_BOARD_REGEN_HOURS`(화면 문구도 같이) |
 | 🔁 메모리 사이클 | 하루 4번 | 08:00 KST | `memory-cycle.timer`(소비 트렌드에서 분리) |
-| 🛍️ 소비 트렌드 | 하루 4번 | 08:30 KST | `consumer-growth.timer` |
+| 🛍️ 소비 트렌드 | 하루 4번(AI 는 주 1회, 요일 미정) | 자료 매일 08:30 KST · AI 새 후보 찾기 금 07:45 KST | `consumer-growth.timer` · `consumer-find.timer` |
 | 💹 대만 월매출 | 매시 | 1~12일 매시 · 그 밖 07:12 KST | `tw-revenue.timer` |
 | 🌏 수출입·나라별 보드 | 5분 | 10분 | `trade-bot-dashboard-refresh.timer` |
 | 💼 자산·가계부 | 2분 | 10분 | `tg_poll_listener.PORTFOLIO_EVERY` · `portfolio-watch.timer` |

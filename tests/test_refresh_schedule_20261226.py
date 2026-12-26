@@ -20,6 +20,7 @@ def _when(unit: str) -> list[str]:
     ("dart-feed-backlog", ["OnUnitActiveSec=30min"]),
     ("memory-cycle", ["OnCalendar=*-*-* 08:00:00 Asia/Seoul"]),
     ("consumer-growth", ["OnCalendar=*-*-* 08:30:00 Asia/Seoul"]),
+    ("consumer-find", ["OnCalendar=Fri *-*-* 07:45:00 Asia/Seoul", "OnCalendar=Fri *-*-* 13:30:00 Asia/Seoul"]),
     ("tw-revenue", ["OnCalendar=*-*-01..12 *:12:00 Asia/Seoul", "OnCalendar=*-*-13..31 07:12:00 Asia/Seoul"]),
     ("trade-bot-dashboard-refresh", ["OnUnitActiveSec=10min"]),
     ("portfolio-watch", ["OnUnitActiveSec=10min"]),
@@ -30,7 +31,21 @@ def test_timers(unit, want):
 
 def test_every_new_timer_is_installed_and_enabled():
     ins = _read("deploy/install.sh")
-    assert ins.count("memory-cycle.timer") == 2 and "memory-cycle.service" in ins
+    for u in ("memory-cycle", "consumer-find"):
+        assert ins.count(f"{u}.timer") == 2 and f"{u}.service" in ins
+
+
+def test_the_daily_run_collects_and_only_friday_asks_the_ai(monkeypatch):
+    from bot import consumer_growth as cg, consumer_growth_page as page, consumer_trends as ct
+    got = []
+    monkeypatch.setattr(page, "regenerate", lambda: got.append("draw"))
+    monkeypatch.setattr(cg, "sync", lambda **k: got.append("firms"))
+    monkeypatch.setattr(ct, "sync", lambda **k: got.append(("trade", k["find"])))
+    assert cg.main(["--sync"]) == 0 and ("trade", False) in got and "firms" in got
+    got.clear()
+    monkeypatch.setattr(ct, "discover", lambda **k: got.append("ai"))
+    assert ct.main(["--find"]) == 0 and got == ["ai", "draw"]
+    assert "-m bot.consumer_trends --find" in _read("deploy/consumer-find.service")
 
 
 def test_in_process_loops():
@@ -53,7 +68,7 @@ def test_board_pages_say_the_real_period():
         assert "6시간 주기" in s and "3시간 주기" not in s, f
 
 
-def test_the_board_audit_allows_a_whole_day():
+def test_the_board_audit_allows_the_new_gap():
     from bot.scripts import new_boards_audit as a
     got = {b.page: (b.timer, b.cap_h) for b in a.BOARDS}
     assert got["memory_cycle.html"] == ("memory-cycle", 30) and got["consumer_growth.html"] == ("consumer-growth", 30)

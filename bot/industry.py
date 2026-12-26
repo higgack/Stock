@@ -19,7 +19,7 @@ from bot.chain_map import KST, RANK, STAGES, Chain, _meta, digest_all, market
 from bot.industry_catalog import Industry, Margin, Price, industries, side
 
 log = logging.getLogger("bot.industry")
-SCAN_DAYS = (2, 3, 5, 6)          # 수·목·토·일요일로 번갈아 나눈다 — 월(AI 5단·전문가뷰), 화·금(공급망 트래커)과 겹치지 않고 구독 한도를 한 번에 쓰지 않게
+SCAN_DAYS = (2, 3, 1, 4)          # 화~금으로 나눈다(사용자 2026-12-26 — 월요일은 AI 5단·전문가뷰). 앞의 두 요일이 5개씩이라 공급망 트래커가 있는 화·금을 뒤(4개)에 둔다
 MAX_RUN = 5                       # 한 실행에 조사할 산업 수 — 하나가 길어야 25분이라 서비스 시간 상한(3시간) 안에 끝난다
 FIRST = "2015-01"
 MIN_KG = 500_000                  # 한 달 수출이 이보다 적으면 단가가 몇 건에 흔들려 값으로 쓰지 않는다

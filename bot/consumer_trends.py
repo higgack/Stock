@@ -31,7 +31,8 @@ RECENT = 8                    # 늦게 내거나 고쳐 내는 나라를 다시 
 ROWS = 480                    # 한 번에 500행까지만 온다 — 품목 × 나라 × (전체·한국산)
 PACE = 2.5
 BUDGET_SEC = 1000
-SCAN_DAYS = 6.5
+SCAN_DAYS = 3                         # 새 후보 찾기는 매주 금요일이라 같은 날 두 번째 실행만 막으면 된다
+RETRY = timedelta(hours=4)            # 못 찾았으면 같은 날 13:30 실행이 다시
 WIKI_PACE, WIKI_WAIT = 2, 600        # 문서 사이 간격 · 한 번 실행에서 위키백과가 기다리라는 시간을 지켜 줄 합계(초)
 UA = "Mozilla/5.0 (compatible; consumer-trend-reader)"
 
@@ -453,7 +454,7 @@ def scan(con: sqlite3.Connection, *, now: datetime, ask=None) -> str:
         ask = ask_in_turn
     b = Board(con)
     ps = [{"n": p.name, "m": m} for p in PRODUCTS if (m := b.measure([p.hs]))]
-    _meta(con, "scan_at", (now - timedelta(days=SCAN_DAYS - .9)).isoformat())           # 실패하면 하루 뒤 다시
+    _meta(con, "scan_at", (now - timedelta(days=SCAN_DAYS) + RETRY).isoformat())           # 실패하면 네 시간 뒤부터 다시
     text, why, _model = ask(scan_prompt(ps, now.strftime("%Y-%m-%d")), system=SYSTEM, timeout=600, search=True, models=("sonnet",), label="trend_scan")
     if not text:
         return _meta(con, "scan", f"새 후보를 찾지 못했습니다({why[:80]})")
@@ -469,7 +470,7 @@ def scan(con: sqlite3.Connection, *, now: datetime, ask=None) -> str:
     return _meta(con, "scan", f"{now:%m-%d} 조사 · 후보 {len(got)}개")
 
 
-def sync(*, out=print, src=None, now: datetime | None = None, budget_sec: float = BUDGET_SEC, ask=None, wiki_get=None) -> None:
+def sync(*, out=print, src=None, now: datetime | None = None, budget_sec: float = BUDGET_SEC, ask=None, wiki_get=None, find: bool = True) -> None:
     now, t0, con = now or datetime.now(KST), time.time(), connect()
     try:
         why, n = "", 0
@@ -482,9 +483,18 @@ def sync(*, out=print, src=None, now: datetime | None = None, budget_sec: float 
             why = f"UN 무역통계를 읽다 멈췄습니다({type(exc).__name__})"
         _meta(con, "trade", why)
         w = _meta(con, "wiki", pull_wiki(con, now=now, get=wiki_get, sleep=(lambda _s: None) if wiki_get else time.sleep))
-        s = scan(con, now=now, ask=ask) if con.execute("SELECT 1 FROM done LIMIT 1").fetchone() else ""
+        s = scan(con, now=now, ask=ask) if find and con.execute("SELECT 1 FROM done LIMIT 1").fetchone() else ""
         _meta(con, "at", now.isoformat(timespec="minutes"))
         out(" · ".join(x for x in (f"교역 {n}묶음 받음", why, w, s, f"{time.time() - t0:.0f}초") if x))
+    finally:
+        con.close()
+
+
+def discover(*, out=print, now: datetime | None = None, ask=None) -> None:
+    """새 후보 찾기만(금요일 07:45). 자료 수집은 매일 08:30 실행이 하고, 거기서 후보 품목의 통계도 붙는다."""
+    con = connect()
+    try:
+        out((scan(con, now=now or datetime.now(KST), ask=ask) or "이미 찾았습니다") if con.execute("SELECT 1 FROM done LIMIT 1").fetchone() else "교역 자료가 아직 없어 찾지 않았습니다")
     finally:
         con.close()
 
@@ -540,14 +550,14 @@ def tickers(out=print, px=None) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="글로벌 소비 트렌드")
-    for f in ("sync", "check", "tickers"):
+    for f in ("sync", "find", "check", "tickers"):
         ap.add_argument("--" + f, action="store_true")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     if a.tickers:
         return tickers()
-    if a.sync:
-        sync(out=lambda s: print(s, flush=True))
+    if a.sync or a.find:
+        (sync if a.sync else discover)(out=lambda s: print(s, flush=True))
         from bot.consumer_growth_page import regenerate
         regenerate()
         return 0

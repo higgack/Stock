@@ -4,7 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-# UN 무역통계·SEC·DART(무료). 새 후보 찾기만 주 1회 Claude 구독 한도를 쓴다. 처음에는 나눠서 채운다.
+# UN 무역통계·SEC·DART(무료). 새 후보 찾기(AI)는 consumer-find.service 가 금요일에 따로 한다. 처음에는 나눠서 채운다.
 Type=oneshot
 User=higgack
 WorkingDirectory=/home/higgack/stock

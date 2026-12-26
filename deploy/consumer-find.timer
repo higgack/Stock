@@ -1,0 +1,11 @@
+[Unit]
+Description=소비 트렌드 새 후보 찾기 — 매주 금요일 07:45 KST(13:30은 아침에 구독 한도로 못 했을 때만)
+
+[Timer]
+OnCalendar=Fri *-*-* 07:45:00 Asia/Seoul
+OnCalendar=Fri *-*-* 13:30:00 Asia/Seoul
+Persistent=true
+Unit=consumer-find.service
+
+[Install]
+WantedBy=timers.target

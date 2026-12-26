@@ -1,5 +1,5 @@
 [Unit]
-Description=소비 트렌드 — 하루 한 번 08:30 KST(새 보고서가 없으면 목록만 확인하고 끝난다)
+Description=소비 트렌드 자료 — 매일 08:30 KST(새 보고서가 없으면 목록만 확인하고 끝난다)
 
 [Timer]
 OnCalendar=*-*-* 08:30:00 Asia/Seoul

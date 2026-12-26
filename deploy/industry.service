@@ -4,7 +4,7 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-# 날마다 화면만 다시 그리고(외부 호출 0), 수·목·토·일요일에 산업을 나눠 원문·DART·Yahoo(무료)와 새 소식 찾기(Claude 구독)를 한다.
+# 날마다 화면만 다시 그리고(외부 호출 0), 화~금요일에 산업을 나눠 원문·DART·Yahoo(무료)와 새 소식 찾기(Claude 구독)를 한다.
 Type=oneshot
 User=higgack
 WorkingDirectory=/home/higgack/stock
