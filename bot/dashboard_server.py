@@ -1206,6 +1206,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_important_get()
         if raw == "/api/calls":
             return self._handle_calls_get()
+        if raw == "/api/earn_card":
+            return self._handle_earn_card()
         if raw == "/api/data_qa":
             return self._handle_data_qa_get()
         if raw == "/api/expert_qa":
@@ -2876,6 +2878,21 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         except Exception as exc:                                # noqa: BLE001
             log.exception("watch: 요청 실패")
             self._reply_json(200, {"ok": False, "why": f"처리 중 오류가 났습니다({type(exc).__name__})."})
+
+    def _handle_earn_card(self) -> None:
+        """GET /api/earn_card?ticker=&d= — 실적 발표 카드 한 장."""
+        import urllib.parse as _uparse
+        g = _uparse.parse_qs(_uparse.urlparse(self.path).query)
+        ticker, d = ((g.get(k, [""])[0] or "").strip().upper() for k in ("ticker", "d"))
+        if not _TICKER_RE.match(ticker):
+            return self._reply_json(400, {"ok": False, "error": "종목 주소가 올바르지 않습니다"})
+        try:
+            from bot.earn_results import card
+            from bot.singleflight import once
+            self._reply_json(200, once(f"earn_card:{ticker}:{d}", lambda: card(ticker, d)))
+        except Exception as exc:                                # noqa: BLE001
+            log.exception("earn_card: %s 실패", ticker)
+            self._reply_json(500, {"ok": False, "error": f"서버 오류({type(exc).__name__})"})
 
     def _handle_calls_get(self) -> None:
         """GET /api/calls?ticker=&q=&src= — 종목의 컨콜 한 장 · ?shelf=1&w= — 모아 둔 컨콜에서 낱말 찾기."""

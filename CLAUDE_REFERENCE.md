@@ -1368,6 +1368,13 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 - 같은 날 AI 묶음: `chain_page.TABS` 가 AI 5단 안의 탭 순서의 단일 출처. 메인에는 `ai_stack.html` 하나.
 
 
+## 📊 실적 발표 결과 — TenQ 방식 개편 3단계 (2026-12-26)
+- `bot/earn_results.py`(수집·판정·반응·카드) · `earn_results_page.py`(`earnings_results.html` + 종목 화면 '실적' 탭 맨 위 카드 + 실적 화면 넷이 같이 쓰는 탭 줄 `bar`) · `GET /api/earn_card`. 저장 `~/.tradingagents/earn_results.db`. 비용 0.
+- 판정: 한국 영업이익(없으면 순이익) · 그 밖 EPS(없으면 매출), 화면 자릿수로 반올림해 견준다(`verdict` — 주간 달력의 ▲▼ 도 같은 함수). 예상이 적자·0 근처면 차이 %는 비운다.
+- 한국: DART 저장분이 '누가 냈나', WISEreport 가 '예상·실제'. 발표일 ±5일이면 같은 발표로 본다. 매달 내는 회사의 월 실적과 정정 공시는 뺀다. 예상이 늦게 올라오면 열흘 동안 다시 본다.
+- 반응 창: 장전 (전날→그날) · 장후 (그날→다음 거래일) · 모름 (전날→다음 거래일). 한국은 DART 가 시각을 주지 않아 늘 이틀. 시장 등락은 빼지 않는다.
+- 메인 메뉴에 새로 넣지 않았다 — 들어가는 길은 실적 캘린더의 탭과 날짜 칸.
+
 ## 🧪 실험실 — 3D 모형 (2026-12-26)
 - `bot/lab.py`(모형 다섯: AI 칩 속·HBM 만들기·하이브리드 본딩·AI 서버 랙·휴머노이드 — 상자·원통·공 목록) · `lab_page.py`(`lab.html`, AI 5단 안의 탭). 비용 0: 새 원천·AI 호출이 없고 그리기는 보는 사람의 브라우저가 한다.
 - 3D 라이브러리 three.js 0.170.0(MIT)은 `bot/vendor` 에 넣어 두고 처음 그릴 때 화면 폴더의 `vendor/` 로 복사한다(바깥 CDN 에 기대지 않는다).

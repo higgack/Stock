@@ -371,10 +371,8 @@ def _num(v):
 
 def _vs(act, est) -> str:
     """발표치가 추정치보다 크면 ▲, 작으면 ▼ — 둘 중 하나라도 없으면 표시하지 않는다."""
-    a, e = _num(act), _num(est)
-    if a is None or e is None or a == e:
-        return ""
-    return ' <span class="ew-up">▲</span>' if a > e else ' <span class="ew-dn">▼</span>'
+    from bot.earn_results import verdict                       # 발표 결과 화면과 같은 판정(#38)
+    return {"상회": ' <span class="ew-up">▲</span>', "하회": ' <span class="ew-dn">▼</span>'}.get(verdict(act, est), "")
 
 
 def _check_bits(x: dict) -> list[str]:
@@ -537,6 +535,7 @@ def render_page(start: date | None = None,
     # 원천을 못 받은(키 없음·호출 실패) 주는 옛 캐시 시각을 '수신' 이라 적지 않는다(규칙 10b) —
     # 그 파일의 내용은 이 화면에 없다.
     asof = "" if data["reason"] in ("key", "http") else _asof(mon)
+    from bot.earn_results_page import bar
     return f"""<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -544,6 +543,7 @@ def render_page(start: date | None = None,
 {_CSS}
 </head><body>
 <a class="back" href="market.html">← 홈으로</a>
+{bar("earnings_week")}
 <div class="ew-top">
   <div class="ew-title"><div class="en">EARNINGS</div><div class="en2">WEEKLY CALENDAR</div>
   <div class="ko">주간 어닝 캘린더 · 🇺🇸 미국</div></div>

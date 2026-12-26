@@ -47,8 +47,8 @@ _HEADERS = {
 _TIMEOUT = 10
 
 
-def fetch_earnings_surprise(stock_code: str) -> Optional[dict]:
-    """네이버/WISEreport 어닝서프라이즈 수집(.KS/.KQ → 6자리). 12h 디스크 캐시.
+def fetch_earnings_surprise(stock_code: str, *, max_age: int = 12 * 3600) -> Optional[dict]:
+    """네이버/WISEreport 어닝서프라이즈 수집(.KS/.KQ → 6자리). 12h 디스크 캐시(`max_age` 로 더 짧게).
 
     Returns dict(아래 _parse 형식) 또는 None(무커버리지·네트워크/파싱 실패).
     호출부는 None 을 우아하게 처리해야 한다(없으면 표 미표시)."""
@@ -58,7 +58,7 @@ def fetch_earnings_surprise(stock_code: str) -> Optional[dict]:
 
     from bot.finviz_client import _cache_write, _cached
     ck = f"wisereport_earnings_{code}.json"
-    hit = _cached(ck, ttl=12 * 3600)
+    hit = _cached(ck, ttl=max_age)
     if isinstance(hit, dict) and "data" in hit:
         return hit["data"] or None
 

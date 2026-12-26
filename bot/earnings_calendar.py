@@ -359,6 +359,9 @@ text-decoration:none;transition:background .15s}
 .back-link{display:inline-block;margin-bottom:16px;color:var(--accent);
 text-decoration:none;font-size:13px}
 .back-link:hover{text-decoration:underline}
+.cal-res{display:block;font-size:11px;line-height:1.4;margin:0 0 6px;color:var(--muted);text-decoration:none}
+.cal-res:hover{text-decoration:underline}
+.cal-up{color:#d6373d;font-weight:600;white-space:nowrap}.cal-dn{color:#2f7fe0;font-weight:600;white-space:nowrap}
 .sup{font-size:10px;color:var(--muted);vertical-align:super}
 @media(max-width:700px){
 .cal-cell{min-height:80px;padding:6px 4px;font-size:11px}
@@ -370,6 +373,24 @@ body{padding:12px}
 """
 
 _MAX_PER_CELL = 3
+
+
+def _result_line(t: dict | None, market: str, d: str) -> str:
+    """날짜 칸의 '발표 21 · 상회 14 · 하회 7' — 누르면 그날 발표 목록."""
+    if not t:
+        return ""
+    bits = [f"발표 {t['n']:,}"] + [f'<span class="{c}">{k} {t[k]:,}</span>' for k, c in (("상회", "cal-up"), ("하회", "cal-dn")) if t[k]]
+    m = market if market in ("kr", "us") else "asia"
+    return f'<a class="cal-res" href="earnings_results.html#m={m}&amp;d={d}">' + " · ".join(bits) + "</a>"
+
+
+def _mark(e: dict) -> str:
+    """일정 줄 끝의 결과 — 미국은 일정 원천이 실제 값을 같이 준다."""
+    if e.get("market") != "us":
+        return ""
+    from bot.earn_results import judge
+    v = judge({"m": "us", "eps_a": e.get("eps_actual"), "eps_e": e.get("eps_estimate"), "rev_a": e.get("revenue_actual"), "rev_e": e.get("revenue_estimate") or None})[0]
+    return {"상회": ' <span class="cal-up">▲상회</span>', "하회": ' <span class="cal-dn">▼하회</span>', "부합": ' <span class="hour">부합</span>'}.get(v, "")
 
 
 # 캘린더 intl 시장 — 위젯과 동일 소스(market_overview.fetch_earnings_calendar_intl,
@@ -479,6 +500,9 @@ def render_page(year: int, month: int, market: str = "kr") -> str:
     for e in events:
         by_date[e["date"]].append(e)
 
+    for es in by_date.values():                                # 칸에는 셋만 보인다 — 큰 회사(예상 매출)부터
+        es.sort(key=lambda e: -(e.get("revenue_estimate") or 0))
+
     total = len(events)
     # 0건이면 **왜** 0건인지 말한다 — 침묵이 최악이다(#43·#54).
     _empty_note = ""
@@ -531,6 +555,10 @@ def render_page(year: int, month: int, market: str = "kr") -> str:
     cal = calendar.Calendar(firstweekday=0)  # Monday first
     weeks = cal.monthdayscalendar(year, month)
 
+    from bot.earn_results import month_tally
+    from bot.earn_results_page import bar
+    results = month_tally(market, f"{year:04d}-{month:02d}")
+
     weekdays = ["월", "화", "수", "목", "금", "토", "일"]
     grid = "".join(f'<div class="cal-hdr">{w}</div>' for w in weekdays)
 
@@ -544,7 +572,7 @@ def render_page(year: int, month: int, market: str = "kr") -> str:
             count = len(day_events)
 
             badge = f'<span class="cal-badge">{count}</span>' if count else ""
-            day_head = f'<div class="cal-day"><span class="d">{day_num}</span>{badge}</div>'
+            day_head = f'<div class="cal-day"><span class="d">{day_num}</span>{badge}</div>' + _result_line(results.get(dt_str), market, dt_str)
 
             entries = ""
             for i, e in enumerate(day_events):
@@ -579,6 +607,7 @@ def render_page(year: int, month: int, market: str = "kr") -> str:
                     hl_span = f' <span class="hour">{hl}</span>' if hl else ""
                     link = f"lookup/{sym}"
                     ext = ""
+                hl_span += _mark(e)
                 hidden = (' cal-extra" style="display:none'
                           if i >= _MAX_PER_CELL else '')
                 entries += (
@@ -626,10 +655,11 @@ def render_page(year: int, month: int, market: str = "kr") -> str:
 <title>실적 캘린더</title>
 {_CSS}
 </head><body>
-<a class="back-link" href="market.html">← 홈으로</a> <a class="back-link" href="earnings_week" style="margin-left:12px">🗓️ 주간 어닝 캘린더</a> <a class="back-link" href="calls.html" style="margin-left:12px">🎙️ 컨콜 찾기</a>
+<a class="back-link" href="market.html">← 홈으로</a>
+{bar("earnings")}
 <div style="font-size:11px;letter-spacing:2px;color:var(--muted);margin-bottom:4px">EARNINGS CALENDAR</div>
 <h1>실적 캘린더</h1>
-<div class="subtitle">한국시간 기준 일정. <b>시장 버튼</b>으로 달력이 시장별로 전환됩니다. 한국=<b>KIND IR일정</b>(실제 개최일·미래 포함, 클릭 시 KIND — DART 폴백), 미국=Finnhub 실적(장전 BMO / 장후 AMC), 일본·홍콩·대만=yfinance 확정 실적일(주요종목·한글명·향후 90일, 종목 클릭 시 분석). <b>+N 더보기(또는 날짜) 클릭</b>으로 그날 전체 펼침.</div>
+<div class="subtitle">한국시간 기준 일정. <b>시장 버튼</b>으로 달력이 시장별로 전환됩니다. 한국=<b>KIND IR일정</b>(실제 개최일·미래 포함, 클릭 시 KIND — DART 폴백), 미국=Finnhub 실적(장전 BMO / 장후 AMC), 일본·홍콩·대만=yfinance 확정 실적일(주요종목·한글명·향후 90일, 종목 클릭 시 분석). <b>+N 더보기(또는 날짜) 클릭</b>으로 그날 전체 펼침. <b>상회·하회</b>는 발표 직전 예상과 견준 것이고(한국 영업이익 · 그 밖 EPS), 누르면 그날 발표 목록이 열립니다.</div>
 {_market_toggle(year, month, market, intl_avail)}
 <div class="cal-header">
   <h2>{month_kr}</h2>

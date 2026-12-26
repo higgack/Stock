@@ -118,7 +118,8 @@ def test_routes_and_links_wired():
     assert "_handle_earnings_week" in names
     assert 'raw == "/earnings_week"' in srv
     assert 'href="earnings_week"' in (root / "bot" / "dashboard.py").read_text(encoding="utf-8")
-    assert 'href="earnings_week"' in (root / "bot" / "earnings_calendar.py").read_text(encoding="utf-8")
+    from bot.earn_results_page import bar                        # 2026-12-26 실적 화면 넷이 같은 탭 줄을 쓴다
+    assert "href='earnings_week'" in bar("earnings") and '{bar("earnings")}' in (root / "bot" / "earnings_calendar.py").read_text(encoding="utf-8")
 
 
 # ── 독립 리뷰 2026-10-28 반영분 ─────────────────────────────────────────────
