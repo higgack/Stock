@@ -20,7 +20,7 @@ from trade import unit_price as up
 WED = datetime(2026, 12, 30, 7, 45, tzinfo=cm.KST)
 SAT = datetime(2026, 12, 26, 7, 45, tzinfo=cm.KST)
 PAD = " 본문을 채우는 문장입니다." * 40
-Y = industries()[0]
+Y = next(y for y in industries() if y.key == "petro")
 
 
 @pytest.fixture
