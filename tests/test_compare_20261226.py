@@ -212,7 +212,7 @@ def test_route(monkeypatch):
 HARNESS = r"""
 const fs=require('fs'),els={},h={},LS={cmp:process.argv[5]||''};
 function el(id){return els[id]||(els[id]={id,innerHTML:'',textContent:'',value:'',hidden:false,addEventListener(t,f){h[id+t]=f},setAttribute(){},getBoundingClientRect(){return {left:0,width:600}}})}
-global.document={getElementById:el,addEventListener(t,f){h[t]=f}};global.window=global;global.innerWidth=1200;global.addEventListener=()=>{};global.location={hash:process.argv[4],pathname:'/c'};
+global.document={getElementById:el,querySelectorAll(){return []},addEventListener(t,f){h[t]=f}};global.window=global;global.innerWidth=1200;global.addEventListener=()=>{};global.location={hash:process.argv[4],pathname:'/c'};
 global.history={replaceState(a,b,u){out.url=u}};global.localStorage={getItem:k=>LS[k],setItem(k,v){LS[k]=v}};
 const D=JSON.parse(process.argv[3]),out={urls:[]};
 global.fetch=u=>{out.urls.push(u);const t=(u.match(/ticker=([\w.]+)/)||[])[1];let r;if(u.startsWith('api/compare'))r=D.o[t]||{ok:false,error:'없는 <종목>'};else if(u.startsWith('api/chart'))r=D.p[t]?{ok:true,chart:D.p[t]}:{ok:false};else if(u.startsWith('api/search'))r={ticker:u.includes('none')?null:'CC'};else r={favorites:[{ticker:'FAV',name_kr:'관심회사'}]};return Promise.resolve({json:()=>Promise.resolve(r)})};
@@ -222,13 +222,13 @@ const wait=()=>new Promise(r=>setTimeout(r,20)),snap=()=>({tbl:els.tbl.innerHTML
 (async()=>{await wait();out.first=snap();h.change({target:{hasAttribute:()=>true,value:'op'}});out.op=els.trr.innerHTML;h.trpointermove({clientX:70});out.thover=els.trr.innerHTML;h.change({target:{hasAttribute:()=>true,value:'g'}});out.g=els.trr.innerHTML;h.change({target:{hasAttribute:()=>true,value:'inv'}});out.inv=els.trr.innerHTML;
 h.pxpointermove({clientX:50});out.hover=els.pxr.innerHTML;h.pxpointerleave();click('data-x','AA');await wait();out.gone=snap();
 els.q.value='관심';h.qinput();await wait();out.hits=els.hits.innerHTML;els.q.value='이름';h.qkeydown({key:'Enter'});await wait();out.added=snap();els.q.value='none';h.qkeydown({key:'Enter'});await wait();out.miss=els.msg.textContent;
-click('data-set',['r','5y']);await wait();click('data-sets','4');await wait();out.five=snap();click('data-add','ZZ');out.full=els.msg.textContent;console.log(JSON.stringify(out))})();
+click('data-set',['r','5y']);await wait();click('data-sets',String(SETS_AT));await wait();out.five=snap();click('data-add','ZZ');out.full=els.msg.textContent;console.log(JSON.stringify(out))})();
 """
 
 
 def run(tmp_path, d, hash_, saved=""):
     (tmp_path / "p.html").write_text(page.render(), encoding="utf-8")
-    (tmp_path / "h.js").write_text(HARNESS, encoding="utf-8")
+    (tmp_path / "h.js").write_text(HARNESS.replace("SETS_AT", str([n for n, _t in page.SETS].index("빅테크"))), encoding="utf-8")
     r = subprocess.run(["node", str(tmp_path / "h.js"), str(tmp_path / "p.html"), json.dumps(d), hash_, saved], capture_output=True, text=True, timeout=30)
     assert r.returncode == 0, r.stderr
     return json.loads(r.stdout)
@@ -279,7 +279,11 @@ def test_every_table_row_has_a_source_and_links_exist():
     made = {"per", "fper", "pbr", "psr", "fcfy", "dy", "q_rev", "g_rev", "g_op", "c3", "c5", "gm", "om", "nm", "fm", "roe", "rdm", "debt", "cur", "w52", "price", "cap", "goal", "move", "er"}
     assert {r[0] for _n, rs in page.ROWS for r in rs} == made
     assert made - {"price", "cap", "goal", "move", "er"} <= set(one()["m"])
-    assert all(len(t.split()) <= c.MAX for _n, t in page.SETS)
+    from bot import agents, ai_stack, consumer_trends, humanoid, industry
+    known = {co.tk for c_ in [*industry.ALL.values(), *ai_stack.CHAINS.values(), humanoid.MAP, agents.MAP] for co in c_.COS} | {tk for t in consumer_trends.TRENDS for _n, tk, _d in t.cos}
+    known |= {"0522.HK", "GFS", "UMC", "TXN", "ADI", "STM", "NNE", "SO", "DUK", "086520.KQ", "SHEL", "COP", "VLO", "MPC", "1211.HK", "MT", "VKTX", "MSTR"}      # 명부 밖 — 하나씩 확인한 것
+    assert not {t for _n, ts in page.SETS for t in ts.split()} - known
+    assert all(2 < len(set(t.split())) == len(t.split()) <= c.MAX for _n, t in page.SETS) and len({n for n, _t in page.SETS}) == len(page.SETS)
     from bot.earn_results_page import bar
     from bot.longfin_page import pane
     assert "compare.html" in bar(page.PAGE) and "compare.html#add=" in pane() and 'id="si-lf-cmp"' in pane()

@@ -1,0 +1,16 @@
+[Unit]
+Description=새로 만든 화면을 한 번에 채우기(한 번만 — install.sh 가 표식이 없을 때 시작한다)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Claude 구독만 쓴다. 한도가 차면 다섯 시간씩 기다렸다 이으므로 하루 넘게 걸릴 수 있다.
+Type=oneshot
+User=higgack
+WorkingDirectory=/home/higgack/stock
+EnvironmentFile=/home/higgack/stock/.env
+Nice=15
+ExecStart=/home/higgack/stock/.venv/bin/python -m bot.scripts.fill_all
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=172800

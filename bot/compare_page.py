@@ -5,10 +5,9 @@ import json
 
 from bot import chain_page as cp
 from bot.compare import MAX
+from bot.compare_sets import GROUPS, SETS
 
 PAGE = "compare.html"
-SETS = [("메모리", "005930.KS 000660.KS MU SNDK"), ("AI 반도체", "NVDA AVGO AMD 2330.TW"), ("반도체 장비", "ASML AMAT LRCX KLAC 8035.T"),
-        ("HBM 본딩 장비", "042700.KS BESI.AS 0522.HK 240810.KQ"), ("빅테크", "MSFT GOOGL AMZN META ORCL")]
 
 # 표 줄: (키, 이름, 모양, 좋은 방향 1 클수록 · -1 작을수록 · 0 가리지 않음, 설명)
 ROWS = [("지금", [("price", "현재가", "price", 0, ""), ("cap", "시가총액", "krw", 0, "원화 환산"), ("w52", "52주 위치", "pos", 0, "0% 최저 · 100% 최고")]),
@@ -34,6 +33,11 @@ body.dark .wrap{--card:#141518;--c0:#338ced;--c1:#e76624;--c2:#00a888;--c3:#d28e
 .dot{display:inline-block;width:10px;height:10px;border-radius:50%;flex:none}
 .pre{display:flex;gap:6px;flex-wrap:wrap;font-size:12.5px;color:var(--muted);margin:0 0 14px;align-items:center}
 .pre button{border:1px solid var(--border);border-radius:999px;background:none;color:var(--text);font:inherit;padding:3px 10px;cursor:pointer}
+.pre button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);font-weight:600}
+.pre[hidden]{display:none}
+.pg{margin-bottom:8px}
+.pg button{border-color:transparent;padding:3px 8px}
+.pg button[aria-pressed=true]{border-color:transparent;border-bottom-color:var(--accent);border-radius:0;color:var(--strong)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}
 .two .card{margin-bottom:14px;min-width:0}
 .ln{width:100%;height:auto;display:block;touch-action:pan-y}
@@ -143,7 +147,9 @@ JS = r"""
   lines('tr',S,K[2],!C.length?'':C.some(function(c){return !c.d&&!c.err})?'재무를 받는 중… (처음이면 5~30초)':'이 항목의 자료가 없습니다.');var miss=S.filter(function(s){return s.p.length<2}).map(function(s){return s.n});
   $('trn').textContent=(K[2]==='krw'?'오늘 환율로 바꾼 원화':F.m==='rev100'?'모두 자료가 있는 첫 칸보다 몇 % 늘었나 · 세로 간격은 비율':'')+(F.m==='inv'&&F.k==='q'?'분기 매출을 네 배로 본 값':'')+(miss.length&&L.length?' · 자료 없음: '+miss.join(', '):'')}
  function seg(id,xs){return '<span class="seg">'+xs.map(function(x){var on=F[id]===x[0];return '<button type="button" data-set="'+id+'" data-val="'+x[0]+'" aria-pressed="'+on+'"'+(on?' class="on"':'')+'>'+x[1]+'</button>'}).join('')+'</span>'}
- function draw(){chips();table();price();trend()}
+ function grp(n){document.querySelectorAll('[data-gt]').forEach(function(b){b.setAttribute('aria-pressed',b.getAttribute('data-gt')===n)});document.querySelectorAll('[data-gs]').forEach(function(d){d.hidden=d.getAttribute('data-gs')!==n})}
+ function mark(){var now=C.map(function(c){return c.t}).sort().join(' ');document.querySelectorAll('[data-sets]').forEach(function(b){b.setAttribute('aria-pressed',SETS[+b.getAttribute('data-sets')][1].split(' ').sort().join(' ')===now)})}
+ function draw(){chips();mark();table();price();trend()}
  /* ── 찾기 ── */
  function favs(q){return (FAV||[]).filter(function(f){return ((f.name_kr||'')+' '+(f.name||'')+' '+f.ticker).toLowerCase().indexOf(q)>=0}).slice(0,8)}
  function hits(){var q=$('q').value.trim().toLowerCase(),b=$('hits');if(!q){b.hidden=true;return}if(!FAV){FAV=[];fetch('api/favorites').then(function(r){return r.json()}).then(function(j){FAV=j.favorites||[];hits()}).catch(function(){})}
@@ -153,6 +159,7 @@ JS = r"""
  $('q').addEventListener('input',hits);$('q').addEventListener('keydown',function(e){if(e.key==='Enter'&&!e.isComposing)find()});
  document.addEventListener('click',function(e){var x,t=e.target;if(!t.closest)return;if(x=t.closest('[data-x]')){C=C.filter(function(c){return c.t!==x.getAttribute('data-x')});msg('');save();draw();return}
   if(x=t.closest('[data-add]')){$('q').value='';$('hits').hidden=true;add(x.getAttribute('data-add'));return}if(t.closest('[data-find]')){find();return}
+  if(x=t.closest('[data-gt]')){grp(x.getAttribute('data-gt'));return}
   if(x=t.closest('[data-sets]')){put(SETS[+x.getAttribute('data-sets')][1].split(' '));return}
   if(x=t.closest('[data-again]')){C.forEach(function(c){if(c.t===x.getAttribute('data-again')){load(c);draw()}});return}
   if(x=t.closest('[data-set]')){F[x.getAttribute('data-set')]=x.getAttribute('data-val');if(x.getAttribute('data-set')==='r')C.forEach(px);price();trend();return}
@@ -171,7 +178,9 @@ def render() -> str:
     return cp.shell("⚖️ 종목 비교", (
         f"{bar(PAGE)}<h1>⚖️ 종목 비교</h1><p class='sub'>나라가 달라도 같은 식으로 · 최대 {MAX}곳</p>{GUIDE}<div id='cos' class='cx'></div>"
         "<div class='find'><input id='q' type='search' autocomplete='off' placeholder='회사 이름이나 티커를 넣고 엔터 (예: 한미반도체, NVDA)' aria-label='견줄 회사 찾기'><div id='hits' class='hits' hidden></div></div>"
-        "<div class='pre'>묶음 " + "".join(f"<button type='button' data-sets='{i}'>{n}</button>" for i, (n, _t) in enumerate(SETS)) + "<span id='msg' role='status'></span></div>"
+        "<div class='pre pg'>묶음 " + "".join(f"<button type='button' data-gt='{i}' aria-pressed='{str(not i).lower()}'>{g}</button>" for i, (g, _x) in enumerate(GROUPS)) + "</div>"
+        + "".join(f"<div class='pre' data-gs='{i}'{' hidden' if i else ''}>" + "".join(f"<button type='button' data-sets='{SETS.index(x)}'>{x[0]}</button>" for x in xs) + "</div>" for i, (_g, xs) in enumerate(GROUPS))
+        + "<div id='msg' role='status' class='nt'></div>"
         "<div class='two'><div class='card'><div class='hd'><h2>주가</h2><span id='pxs' class='segs'></span></div><div id='pxr' class='rd'></div><div id='px'></div><p id='pxn' class='nt'></p></div>"
         "<div class='card'><div class='hd'><h2>추이</h2><span id='trs' class='segs'></span></div><div id='trr' class='rd'></div><div id='tr'></div><p id='trn' class='nt'></p></div></div>"
         f"<div class='card'><div class='scroll' id='tbl'></div><p id='note' class='nt'></p></div><script>{js}</script>"), CSS)
