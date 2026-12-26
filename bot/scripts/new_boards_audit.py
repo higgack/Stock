@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, NamedTuple
 
 KST = timezone(timedelta(hours=9))
-VER = 2
+VER = 3
 
 
 class Board(NamedTuple):
@@ -142,7 +142,7 @@ def memory(now):
     if lost:
         bad.append("회사 실적을 못 받음: " + ", ".join(lost))
     page = _blob("memory_cycle.html")
-    return _when(page.get("at", "")) if page else None, f"판정 {d['verdict'] or '보류'} · 신호 {d['n']}/{d['of']}", bad
+    return _when((page.get("d") or {}).get("at", "")) if page else None, f"판정 {d['verdict'] or '보류'} · 신호 {d['n']}/{d['of']}", bad
 
 
 def _chain(feed: str, maps: Callable):
@@ -326,6 +326,14 @@ def _root() -> Path:
     return ARCHIVE_ROOT
 
 
+def _there(page: str) -> bool:
+    """`trade/` 화면은 이 서버의 다른 폴더(수출입 쪽)에 있고 홈이 이어 준다."""
+    if page.startswith("trade/"):
+        from trade import export_flow as ef
+        return (ef.db_path().parent / "dashboard" / page[6:]).is_file()
+    return (_root() / page).is_file()
+
+
 def _blob(page: str) -> dict:
     import re
     try:
@@ -368,7 +376,7 @@ def judge(b: Board, now: datetime, *, facts=None, page=None) -> tuple[str, str]:
         new, info = True, str(exc).strip("'")
     except Exception as exc:                                     # noqa: BLE001 — 한 화면의 오류가 나머지 점검을 막지 않게
         bad.append(f"점검 도중 오류({type(exc).__name__}: {str(exc)[:80]})")
-    if b.page and not (page or (lambda p: (_root() / p).is_file()))(b.page):
+    if b.page and not (page or _there)(b.page):
         bad.append(f"화면 파일 {b.page} 이 없습니다")
     if bad:
         return "❌", f"{b.name} — " + " / ".join(bad) + (f" · {info}" if info else "")

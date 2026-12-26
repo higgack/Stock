@@ -15,7 +15,7 @@ import statistics
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from bot.chain_map import KST, RANK, STAGES, Chain, _meta, digest_all
+from bot.chain_map import KST, RANK, STAGES, Chain, _meta, digest_all, market
 from bot.industry_catalog import Industry, Margin, Price, industries, side
 
 log = logging.getLogger("bot.industry")
@@ -94,6 +94,10 @@ def quarters(tk: str) -> tuple:
         q = qs[-1]
         old = next((p for p in qs if (p["year"], p["quarter"]) == (q["year"] - 1, q["quarter"])), None)
         return row(q), row(old) if old else None
+    if market(tk) in ("US", "TW"):                                # 공시 원본(SEC·대만 거래소). 야후는 분기 손익을 자주 빈칸으로 준다(서버 실측 2026-12-26)
+        from bot.longfin import pair
+        a, b = pair(tk)
+        return tuple((r[0][:7], r[2], r[3], r[5], r[6]) if r else None for r in (a, b))
     import yfinance as yf
     t = yf.Ticker(tk)
     df = t.quarterly_income_stmt

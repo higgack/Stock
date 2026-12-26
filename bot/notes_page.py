@@ -142,10 +142,8 @@ HOME_CSS = """
 """
 
 HOME_JS = r"""
-(function(){var b=document.getElementById('md-b'),s=document.getElementById('md-s'),d=document.getElementById('myday');if(!b)return;var G=[['soon','곧 발표'],['said','나온 발표'],['goal','목표가 변화'],['call','새 컨콜'],['note','손볼 노트']];
+(function(){var b=document.getElementById('md-b'),s=document.getElementById('md-s');if(!b)return;var G=[['soon','곧 발표'],['said','나온 발표'],['goal','목표가 변화'],['call','새 컨콜'],['note','손볼 노트']];
  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
- try{if(localStorage.getItem('myday')==='0')d.open=false}catch(e){}
- d.addEventListener('toggle',function(){try{localStorage.setItem('myday',d.open?'1':'0')}catch(e){}});
  function link(x){return x.h&&x.h.charAt(0)!=='#'?x.h:'lookup/'+encodeURIComponent(x.tk)+(x.h||'')}
  function load(){fetch('api/my_day',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(!j.ok)throw 0;var n=0;var h=G.map(function(g){var L=j[g[0]];n+=L.length+(j.more[g[0]]||0);return L.length?'<div class="md-c"><h3>'+g[1]+'</h3>'+L.map(function(x){return '<a href="'+esc(link(x))+'"><b>'+esc(x.name)+'</b><span'+(x.c==='up'?' class="md-u"':x.c==='down'?' class="md-dn"':'')+'>'+esc(x.t)+'</span></a>'}).join('')+(j.more[g[0]]?'<span>외 '+j.more[g[0]]+'건</span>':'')+'</div>':''}).join('');
    s.textContent=(n?n+'건':'없음')+' · 관심·보유 종목 기준'+(j.bad.length?' · 못 읽은 것: '+j.bad.join(', '):'');b.innerHTML=h||'<p class="md-l">관심·보유 종목에 새로 챙길 일이 없습니다.</p>'}).catch(function(){s.textContent='불러오지 못했습니다'})}
@@ -155,7 +153,7 @@ HOME_JS = r"""
 
 def home() -> str:
     """홈 검색창 아래의 '오늘 챙길 것'."""
-    return ("<style>" + HOME_CSS + "</style><details id=\"myday\" open><summary>☀️ 오늘 챙길 것<small id=\"md-s\">불러오는 중…</small></summary><div id=\"md-b\" class=\"md-g\"></div>"
+    return ("<style>" + HOME_CSS + "</style><details id=\"myday\"><summary>☀️ 오늘 챙길 것<small id=\"md-s\">불러오는 중…</small></summary><div id=\"md-b\" class=\"md-g\"></div>"
             "<div class=\"md-l\"><a href=\"notes.html\">🗒️ 내 노트</a><a href=\"earnings_results.html\">📊 발표 결과</a><a href=\"targets.html\">🎯 증권사 목표가</a><a href=\"compare.html\">⚖️ 종목 비교</a></div></details><script>" + HOME_JS + "</script>")
 
 

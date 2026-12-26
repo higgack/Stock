@@ -26,15 +26,12 @@ MIN_N = 5                                # 이보다 적으면 가운데값을 �
 
 # ── 빅테크 설비투자 ───────────────────────────────────────────────────
 def capex_of(tk: str) -> list[list]:
-    """[분기 끝, 설비투자(달러)] 최근 것까지. Yahoo 현금흐름표."""
-    import yfinance as yf
-    df = yf.Ticker(tk).quarterly_cashflow
-    if df is None or df.empty or "Capital Expenditure" not in df.index:
-        raise LookupError("설비투자 없음")
-    s = sorted((d.date().isoformat(), abs(float(v))) for d, v in df.loc["Capital Expenditure"].items() if v == v)
+    """[분기 끝, 설비투자(달러)] 최근 것까지. SEC 현금흐름표(누적은 빼서 분기로 — `longfin`)."""
+    from bot.longfin import get
+    s = [[x["end"], x["v"]["capex"]] for x in get(tk)["q"] if x["v"].get("capex")]
     if not s:
         raise LookupError("설비투자 없음")
-    return [list(x) for x in s]
+    return s
 
 
 def pull_capex(con: sqlite3.Connection, *, now: datetime, get=capex_of) -> int:

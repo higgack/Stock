@@ -189,6 +189,10 @@ def revenue(tk: str) -> tuple[str, float, str, float | None, str]:
         q = qs[-1]
         old = next((p for p in qs if (p["year"], p["quarter"]) == (q["year"] - 1, q["quarter"])), None)
         return q["label"], float(q["financials"]["매출"]), "KRW", pct(q["financials"]["매출"], old["financials"]["매출"]) if old else None, "DART"
+    if market(tk) in ("US", "TW"):                                # 공시 원본(SEC·대만 거래소). 야후는 분기 손익을 자주 빈칸으로 준다(서버 실측 2026-12-26)
+        from bot.longfin import pair
+        a, b = pair(tk)
+        return a[0][:7], a[2], a[5], pct(a[2], b[2]) if b else None, a[6]
     import yfinance as yf
     t = yf.Ticker(tk)
     df = t.quarterly_income_stmt
