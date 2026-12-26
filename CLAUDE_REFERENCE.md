@@ -1360,6 +1360,13 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 - 엔비디아 FY2016~2026 이 TenQ 화면의 숫자(매출·영업이익·EBITDA·순이익)와 일치. 엔비디아 FY2021 이전 설비투자처럼 표준 이름으로 내지 않은 칸은 비워 둔다.
 - DART 계정 다섯(현금성자산·매출채권·장기차입금·배당금지급·감가상각비)을 `dart_client` 에 더해 재무 캐시 14판.
 
+## 🎙️ 컨콜 — TenQ 방식 개편 2단계 (2026-12-26)
+- `bot/calls.py`(원문·대조·정리·번역·내 자료·타이머) · `calls_page.py`(종목 화면 '컨콜' 탭 + `calls.html` 찾기) · `GET /api/calls` · `POST /api/calls_do`. 저장은 `~/.tradingagents/calls.db`(레포에 원문을 두지 않는다).
+- 미국 = Alpha Vantage `EARNINGS_CALL_TRANSCRIPT`(무료 하루 25건, 2010년부터, 공식 문서). 그 밖 = Thesis RAG·텔레그램·블로그를 읽기 전용으로 열어 회사 이름과 '컨콜' 이 400자 안에 있는 글.
+- AI 는 `ai()` 하나: Claude 구독 → Gemini Flash. 번역은 누를 때만, 정리는 타이머가 하루 6건.
+- 메인 메뉴에 새로 넣지 않았다(사용자 "대시보드가 너무 많이 생겼어") — 들어가는 길은 종목 화면 탭과 실적 캘린더.
+- 같은 날 AI 묶음: `chain_page.TABS` 가 AI 5단 안의 탭 순서의 단일 출처. 메인에는 `ai_stack.html` 하나.
+
 ## 💬 자료 질문란 (2026-12-27)
 
 `bot/data_qa.py` · `data_qa_page.py` → `ask.html`. 질문 → 코드가 저장된 화면의 자료(각 화면의 `<script id='data'>`, 한국 수출은 DB)에서 가까운 것을 골라 번호를 붙임 → Claude Sonnet(구독), 못 쓰면 Gemini Pro(`data_qa` 비용) → 번호·숫자를 다시 대조해 저장(`~/.tradingagents/data_qa.json`, 100개).

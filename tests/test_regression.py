@@ -45785,6 +45785,7 @@ def _render_all_pages():
         *_ai_stack_html(),
         ("memory_cycle_page", _memory_cycle_html()),
         ("agents_page", _agents_html()),
+        ("calls_page", __import__("bot.calls_page", fromlist=["render"]).render()),
         ("data_qa_page", __import__("bot.data_qa_page", fromlist=["x"]).render()),
         ("expert_view_page", _expert_view_html()),
     ]

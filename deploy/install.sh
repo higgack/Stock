@@ -58,6 +58,7 @@ for unit in \
     tw-revenue.service              tw-revenue.timer \
     consumer-growth.service         consumer-growth.timer \
     humanoid.service                humanoid.timer \
+    calls.service                   calls.timer \
     blog-watch.service              blog-watch.timer \
     realestate-byte.service         realestate-byte.timer \
     realestate-byte-monthly.service realestate-byte-monthly.timer \
@@ -198,6 +199,7 @@ fi
 if [ -f "$DEPLOY_DIR/consumer-growth.timer" ]; then
     systemctl enable --now consumer-growth.timer
     systemctl enable --now humanoid.timer
+    systemctl enable --now calls.timer
 fi
 if [ -f "$DEPLOY_DIR/expert-view.timer" ]; then
     systemctl enable --now expert-view.timer
