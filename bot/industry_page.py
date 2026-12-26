@@ -6,7 +6,7 @@ import html
 from bot import chain_page as cp
 from bot import industry as ind
 from bot.feed_health import last, note
-from bot.industry_catalog import SOON
+from bot.industry_catalog import HOME, SOON
 
 PAGE = "industry.html"
 e = html.escape
@@ -55,6 +55,7 @@ def render_one(c: ind.IndustryChain, d: dict, px: dict | None, ex: dict | None =
     steps = " · ".join(f"<span class='vd {k or 'none'}'>{e(st[k])}</span> {w}" for k, w in what.items())
     guide = PAGE_GUIDE.format(margin=(MARGIN_GUIDE.format(note=e(y.margin.note)) if y.margin else "") + (EXPORT_GUIDE if y.exports else ""), steps=steps, word=e(c.T.about_word))
     d = {**d, "st": {k: st[k] for k in ("sales", "order", "test", "plan", "")}, "sw": f"{st['sales']}·{st['order']}", "day": "새 근거는 매주 수요일에 찾습니다", "op": 1, "tab": "px" if px else "ex" if ex else "part"}
+    d["cos"] = [{**x, "h": HOME[x["t"]] + "(미국 상장)"} if x["t"] in HOME else x for x in d["cos"]]
     if px:
         d["px"] = px
     if ex:
