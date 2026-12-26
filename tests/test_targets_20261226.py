@@ -171,9 +171,47 @@ def test_upside_is_blank_when_the_two_prices_cannot_share_a_basis():
 def test_prices_come_from_three_places_and_one_failure_does_not_block_the_rest(con):
     tg.put(con, "jp", "7203.T", {"d": "2026-12-01", "firm": "野村", "t": 3000.})
     boom = lambda *a: 1 / 0                                      # noqa: E731
-    assert tg.sync_px(con, date(2026, 12, 26), kr=lambda: ("2026-12-24", {"005930": 88000}), us=boom, asia=lambda t: {"7203.T": {"2026-12-23": 1., "2026-12-25": 2800.}}) == "미국"
+    assert tg.sync_px(con, date(2026, 12, 26), kr=lambda: ("2026-12-24", {"005930": 88000}), us=boom, asia=lambda t: {"7203.T": {"2026-12-23": 1., "2026-12-25": 2800.}}) == ""          # 견줄 미국 목표가가 없으면 못 받아도 잃는 것이 없다
     assert {(r["m"], r["tk"]): (r["d"], r["c"]) for r in con.execute("SELECT * FROM px")} == {("kr", "005930"): ("2026-12-24", 88000), ("jp", "7203.T"): ("2026-12-25", 2800)}
     assert tg.sync_px(con, date(2026, 12, 26), kr=boom, us=lambda: {"NVDA": 188.}, asia=boom) == "한국·아시아"
+
+
+def test_us_prices_fall_back_to_daily_bars_of_names_with_a_target(con):
+    import httpx
+    tg.put(con, "us", "NVDA", {"d": "2026-12-01", "firm": "UBS", "t": 220.})
+    tg.put(con, "us", "AMD", {"d": "2026-12-01", "firm": "UBS"})                                # 목표가가 없으면 견줄 것이 없다
+    con.execute("INSERT INTO px VALUES('us','NVDA','2026-12-20',1)")
+    asked = []
+
+    def blocked():
+        raise httpx.HTTPStatusError("x", request=httpx.Request("GET", "https://x"), response=httpx.Response(403))
+
+    def bars(t):
+        asked.append(t)
+        return {"NVDA": {"2026-12-23": 180., "2026-12-24": 188., "2026-12-26": 999.}}
+    kw = dict(now=datetime(2026, 12, 26, 7, 40, tzinfo=tg.KST), kr=lambda: ("2026-12-24", {"005930": 1}))
+    assert tg.sync_px(con, date(2026, 12, 26), us=blocked, asia=bars, **kw) == "" and asked == [["NVDA"]]
+    assert tuple(con.execute("SELECT d, c FROM px WHERE m='us'").fetchone()) == ("2026-12-24", 188.)      # 마감이 확정되지 않은 날의 봉은 쓰지 않는다
+    assert tg.sync_px(con, date(2026, 12, 26), us=blocked, asia=lambda t: {}, **kw) == "미국(나스닥 HTTP 403)"
+    assert tg.sync_px(con, date(2026, 12, 26), us=dict, asia=lambda t: 1 / 0, **kw) == "미국(나스닥 빈 응답)"
+    asked.clear()
+    assert tg.sync_px(con, date(2026, 12, 26), us=lambda: {"NVDA": 190.}, asia=bars, **kw) == "" and not asked
+
+
+def test_audit_calls_a_yahoo_limit_a_fault_only_when_it_lasts(con):
+    from bot.scripts import new_boards_audit as a
+    add(con, *[kr("2026-12-25", f"증권{i}", 1000) for i in range(3)])
+    for k, v in (("at", NOW.isoformat()), ("notes", json.dumps({"us": f"{tg.LIMITED} — 다음 실행에서 잇습니다"}))):
+        con.execute("INSERT INTO kv VALUES(?,?)", (k, v))
+    con.execute("INSERT INTO seen VALUES('kr','005930',?,5)", (NOW.timestamp(),))
+    con.execute("INSERT INTO seen VALUES('us','AMD',?,0)", (NOW.timestamp(),))                  # 빈 답은 받은 것이 아니다
+    con.commit()
+    assert "아직 한 번도 못 받음" in a.targets(NOW)[2][0]
+    for days, fault in ((2, False), (4, True)):
+        con.execute("INSERT OR REPLACE INTO seen VALUES('us','NVDA',?,5)", (NOW.timestamp() - days * 86400,))
+        con.commit()
+        _at, line, bad = a.targets(NOW)
+        assert bool(bad) is fault and ("야후 제한으로" in line) is not fault and (not fault or "마지막으로 받은 때" in bad[0])
 
 
 def test_nasdaq_table_parses_money_and_class_shares():

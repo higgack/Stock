@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Callable, NamedTuple
 
 KST = timezone(timedelta(hours=9))
-VER = 3
+VER = 4
 
 
 class Board(NamedTuple):
@@ -252,17 +252,24 @@ def targets(now):
     try:
         at, notes = tg.meta(con, "at"), json.loads(tg.meta(con, "notes") or "{}")
         n = {m: con.execute("SELECT count(*), count(t), max(d) FROM rep WHERE m=? AND d>=?", (m, f"{now - timedelta(days=30):%Y-%m-%d}")).fetchone() for m in ("kr", "us")}
+        got = con.execute("SELECT max(at) FROM seen WHERE m<>'kr' AND n>0").fetchone()[0]
     finally:
         con.close()
     if not at:
         raise FileNotFoundError
+    tail = ""
+    if tg.LIMITED in (notes.get("us") or ""):                     # 야후 제한은 하루 이틀이면 풀린다 — 며칠째 하나도 못 받을 때만 고칠 것이다
+        if got and now.timestamp() - got < 3 * 86400:
+            tail, notes["us"] = f" · 해외는 야후 제한으로 {datetime.fromtimestamp(got, KST):%m-%d %H:%M} 것까지", ""
+        else:
+            notes["us"] += f"(마지막으로 받은 때 {datetime.fromtimestamp(got, KST):%m-%d %H:%M})" if got else "(아직 한 번도 못 받음)"
     bad = [f"{t}: {notes[k]}" for k, t in (("kr", "한국"), ("us", "해외"), ("px", "현재가")) if notes.get(k) and "일시정지" not in notes[k]]
     # 미국 목표가 칸은 야후가 안 주면 우리가 고칠 수 없다 — 건수로만 말하고 경고하지 않는다
     if n["kr"][0] >= 20 and n["kr"][1] < n["kr"][0] * .2:
         bad.append(f"한국 리포트 {n['kr'][0]}건 중 목표가가 있는 것이 {n['kr'][1]}건뿐입니다")
     if (n["kr"][2] or "") < f"{now - timedelta(days=6):%Y-%m-%d}":
         bad.append(f"한국 리포트가 {n['kr'][2] + '에서 멈췄습니다' if n['kr'][2] else '30일 동안 한 건도 없습니다'}")
-    return _when(at), f"최근 30일 한국 {n['kr'][0]:,}건(목표가 {n['kr'][1]:,}) · 미국 {n['us'][0]:,}건(목표가 {n['us'][1]:,})", bad
+    return _when(at), f"최근 30일 한국 {n['kr'][0]:,}건(목표가 {n['kr'][1]:,}) · 미국 {n['us'][0]:,}건(목표가 {n['us'][1]:,}){tail}", bad
 
 
 def questions(now):

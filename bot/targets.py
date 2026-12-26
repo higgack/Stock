@@ -4,7 +4,7 @@
   · 한국: 네이버 종목 리포트. 메인 화면이 날마다 남긴 목록(`cache/research/kr_날짜.json`)을 모으고, 종목 화면을 열 때 받은 것도 넣는다.
   · 미국·그 밖: 야후의 증권사별 의견 이력. 메인 화면과 종목 화면이 이미 받는 표를 그대로 저장하고(새 호출 없음), 관심·보유 종목만 하루 한 번 더 받는다.
     목표가 칸(currentPriceTarget·priorPriceTarget)은 원천이 줄 때만 있다. 없으면 의견 변화만 남고 화면이 그렇게 말한다.
-  · 현재가: 한국 = KRX 하루치 표, 미국 = 나스닥 전 종목 표(한 번 호출), 그 밖 = 야후 일봉.
+  · 현재가: 한국 = KRX 하루치 표, 미국 = 나스닥 전 종목 표(한 번 호출, 막히면 목표가가 있는 종목만 야후 일봉), 그 밖 = 야후 일봉.
 
 셈법
   · 평균 목표가 = 증권사마다 최근 180일 안의 마지막 목표가 하나씩의 평균.
@@ -35,6 +35,7 @@ KEEP = 900
 BACK = 45                        # 화면에 싣는 날 수
 OWN_MAX = 120
 LEAP = 2.2
+LIMITED = "야후가 요청을 제한함"
 MK = {"US": "us", "KR": "kr", "JP": "jp", "HK": "hk", "TW": "tw", "CN_A": "cn"}
 
 
@@ -183,7 +184,7 @@ def sync_own(con, tks: list[str] | None = None, *, table=_yahoo_table, sleep=tim
             df = table(t.replace(".", "-") if market(t)[0] == "us" else t)
         except Exception as exc:                                 # noqa: BLE001
             if is_rate_limit_error(exc):
-                return ok, bad, "야후가 요청을 제한함 — 다음 실행에서 잇습니다"
+                return ok, bad, f"{LIMITED} — 다음 실행에서 잇습니다"
             bad += "No upgrade" not in str(exc)                   # 이력이 아예 없는 종목은 실패가 아니다
             keep(t, naver=[])
             continue
@@ -228,10 +229,14 @@ def sync_px(con, today: date, *, now: datetime | None = None, kr=None, us=None, 
             from bot.holdings_news import _yf_daily
             return {} if yf_paused() else _yf_daily(tks, (today - timedelta(days=10)).isoformat(), today.isoformat())[0]
 
+    err: dict[str, str] = {}
+
     def run(name, f):
         try:
             return f()
         except Exception as exc:                                 # noqa: BLE001 — 한 시장이 나머지를 막지 않게
+            code = getattr(getattr(exc, "response", None), "status_code", None)
+            err[name] = f"HTTP {code}" if code else type(exc).__name__
             log.warning("targets: %s 현재가 실패(%s)", name, type(exc).__name__)
             return None
     d, t = run("한국", kr) or ("", {})
@@ -244,9 +249,17 @@ def sync_px(con, today: date, *, now: datetime | None = None, kr=None, us=None, 
     d = last_session_on_or_before("US", d) or d                    # 나스닥 표는 날짜를 주지 않는다 — 마감이 확정된 마지막 거래일로 적는다
     t = run("미국", us or _nasdaq) or {}
     con.executemany("INSERT OR REPLACE INTO px VALUES('us',?,?,?)", [(k, d, v) for k, v in t.items()])
-    if not t:
-        why.append("미국")
-    rest = [(r["m"], r["tk"]) for r in con.execute("SELECT DISTINCT m, tk FROM rep WHERE m NOT IN ('kr','us') AND t IS NOT NULL AND d>=?", ((today - timedelta(days=SPAN)).isoformat(),))][:80]
+    lo = (today - timedelta(days=SPAN)).isoformat()
+    if not t:                                                    # 나스닥이 막히면 견줄 목표가가 있는 종목만 야후 일봉으로 받는다(의견 이력과 달리 일봉은 인증 없이 온다)
+        need = [r[0] for r in con.execute("SELECT tk FROM rep WHERE m='us' AND t IS NOT NULL AND d>=? GROUP BY tk ORDER BY max(d) DESC LIMIT 80", (lo,))]
+        got = run("미국 일봉", lambda: asia(need)) or {} if need else {}
+        for tk in need:
+            if b := {k: v for k, v in (got.get(tk) or {}).items() if k <= d}:
+                con.execute("INSERT OR REPLACE INTO px VALUES('us',?,?,?)", (tk, max(b), b[max(b)]))
+        log.warning("targets: 미국 현재가 — 나스닥 %s, 야후 일봉 %d/%d종목", err.get("미국") or "빈 응답", len(got), len(need))
+        if need and not got:
+            why.append(f"미국(나스닥 {err.get('미국') or '빈 응답'})")
+    rest = [(r["m"], r["tk"]) for r in con.execute("SELECT DISTINCT m, tk FROM rep WHERE m NOT IN ('kr','us') AND t IS NOT NULL AND d>=?", (lo,))][:80]
     if rest:
         got = run("아시아", lambda: asia([t for _m, t in rest])) or {}
         for m, tk in rest:
