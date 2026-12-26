@@ -1387,6 +1387,7 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 - 배수는 원천 값을 섞지 않고 모든 회사를 같은 식(시가총액 ÷ 최근 네 분기)으로 만든다 — #32 가 막는 것은 한 열에 원천 값과 자체 계산이 섞이는 것이다. 통화가 다르면 원화를 거쳐 나누고, 환율을 못 받으면 비운다.
 - 현재가·시총은 `build_live_quote` 의 `raw`(종목 화면과 같은 규칙) · 재무는 `longfin` · 목표가 `targets.card` · 발표 `earn_results.card`.
 - 주소 `#t=A,B,C` 가 목록이고 `#add=A` 는 지난 목록에 더한다(종목 화면 '10년 재무' 의 링크).
+- 주가와 매출 비교 그림은 '처음보다 몇 %' 를 **비율 축**(로그)에 그린다(사용자 2026-12-26). 금액 축이면 스무 배 오른 한 곳이 나머지를 바닥에 붙인다.
 
 ## 🗒️ 홈·기록 연결 — TenQ 방식 개편 6단계 (2026-12-26)
 - `bot/notes.py`(노트 저장·연결·손볼 것) · `ticker_flow.py`(종목의 일곱 걸음 + 홈의 '오늘 챙길 것') · `notes_page.py`(`notes.html`, 종목 화면 '기록' 탭·걸음 줄, 홈 블록). 새 원천·AI·타이머 0 — 저장분만 읽는다.
@@ -1423,10 +1424,12 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 
 ## 💬 자료 질문란 (2026-12-27)
 
-`bot/data_qa.py` · `data_qa_page.py` → `ask.html`. 질문 → 코드가 저장된 화면의 자료(각 화면의 `<script id='data'>`, 한국 수출은 DB)에서 가까운 것을 골라 번호를 붙임 → Claude Sonnet(구독), 못 쓰면 Gemini Pro(`data_qa` 비용) → 번호·숫자를 다시 대조해 저장(`~/.tradingagents/data_qa.json`, 100개).
+`bot/data_qa.py` · `data_qa_page.py` → `ask.html`(메인 메뉴 — 2026-12-26 AI 5단 안에서 꺼냄). 질문 → 코드가 자료에서 가까운 것을 골라 번호를 붙임 → Claude Sonnet(구독), 못 쓰면 Gemini Pro(`data_qa` 비용) → 번호·숫자를 다시 대조해 저장(`~/.tradingagents/data_qa.json`, 100개).
 - 화면 자료를 읽는 까닭: 화면에 보이는 숫자와 답의 근거가 같아지고, 화면 서버가 수집 코드를 물고 들어가지 않는다(재시작 조건).
 - 웹 검색 없음. 자료에 없으면 없다고 답한다. API 는 `GET /api/data_qa` · `POST /api/data_ask` · `/api/data_qa_delete`.
-- 새 화면을 재료로 더하려면 `PAGES` 와 `of_*` 하나, `gather` 의 목록에 넣는다.
+- 자료는 세 묶음(2026-12-26): ① 숫자를 구조째 읽는 화면 — `PAGES`(각 화면의 `<script id='data'>`, 한국 수출은 DB) · 산업분석 전부(`industry_catalog` 에서 파생) · 발표 결과·목표가·내 노트(DB) · 시세·공시·NOAH 분석 ② **나머지 모든 화면의 글** `bot/page_text.py` — archive 폴더와 수출입 폴더의 HTML 을 훑으므로 새 화면은 저절로 들어온다. 뺄 것만 `SKIP` 에 적는다(자산·가계부는 개인 금액이라 AI 에게 주지 않는다) ③ **지식그래프** `bot/qa_library.py` — Thesis `meta.db`(글자 색인, 최신 순)·`notes.db`·`kg.db`·`bookmarks.db`·`qna.db`·위키 폴더·언급 수 CSV + 채널 글·블로그. 전부 `mode=ro`.
+- 글 묶음은 상한(`SHARE`)을 따로 둬 숫자를 밀어내지 않는다. 원문 색인은 백만 줄이 넘어 질의마다 20초에서 끊고 사유를 남긴다. `python -m bot.qa_library 낱말 …` 이 원천마다 건수와 초를 찍는다(읽기 전용).
+- '시장·금리·공시' 처럼 말로 물으면 `WHOLE` 이 그 화면을 앞에서부터 싣는다. 스크립트로 자료를 싣는 새 화면은 ② 에서 글이 안 보이므로 `of_*` 를 하나 더한다.
 
 ## 🕸️ AI 에이전트 겹침 (2026-12-27)
 

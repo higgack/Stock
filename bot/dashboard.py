@@ -2272,6 +2272,7 @@ def _render_index(records: list[dict]) -> tuple[str, dict[str, str]]:
         ' · <a href="market.html">🌍 홈</a>'
         ' · <a href="holdings_news.html">🗞️ 보유종목 News</a>'   # ASIA 앞(사용자 2026-10-13)
         ' · <a href="asia.html">🏯 ASIA</a>'   # 홈 옆 ASIA — 여기(NOAH 종목분석)만 (사용자 2026-06-15)
+        ' · <a href="ask.html">💬 자료 질문</a>'
         ' · <a href="screener.html">📊 Screener</a>'
         ' · <a href="paper.html">🔔 워치리스트</a>'
         ' · <a href="dart_feed.html">📋 DART</a>'
@@ -20008,6 +20009,7 @@ def _render_market_page(data: dict) -> str:
     &middot; <a href="index.html">🦉 종목분석</a>
     &middot; <a href="alpha_lab.html">🧪 Alpha-lab</a>
     &middot; <a href="expert_view.html">👁️ 전문가뷰</a>
+    &middot; <a href="ask.html">💬 자료 질문</a>
     &middot; <a href="screener.html">📊 Screener</a>
     &middot; <a href="dart_feed.html">📋 DART</a>
     &middot; <a href="valuechain.html">🔗 밸류체인</a>

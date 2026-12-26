@@ -1,7 +1,8 @@
-"""💬 자료 질문란 — 우리가 모아 둔 숫자만으로 질문에 답한다(사용자 2026-12-27).
+"""💬 자료 질문란 — 우리가 모아 둔 자료만으로 질문에 답한다(사용자 2026-12-27, 모든 주식 화면과 지식그래프로 넓힘 2026-12-26).
 
-고르는 일은 코드가 한다: 질문 속 회사·품목·주제를 저장된 화면의 자료(한국 수출·대만 월매출·메모리 사이클·AI 5단·휴머노이드·에이전트·소비 트렌드)에서
-찾아 번호를 붙여 주고, AI 는 그 안에서만 답하며 문단마다 번호를 단다. 웹 검색은 하지 않는다 — 모아 둔 것에 없으면 없다고 말한다.
+고르는 일은 코드가 한다. 자료는 세 묶음이다: ① 숫자를 구조째 읽는 화면(한국 수출·대만 월매출·메모리 사이클·AI 5단·휴머노이드·산업분석·에이전트·소비 트렌드·
+발표 결과·증권사 목표가·시세·공시·내 노트) ② 나머지 모든 주식 화면의 글(`bot.page_text` — 새 화면은 저절로 들어온다) ③ 지식그래프(`bot.qa_library`, 읽기 전용).
+질문 속 회사·품목·주제를 찾아 번호를 붙여 주고, AI 는 그 안에서만 답하며 문단마다 번호를 단다. 웹 검색은 하지 않는다 — 모아 둔 것에 없으면 없다고 말한다.
 AI 가 적은 숫자가 준 자료에 있는지는 코드가 다시 대조해 화면에 적는다. Claude 구독 한도로 답하고, 막히면 Gemini 가 대신한다(이때만 요금).
 """
 from __future__ import annotations
@@ -13,7 +14,9 @@ import re
 import sqlite3
 import statistics
 import threading
+import time
 import uuid
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -22,7 +25,8 @@ from bot import expert_view as ev
 
 log = logging.getLogger("bot.data_qa")
 MAX_Q, KEEP, MAX_RUNNING, STALE_MIN = 500, 100, 2, 12
-MAX_CHARS = 42_000                 # AI 에게 주는 자료 글자 상한 — 넘치면 덜 맞는 것부터 뺀다
+MAX_CHARS = 60_000                 # AI 에게 주는 자료 글자 상한 — 넘치면 덜 맞는 것부터 뺀다
+SHARE = {"page": 16_000, "lib": 20_000}      # 글 묶음이 숫자를 밀어내지 않게 묶음마다 상한
 CLAUDE_SEC = 240
 _LOCK = threading.Lock()
 SYSTEM = ("당신은 투자 자료 분석가로서 한국어 존댓말로 답합니다. 주어진 자료 안의 사실만 쓰고, 자료에 없는 숫자·회사·소식은 적지 않습니다. "
@@ -35,6 +39,7 @@ class Src(NamedTuple):
     asof: str
     lines: list[str]
     rank: int                   # 클수록 질문에 가깝다
+    kind: str = ""              # "" 숫자 · page 화면의 글 · lib 지식그래프
 
 
 # ── 저장된 화면 자료 ─────────────────────────────────────────────────
@@ -47,8 +52,30 @@ def root() -> Path:
     return ARCHIVE_ROOT
 
 
+def industries() -> dict[str, tuple[str, str]]:
+    """{'산업 …': (화면, 주제어)} — 산업을 더하면 저절로 들어온다."""
+    from bot.industry_catalog import industries as ys
+    return {f"산업 {y.topic.title}": (y.page, y.topic.about_word) for y in ys()}
+
+
+def page_of(title: str) -> str:
+    return PAGES.get(title) or industries()[title][0]
+
+
+_MEMO = threading.local()               # 질문 하나를 푸는 동안만 — 같은 화면을 두 번 풀지 않게
+
+
 def blob(page: str) -> dict:
     """화면이 싣고 있는 자료. 화면에 보이는 숫자와 답의 근거가 언제나 같다."""
+    memo = getattr(_MEMO, "d", None)
+    if memo is None:
+        return _blob(page)
+    if page not in memo:
+        memo[page] = _blob(page)
+    return memo[page]
+
+
+def _blob(page: str) -> dict:
     if page.startswith("trade/"):
         from trade import export_flow_page as fp
         d = fp._read(lambda con, ym: fp.payload(con))
@@ -203,16 +230,19 @@ ABOUT = {"AI 1층 에너지": ("전력", "발전", "전기", "원전", "전력�
 
 
 def of_chain(ws: list[str], q: str, title: str) -> list[Src]:
-    """AI 5단 층·휴머노이드 — 맞는 회사의 근거와 분야별 요약."""
-    d, page = blob(PAGES[title]), PAGES[title]
+    """AI 5단 층·휴머노이드·산업 — 맞는 회사의 근거와 분야별 요약."""
+    page = page_of(title)
+    d = blob(page)
     if not d.get("cos"):
         return []
     parts = {x["k"]: x["n"] for x in [*d["parts"], *d["new"]]}
+    ind = industries().get(title)
     lab = {"sales": "매출 발생", "order": "수주·계약", "test": "시제품·협의", "plan": "개발·계획", "": "후보", "rb": d.get("rb") or "관련 계약", "cut": "축소·지연", "end": "취소·해지"}
 
     def co(c: dict, n: int) -> list[str]:
         k = c["num"]
-        ls = [f"{c['n']}({c['t']}): {c['w']} · 분야 {', '.join(parts.get(x, x) for x in c['p'])} · 단계 {lab[c['s']]}" + (f" · 회사 전체 매출 {k[0]} 전년비 {p(k[3])}" if k else "")]
+        ls = [f"{c['n']}({c['t']}): {c['w']} · 분야 {', '.join(parts.get(x, x) for x in c['p'])} · 단계 {lab[c['s']]}" + (f" · 회사 전체 {'순이익' if d.get('net') else '매출'} {k[0]} 전년비 {p(k[3])}" if k else "")
+              + (f" · 영업이익률 {c['op'][2]}%(1년 전 {c['op'][3]}%)" if c.get("op") and not d.get("net") else "")]
         return ls + [f"  - {x['ym']} [{lab[x['s']]}] {parts.get(x['p'], x['p'])} · 상대 {x['who']}: {x['x']}" + (f" → {lab[x['gone'][0]]} {x['gone'][1]}" if x.get("gone") else "") for x in c["c"][:n]]
     out, near = [], [(co_hit(ws, c["n"], c["t"]), c) for c in d["cos"]]
     for s, c in sorted((x for x in near if x[0]), key=lambda x: -x[0])[:5]:
@@ -223,9 +253,15 @@ def of_chain(ws: list[str], q: str, title: str) -> list[Src]:
         out.append(Src(f"{title} · {x['n']}", page, (d.get("at") or "")[:10], [f"{x['w']} {x['t']}", *(ln for c in cs for ln in co(c, 1))], 44))
     ys = [c["num"][3] for c in d["cos"] if c["num"] and c["num"][3] is not None]
     fresh = sorted(((x["ym"], c["n"], x) for c in d["cos"] for x in c["c"] if x["s"] in ("sales", "order")), key=lambda x: x[0], reverse=True)[:8]
-    about = hit(ws, title.split(" ", 2)[-1], *ABOUT.get(title, ())) or ("AI" in q and title.startswith("AI "))
+    about = hit(ws, *re.split(r"[·,]", ind[1]), *re.split(r"[·,]", title.removeprefix("산업 "))) if ind else hit(ws, title.split(" ", 2)[-1], *ABOUT.get(title, ())) or ("AI" in q and title.startswith("AI "))
+    ex = d.get("ex") or {}
+    rs = [r for r in ex.get("rows", []) if r["y"] is not None and (about or hit(ws, r["n"]))]
+    if ind and rs:
+        out.append(Src(f"{title} · 품목별 수출입", page, f"{ex['ym']} 관세청", [ex["say"]] * bool(about) + [f"{r['n']}{'(수입)' if r['imp'] else ''}: 최근 석 달 {r['now']:,}백만 달러, 전년비 {p(r['y'])}(물량 {p(r['q'])}, 단가 {p(r['c'])})" for r in rs], 40 if about else 46))
+    if ind and not about:                                     # 산업이 스무 개 가까워 묻지 않은 산업의 요약까지 실으면 자리를 다 쓴다
+        return out
     kr = [ln for c in d["cos"] if about and c["m"] == "KR" and c["s"] in ("sales", "order") for ln in co(c, 1)][:30]
-    out.append(Src(f"{title} · 요약", page, (d.get("at") or "")[:10], ([f"상장사 {len(ys)}곳 매출 전년비 가운데값 {statistics.median(ys):+.1f}%"] if len(ys) >= 5 else [])
+    out.append(Src(f"{title} · 요약", page, (d.get("at") or "")[:10], ([f"상장사 {len(ys)}곳 {'순이익' if d.get('net') else '매출'} 전년비 가운데값 {statistics.median(ys):+.1f}%"] if len(ys) >= 5 else [])
                    + ["한국 회사 가운데 매출·수주 근거가 있는 곳:"] * bool(kr) + kr + ["최근 근거:"] * bool(fresh) + [f"{ym} {n} [{lab[x['s']]}] {x['x']}" for ym, n, x in fresh], 34 if about else 5))
     return out
 
@@ -266,11 +302,17 @@ def of_consumer(ws: list[str], q: str) -> list[Src]:
 def targets(ws: list[str]) -> list[dict]:
     """질문에 이름이 나온 한국·미국 종목(최대 3) — 시세·공시·내 분석을 붙인다."""
     seen: dict[str, str] = {}
-    for t in ("AI 1층 에너지", "AI 2층 칩", "AI 3층 인프라", "AI 4층 모델", "AI 5층 응용·에이전트", "휴머노이드", "에이전트 겹침"):
-        for c in blob(PAGES[t]).get("cos", []):
+    for t in ("AI 1층 에너지", "AI 2층 칩", "AI 3층 인프라", "AI 4층 모델", "AI 5층 응용·에이전트", "휴머노이드", "에이전트 겹침", *industries()):
+        try:
+            for c in blob(page_of(t)).get("cos", []):
+                seen.setdefault(c["t"], c["n"])
+        except ValueError:                                      # 깨진 화면은 gather 가 이름을 댄다
+            continue
+    try:
+        for c in blob(PAGES["대만 월매출"]).get("ln", []):
             seen.setdefault(c["t"], c["n"])
-    for c in blob(PAGES["대만 월매출"]).get("ln", []):
-        seen.setdefault(c["t"], c["n"])
+    except ValueError:
+        pass
     got = [(co_hit(ws, n, t), t, n) for t, n in seen.items() if t.endswith((".KS", ".KQ")) or "." not in t]
     return [{"name": n, "ticker": t} for s, t, n in sorted(got, key=lambda x: -x[0]) if s][:3]
 
@@ -287,11 +329,114 @@ def of_stock(ts: list[dict]) -> list[Src]:
     return out
 
 
+def names_of(ts: list[dict]) -> list[str]:
+    """글에서 찾을 회사 이름 — 화면 이름, 상장사 이름, 티커."""
+    from bot.calls import names_of as more
+    out = []
+    for t in ts:
+        out.append(t["name"])
+        try:
+            out += more(t["ticker"])
+        except Exception as exc:                                # noqa: BLE001 — 이름을 더 못 얻어도 화면 이름으로 찾는다
+            log.info("data_qa: %s 다른 이름 없음: %s", t["ticker"], exc)
+    return list(dict.fromkeys(x for x in out if len(x) >= 2))
+
+
+def of_street(ts: list[dict], q: str) -> list[Src]:
+    """발표 결과와 증권사 목표가 — 이름이 나온 회사, 그리고 그것을 물었으면 전체에서 눈에 띄는 곳."""
+    from bot import earn_results as er
+    from bot import targets as tg
+    out, today = [], ev.now_kst().date()
+    f = lambda v, n=0: "없음" if v is None else f"{v:,.{n}f}"                                # noqa: E731
+
+    def rep(r: dict) -> str:
+        nums = f"영업이익 {f(r['op_a'])}억원(예상 {f(r['op_e'])})" if r["m"] == "kr" else f"주당순이익 {f(r['eps_a'], 2)}(예상 {f(r['eps_e'], 2)})"
+        return f"{r['d']} {r['name'] or r['tk']}({r['tk']}): {r['v'] or '비교할 예상 없음'}, {nums}, 발표 뒤 주가 {p(r['x'])}"
+
+    def tgt(n: str, s: dict) -> str:
+        return (f"{n}: 증권사 {s['n']}곳 평균 목표가 {f(s['avg'])}(최고 {f(s['hi'])}, 최저 {f(s['lo'])}), 현재가까지 {p(s['u'])}, 최근 30일 평균 변화 {p(s['x30'])}, 상향 {s['up']}건·하향 {s['dn']}건, 마지막 {s['last']}")
+
+    def none(*_a):
+        raise LookupError("재무는 다른 화면에서")
+    for t in ts:
+        c = er.card(t["ticker"], fin=none)
+        hs = [h for h in (c["r"], *c["hist"]) if h]
+        if hs:
+            out.append(Src(f"발표 결과 · {t['name']}", "earnings_results.html", hs[0]["d"], [rep(h) for h in hs[:6]], 50))
+        g = tg.card(t["ticker"])
+        if g["rows"]:
+            out.append(Src(f"증권사 목표가 · {t['name']}", "targets.html", g["rows"][0]["d"], [tgt(t["name"], g["s"])] + [f"{x['d']} {x['firm']} {x['v'] or ''} 목표가 {f(x['t'])}(앞 {f(x['p'])}) {x['title'] or x['grade'] or ''}" for x in g["rows"][:8]], 50))
+    if re.search(r"실적|발표|어닝|상회|하회|서프라이즈|쇼크", q) and er.db_path().exists():
+        with closing(er.connect()) as con:
+            rs = [r for r in er.rows(con, (today - timedelta(days=14)).isoformat()) if r["v"]]
+        big = sorted((r for r in rs if r["g"] is not None), key=lambda r: -r["g"])
+        if rs:
+            out.append(Src("발표 결과 · 최근 14일", "earnings_results.html", rs[0]["d"], [f"발표 {len(rs)}곳 가운데 상회 {sum(r['v'] == '상회' for r in rs)}, 하회 {sum(r['v'] == '하회' for r in rs)}", "— 예상을 많이 넘은 곳 —", *map(rep, big[:10]), "— 예상에 많이 못 미친 곳 —", *map(rep, big[-10:][::-1])], 52 if not ts else 20))
+    if re.search(r"목표가|상향|하향|증권사|투자의견|리포트", q) and tg.db_path().exists():
+        with closing(tg.connect()) as con:
+            g, nm = tg.groups(con, (today - timedelta(days=30)).isoformat()), tg.names(con)
+            px = {(r["m"], r["tk"]): r["c"] for r in con.execute("SELECT m, tk, c FROM px WHERE d>=?", ((today - timedelta(days=12)).isoformat(),))}
+        cs = [(f"{nm.get(k) or k[1]}({k[1]})", tg.company(v, today.isoformat(), px.get(k))) for k, v in g.items()]
+        cs = sorted((c for c in cs if c[1]["x30"] is not None and c[1]["n30"] >= 3), key=lambda c: -c[1]["x30"])
+        if cs:
+            out.append(Src("증권사 목표가 · 최근 30일 많이 바뀐 곳", "targets.html", today.isoformat(), ["— 많이 오른 곳 —", *(tgt(*c) for c in cs[:10]), "— 많이 내린 곳 —", *(tgt(*c) for c in cs[-8:][::-1])], 52 if not ts else 20))
+    return out
+
+
+def of_notes(ws: list[str], ts: list[dict]) -> list[Src]:
+    """내가 적어 둔 노트."""
+    from bot import notes as nt
+    if not nt.db_path().exists():
+        return []
+    tks = {t["ticker"] for t in ts}
+    rs = [r for r in nt.listing() if r["tk"] in tks or co_hit(ws, r["name"]) or any(len(w) >= 2 and w in str(r["body"]).lower() for w in ws)]
+    return [Src("내 노트", "notes.html", rs[0]["up"][:10], [f"{r['up'][:10]} {r['name'] or ''}: {ev.clean(r['body'], 500)}" for r in rs[:6]], 47)] if rs else []
+
+
+# 말로 물어도 그 화면을 펴 보게 — (질문에 나오는 말, 화면)
+WHOLE = ((r"시장|장세|증시|지수|코스피|코스닥|나스닥|다우|s&p|과열|과매도|조정", ("market.html", "market_timing.html", "breadth_strategy.html")), (r"시장|유동성|금리|국채|환율|달러|엔화|예탁금|신용잔고", ("liquidity.html", "market.html")),
+         (r"물가|cpi|인플레", ("cpi.html",)), (r"ppi|생산자", ("ppi.html",)), (r"공시", ("dart_feed.html",)), (r"수급|기관|외국인|연기금", ("daily_inst.html", "daily_byte.html")), (r"일정|언제|이번\s*주|다음\s*주", ("econ_calendar.html",)),
+         (r"공급망|통제|관세|규제|정책", ("supply_chain.html",)), (r"심리|공포|탐욕", ("sentiment_map.html",)), (r"섹터|업종", ("sector_mix.html", "sector_stocks.html")), (r"레딧|내부자", ("reddit_insider.html",)), (r"볼린저|돌파", ("bollinger.html",)),
+         (r"시가총액|시총", ("marketcap.html",)), (r"보유|내\s*종목", ("holdings_news.html",)), (r"전문가|버핏|애크먼|막스|연준", ("expert_view.html",)), (r"브리핑|시황|오늘", ("daily_byte.html",)))
+
+
+def of_pages(ws: list[str], names: list[str], q: str) -> tuple[list[Src], list[str]]:
+    """구조째 읽지 않는 나머지 모든 화면에서 질문 낱말이 나온 줄."""
+    from bot import page_text as pt
+    whole = {u for rx, us in WHOLE if re.search(rx, q, re.I) for u in us}
+    done = {*PAGES.values(), *(v[0] for v in industries().values()), "industry.html", "ai_stack.html", "earnings_results.html", "targets.html"}
+    find = list(dict.fromkeys([*names, *(w for w in ws if w not in GENERAL)]))
+    got, bad = pt.search(root(), find, whole, done)
+    return [Src(f"화면 · {x['t']}", x["u"], x["at"], x["ls"], (52 if x["all"] else 32) + 5 * min(x["hit"], 3), "page") for x in got], bad
+
+
+GENERAL = set("메모리 반도체 에너지 데이터 전자 전기 화학 소재 장비 시스템 네트워크 테크 솔루션 전력 로봇 바이오".split())     # 이 낱말 하나로는 화면마다 줄이 쏟아진다
+
+
+def of_library(ws: list[str], names: list[str]) -> tuple[list[Src], list[str]]:
+    """지식그래프(Archive·Note·Wiki·관계·Links)와 채널·블로그 글."""
+    from bot import qa_library as lib
+    got, bad = lib.search(ws, names)
+    return [Src(f"지식그래프 · {x['k']} · {x['t']}" if x["k"] not in ("채널 글", "블로그") else f"{x['k']} · {x['t']}", x["u"], x["at"], [x["x"]], 36 + min(int(x["s"]), 24), "lib") for x in got], [f"지식그래프 {b}" if not b.startswith(("텔레그램", "블로그")) else b for b in bad]
+
+
 def gather(q: str) -> tuple[list[Src], list[str]]:
     """(질문에 가까운 순서의 자료, 못 읽은 화면). 한 화면이 깨져도 나머지로 답한다."""
+    _MEMO.d = {}
+    try:
+        return _gather(q)
+    finally:
+        _MEMO.d = None
+
+
+def _gather(q: str) -> tuple[list[Src], list[str]]:
     ws, got, bad = words(q), [], []
+    ts = targets(ws)
+    names = names_of(ts)
     jobs = [("한국 수출", lambda: of_export(ws, q)), ("대만 월매출", lambda: of_taiwan(ws, q)), ("메모리 사이클", lambda: of_memory(ws, q)), ("에이전트 겹침", lambda: of_agents(ws, q)), ("소비 트렌드", lambda: of_consumer(ws, q)),
-            *((t, lambda t=t: of_chain(ws, q, t)) for t in PAGES if t.startswith("AI ") or t == "휴머노이드"), ("시세·공시", lambda: of_stock(targets(ws)))]
+            *((t, lambda t=t: of_chain(ws, q, t)) for t in (*(t for t in PAGES if t.startswith("AI ") or t == "휴머노이드"), *industries())), ("시세·공시", lambda: of_stock(ts)),
+            ("발표·목표가", lambda: of_street(ts, q)), ("내 노트", lambda: of_notes(ws, ts))]
+    quiet = {"시세·공시", "발표·목표가", "내 노트", *industries()}
     for name, fn in jobs:
         try:
             xs = [x for x in fn() if x.lines]
@@ -299,19 +444,32 @@ def gather(q: str) -> tuple[list[Src], list[str]]:
             log.warning("data_qa: %s 읽기 실패 — %s", name, exc, exc_info=True)
             bad.append(f"{name}(읽기 오류)")
             continue
-        if not xs and name != "시세·공시":
+        if not xs and name not in quiet:
             bad.append(f"{name}(아직 자료 없음)")
         got += xs
+    for name, fn in (("다른 화면", lambda: of_pages(ws, names, q)), ("지식그래프", lambda: of_library(ws, names))):
+        t0 = time.monotonic()
+        try:
+            xs, no = fn()
+        except Exception as exc:                                # noqa: BLE001
+            log.warning("data_qa: %s 읽기 실패 — %s", name, exc, exc_info=True)
+            bad.append(f"{name}(읽기 오류)")
+            continue
+        log.info("data_qa: %s %d건 %.1f초", name, len(xs), time.monotonic() - t0)
+        got += [x for x in xs if x.lines]
+        bad += no
     got.sort(key=lambda s: -s.rank)
     if sum(len(x) for s in got if s.rank >= 30 for x in s.lines) >= 3000:       # 가까운 자료가 넉넉하면 먼 요약은 뺀다
         got = [s for s in got if s.rank >= 10]
-    out, size = [], 0
+    out, size, used = [], 0, {k: 0 for k in SHARE}
     for s in got:
         n = sum(map(len, s.lines)) + 80
-        if size + n > MAX_CHARS:
+        if size + n > MAX_CHARS or s.kind and used[s.kind] + n > SHARE[s.kind]:
             continue
         out.append(s)
         size += n
+        if s.kind:
+            used[s.kind] += n
     return out, bad
 
 
@@ -333,7 +491,8 @@ def prompt_of(q: str, srcs: list[Src], bad: list[str], past: dict | None) -> str
 2) 문단마다 쓴 자료의 번호를 src 에 적을 것. 숫자는 자료에 적힌 그대로(반올림·환산 금지). 기준 달이 자료마다 다르니 달을 함께 적을 것.
 3) 회사 전체 매출 전년비를 특정 사업의 성장처럼 말하지 말 것. 같이 움직인다는 것을 원인이라고 말하지 말 것.
 4) 자료로 답할 수 없는 부분은 missing 에 무엇이 없는지 적을 것. 기억으로 채우지 말 것. 질문 전체를 답할 수 없으면 answer 는 한 문단으로 그렇게 말할 것.
-5) 사라·팔라고 말하지 말 것. 대신 질문자가 다음에 확인할 것을 next 에 1~3개.
+5) 숫자 자료와 글 자료(지식그래프·채널 글·블로그·화면의 글)를 가려 쓸 것. 글은 누군가의 의견이거나 AI 가 정리한 것이니 누가 언제 한 말인지 함께 적고, 숫자 자료와 어긋나면 숫자를 따르되 어긋난다고 밝힐 것. 오래된 글을 지금 일처럼 말하지 말 것.
+6) 사라·팔라고 말하지 말 것. 대신 질문자가 다음에 확인할 것을 next 에 1~3개.
 출력: JSON 하나만(설명·코드펜스 금지).
 {{"answer": [{{"t": "문단", "src": [1, 2]}}], "missing": "없으면 빈 글", "next": ["확인할 것"]}}"""
 
@@ -448,9 +607,11 @@ def delete(qid: str) -> bool:
 
 def answer(qid: str, q: str) -> dict:
     """답을 만들어 저장한다. 어떤 실패도 화면에 사유로 남는다."""
-    meter = ev.Meter()
+    meter, took = ev.Meter(), 0.0
     try:
+        t0 = time.monotonic()
         srcs, bad = gather(q)
+        took = time.monotonic() - t0
         if not srcs:
             patch = {"status": "fail", "why": "아직 쓸 수 있는 자료가 없습니다 — " + ", ".join(bad)}
         else:
@@ -461,7 +622,7 @@ def answer(qid: str, q: str) -> dict:
     except Exception as exc:                                    # noqa: BLE001
         log.exception("data_qa: %s 답변 실패", qid)
         patch = {"status": "fail", "why": f"답변 도중 오류({type(exc).__name__})"}
-    patch |= {"done": ev.now_kst().isoformat(timespec="seconds"), "cost_usd": round(meter.usd, 4)}
+    patch |= {"done": ev.now_kst().isoformat(timespec="seconds"), "cost_usd": round(meter.usd, 4), "find_sec": round(took, 1)}
     try:
         with _LOCK:
             rows = load()
@@ -484,14 +645,20 @@ def row_html(r: dict, first: bool) -> str:
         body, tag = f"<p class='warn'>{e(r.get('why') or '답을 만들지 못했습니다')}</p>", "실패"
     else:
         a, tag = r["a"], ""
-        ref = lambda i: f"<a class='rf' href='{e(a['srcs'][str(i)][1])}' title='{e(a['srcs'][str(i)][0])}'>{i}</a>"          # noqa: E731
+        def tag_of(v, cls, inner):                            # 지식그래프 자료 가운데 원문 주소가 없는 것은 글자만
+            out = " target='_blank' rel='noopener noreferrer'" if v[1].startswith("http") else ""
+            return f"<a class='{cls}' href='{e(v[1])}' title='{e(v[0])}'{out}>{inner}</a>" if v[1] else f"<span class='{cls}' title='{e(v[0])}'>{inner}</span>"
+
+        def ref(i):
+            return tag_of(a["srcs"][str(i)], "rf", i)
         body = "".join(f"<p>{e(x['t'])} {''.join(map(ref, x['src'])) or '<span class=nr>자료 번호 없음</span>'}</p>" for x in a["answer"])
         body += f"<p class='note'><b>자료에 없는 것</b> {e(a['missing'])}</p>" if a["missing"] else ""
         body += "<p class='note'><b>다음에 확인할 것</b></p><ul>" + "".join(f"<li>{e(x)}</li>" for x in a["next"]) + "</ul>" if a["next"] else ""
         body += f"<p class='warn'>자료에서 그대로 찾지 못한 숫자: {e(', '.join(a['odd']))} — AI가 계산했거나 틀렸을 수 있습니다.</p>" if a["odd"] else ""
-        body += "<div class='srcs'>" + "".join(f"<a class='link' href='{e(v[1])}'>[{e(k)}] {e(v[0])}<small>{e(v[2])}</small></a>" for k, v in a["srcs"].items()) + "</div>"
+        body += "<div class='srcs'>" + "".join(tag_of(v, "link" if v[1] else "nl", f"[{e(k)}] {e(v[0])}<small>{e(v[2])}</small>") for k, v in a["srcs"].items()) + "</div>"
         usd = r.get("cost_usd") or 0
-        body += f"<p class='note'>{e(r.get('engine') or '')}{f' · 요금 약 {usd * 1450:,.0f}원' if usd else ''}{' · 못 쓴 자료: ' + e(', '.join(r['bad'])) if r.get('bad') else ''}</p>"
+        took = f" · 자료 찾기 {r['find_sec']:.0f}초" if r.get("find_sec") else ""
+        body += f"<p class='note'>{e(r.get('engine') or '')}{f' · 요금 약 {usd * 1450:,.0f}원' if usd else ''}{took}{' · 못 쓴 자료: ' + e(', '.join(r['bad'])) if r.get('bad') else ''}</p>"
     return f"<details class='qa' data-id='{e(r['id'])}'{' open' if first else ''}><summary>{e(r['q'])}<small>{at}{' · ' + tag if tag else ''}</small></summary>{body}{rm}</details>"
 
 

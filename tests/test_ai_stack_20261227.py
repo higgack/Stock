@@ -383,7 +383,7 @@ def test_every_page_in_the_group_shows_the_same_tabs(tmp_path, monkeypatch):
     got = {}
     monkeypatch.setattr(cp, "save", lambda p, t: got.__setitem__(p, t) or True)
     sp.regenerate_all()
-    got = {p: h for p, h in got.items() if not p.startswith("ind")}            # 🏭 산업분석은 따로 묶는다
+    got = {p: h for p, h in got.items() if not p.startswith("ind") and p != "ask.html"}      # 🏭 산업분석과 💬 자료 질문은 메인에 따로 있다
     assert set(got) == {p for p, _n in cp.TABS}
     for p, h in got.items():
         bar = re.search(r"<div class='lay'>(.*?)</div>", h, re.S)[1]
