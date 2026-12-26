@@ -14,6 +14,8 @@ EnvironmentFile=-/home/higgack/stock-trade/.env
 Nice=10
 ExecStart=/home/higgack/stock-trade/.venv/bin/python -m trade.factory_sites --hq
 ExecStart=/home/higgack/stock-trade/.venv/bin/python -m trade.export_flow --sync
+# 앞의 - : 산업분석 단가가 막혀도 다음 것은 돈다
+ExecStart=-/home/higgack/stock-trade/.venv/bin/python -m trade.unit_price --sync
 ExecStart=/home/higgack/stock-trade/.venv/bin/python -m trade.factory_sites --sync
 ExecStart=/home/higgack/stock-trade/.venv/bin/python -m trade.export_flow_page
 TimeoutStartSec=6300

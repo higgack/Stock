@@ -297,6 +297,30 @@ def landing(url: str) -> str:
     return to
 
 
+def digest_all(chains: dict[str, "Chain"], head: str, done: str, limit: int = 4) -> tuple[str, str]:
+    """여러 주제의 새 근거를 한 통으로. (글, 주제별로 어디까지 알렸나)."""
+    try:
+        was = json.loads(done) if done else {}
+    except ValueError:
+        was = {}
+    marks, out = {}, []
+    for k, c in chains.items():
+        con = c.connect()
+        try:
+            text, marks[k] = c.digest(con, was.get(k, ""), limit=limit)
+        finally:
+            con.close()
+        if text:
+            out.append(text)
+    body = ""
+    for t in out:                                                # 텔레그램 한 통(4096자)을 넘기지 않는다
+        if len(head + body + t) > 3900:
+            body += "<i>나머지는 화면에 있습니다.</i>"
+            break
+        body += t + "\n\n"
+    return (head + body.rstrip() if out else ""), json.dumps(marks)
+
+
 def lost_numbers(claim: str, page: str) -> list[str]:
     """근거에 적은 숫자 가운데 한국어 원문에 없는 것 — 외국어 원문은 단위가 달라(293억 ↔ 29.3 billion) 재지 않는다."""
     if len(re.findall(r"[가-힣]", page)) < 200:
@@ -315,6 +339,7 @@ class Chain:
         self.SYSTEM = f"당신은 {t.short} 산업 조사원입니다. 웹 검색으로 원문을 확인한 것만 적습니다. 추측·증권사 목표가·종목 추천은 적지 않습니다. 요청한 JSON 만 출력합니다."
 
     LABELS = STAGES                       # 단계의 화면 이름과
+    STEPS = "sales=매출이 이미 난다, order=계약·주문, test=시제품·표본·협의, plan=개발·계획"
     grade = staticmethod(grade)           # 인용문으로 단계를 정하는 규칙 — 주제에 따라 갈아 끼운다(`bot.agents`)
 
     def stage(self, k: str) -> str:
@@ -380,7 +405,7 @@ class Chain:
         return (f"오늘은 {today} 입니다. 최근 45일 안에 나온, 상장사의 {self.T.what} 소식을 찾으십시오. 한국과 미국 상장사를 먼저, 그다음 대만·일본·중국·유럽.\n"
                 f"회사 공시·실적 발표·보도자료를 먼저 보고, 없으면 주요 언론. 주식 추천 글·블로그·커뮤니티는 쓰지 마십시오. {self.T.skip}\n"
                 f"**아래 목록의 계약·계획이 취소·해지·축소·지연됐는지**도 꼭 확인하십시오.\n이미 아는 것(달라진 것이 있을 때만 다시):\n{old}\n티커 목록(여기 없는 회사는 야후 티커로): {cos}\n"
-                f"{self.T.unit}(part): {', '.join(p.key + '=' + p.name for p in self.PARTS)}\n단계: sales=매출이 이미 난다, order=계약·주문, test=시제품·표본·협의, plan=개발·계획, end=취소·해지, cut=축소·지연(뒤의 둘은 of 에 위 목록의 [번호] 필수)\n"
+                f"{self.T.unit}(part): {', '.join(p.key + '=' + p.name for p in self.PARTS)}\n단계: {self.STEPS}, end=취소·해지, cut=축소·지연(뒤의 둘은 of 에 위 목록의 [번호] 필수)\n"
                 f"{self.T.unit}에 도저히 안 맞는 분야면 part 를 \"new\" 로 하고 newpart 에 짧은 한국어 이름, newwhy 에 무엇이고 왜 필요한지 한 문장. 이미 있는 새 분야: {', '.join(new) or '없음'}(같은 것이면 같은 이름)\n"
                 "최대 10건. 확인된 것이 없으면 빈 배열.\n"
                 '형식: [{"tk":"야후 티커","name":"회사 이름","en":"원문에 적힌 회사 이름","part":"위 목록의 key","who":"고객·상대(비공개면 비공개)","stage":"단계","ym":"원문이 나온 달 2026-12",'

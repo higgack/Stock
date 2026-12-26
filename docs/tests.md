@@ -3297,6 +3297,20 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 
 못 보는 것: 첫 목록의 원문·티커가 실제로 열리는지 — 서버에서 `python -m bot.ai_stack --check`.
 
+## 🏭 산업분석 (`tests/test_industry_20261226.py`)
+
+| 계약 | 테스트 |
+|---|---|
+| 산업 목록이 분야·단계·품목 코드를 다 갖춘다 | `test_every_industry_list_…` |
+| 수입단가는 수입 합계로 검산하고, 새 달만 받는다 | `test_unit_price_…` · `test_a_blocked_…` |
+| 마진은 같은 달 원료와 뺀다 · 거래가 적은 달은 비운다 | `test_margin_is_…` · `test_a_month_with_…` · `test_codes_of_…` |
+| 문장이 좁아진 것을 넓어졌다고 하지 않는다 | `test_the_sentence_…` |
+| 이익률은 같은 분기끼리, 옛 이익률이 새 매출 옆에 남지 않는다 | `test_operating_…` · `test_quarters_…` · `test_the_pulse_…` |
+| 조사는 수요일·처음·밀렸을 때만 | `test_it_researches_…` |
+| 화면이 실제로 눌린다(node), 다른 화면의 문구는 그대로 | `test_the_page_…` · `test_the_other_…` |
+
+못 보는 것: 관세청 단가와 원문이 실제로 오는지 — 서버에서 `python -m bot.industry --check`, `python -m trade.unit_price --check`.
+
 ## 🤖 휴머노이드 공급망 (`tests/test_humanoid_20261226.py`)
 
 | 계약 | 테스트 |

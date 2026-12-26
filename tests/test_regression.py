@@ -45783,6 +45783,7 @@ def _render_all_pages():
         ("consumer_growth_page", __import__("bot.consumer_growth_page", fromlist=["render"]).render({"rows": [], "dead": "SEC 막힘"})),
         ("humanoid_page", _humanoid_html()),
         *_ai_stack_html(),
+        *_industry_html(),
         ("memory_cycle_page", _memory_cycle_html()),
         ("agents_page", _agents_html()),
         ("lab_page", __import__("bot.lab_page", fromlist=["render"]).render(__import__("bot.lab", fromlist=["payload"]).payload())),
@@ -45845,6 +45846,31 @@ def _ai_stack_html() -> list[tuple[str, str]]:
                 con.executemany("INSERT OR IGNORE INTO num VALUES(?,?,?,?,?,?,'','x')", [(c.tk, "26.3Q", 1e9, "KRW", 5.0 + i, "DART") for ch in st.CHAINS.values() for i, c in enumerate(ch.COS)])
                 con.execute("INSERT INTO capex VALUES('MSFT','[[\"2025-09-30\", 1e10], [\"2026-09-30\", 2e10]]','x')")
             con.close()
+            pg.regenerate()
+        finally:
+            [p.stop() for p in ps]
+    return got
+
+
+def _industry_html() -> list[tuple[str, str]]:
+    import tempfile
+    from pathlib import Path
+    from unittest.mock import patch
+    from bot import chain_page as cp, industry as ind, industry_page as pg
+    from bot.industry_catalog import price_codes
+    got: list[tuple[str, str]] = []
+    ms = ind._months(ind.FIRST, "2026-11")
+    fake = {c: {m: (int((700 + 100 * n + i) * 5000), 5_000_000) for i, m in enumerate(ms)} for n, c in enumerate(price_codes())}
+    with tempfile.TemporaryDirectory() as d, patch.object(cp, "save", lambda p, t: got.append(("industry_page" if p == "industry.html" else "industry_page:" + p, t)) or True), patch("trade.unit_price.read", lambda codes, **k: {c: fake[c] for c in codes}):
+        ps = [patch.object(ind.IndustryChain, "num_path", lambda s: Path(d) / "n.db"), patch.object(ind.IndustryChain, "db_path", lambda s: Path(d) / (s.T.key + ".db")), patch.object(ind.IndustryChain, "taiwan", lambda s: {})]
+        [p.start() for p in ps]
+        try:
+            for c in ind.ALL.values():
+                con = c.num_connect()
+                with con:
+                    con.executemany("INSERT OR IGNORE INTO num VALUES(?,?,?,?,?,?,'','x')", [(x.tk, "26.3Q", 1e12, "KRW", 5.0 - i, "DART") for i, x in enumerate(c.COS)])
+                    con.executemany("INSERT OR IGNORE INTO op VALUES(?,?,?,?,?,?,'x')", [(x.tk, "26.3Q", (6 - i) * 1e10, 1e12, 2e10, 9e11) for i, x in enumerate(c.COS)])
+                con.close()
             pg.regenerate()
         finally:
             [p.stop() for p in ps]
