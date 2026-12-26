@@ -391,7 +391,7 @@ console.log(JSON.stringify({list:el('#al-list').innerHTML,auto:el('#al-auto').in
 def test_the_page_is_linked_and_rebuilt():
     src = open("bot/dashboard.py", encoding="utf-8").read()
     assert len(re.findall(r'<a href="tw_revenue.html">💹 대만 월매출</a>[^<]*<a href="consumer_growth.html">🛍️ 소비 트렌드</a>[^<]*<a href="ai_stack.html">🎂 AI 5단</a>[^<]*<a href="industry.html">🏭 산업분석</a>[^<]*<a href="alerts.html">🔔 조건 알림</a>', src)) == 2
-    assert not re.findall(r'href="(?:humanoid|agents|memory_cycle|ask)\.html"', src)          # 메인에는 AI 5단 하나 — 나머지는 그 안의 탭
+    assert not re.findall(r'href="(?:humanoid|agents|memory_cycle)\.html"', src)          # 메인에는 AI 5단 하나 — 나머지는 그 안의 탭(자료 질문은 2026-12-26 메인으로 꺼냄)
     bot = open("bot/telegram_bot.py", encoding="utf-8").read()
     assert bot.count("regenerate_alerts_index") >= 4
     assert "from bot.data_digest import run" in open("bot/watchlist.py", encoding="utf-8").read()

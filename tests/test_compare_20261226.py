@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -246,8 +247,8 @@ def test_page(tmp_path):
     row = f["tbl"].split(">PBR<small>")[1].split("</tr>")[0]
     assert row.index("20.0배") < row.index('class="best"') < row.index("4.5배")               # 더 싼 쪽에만 표시
     assert 'class="best"' not in f["tbl"].split(">선행 PER<small>")[1].split("</tr>")[0]              # 같은 값이면 표시하지 않는다
-    # 주가: 늦게 시작한 BB 의 첫 값부터 100 — AA 도 그날을 100 으로 다시 맞춘다
-    assert f["px"].count("<path") == 2 and f">{round((100 + len(days) - 1) / 161 * 100)}<" in f["pxr"] and ">100<" in f["pxr"] and "2026-03부터" in f["pxn"] and "NO" in f["pxn"]
+    # 주가: 늦게 시작한 BB 의 첫 값부터 — AA 도 그날부터 다시 견준다
+    assert f["px"].count("<path") == 2 and f">+{round((100 + len(days) - 1) / 161 * 100) - 100}%<" in f["pxr"] and ">0%<" in f["pxr"] and "2026-03부터" in f["pxn"] and "NO" in f["pxn"]
     assert ">3만<" in r["op"] and ">-20<" in r["op"] and "2026-0" in r["hover"]
     assert f"{(110 / 106 - 1) * 100:.1f}%" in r["g"] and f"{30 / 440 * 100:.1f}%" in r["inv"]
     assert "AA" not in r["gone"]["cos"] and r["gone"]["url"] == "#t=BB,NO" and "var(--c1)" in r["gone"]["cos"] and "var(--c0)" not in r["gone"]["cos"]
@@ -291,3 +292,19 @@ def test_cli(monkeypatch, capsys):
     monkeypatch.setattr(c, "one", lambda t: real(t, live=lambda _t: {"raw": RAW} if t == "A" else None, fin=lambda _t: fin() if t == "A" else (_ for _ in ()).throw(LookupError("없음")), fx=lambda x: 1400.))
     assert c.main(["a"]) == 0 and "PER 100.0배" in capsys.readouterr().out
     assert c.main(["b"]) == 1 and "재무: 없음" in capsys.readouterr().out
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
+def test_growth_is_drawn_by_ratio_so_one_giant_does_not_flatten_the_rest(tmp_path):
+    """스무 배 오른 회사가 있어도 두 배는 어디서나 같은 높이다(사용자 2026-12-26 "비율기준으로 해야하지 않아")."""
+    days = [f"2026-{m:02d}-{x:02d}" for m in range(1, 7) for x in range(1, 28)]
+    n = len(days)
+    big = [100. * 32 ** (i / (n - 1)) for i in range(n)]                     # 32배
+    two = [50. * 2 ** (i / (n - 1)) for i in range(n)]                       # 2배
+    d = {"o": {"AA": one(tk="AA"), "BB": one(tk="BB")}, "p": {"AA": {"times": days, "close": big}, "BB": {"times": days, "close": two}}}
+    f = run(tmp_path, d, "#t=AA,BB")["first"]
+    ys = [[float(y) for y in re.findall(r"[ML][\d.]+ ([\d.]+)", p)] for p in re.findall(r'<path[^>]* d="([^"]+)"', f["px"])]
+    a, b = ys
+    assert a[0] == pytest.approx(b[0], abs=.2) and (a[0] - a[-1]) / (b[0] - b[-1]) == pytest.approx(5, abs=.05)      # 32 = 2^5
+    assert a[0] - a[n // 2] == pytest.approx(a[n // 2] - a[-1], abs=2)       # 꾸준히 오르면 곧은 선
+    assert "+3,100%" in f["pxr"] and "+100%" in f["pxr"] and ">+900%<" in f["px"] and "비율" in f["pxn"]

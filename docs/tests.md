@@ -3243,8 +3243,13 @@ L4 대시보드 최대주주 블록의 `else` 로그가 도달 불가 · L5 스�
 | 답의 번호와 숫자를 준 자료와 다시 맞춘다 | `test_the_answer_is_checked_…` |
 | 구독이 먼저, 못 쓸 때만 Gemini | `test_the_subscription_answers_…` |
 | 깨진 기록을 빈 목록으로 덮지 않는다 | `test_questions_are_kept_…` |
+| 등록하지 않은 새 화면도 글로 읽힌다 · 메뉴·가이드·스크립트는 빼고 표 머리를 함께 | `test_every_other_page_…` |
+| 자산·가계부는 AI 에게 가지 않는다 | `test_private_money_…` |
+| 묻지 않은 산업은 자리를 쓰지 않는다 | `test_industries_are_a_source_…` |
+| 지식그래프는 한 글자도 안 바뀐다 · 이름이 비슷한 남의 관계는 안 싣는다 · 느리면 끊고 이름을 댄다 | `test_the_knowledge_graph_…` · `test_a_slow_index_…` |
+| 글이 숫자를 밀어내지 않게 묶음마다 상한 | `test_the_answer_can_rest_…` |
 
-못 보는 것: 실제 AI 답의 질 — 서버에서 한 번 물어봐야 안다.
+못 보는 것: 실제 AI 답의 질과 운영 색인(백만 줄)의 속도 — 서버에서 `python -m bot.qa_library 삼성전기 HBM`.
 
 ## 🕸️ 에이전트 겹침 (`tests/test_agents_20261227.py`)
 

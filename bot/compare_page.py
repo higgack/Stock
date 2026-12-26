@@ -20,7 +20,7 @@ ROWS = [("지금", [("price", "현재가", "price", 0, ""), ("cap", "시가총�
                   ("rdm", "연구개발 비중", "p", 0, "매출 대비")]),
         ("재무", [("debt", "부채비율", "p", -1, "부채 ÷ 자본"), ("cur", "유동비율", "p", 1, "유동자산 ÷ 유동부채")]),
         ("시장의 눈", [("goal", "평균 목표가까지", "goal", 0, ""), ("move", "최근 30일 목표가", "move", 0, ""), ("er", "최근 발표", "er", 0, "")])]
-LINES = [("rev", "매출", "krw"), ("rev100", "매출(처음=100)", "n"), ("op", "영업이익", "krw"), ("om", "영업이익률", "p"), ("g", "매출 증가율", "p"), ("gm", "매출총이익률", "p"), ("nm", "순이익률", "p"), ("fcf", "FCF", "krw"),
+LINES = [("rev", "매출", "krw"), ("rev100", "매출(처음보다)", "n"), ("op", "영업이익", "krw"), ("om", "영업이익률", "p"), ("g", "매출 증가율", "p"), ("gm", "매출총이익률", "p"), ("nm", "순이익률", "p"), ("fcf", "FCF", "krw"),
          ("rdm", "연구개발 비중", "p"), ("inv", "재고 ÷ 한 해 매출", "p")]
 
 CSS = """
@@ -71,7 +71,7 @@ GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary
 <li>그래서 종목 화면의 PER·ROE와 조금 다를 수 있습니다. 종목 화면은 주당순이익과 지배주주 자본을 쓰고, 여기는 회사끼리 견주려고 시가총액과 총자본으로 통일했습니다. 자회사 지분을 남이 많이 가진 회사는 차이가 커집니다.</li>
 <li><b>● 표시</b>는 그 줄에서 숫자가 가장 나은 회사입니다. PER이 낮은 것이 꼭 좋다는 뜻은 아닙니다. 성장이 멈춘 회사도 PER은 낮습니다.</li>
 <li><b>적자</b>면 PER은 뜻이 없어 비웁니다.</li>
-<li><b>주가 그림</b>은 모두 같은 날을 100으로 놓은 것이고 각 나라 통화 기준이라 환율은 들어 있지 않습니다. 나중에 상장한 회사가 있으면 그 회사가 상장한 날부터 견줍니다.</li>
+<li><b>주가 그림</b>은 모두 같은 날에서 출발해 <b>몇 % 올랐나</b>를 그린 것입니다. 세로 간격은 금액이 아니라 비율이라, 100%에서 두 배가 되든 1,000%에서 두 배가 되든 같은 높이로 오릅니다. 한 회사가 스무 배 올라도 나머지 회사의 움직임이 눌리지 않습니다. 각 나라 통화 기준이라 환율은 들어 있지 않습니다. 나중에 상장한 회사가 있으면 그 회사가 상장한 날부터 견줍니다.</li>
 <li><b>추이 그림</b>은 회계연도 이름이 아니라 실제로 끝난 달에 점을 찍습니다. 금액은 지난 해도 오늘 환율로 바꾼 것입니다.</li>
 <li>처음 여는 회사는 공시 원본을 받느라 5~30초 걸립니다. 12시간 동안은 바로 나옵니다.</li></ul></details>"""
 
@@ -83,7 +83,9 @@ JS = r"""
  function krw(v){if(!v)return '0';var a=Math.abs(v),s=v<0?'-':'';return s+(a>=1e12?(a/1e12).toLocaleString('en-US',{maximumFractionDigits:a>=1e14?0:1})+'조':a>=1e8?Math.round(a/1e8).toLocaleString('en-US')+'억':a>=1e4?Math.round(a/1e4).toLocaleString('en-US')+'만':Math.round(a).toLocaleString('en-US'))}
  var U={KRW:'원',USD:'달러',JPY:'엔',TWD:'대만달러',CNY:'위안',HKD:'홍콩달러',EUR:'유로',GBp:'펜스',GBP:'파운드',CHF:'프랑'};
  function num(v,d){return v.toLocaleString('en-US',{minimumFractionDigits:d,maximumFractionDigits:d})}
- function fmt(v,k){return v==null?'—':k==='krw'?krw(v):k==='p'?num(v,1)+'%':num(v,0)}
+ function fmt(v,k){return v==null?'—':k==='krw'?krw(v):k==='p'?num(v,1)+'%':gain(v)}
+ /* 처음=100 인 값을 '처음보다 몇 %' 로 */
+ function gain(v){var x=Math.round(v-100);return (x>0?'+':'')+(x||0).toLocaleString('en-US')+'%'}
  /* ── 회사 넣고 빼기 ── */
  function save(){var t=C.map(function(c){return c.t}).join(',');history.replaceState(null,'',t?'#t='+t:location.pathname);try{localStorage.setItem('cmp',t)}catch(e){}}
  function slot(){for(var i=0;i<MAX;i++)if(!C.some(function(c){return c.i===i}))return i;return 0}
@@ -113,12 +115,13 @@ JS = r"""
   $('note').innerHTML=C.map(function(c){var n=c.d?c.d.note.concat(c.d.stale?['옛 재무 자료입니다('+c.d.stale+')']:[]):c.err?[c.err]:[];return n.length?'<b>'+esc(nm(c))+'</b> — '+n.map(esc).join(' · ')+(c.err?' <button type="button" class="link" data-again="'+esc(c.t)+'">다시 받기</button>':''):''}).filter(Boolean).join('<br>')
    +(L.length?'<br>재무 출처: '+L.map(function(c){return esc(nm(c))+' '+esc(c.d.src||'없음')}).join(' · ')+'. 시세 '+esc(L[0].d.at)+' KST.':'')}
  /* ── 선 그림(주가·추이 공용) ── */
- function lines(id,S,kind,empty){var el=$(id),rd=$(id+'r');HV[id]=null;S=S.filter(function(s){return s.p.length>1});if(!S.length){el.innerHTML='<p class="empty">'+empty+'</p>';rd.innerHTML='';return}
-  var N=innerWidth<900,W=N?380:600,H=N?250:290,l=50,r=N?80:92,t=10,b=24,X=[],Y=[];S.forEach(function(s){s.p.forEach(function(p){X.push(p[0]);Y.push(p[1])})});
+ function lines(id,S,kind,empty){var el=$(id),rd=$(id+'r');HV[id]=null;if(kind==='n')S.forEach(function(s){s.p=s.p.filter(function(p){return p[1]>0})});S=S.filter(function(s){return s.p.length>1});if(!S.length){el.innerHTML='<p class="empty">'+empty+'</p>';rd.innerHTML='';return}
+  var N=innerWidth<900,W=N?380:600,H=N?250:290,l=kind==='n'?60:50,r=N?80:92,t=10,b=24,X=[],Y=[];S.forEach(function(s){s.p.forEach(function(p){X.push(p[0]);Y.push(p[1])})});
   var x0=Math.min.apply(null,X),x1=Math.max.apply(null,X),lo=Math.min.apply(null,Y),hi=Math.max.apply(null,Y);if(kind==='krw')lo=Math.min(lo,0);if(hi===lo)hi=lo+1;
   var raw=(hi-lo)/4,mag=Math.pow(10,Math.floor(Math.log10(raw))),st=[1,2,2.5,5,10].map(function(m){return m*mag}).filter(function(v){return v>=raw})[0],a=Math.floor(lo/st)*st,z=Math.ceil(hi/st)*st;
-  function x(v){return l+(v-x0)/((x1-x0)||1)*(W-l-r)}function y(v){return t+(z-v)/(z-a)*(H-t-b)}
-  var g='',v;for(v=a;v<=z+st/2;v+=st)g+='<line class="'+(Math.abs(v)<st/1e6||(kind==='n'&&Math.abs(v-100)<1e-6)?'ax':'gr')+'" x1="'+l+'" x2="'+(W-r)+'" y1="'+y(v).toFixed(1)+'" y2="'+y(v).toFixed(1)+'"/><text text-anchor="end" x="'+(l-6)+'" y="'+(y(v)+4).toFixed(1)+'">'+(kind==='krw'?krw(v):kind==='p'?+v.toFixed(1)+'%':num(v,0))+'</text>';
+  var T=[],v,lg=kind==='n';for(v=a;v<=z+st/2;v+=st)T.push(v);if(lg){if(hi/lo>3){T=[1,2,5,10,25,50,100,200,500,1000,2000,5000,10000,20000,50000,100000].filter(function(v){return v>=lo*.97&&v<=hi*1.03})}else T=T.filter(function(v){return v>0});a=Math.min(T[0],lo);z=Math.max(T[T.length-1],hi)}
+  function x(v){return l+(v-x0)/((x1-x0)||1)*(W-l-r)}function y(v){return t+(lg?Math.log(z/v)/Math.log(z/a):(z-v)/(z-a))*(H-t-b)}
+  var g='';T.forEach(function(v){g+='<line class="'+(Math.abs(v)<st/1e6||(kind==='n'&&Math.abs(v-100)<1e-6)?'ax':'gr')+'" x1="'+l+'" x2="'+(W-r)+'" y1="'+y(v).toFixed(1)+'" y2="'+y(v).toFixed(1)+'"/><text text-anchor="end" x="'+(l-6)+'" y="'+(y(v)+4).toFixed(1)+'">'+(kind==='krw'?krw(v):kind==='p'?+v.toFixed(1)+'%':gain(v))+'</text>'});
   [x0,(x0+x1)/2,x1].forEach(function(d,i){g+='<text text-anchor="'+['start','middle','end'][i]+'" x="'+x(d).toFixed(1)+'" y="'+(H-6)+'">'+new Date(d).toISOString().slice(2,7).replace('-','.')+'</text>'});
   var E=S.map(function(s){var q=s.p[s.p.length-1];return {s:s,x:x(q[0]),y:y(q[1])}}).sort(function(p,q){return p.y-q.y});E.forEach(function(e,i){e.ly=i?Math.max(e.y,E[i-1].ly+13):Math.max(e.y,t+6)});for(var i=E.length-1,m=H-b;i>=0;i--){E[i].ly=Math.min(E[i].ly,m);m=E[i].ly-13}
   S.forEach(function(s){g+='<path stroke="'+s.c+'" d="'+s.p.map(function(p,i){return (i?'L':'M')+x(p[0]).toFixed(1)+' '+y(p[1]).toFixed(1)}).join('')+'"/>'+(s.dot?s.p.map(function(p){return '<circle r="3" fill="'+s.c+'" cx="'+x(p[0]).toFixed(1)+'" cy="'+y(p[1]).toFixed(1)+'"/>'}).join(''):'')});
@@ -130,7 +133,7 @@ JS = r"""
   var from=Math.max.apply(null,ok.map(function(s){return s.a[0][0]})),late=ok.filter(function(s){return s.a[0][0]===from})[0],first=Math.min.apply(null,ok.map(function(s){return s.a[0][0]}));
   ok.forEach(function(s){var a=s.a.filter(function(p){return p[0]>=from}),z=a[0]&&a[0][1];s.p=z?a.map(function(p){return [p[0],p[1]/z*100]}):[]});
   $('pxs').innerHTML=seg('r',['1y','3y','5y'].map(function(k){return [k,R[k]]}));lines('px',ok,'n',C.length?(wait?'주가를 받는 중…':'주가를 받지 못했습니다.'):'');
-  var miss=S.filter(function(s){return s.a&&s.a.length<=5}).map(function(s){return s.n});$('pxn').textContent=(ok.length?'시작한 날 = 100':'')+(ok.length>1&&from-first>40*DAY?' · '+late.n+' 자료가 시작된 '+new Date(from).toISOString().slice(0,7)+'부터':'')+(miss.length?' · 주가를 못 받은 곳: '+miss.join(', '):'')}
+  var miss=S.filter(function(s){return s.a&&s.a.length<=5}).map(function(s){return s.n});$('pxn').textContent=(ok.length?'처음보다 몇 % 올랐나 · 세로 간격은 비율(두 배가 되면 어디서나 같은 높이)':'')+(ok.length>1&&from-first>40*DAY?' · '+late.n+' 자료가 시작된 '+new Date(from).toISOString().slice(0,7)+'부터':'')+(miss.length?' · 주가를 못 받은 곳: '+miss.join(', '):'')}
  function hist(d){var A=d[F.k==='q'?'q':'a'],m=F.m,k=d.krw;function pv(i,x){for(var j=i-1;j>=0;j--){var g=(Date.parse(x.end)-Date.parse(A[j].end))/DAY;if(g>=350&&g<=380)return A[j]}return null}
   var o=A.map(function(x,i){var v=x.v,r=v.rev,y=null;if(m==='rev'||m==='op'||m==='fcf')y=v[m]==null||!k?null:v[m]*k;else if(m==='rev100')y=r;else if(m==='g'){var p=pv(i,x);y=r!=null&&p&&p.v.rev>0?(r/p.v.rev-1)*100:null}
    else if(m==='inv')y=v.inv!=null&&r>0?v.inv/(r*(F.k==='q'?4:1))*100:null;else{var n=v[{om:'op',gm:'gp',nm:'ni',rdm:'rd'}[m]];y=n!=null&&r>0?n/r*100:null}return [Date.parse(x.end),y]}).filter(function(p){return p[1]!=null});return o.slice(F.k==='q'?-12:-10)}
@@ -138,7 +141,7 @@ JS = r"""
   if(F.m==='rev100'){var ok=S.filter(function(s){return s.p.length>1}),from=Math.max.apply(null,ok.map(function(s){return s.p[0][0]}))-50*DAY;ok.forEach(function(s){s.p=s.p.filter(function(p){return p[0]>=from});var z=s.p[0]&&s.p[0][1];s.p=z>0?s.p.map(function(p){return [p[0],p[1]/z*100]}):[]})}
   $('trs').innerHTML=seg('k',[['q','분기'],['a','연간']])+'<select data-m aria-label="추이에 볼 항목">'+LINES.map(function(x){return '<option value="'+x[0]+'"'+(x[0]===F.m?' selected':'')+'>'+x[1]+'</option>'}).join('')+'</select>';
   lines('tr',S,K[2],!C.length?'':C.some(function(c){return !c.d&&!c.err})?'재무를 받는 중… (처음이면 5~30초)':'이 항목의 자료가 없습니다.');var miss=S.filter(function(s){return s.p.length<2}).map(function(s){return s.n});
-  $('trn').textContent=(K[2]==='krw'?'오늘 환율로 바꾼 원화':F.m==='rev100'?'모두 자료가 있는 첫 칸 = 100':'')+(F.m==='inv'&&F.k==='q'?'분기 매출을 네 배로 본 값':'')+(miss.length&&L.length?' · 자료 없음: '+miss.join(', '):'')}
+  $('trn').textContent=(K[2]==='krw'?'오늘 환율로 바꾼 원화':F.m==='rev100'?'모두 자료가 있는 첫 칸보다 몇 % 늘었나 · 세로 간격은 비율':'')+(F.m==='inv'&&F.k==='q'?'분기 매출을 네 배로 본 값':'')+(miss.length&&L.length?' · 자료 없음: '+miss.join(', '):'')}
  function seg(id,xs){return '<span class="seg">'+xs.map(function(x){var on=F[id]===x[0];return '<button type="button" data-set="'+id+'" data-val="'+x[0]+'" aria-pressed="'+on+'"'+(on?' class="on"':'')+'>'+x[1]+'</button>'}).join('')+'</span>'}
  function draw(){chips();table();price();trend()}
  /* ── 찾기 ── */

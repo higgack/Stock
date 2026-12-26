@@ -273,7 +273,8 @@ def questions(now):
         bad.append(f"마지막 질문이 답을 못 받았습니다({str(rows[0].get('why'))[:80]})")
     elif rows and qa.stale(rows[0]):
         bad.append("마지막 질문이 도중에 멈췄습니다")
-    return now, f"물어본 것 {len(rows)}개", bad
+    lost = [b for r in rows[:1] for b in r.get("bad") or [] if "오류" in b or "시간 초과" in b]
+    return now, f"물어본 것 {len(rows)}개" + (f" · 마지막 답이 못 읽은 자료: {', '.join(lost)[:120]}" if lost else ""), bad
 
 
 def _brief(feed: str):
