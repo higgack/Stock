@@ -24,7 +24,7 @@ def check(out=print) -> int:
             out(f"❓ 원문을 열지 못했습니다({type(exc).__name__}) {x[1]} {x[2]}")
     for tk, name in dict.fromkeys((i.tk, i.name) for i in tl.LINKS if i.tk.endswith((".KS", ".KQ"))):
         real = dart.stock_code_to_name(tk[:6]) if dart else None
-        if real and chain_map.squash(name) not in chain_map.squash(real) and chain_map.squash(real) not in chain_map.squash(name):
+        if real and not chain_map.same_co(name, real):
             bad += 1
             out(f"❌ {tk} 목록 {name} ↔ DART {real}")
     out(f"연결 {len(tl.LINKS)}줄 · 한국·미국 종목 {len(tl.table())}곳 · 어긋남 {bad}")
