@@ -122,7 +122,7 @@ PLANTS = (
     Plant("일본", "무라타 콘덴서 증설", "6981.T", "1조엔", "발표", "2028년 가동"),
 )
 
-_W = r"디스플레이|OLED|LCD|패널|MLCC|콘덴서|기판|PCB|카메라\s*모듈|스마트폰|폴더블|동박|전자부품|FPCB|CCL|display|panel|capacitor|substrate|printed circuit|circuit board|smartphone|foldable|iPhone|component|camera|显示|面板|電子|被動|コンデンサ|部品"
+_W = r"디스플레이|OLED|LCD|패널|MLCC|콘덴서|기판|PCB|카메라\s*모듈|스마트폰|폴더블|동박|전자부품|FPCB|CCL|display|panel|capacitor|substrate|printed circuit|circuit board|smartphone|foldable|iPhone|component|camera|FC-?BGA|\bABF\b|\bHDI\b|패키지|载板|載板|显示|面板|電子|被動|コンデンサ|部品"
 TOPIC = Topic(
     key="ind_parts", emoji="📱", title="디스플레이·전자부품", short="전자부품", unit="분야", db="industry/parts.db", parts=PARTS, cos=COS, claims=CLAIMS,
     about=re.compile(_W, re.I), about_word="디스플레이·전자부품", core=re.compile(_W + r"|증착|힌지|센서|가전|\bTV\b|package|hinge|sensor", re.I),

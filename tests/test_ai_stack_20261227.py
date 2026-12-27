@@ -107,9 +107,9 @@ def test_a_vague_contract_does_not_raise_the_stage(box):
 
 def test_the_middle_needs_five_companies():
     row = lambda y, m="US": {"m": m, "num": ["", 0, "", y, ""] if y != "x" else None}    # noqa: E731
-    assert st.pulse([row(v) for v in (1, 2, 30, 40)]) == {"n": 4, "med": None, "hot": None}
+    assert st.pulse([row(v) for v in (1, 2, 30, 40)]) == {"n": 4, "when": "", "med": None, "hot": None}
     d = st.pulse([row(v) for v in (1, 2, 30, 40, 20, None, "x")] + [row(-50, "KR")])
-    assert d == {"n": 6, "med": 11.0, "hot": 50}
+    assert d == {"n": 6, "when": "", "med": 11.0, "hot": 50}
     assert st.pulse([row(v) for v in (1, 2, 30, 40, 20)] + [row(-50, "KR")], "US")["med"] == 20
 
 

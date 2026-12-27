@@ -162,7 +162,7 @@ def places(n: int = 6) -> list[dict]:
     for cc, v in q.items():
         a, b = (sum(v.get(back(ym, o + i), 0) for i in range(3)) for o in (0, 12))
         if a:
-            out.append({"n": names.get(cc, cc), "v": a, "y": pct(a, b), "sh": round(a / tot[0] * 100, 1), "was": round(b / tot[1] * 100, 1) if tot[1] else None})
+            out.append({"n": names.get(cc, cc), "ym": ym, "v": a, "y": pct(a, b), "sh": round(a / tot[0] * 100, 1), "was": round(b / tot[1] * 100, 1) if tot[1] else None})
     return sorted(out, key=lambda r: -r["v"])[:n]
 
 

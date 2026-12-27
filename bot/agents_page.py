@@ -6,6 +6,7 @@ import html
 from bot import agents as ag
 from bot import chain_page as cp
 from bot.feed_health import last, note
+from bot.period import JS as PERIOD_JS
 
 PAGE = "agents.html"
 e = html.escape
@@ -36,17 +37,18 @@ JS = r"""
 var D=JSON.parse(document.getElementById('data').textContent),S={m:'',p:'',tab:'co'},$=function(i){return document.getElementById(i)};
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function pct(v){return v==null?'<span class="flat">—</span>':'<span class="'+(v>0?'up':v<0?'down':'flat')+'">'+(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1)+'%</span>'}
+//PERIOD
 function ym(m){return m.slice(2,4)+'년 '+(+m.slice(5))+'월'}
 function part(k){return D.parts[k]||k.replace(/^new:/,'')}
 function vis(){return D.cos.filter(function(c){return (!S.m||(S.m==='ETC'?c.m!=='KR'&&c.m!=='US':c.m===S.m))&&(!S.p||c.a.some(function(a){return a[1].p===S.p}))})}
 function chk(x){return x.ok===1||x.q?'':x.ok===2?' · 원문을 자동으로 열지 못해 대조하지 못했습니다':' · 원문 대조 전'}
 function line(a){var x=a[1];return '<div class="row"><b>'+esc(a[0])+'</b> <span class="vd '+esc(x.s)+'">'+esc(D.st[x.s])+'</span> <small>'+esc(part(x.p))+' · '+ym(x.ym)+(x.old?' · 1년 넘은 소식':'')+chk(x)+'</small><p>'+esc(x.x)+' <a class="link" target="_blank" rel="noopener noreferrer" href="'+esc(x.u)+'">원문</a></p>'+(x.gone?'<p class="gone">'+esc(D.st[x.gone[0]])+' '+ym(x.gone[1])+' — '+esc(x.gone[2])+'</p>':'')+'</div>'}
-function cos(){var a=vis();return a.length?'<div class="card"><div class="scroll"><table><thead><tr><th>회사</th><th>에이전트</th><th class="g">붙어 있는 에이전트</th><th class="k">매출 전년비</th></tr></thead><tbody>'+a.map(function(c){return '<tr class="pick" data-c="'+esc(c.t)+'"><td class="nm"><button type="button" class="link">'+esc(c.n)+'</button><small>'+esc(c.w)+'</small></td><td><span class="cnt">'+c.a.length+'</span><small>쓰는 중 '+c.live+'</small></td><td class="g">'+c.a.map(function(x){return '<span class="ch'+(x[1].s==='sales'?' on':'')+'">'+esc(x[0])+'</span>'}).join('')+'</td><td class="k">'+(c.num?pct(c.num[3])+'<small>'+esc(c.num[0])+'</small>':'<span class="flat">—</span>')+'</td></tr>'}).join('')+'</tbody></table></div></div>':'<p class="empty">해당하는 회사가 없습니다.</p>'}
+function cos(){var a=vis();return a.length?'<div class="card"><div class="scroll"><table><thead><tr><th>회사</th><th>에이전트</th><th class="g">붙어 있는 에이전트</th><th class="k">매출 전년비<small>1년 전 같은 분기 대비</small></th></tr></thead><tbody>'+a.map(function(c){return '<tr class="pick" data-c="'+esc(c.t)+'"><td class="nm"><button type="button" class="link">'+esc(c.n)+'</button><small>'+esc(c.w)+'</small></td><td><span class="cnt">'+c.a.length+'</span><small>쓰는 중 '+c.live+'</small></td><td class="g">'+c.a.map(function(x){return '<span class="ch'+(x[1].s==='sales'?' on':'')+'">'+esc(x[0])+'</span>'}).join('')+'</td><td class="k">'+(c.num?pct(c.num[3])+'<small>'+esc(ql(c.num[0]))+'</small>':'<span class="flat">—</span>')+'</td></tr>'}).join('')+'</tbody></table></div></div>':'<p class="empty">해당하는 회사가 없습니다.</p>'}
 function byAgent(){var m={},a=vis();a.forEach(function(c){c.a.forEach(function(x){if(!S.p||x[1].p===S.p)(m[x[0]]=m[x[0]]||[]).push([c,x[1]])})});
  var k=Object.keys(m).sort(function(x,y){return m[y].length-m[x].length||(x<y?-1:1)});
  return k.length?'<div class="gr">'+k.map(function(n){return '<div class="card"><div class="hd"><h2>'+esc(n)+'</h2><small class="flat">'+(D.who[n]&&D.who[n]!==n?esc(D.who[n])+' · ':'')+m[n].length+'곳</small></div>'+m[n].sort(function(x,y){return (y[1].s==='sales')-(x[1].s==='sales')}).map(function(x){return '<button type="button" class="ch'+(x[1].s==='sales'?' on':'')+'" data-c="'+esc(x[0].t)+'">'+esc(x[0].n)+' <small>'+esc(part(x[1].p))+'</small></button>'}).join('')+'</div>'}).join('')+'</div>':'<p class="empty">해당하는 연결이 없습니다.</p>'}
 function one(t){var c=D.cos.filter(function(x){return x.t===t})[0];if(!c)return list();
- $('main').innerHTML='<p class="nav"><button type="button" class="link" data-c="">← 목록</button></p><div class="card"><div class="hd"><h2>'+esc(c.n)+'</h2><a class="link" href="lookup/'+encodeURIComponent(c.t)+'">종목 조회 ↗</a></div><p class="note">'+esc(c.t)+' · '+esc(c.w)+(c.num?' · 회사 전체 매출 '+esc(c.num[0])+' 전년비 '+pct(c.num[3]):'')+'</p>'+c.a.map(line).join('')+'</div>'}
+ $('main').innerHTML='<p class="nav"><button type="button" class="link" data-c="">← 목록</button></p><div class="card"><div class="hd"><h2>'+esc(c.n)+'</h2><a class="link" href="lookup/'+encodeURIComponent(c.t)+'">종목 조회 ↗</a></div><p class="note">'+esc(c.t)+' · '+esc(c.w)+(c.num?' · 회사 전체 매출 '+esc(ql(c.num[0]))+' 전년비('+esc(ql(c.num[0],1))+' 대비) '+pct(c.num[3]):'')+'</p>'+c.a.map(line).join('')+'</div>'}
 function list(){function b(k,o){return '<span class="seg">'+o.map(function(x){return '<button type="button" data-k="'+k+'" data-v="'+x[0]+'"'+(S[k]===x[0]?' class="on"':'')+'>'+x[1]+'</button>'}).join('')+'</span>'}
  $('main').innerHTML='<div class="bar3">'+b('tab',[['co','회사별'],['ag','에이전트별']])+b('m',[['','전체'],['KR','한국'],['US','미국'],['ETC','그 밖']])+'<select id="p" aria-label="역할"><option value="">모든 역할</option>'+Object.keys(D.parts).map(function(k){return '<option value="'+esc(k)+'"'+(S.p===k?' selected':'')+'>'+esc(D.parts[k])+'</option>'}).join('')+'</select></div>'+(S.tab==='co'?cos():byAgent())}
 function route(){var m=decodeURIComponent(location.hash.slice(1)).match(/^c=(.+)$/);if(m){one(m[1]);window.scrollTo(0,0)}else list()}
@@ -54,7 +56,7 @@ document.addEventListener('click',function(ev){var b=ev.target.closest('[data-k]
 document.addEventListener('change',function(ev){if(ev.target.id==='p'){S.p=ev.target.value;list()}});
 window.addEventListener('hashchange',route);window.addEventListener('popstate',route);route();
 })();
-"""
+""".replace("//PERIOD\n", PERIOD_JS)
 
 
 def render(d: dict) -> str:

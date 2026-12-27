@@ -17,6 +17,7 @@ from pathlib import Path
 
 from bot.chain_map import KST, RANK, STAGES, Chain, _meta, digest_all, market
 from bot.industry_catalog import Industry, Margin, Price, industries, side
+from bot.period import mostly, span
 
 log = logging.getLogger("bot.industry")
 SCAN_DAYS = (2, 3, 1, 4)          # 화~금으로 나눈다(사용자 2026-12-26 — 월요일은 AI 5단·전문가뷰). 앞의 두 요일이 5개씩이라 공급망 트래커가 있는 화·금을 뒤(4개)에 둔다
@@ -189,15 +190,15 @@ def margins(mg: Margin, got: dict) -> dict | None:
                      "avg": round(statistics.mean(old)) if len(old) >= 36 else None})
     if not any(r["now"] is not None for r in rows):
         return None
-    return {"base": mg.base, "note": mg.note, "ms": ms, "b": b, "ym": ym, "rows": rows, "say": verdict(mg.base, rows)}
+    return {"base": mg.base, "note": mg.note, "ms": ms, "b": b, "ym": ym, "rows": rows, "say": verdict(mg.base, rows, ym)}
 
 
-def verdict(base: str, rows: list[dict]) -> str:
+def verdict(base: str, rows: list[dict], ym: str = "") -> str:
     xs = [r for r in rows if r["avg"] is not None and r["sp"] is not None]
     if len(xs) < MIN_N:
         return "제품 단가를 아직 모으는 중입니다."
     lo = sum(r["sp"] < r["avg"] for r in xs)
-    s = f"{len(xs)}개 제품 가운데 {lo}개의 마진이 2015년 이후 평균보다 좁습니다."
+    s = (f"{ym[2:4]}년 {int(ym[5:])}월 통관 기준 " if ym else "") + f"{len(xs)}개 제품 가운데 {lo}개의 마진이 2015년 이후 평균보다 좁습니다."
     ys = [r for r in xs if r["sp0"] is not None]
     if ys:
         up, dn = max(ys, key=lambda r: r["sp"] - r["sp0"]), min(ys, key=lambda r: r["sp"] - r["sp0"])
@@ -238,19 +239,19 @@ def flows(items: tuple[Price, ...], got: dict) -> dict | None:
             r["c"] = _yoy(roll[-1] / k1, roll[-13] / k0) if k1 and k0 else None
         old = roll[next(i for i, x in enumerate(us) if x):]           # 첫 수출이 있는 달부터 — 앞의 반쪽 석 달은 뺀다
         r["pos"] = round(sum(x < roll[-1] for x in old) / (len(old) - 1) * 100) if len(old) >= 36 else None
-    return {"ms": ms, "ym": ym, "rows": rows, "say": flow_say(rows)}
+    return {"ms": ms, "ym": ym, "rows": rows, "say": flow_say(rows, ym)}
 
 
 def _split(r: dict) -> str:
     return f"{r['n']}({r['y']:+.0f}%, 물량 {r['q']:+.0f}%·단가 {r['c']:+.0f}%)" if r["q"] is not None and r["c"] is not None else f"{r['n']}({r['y']:+.0f}%)"
 
 
-def flow_say(rows: list[dict]) -> str:
+def flow_say(rows: list[dict], ym: str = "") -> str:
     xs = [r for r in rows if r["y"] is not None and not r["imp"]]
     if not xs:
         return "품목별 수출을 아직 모으는 중입니다."
     n = sum(r["d"] > 0 for r in xs)
-    s = f"최근 석 달 수출이 1년 전보다 늘어난 품목은 {len(xs)}개 가운데 {n}개입니다."
+    s = f"{span(ym) if ym else '최근 석 달'} 수출이 1년 전 같은 석 달보다 늘어난 품목은 {len(xs)}개 가운데 {n}개입니다."
     up, dn = max(xs, key=lambda r: r["d"]), min(xs, key=lambda r: r["d"])
     if up["d"] > 0:
         s += f" 금액이 가장 많이 늘어난 것은 {_split(up)}입니다."
@@ -284,7 +285,7 @@ def pulse(d: dict) -> dict:
     ys = [c["num"][3] for c in d["cos"] if c["num"] and c["num"][3] is not None]
     pair = [(c["op"][2], c["op"][3]) for c in d["cos"] if c["op"] and c["op"][3] is not None]
     med = lambda s: round(statistics.median(s), 1) if len(s) >= MIN_N else None          # noqa: E731
-    return {"n": len(d["cos"]), "rev": med(ys), "op": med([a for a, _b in pair]), "op0": med([b for _a, b in pair]), "m": len(pair),
+    return {"n": len(d["cos"]), "when": mostly([c["num"][0] for c in d["cos"] if c["num"] and c["num"][3] is not None]), "rev": med(ys), "op": med([a for a, _b in pair]), "op0": med([b for _a, b in pair]), "m": len(pair),
             "red": sum(a < 0 for a, _b in pair), "red0": sum(b < 0 for _a, b in pair)}
 
 

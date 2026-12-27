@@ -6,6 +6,7 @@ import json
 import logging
 
 from bot import consumer_growth as cg
+from bot.period import JS as PERIOD_JS
 
 log = logging.getLogger("bot.consumer_growth_page")
 PAGE = "consumer_growth.html"
@@ -52,19 +53,20 @@ function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){retur
 function pc(v){return v==null?'<span class="flat">—</span>':'<span class="'+(v>0?'up':v<0?'down':'flat')+'">'+(v>0?'+':'')+v.toFixed(1)+'%</span>'}
 function pp(v){return v==null?'<span class="flat">—</span>':'<span class="'+(v>0?'up':v<0?'down':'flat')+'">'+(v>0?'+':'')+v.toFixed(1)+'%p</span>'}
 function money(v,mk){if(mk==='KR')return v>=1e12?(v/1e12).toFixed(2)+'조원':Math.round(v/1e8).toLocaleString()+'억원';return v>=1e9?'$'+(v/1e9).toFixed(2)+'B':'$'+Math.round(v/1e6).toLocaleString()+'M'}
-function per(r){var a=new Date(+new Date(r.s)+15*864e5).getUTCMonth()+1;return r.ym.slice(2,4)+'년 '+a+'~'+(+r.ym.slice(5))+'월'}
+function per(r){var a=new Date(+new Date(r.s)+15*864e5).getUTCMonth()+1;var y=+r.ym.slice(2,4),m=+r.ym.slice(5);return a>m?(y-1)+'년 '+a+'월~'+y+'년 '+m+'월':y+'년 '+a+'~'+m+'월'}
 function nm(r){return r.axis==='all'?esc(r.c):esc(r.c)+' <b>'+esc(r.n)+'</b>'}
 function spark(r){var a=r.ser.filter(function(x){return x[2]!=null}).slice(-8);if(a.length<2)return '';var y=a.map(function(x){return x[2]}),lo=Math.min.apply(0,y),hi=Math.max.apply(0,y),w=hi-lo||1;
  return '<svg class="sp" viewBox="0 0 90 26" aria-hidden="true"><polyline fill="none" stroke="var(--hot)" stroke-width="1.6" points="'+y.map(function(v,i){return (3+i*84/(y.length-1)).toFixed(1)+','+(23-(v-lo)/w*20).toFixed(1)}).join(' ')+'"/></svg>'}
 function pick(){return R.filter(function(r){return(!F.mk||r.mk===F.mk)&&(!F.cat||r.cat===F.cat)&&(!F.ax||r.axis===F.ax)})}
 function tr(r,why){return '<tr class="pick" data-i="'+R.indexOf(r)+'"><td class="nm">'+nm(r)+(r.how?'<span class="tag">계산</span>':'')+'<small>'+esc(r.tk||'')+' · '+esc(r.cat)+' · '+AX[r.axis]+' · '+per(r)+'</small></td><td class="l">'+spark(r)+'</td><td>'+money(r.v,r.mk)+'</td><td>'+pc(r.y)+'</td><td>'+(why==='all'?pc(r.yp):pp(r.turn))+'</td></tr>'}
-function table(rs,h,why){return '<div class="scroll"><table><thead><tr><th>브랜드·부문</th><th class="l">전년비 추이</th><th>분기 매출</th><th>전년비</th><th>'+h+'</th></tr></thead><tbody>'+rs.map(function(r){return tr(r,why)}).join('')+'</tbody></table></div>'}
+function table(rs,h,why){return '<div class="scroll"><table><thead><tr><th>브랜드·부문</th><th class="l">전년비 추이</th><th>분기 매출</th><th>전년비<small>1년 전 같은 분기 대비</small></th><th>'+h+'</th></tr></thead><tbody>'+rs.map(function(r){return tr(r,why)}).join('')+'</tbody></table></div>'}
 function seg(k,o){return '<span class="seg">'+o.map(function(x){return '<button data-f="'+k+'" data-v="'+x[0]+'"'+(F[k]===x[0]?' class="on"':'')+'>'+x[1]+'</button>'}).join('')+'</span>'}
 var VD={hot:'넓게 확산',up:'성장',price:'값 위주',flat:'제자리',down:'줄어듦','':'통계 없음'},VS=['hot','up','price','flat','down',''];
 function vd(s){return '<span class="vd '+(s||'none')+'">'+VD[s]+'</span>'}
 function lk(c){return '<a class="link" href="lookup/'+encodeURIComponent(c[1])+'">'+esc(c[0])+'</a>'}
 function mon(y){return y?y.slice(2,4)+'년 '+(+y.slice(5))+'월':''}
-function win(e){if(!e)return '';var m=+e.slice(5),a=(m+9)%12+1;return e.slice(2,4)+'년 '+a+'~'+m+'월'}
+//PERIOD
+function win(e){return sp(e)}
 function co1(t){var a=t.cos.filter(function(c){return c[3]&&c[3].y!=null}).sort(function(x,y){return y[3].y-x[3].y})[0];return a?esc(a[0])+' '+pc(a[3].y):''}
 function tcard(t,i,c){var m=t.m,a=m?[(m.own?'한국산 수입 ':'수입 ')+pc(m.g),m.kg==null?'':'물량 '+pc(m.kg),m.of?m.up+'/'+m.of+'개국 증가':'']:[],b=co1(t);if(t.kx)a.push('한국 수출 '+pc(t.kx.g));if(b)a.push(b);if(t.w!=null)a.push('관심 '+pc(t.w));
  return '<div class="tr" data-tr="'+(c?'c':'')+i+'"><h3><span>'+esc(t.n)+'</span>'+(c&&!m?'<span class="vd none">미확인</span>':vd(t.s))+'</h3><div class="nums">'+(a.filter(Boolean).join(' · ')||'<span class="flat">확인된 숫자가 아직 없습니다</span>')+'</div><p>'+esc(t.tr)+'</p><div class="cs">'+t.cos.slice(0,5).map(function(c){return esc(c[0])}).join(' · ')+(t.cos.length>5?' 외 '+(t.cos.length-5):'')+'</div></div>'}
@@ -81,15 +83,15 @@ function prods(){var gs=[];T.pr.forEach(function(p){if(gs.indexOf(p.g)<0)gs.push
  var a=T.pr.filter(function(p){return !F.g||p.g===F.g}).sort(function(x,y){return y.m.g-x.m.g});
  var h='<div class="hd"><small class="flat">'+(T.end?win(T.end)+' · '+T.ccs.length+'개국 수입 · 소비재 전체 평균 '+pc(T.base):'')+'</small><select id="tg" aria-label="분야"><option value="">모든 분야</option>'+gs.map(function(g){return '<option'+(F.g===g?' selected':'')+'>'+esc(g)+'</option>'}).join('')+'</select></div>'+why();
  if(!a.length)return h+'<div class="card"><p class="empty">교역 통계를 처음 받는 중입니다.</p></div>';
- return h+'<div class="card"><div class="scroll"><table><thead><tr><th>품목</th><th>석 달 수입</th><th>전년비</th><th>변화 폭</th><th>물량</th><th>증가한 나라</th><th>한국산 비중</th></tr></thead><tbody>'+a.slice(0,N*2).map(function(p){var m=p.m;return '<tr><td class="nm"><b>'+esc(p.n)+'</b><small>'+esc(p.g)+(p.t?' · '+esc(p.t):'')+'</small></td><td>'+money(m.v,'US')+'</td><td>'+pc(m.g)+'</td><td>'+pp(m.turn)+'</td><td>'+pc(m.kg)+'</td><td>'+(m.of?m.up+'/'+m.of:'—')+'</td><td>'+m.kr.toFixed(1)+'%</td></tr>'}).join('')+'</tbody></table></div>'+(a.length>N*2?'<button class="more" data-more="1">더 보기</button>':'')+'</div>'}
+ return h+'<div class="card"><div class="scroll"><table><thead><tr><th>품목</th><th>수입<small>'+win(T.end)+' 합계</small></th><th>전년비<small>'+sp(T.end,1)+' 대비</small></th><th>변화 폭<small>직전 석 달보다</small></th><th>물량</th><th>증가한 나라</th><th>한국산 비중</th></tr></thead><tbody>'+a.slice(0,N*2).map(function(p){var m=p.m;return '<tr><td class="nm"><b>'+esc(p.n)+'</b><small>'+esc(p.g)+(p.t?' · '+esc(p.t):'')+'</small></td><td>'+money(m.v,'US')+'</td><td>'+pc(m.g)+'</td><td>'+pp(m.turn)+'</td><td>'+pc(m.kg)+'</td><td>'+(m.of?m.up+'/'+m.of:'—')+'</td><td>'+m.kr.toFixed(1)+'%</td></tr>'}).join('')+'</tbody></table></div>'+(a.length>N*2?'<button class="more" data-more="1">더 보기</button>':'')+'</div>'}
 function tchart(s){var W=640,H=210,n=s.length,bw=W/n,mx=Math.max.apply(0,s.map(function(x){return x[1]}))||1,o='';
  s.forEach(function(x,i){var h=x[1]/mx*160;o+='<rect x="'+(i*bw+bw*.15).toFixed(1)+'" y="'+(180-h).toFixed(1)+'" width="'+(bw*.7).toFixed(1)+'" height="'+h.toFixed(1)+'" rx="1.5" fill="var(--bar)"'+(i<n-3?' opacity=".5"':'')+'><title>'+x[0]+' '+money(x[1]*1e6,'US')+'</title></rect>';
   if((n-1-i)%6===0)o+='<text x="'+(i*bw+bw/2).toFixed(1)+'" y="199" text-anchor="'+(i===n-1?'end':'middle')+'" font-size="11" fill="var(--muted)">'+x[0].slice(2).replace('-','.')+'</text>'});
  return '<svg class="chart" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="월별 수입액">'+o+'</svg>'}
 function tdetail(k){var c=k[0]==='c',t=c?T.cand[+k.slice(1)]:T.tr[+k];if(!t)return home();var m=t.m;
  var h='<div class="card"><div class="top"><div><button class="link" data-home="1">← 목록</button><h2>'+esc(t.n)+' '+(c&&!m?'<span class="vd none">미확인</span>':vd(t.s))+'</h2><small>'+esc(t.g)+(c?' · '+esc(t.at)+' 발굴':'')+'</small></div></div>';
- if(m)h+='<div class="stats"><div><small>'+win(T.end)+(m.own?' 한국산 수입':' 수입')+'</small>'+money(m.v,'US')+'</div><div><small>전년비</small>'+pc(m.g)+'</div><div><small>직전 석 달보다</small>'+pp(m.turn)+'</div>'+(m.own?'':'<div><small>물량</small>'+pc(m.kg)+'</div>')+'<div><small>증가한 나라</small>'+m.up+'/'+m.of+'</div><div><small>한국산 비중</small>'+m.kr.toFixed(1)+'% <small>1년 전 '+m.krp.toFixed(1)+'%</small></div></div>';
- if(t.kx)h+='<div class="stats"><div><small>한국 수출 '+win(t.kx.end)+'</small>'+money(t.kx.v,'US')+'</div><div><small>전년비</small>'+pc(t.kx.g)+'</div><div><small>직전 석 달보다</small>'+pp(t.kx.turn)+'</div></div><p class="note">관세청 확정치 · '+esc(t.kx.n.join(', '))+'</p>';
+ if(m)h+='<div class="stats"><div><small>'+win(T.end)+(m.own?' 한국산 수입':' 수입')+'</small>'+money(m.v,'US')+'</div><div><small>전년비('+sp(T.end,1)+' 대비)</small>'+pc(m.g)+'</div><div><small>직전 석 달보다</small>'+pp(m.turn)+'</div>'+(m.own?'':'<div><small>물량</small>'+pc(m.kg)+'</div>')+'<div><small>증가한 나라</small>'+m.up+'/'+m.of+'</div><div><small>한국산 비중</small>'+m.kr.toFixed(1)+'% <small>1년 전 '+m.krp.toFixed(1)+'%</small></div></div>';
+ if(t.kx)h+='<div class="stats"><div><small>한국 수출 '+win(t.kx.end)+'</small>'+money(t.kx.v,'US')+'</div><div><small>전년비('+sp(t.kx.end,1)+' 대비)</small>'+pc(t.kx.g)+'</div><div><small>직전 석 달보다</small>'+pp(t.kx.turn)+'</div></div><p class="note">관세청 확정치 · '+esc(t.kx.n.join(', '))+'</p>';
  h+='<p><b>특징</b> '+esc(t.tr)+'</p><p><b>주의</b> '+esc(t.rk)+'</p>'+(t.url?'<p><b>근거</b> '+t.url.map(function(u,i){return '<a class="link" target="_blank" rel="noopener noreferrer" href="'+esc(u)+'">'+esc(u.split('/')[2])+'</a>'}).join(' · ')+'</p>':'')+'</div>';
  h+='<div class="card"><div class="hd"><h2>관련 회사</h2><small class="flat">최근 분기 매출 · 전년비</small></div><div class="scroll"><table><thead><tr><th>회사</th><th>매출 전년비</th><th>변화 폭</th><th class="l">가장 빠른 부문</th></tr></thead><tbody>'+t.cos.map(function(c){var x=c[3]||{};return '<tr><td class="nm">'+lk(c)+'<small>'+esc(c[2])+'</small><small>'+esc(c[1])+(x.ym?' · '+mon(x.ym)+' 끝난 분기':'')+'</small></td><td>'+pc(x.y)+'</td><td>'+pp(x.turn)+'</td><td class="l">'+(x.seg?esc(x.seg[0])+' '+pc(x.seg[1]):'<span class="flat">—</span>')+'</td></tr>'}).join('')+'</tbody></table></div></div>';
  if(m){h+='<div class="card"><div class="hd"><h2>'+(m.own?'월별 한국산 수입액':'월별 수입액')+'</h2><small class="flat">'+T.ccs.length+'개국 합계</small></div>'+tchart(m.ser)+(m.top.length?'<p class="note">'+(m.g>=0?'가장 많이 늘린 나라':'가장 많이 줄인 나라')+': '+m.top.map(function(x){return esc(x[0])+' '+pc(x[1])}).join(' · ')+'</p>':'')+(m.krg!=null&&!m.own?'<p class="note">이 나라들의 한국산 수입 '+pc(m.krg)+'</p>':'')+'</div>'}
@@ -139,7 +141,7 @@ $('#q').addEventListener('input',function(){var q=this.value.replace(/\s/g,'').t
  b.innerHTML=ts+(a.length?a.map(function(r){return '<button data-i="'+R.indexOf(r)+'"><small>'+esc(r.tk||'')+'</small><span>'+nm(r)+'</span></button>'}).join(''):ts?'':'<p class="empty">찾는 곳이 없습니다.</p>');b.hidden=false});
 window.addEventListener('hashchange',function(){route();window.scrollTo(0,0)});
 route();
-"""
+""".replace("//PERIOD\n", PERIOD_JS)
 
 
 def render(d: dict) -> str:

@@ -192,7 +192,7 @@ def test_the_panel_draws_new_companies_and_news(tmp_path, monkeypatch):
     d = {"n": "z", "lead": "", "src": [], "obj": [{"k": "k", "c": "#fff"}], "parts": [_one(monkeypatch, "m:a=가")]}
     (tmp_path / "p.mjs").write_text("const el={};const $=i=>el[i]=el[i]||{};let heat=false,sel='k';const cur=" + json.dumps(d) + ";const part=k=>cur.parts.find(p=>p.k===k);" + body + ";info();console.log(el.info.innerHTML)")
     h = subprocess.run(["node", str(tmp_path / "p.mjs")], capture_output=True, text=True, check=True).stdout
-    assert h.index("새로 들어온 회사") < h.index("최근 소식") and "26년 9월 · 에이" in h and "원문에서 확인하십시오" in h and "원문 확인 전" in h and "원문을 서버가 못 읽음" in h and "26년 12월 · 축소·지연" in h
+    assert h.index("새로 들어온 회사") < h.index("최근 소식") and "26년 9월 근거 · 에이" in h and "원문에서 확인하십시오" in h and "원문 확인 전" in h and "원문을 서버가 못 읽음" in h and "26년 12월 · 축소·지연" in h
     assert "undefined" not in h and "null" not in h
 
 

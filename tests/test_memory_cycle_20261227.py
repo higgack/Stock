@@ -95,7 +95,7 @@ def _feed(monkeypatch, late=50, early=20):
     s = _s(_g(late, early), n=60)
     monkeypatch.setattr(mc, "exports", lambda: {n: {"usd": {k: v * 1e8 for k, v in s.items()}, "price": s} for _k, n in mc.EXPORTS})
     monkeypatch.setattr(mc, "taiwan", lambda: {"대만 메모리": s, "대만 후공정·테스트": s, "난야": s})
-    monkeypatch.setattr(mc, "places", lambda: [{"n": "대만", "v": 7.9e9, "y": 182.1, "sh": 27.1, "was": 14.9}])
+    monkeypatch.setattr(mc, "places", lambda: [{"n": "대만", "ym": "2026-11", "v": 7.9e9, "y": 182.1, "sh": 27.1, "was": 14.9}])
     monkeypatch.setattr(mc, "early", lambda: {"ym": "2026-12", "d": "1~20일", "v": 2.6e10, "y": 41.2})
 
 

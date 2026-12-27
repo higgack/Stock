@@ -12,6 +12,7 @@ from statistics import median
 from bot.lab_models import MODELS
 from bot.lab_more import MORE
 from bot.lab_shape import CU, DARK, DIE, GLASS, GOLD, GREEN, HOT, MEM, PURPLE, SI, STEEL, WHITE, o
+from bot.period import quarter
 
 
 def chip() -> dict:
@@ -180,7 +181,7 @@ def firms(d: dict, key: str, stage, only: tuple[str, ...] = ()) -> list[dict]:
 
 
 def _row(c: dict, stage) -> dict:
-    return {"n": c["n"], "t": c["t"], "m": c["m"], "s": stage(c["s"]) if c["s"] else "", "y": c["num"][3] if c.get("num") else None}
+    return {"n": c["n"], "t": c["t"], "m": c["m"], "s": stage(c["s"]) if c["s"] else "", "y": c["num"][3] if c.get("num") else None, "q": quarter(c["num"][0]) if c.get("num") else ""}
 
 
 def joined(d: dict, key: str, cos) -> dict[str, str]:

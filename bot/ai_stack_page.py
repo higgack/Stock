@@ -7,6 +7,7 @@ from bot import ai_stack as st
 from bot import chain_page as cp
 from bot.ai_layers import LAYERS
 from bot.feed_health import last, note
+from bot.period import span
 
 HINT = {1: "효성중공업, 메타, VST", 2: "한미반도체, 엔비디아, MU", 3: "LG전자, 아마존, 2382", 4: "네이버, 앤트로픽, SNOW", 5: "엠로, 팔란티어, 에이전트"}
 e = html.escape
@@ -67,18 +68,18 @@ def render(d: dict) -> str:
     cake = "".join(f"<a href='ai_layer{r['no']}.html' style='max-width:{100 - (r['no'] - 1) * 5}%'><span class='no'>{r['no']}</span><span><b>{r['emoji']} {e(r['name'])}</b><small>{e(r['lead'])}</small>"
                    f"<span class='bar' style='display:block'><i style='width:{wide(r['all']['med']):.0f}%'></i></span></span>"
                    f"<span class='r'>{_p(r['all']['med'])}<small>매출·계약 {r['ev']}곳 / {r['cos']}곳</small></span></a>" for r in rows)
-    table = "".join(f"<tr><td class='nm'><b>{r['no']}층 {e(r['name'])}</b><small>{r['all']['n']}곳 숫자</small></td><td>{_p(r['all']['med'])}</td><td>{'—' if r['all']['hot'] is None else str(r['all']['hot']) + '%'}</td><td>{_p(r['kr']['med'])}</td><td>{_p(r['us']['med'])}</td>"
+    table = "".join(f"<tr><td class='nm'><b>{r['no']}층 {e(r['name'])}</b><small>{r['all']['n']}곳 숫자{' · ' + r['all']['when'] if r['all']['when'] else ''}</small></td><td>{_p(r['all']['med'])}</td><td>{'—' if r['all']['hot'] is None else str(r['all']['hot']) + '%'}</td><td>{_p(r['kr']['med'])}</td><td>{_p(r['us']['med'])}</td>"
                     f"<td class='l'>{_p(round(r['all']['med'] - r['was'][1], 1)).replace('%', '%p') if r['was'] else '—'}</td></tr>" for r in rows)
     c = d["capex"]
     scans = "".join(f"<li>{r['no']}층 — {e(r['scan'] or '아직 조사하지 않았습니다')}</li>" for r in rows)
-    cap = "".join(f"<tr><td class='nm'><b>{e(x['n'])}</b><small>{e(x['t'])}</small></td><td>{x['v'] / 1e8:,.0f}억 달러<small>{x['e']}까지 석 달</small></td><td>{_p(x['y'])}</td></tr>" for x in c["rows"])
+    cap = "".join(f"<tr><td class='nm'><b>{e(x['n'])}</b><small>{e(x['t'])}</small></td><td>{x['v'] / 1e8:,.0f}억 달러<small>{span(x['e'])}</small></td><td>{_p(x['y'])}<small>{span(x['e'], 1)} 대비</small></td></tr>" for x in c["rows"])
     cap = (f"<div class='card'><div class='hd'><h2>빅테크 설비투자</h2><small class='flat'>1~3층 매출의 원천</small></div>" + (f"<p class='lead'>전년비를 낼 수 있는 {c['n']}곳 합계 {c['sum'] / 1e8:,.0f}억 달러, {_p(c['y'])}</p>" if c["y"] is not None else "")
            + (f"<div class='scroll'><table><thead><tr><th>회사</th><th>최근 분기</th><th>전년비</th></tr></thead><tbody>{cap}</tbody></table></div>" if cap else "<p class='empty'>아직 받지 못했습니다.</p>") + "</div>")
     news = "".join(f"<div class='card'><div class='hd'><h2>{r['emoji']} {r['no']}층 {e(r['name'])}</h2><a class='link' href='ai_layer{r['no']}.html'>자세히 →</a></div>"
                    + "".join(f"<div class='nw'><span class='vd {x['s']}'>{e(st.STAGES[x['s']])}</span> <a class='link' href='ai_layer{r['no']}.html#c={e(x['t'])}'>{e(x['n'])}</a> <small>{x['ym'][2:4]}년 {int(x['ym'][5:])}월</small><p>{e(x['x'])} <a class='link' target='_blank' rel='noopener noreferrer' href='{e(x['u'])}'>원문</a></p></div>" for x in r["news"])
                    + "</div>" for r in rows)
-    return cp.shell("🎂 AI 5단", (f"<h1>🎂 AI 5단 케이크</h1><p class='sub'>에너지부터 에이전트까지, 돈이 어느 층에서 늘고 있나 · {e(note('ai_stack') if last('ai_stack') else '첫 자동 갱신은 월요일 07:30')}</p>{nav(0)}<p class='lead'><b>{e(_verdict(d['rows']))}</b></p>{GUIDE}<div class='cake'>{cake}</div><p class='sub'>막대 = 매출이 느는 속도 비교(가장 빠른 층이 가득) · 오른쪽 % = 그 층 상장사 매출 전년비의 가운데값</p>"
-                                 f"<div class='card'><div class='hd'><h2>층별 매출 성장</h2><small class='flat'>상장사 매출 전년비의 가운데값</small></div><div class='scroll'><table><thead><tr><th>층</th><th>전체</th><th>+20% 넘는 비중</th><th>한국</th><th>미국</th><th class='l'>4주 전 대비</th></tr></thead><tbody>{table}</tbody></table></div></div>"
+    return cp.shell("🎂 AI 5단", (f"<h1>🎂 AI 5단 케이크</h1><p class='sub'>에너지부터 에이전트까지, 돈이 어느 층에서 늘고 있나 · {e(note('ai_stack') if last('ai_stack') else '첫 자동 갱신은 월요일 07:30')}</p>{nav(0)}<p class='lead'><b>{e(_verdict(d['rows']))}</b></p>{GUIDE}<div class='cake'>{cake}</div><p class='sub'>막대 = 매출이 느는 속도 비교(가장 빠른 층이 가득) · 오른쪽 % = 그 층 상장사의 최근 분기 매출을 1년 전 같은 분기와 견준 가운데값(층마다 언제 분기인지는 아래 표)</p>"
+                                 f"<div class='card'><div class='hd'><h2>층별 매출 성장</h2><small class='flat'>상장사 매출 전년비의 가운데값 · 회사별 최근 분기를 1년 전 같은 분기와 비교</small></div><div class='scroll'><table><thead><tr><th>층</th><th>전체</th><th>+20% 넘는 비중</th><th>한국</th><th>미국</th><th class='l'>4주 전 대비</th></tr></thead><tbody>{table}</tbody></table></div></div>"
                                  f"{cap}<h2>한국·미국 최근 근거</h2>{news}<details class='guide'><summary>이번 주 AI 조사 결과</summary><ul>{scans}</ul></details>"), CSS)
 
 
