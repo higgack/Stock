@@ -184,7 +184,7 @@ def test_quarters_pair_the_same_quarter_a_year_apart(monkeypatch):
 def test_the_pulse_needs_enough_companies_and_both_years():
     co = lambda y, a, b: {"num": ["", 1, "", y, ""], "op": [None, 0, a, b]}           # noqa: E731
     p = ind.pulse({"cos": [co(1.0, -2.0, 3.0), co(2.0, 1.0, 2.0), co(3.0, 5.0, None), co(4.0, 4.0, -1.0), co(5.0, 6.0, 7.0), {"num": None, "op": None}]})
-    assert p == {"n": 6, "rev": 3.0, "op": None, "op0": None, "m": 4, "red": 1, "red0": 1}
+    assert p == {"n": 6, "when": "", "rev": 3.0, "op": None, "op0": None, "m": 4, "red": 1, "red0": 1}
     assert ind.pulse({"cos": [co(1.0, float(i), 10.0) for i in range(5)]})["op"] == 2.0
 
 
@@ -293,12 +293,12 @@ def test_the_hub_shows_numbers_news_and_what_is_next(petro):
     fill(petro)
     d = petro.payload(SAT)
     h = page.render_hub([(petro, d, px(), None)])
-    assert "제품 마진(26년 11월)" in h and f"상장사 {len(petro.COS)}곳" in h and f"/{len(petro.COS)}곳" in h and ("준비 중" in h) == bool(SOON) and "href='ind_petro.html#c=011170.KS'" in h
+    assert "<b>제품 마진</b>" in h and f"상장사 {len(petro.COS)}곳" in h and f"/{len(petro.COS)}곳" in h and ("준비 중" in h) == bool(SOON) and "href='ind_petro.html#c=011170.KS'" in h
     n = ind.news(d)
     assert len(n) == 4 and len({x["u"] for x in n}) == 4 and n[0]["ym"] == "2026-12" and {x["t"].endswith((".KS", ".KQ")) or "." not in x["t"] for x in n} == {True}
     more = ind.news(d, 99)
     assert len({x["u"] for x in more}) == len(more) > 15 and not any(x["t"].endswith((".T", ".TW", ".DE", ".SS")) for x in more)
-    assert "제품 마진(" not in page.render_hub([(petro, d, None, None)])
+    assert "<b>제품 마진</b>" not in page.render_hub([(petro, d, None, None)])
 
 
 def test_the_main_menu_has_one_entry():
@@ -401,7 +401,7 @@ def test_growth_is_split_into_volume_and_price():
     assert (a["now"], a["d"], a["y"], a["q"], a["c"], a["pos"]) == (45.0, 15.0, 50.0, 25.0, 20.0, 100)
     assert (b["now"], b["y"], b["q"], b["c"], b["pos"]) == (15.0, -50.0, -50.0, 0.0, 0) and b["u"][-1] == 5.0 and b["w"][-1] == 10.0
     assert i["imp"] == 1 and z["now"] is None and z["u"] == [] and d["ym"] == "2026-11" and len(a["u"]) == len(d["ms"])
-    assert d["say"] == "최근 석 달 수출이 1년 전보다 늘어난 품목은 2개 가운데 1개입니다. 금액이 가장 많이 늘어난 것은 가(+50%, 물량 +25%·단가 +20%)입니다. 가장 많이 줄어든 것은 나(-50%, 물량 -50%·단가 +0%)입니다."
+    assert d["say"] == "26년 9~11월 수출이 1년 전 같은 석 달보다 늘어난 품목은 2개 가운데 1개입니다. 금액이 가장 많이 늘어난 것은 가(+50%, 물량 +25%·단가 +20%)입니다. 가장 많이 줄어든 것은 나(-50%, 물량 -50%·단가 +0%)입니다."
 
 
 def test_a_product_missing_the_new_month_is_not_a_fall():
@@ -440,12 +440,14 @@ def test_the_export_page_draws_and_switches(auto):
     assert "전기차 수입" in imp and "월 수입액" in imp and "수입 <b>" in imp and whole.count('class="pxs"') == 143 and "15년 1월" in move
     assert "새로 짓거나 바꾸는 공장" in cap and "만대/년" in cap and "+20" in cap and "국내 설비" not in cap
     assert "이 분야 품목의 수출" in bat and bat.count("data-x=") == 2
+    for h in (a, bat):                                            # 언제 숫자인지(사용자 2026-12-27) — 전체 표와 분야 안 표 둘 다
+        assert "26년 9~11월 합계를 25년 9~11월과 비교" in h and "전년비<small>25년 9~11월 대비" in h and "금액(백만$)<small>26년 9~11월 합계" in h
     assert "물량</b>(무게)" in html and "나프타" not in html.split("<script>")[0]
 
 
 def test_the_hub_compares_industries_in_one_table(auto, petro):
     h = page.render_hub([(petro, petro.payload(SAT), None, None), (auto, auto.payload(SAT), None, aex())])
-    assert h.count("<tbody>") == 1 and h.count("<td class='nm'>") == 2 and "<b>수출(26년 11월)</b>" in h
+    assert h.count("<tbody>") == 1 and h.count("<td class='nm'>") == 2 and "<b>수출</b> 26년 9~11월 수출이" in h
 
 
 def test_the_daily_check_covers_exports(auto, monkeypatch):

@@ -45829,7 +45829,7 @@ def _memory_cycle_html() -> str:
     s = {mc.back("2026-11", i): 100.0 * (1.02 ** (60 - i)) for i in range(60)}
     q = [(mc.back("2026-09", 3 * i), "26.3Q", 100.0, 40.0, 50.0) for i in range(6)]
     with tempfile.TemporaryDirectory() as d, patch.object(mc, "db_path", lambda: Path(d) / "m.db"), patch.object(mc, "exports", lambda: {n: {"usd": s, "price": s} for _k, n in mc.EXPORTS}), \
-            patch.object(mc, "taiwan", lambda: {"대만 메모리": s}), patch.object(mc, "places", lambda: [{"n": "대만", "v": 7e9, "y": 1.0, "sh": 27.1, "was": 14.9}]), patch.object(mc, "early", lambda: None):
+            patch.object(mc, "taiwan", lambda: {"대만 메모리": s}), patch.object(mc, "places", lambda: [{"n": "대만", "ym": "2026-11", "v": 7e9, "y": 1.0, "sh": 27.1, "was": 14.9}]), patch.object(mc, "early", lambda: None):
         con = mc.connect()
         mc.pull(con, now=__import__("datetime").datetime.now(mc.KST), get=lambda t: q)
         con.close()

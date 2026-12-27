@@ -231,6 +231,7 @@ th button{border:0;background:none;color:inherit;font:inherit;cursor:pointer;pad
 td{padding:7px 6px;text-align:right;border-bottom:1px solid var(--row);font-variant-numeric:tabular-nums;white-space:nowrap}
 th:first-child,td:first-child{text-align:left}td.l,th.l{text-align:left}td.w{white-space:normal;min-width:260px;color:var(--muted);font-size:12.5px;text-align:left}
 td.g,th.g{text-align:left;white-space:normal;min-width:260px}.lk{margin-bottom:5px}.k{white-space:nowrap}tr.mark{background:var(--sel)}
+th small{display:block;font-size:11px;font-weight:400;line-height:1.35}
 td small{display:block;color:var(--muted);font-size:11.5px;line-height:1.35}
 tr.pick{cursor:pointer}tr.pick:hover{background:var(--sel)}
 .link{border:0;background:none;padding:0;color:var(--accent);font:inherit;cursor:pointer;text-align:left;text-decoration:none}

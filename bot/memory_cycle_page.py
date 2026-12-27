@@ -5,6 +5,7 @@ import html
 
 from bot import chain_page as cp
 from bot import memory_cycle as mc
+from bot.period import span
 
 PAGE = "memory_cycle.html"
 e = html.escape
@@ -115,7 +116,7 @@ def render(d: dict) -> str:
             cyc += f"<div class='grp'>D램 {e(name)}</div><div class='scroll'><table><thead><tr><th>늘어난 구간</th><th>증가율 꼭대기</th><th>시작부터 꼭대기까지</th><th>꼭대기 뒤 이어진 기간</th></tr></thead><tbody>{body}</tbody></table></div>"
     cyc = f"<div class='card'><div class='hd'><h2>지난 사이클과 견주기</h2></div>{cyc}</div>" if cyc else ""
     pl = "".join(f"<tr><td><b>{e(p['n'])}</b></td><td>{p['v'] / 1e8:,.1f}억 달러</td><td>{_p(p['y'])}</td><td>{p['sh']}%<small>작년 {_n(p['was'], '%')}</small></td></tr>" for p in d["places"])
-    pl = f"<div class='card'><div class='hd'><h2>D램이 가는 나라</h2><small class='flat'>최근 석 달</small></div><div class='scroll'><table><thead><tr><th>나라</th><th>금액</th><th>전년비</th><th>비중</th></tr></thead><tbody>{pl}</tbody></table></div><p class='note'>대만으로 가는 몫에는 AI 칩과 함께 포장될 HBM이 들어 있습니다. 얼마인지는 통계로 나뉘지 않습니다.</p></div>" if pl else ""
+    pl = f"<div class='card'><div class='hd'><h2>D램이 가는 나라</h2><small class='flat'>{span(d['places'][0]['ym'])} 합계를 {span(d['places'][0]['ym'], 1)}과 비교</small></div><div class='scroll'><table><thead><tr><th>나라</th><th>금액</th><th>전년비</th><th>비중</th></tr></thead><tbody>{pl}</tbody></table></div><p class='note'>대만으로 가는 몫에는 AI 칩과 함께 포장될 HBM이 들어 있습니다. 얼마인지는 통계로 나뉘지 않습니다.</p></div>" if pl else ""
     fr = ""
     for f in d["firms"]:
         if "m" not in f:
