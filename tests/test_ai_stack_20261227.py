@@ -174,7 +174,7 @@ def test_the_afternoon_only_finishes_what_failed(box):
 def test_gemini_steps_in_only_in_the_afternoon(box):
     seen = []
     _run(box, ask=lambda p, **k: seen.append(k["backup"]) or ("", "구독 한도가 찼습니다", ""))
-    assert seen == [False] * 5 and "오후 1시 30분에 다시" in st.CHAINS[1].payload(NOW)["scan"]
+    assert seen == [False] * 5 and "다음 자동 실행에서 다시" in st.CHAINS[1].payload(NOW)["scan"]
     _run(box, now=NOW + timedelta(hours=6), ask=lambda p, **k: seen.append(k["backup"]) or ("[]", "", "Gemini"))
     assert seen[5:] == [True] * 5 and "Gemini 가 대신" in st.CHAINS[1].payload(NOW)["scan"]
 
