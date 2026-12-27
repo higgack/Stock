@@ -251,13 +251,36 @@ def dart_url(i: str) -> str:
     return f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={i}"
 
 
+UNREAD = "답을 읽지 못함"
+_FIELD = re.compile(r'"(\w+)"\s*:\s*"(.*?)"\s*(?=,\s*"\w+"\s*:|,?\s*\})', re.S)
+
+
 def rows_of(text: str) -> list | None:
-    m = re.search(r"\[.*\]", text or "", re.S)
-    try:
-        xs = json.loads(m.group(0)) if m else None
-    except ValueError:
-        return None
-    return xs if isinstance(xs, list) else None
+    """AI 답에서 JSON 배열. 앞뒤에 설명·인용 번호([1])·출처 링크가 붙어도, 한 건이 깨져도(원문 문장 속 따옴표 등) 나머지는 읽는다. 하나도 못 읽으면 None."""
+    text, dec = text or "", json.JSONDecoder(strict=False)       # strict=False — 문장 속 줄바꿈을 받는다
+    best = None
+    for m in re.finditer(r"\[", text):
+        try:
+            xs = dec.raw_decode(text, m.start())[0]
+        except ValueError:
+            continue
+        if xs and all(isinstance(x, dict) for x in xs) and len(xs) > len(best or []):
+            best = xs
+    if best:
+        return best
+    if "{" not in text:
+        return [] if re.search(r"\[\s*\]", text) else None        # 찾은 것이 없다는 답
+    out, at = [], 0
+    while (at := text.find("{", at)) >= 0:                       # 배열째로는 못 읽는다 — 한 건씩
+        try:
+            x, at = dec.raw_decode(text, at)
+        except ValueError:
+            end = text.find("{", at + 1)
+            end = len(text) if end < 0 else end
+            x, at = {k: v.replace('\\"', '"').replace("\\n", " ") for k, v in _FIELD.findall(text[at:end])}, end
+        if isinstance(x, dict) and x:
+            out.append(x)
+    return out or None
 
 
 def ask_ai(prompt: str, *, system: str, label: str, backup: bool) -> tuple[str, str, str]:
@@ -269,11 +292,15 @@ def ask_ai(prompt: str, *, system: str, label: str, backup: bool) -> tuple[str, 
         try:
             with _turn(WAIT_SEC) as mine:                        # Claude 프로세스는 서버에서 한 번에 하나
                 text, why, _m = claude_sub.ask(prompt, system=system, timeout=900, search=True, models=MODELS, label=label) if mine else ("", "다른 작업이 Claude 를 쓰는 중", "")
+                if text and rows_of(text) is None:                   # 조사는 했는데 형식이 아니다 — 다시 검색하지 않고 형식만 고쳐 받는다
+                    log.warning("%s: 답이 JSON 이 아님 — %s", label, re.sub(r"\s+", " ", text)[:300])
+                    text, why, _m = claude_sub.ask("아래 조사 답을 정해진 형식의 JSON 배열로만 옮기십시오. 답에 없는 것은 더하지 말고, 문장과 주소는 글자 그대로 두십시오. 확인된 소식이 없다는 답이면 [] 만 쓰십시오.\n\n"
+                                                   + prompt[prompt.rfind("형식:"):] + "\n\n=== 조사 답 ===\n" + text[:20000], system="요청한 JSON 만 출력합니다.", timeout=300, models=MODELS, label=label)
         except Exception as exc:                                 # noqa: BLE001 — Claude 쪽 문제로 백업까지 막히면 안 된다
             why = f"{type(exc).__name__}: {exc}"
         if rows_of(text) is not None:
             return text, "", "Claude"
-        why = why or "답을 읽지 못함"
+        why = why or UNREAD
         log.warning("%s: Claude 실패 — %s", label, why)
     if not backup:
         return "", why, ""
@@ -281,7 +308,7 @@ def ask_ai(prompt: str, *, system: str, label: str, backup: bool) -> tuple[str, 
     text, miss = call_ai(system + "\n\n" + prompt, model=GEMINI, search=True, thinking=4096, retries=(20,), subsystem="chain_scan")
     if rows_of(text) is not None:
         return text, "", "Gemini"
-    return "", f"Claude: {why[:60]} / Gemini: {(miss or '답을 읽지 못함')[:80]}", ""
+    return "", f"Claude: {why[:60]} / Gemini: {(miss or UNREAD)[:80]}", ""
 
 
 def landing(url: str) -> str:
@@ -463,7 +490,7 @@ class Chain:
     def scan(self, con: sqlite3.Connection, *, now: datetime, ask=None, get=fetch) -> str:
         """실행마다 한 번. 아침에는 구독 한도만, 오후 1시부터는 막히면 Gemini 가 대신한다."""
         last = _meta(con, "scan_at")
-        if last and now - datetime.fromisoformat(last) < GAP:
+        if last and now - datetime.fromisoformat(last) < GAP and UNREAD not in _meta(con, "scan"):     # 답을 못 읽은 것은 기다려도 안 풀린다 — 다음 실행이 바로 다시
             return ""
         _meta(con, "scan_at", now.isoformat())
         known = {cid(c): c for c, _q, _a, _c in self.claims(con)}
@@ -472,7 +499,7 @@ class Chain:
         xs = rows_of(text)
         if xs is None:
             _meta(con, "scan_at", (now - GAP + RETRY).isoformat())     # 한도가 찼거나 답이 깨졌다 — 오후 실행이 다시 한다
-            return _meta(con, "scan", f"{now:%m-%d} 새 근거를 찾지 못했습니다({(why or '답을 읽지 못함')[:140]})" + ("" if backup else " · 오후 1시 30분에 다시 찾습니다"))
+            return _meta(con, "scan", f"{now:%m-%d} 새 근거를 찾지 못했습니다({(why or '답을 읽지 못함')[:140]})" + ("" if backup else " · 다음 자동 실행에서 다시 찾습니다"))
         got, drop = 0, []
         for x in xs[:12]:
             try:

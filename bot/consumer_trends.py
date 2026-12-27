@@ -425,11 +425,11 @@ def scan_prompt(ps: list[dict], today: str) -> str:
 def parse_scan(text: str) -> list[dict]:
     """형식과 근거가 갖춰진 후보만. 하나라도 모자라면 그 후보를 버린다."""
     from urllib.parse import urlparse
-    m = re.search(r"\[.*\]", text, re.S)
-    if not m:
+    from bot.chain_map import rows_of
+    if (xs := rows_of(text)) is None:
         raise ValueError("JSON 배열이 없습니다")
     out = []
-    for x in json.loads(m.group(0)):
+    for x in xs:
         if not isinstance(x, dict):
             continue
         s = {k: str(x.get(k) or "").strip() for k in ("name", "trait", "risk")}
