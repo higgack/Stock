@@ -20823,14 +20823,11 @@ class TestWisereportEarningsSurprise:
         op = parts["other_panes"]
         assert "실적 서프라이즈" in op and "영업이익 컨센서스" in op
         assert "185,098" in op and "572,000" in op and "+8.1%" in op
-        # 최신 분기(2026/03)가 왼쪽 — 사용자 2026-08-03 스크린샷 지적
-        # (2026/03 이 2026/06 보다 왼쪽에 있던 실측 버그) 고정 회귀.
-        assert op.index("2026/03") < op.index("2025/12"), \
-            "최신 기간(2026/03)이 헤더에서 더 왼쪽(먼저)이어야"
-        assert op.index("401,923") < op.index("185,098"), \
-            "영업이익 컨센서스 값도 최신(401,923)이 왼쪽이어야"
-        assert op.index("2026/04/07(연결)") < op.index("2026/01/08(연결)"), \
-            "잠정치 발표일 행도 최신이 왼쪽이어야"
+        # 최근이 오른쪽 — 사용자 2026-12-27("6월 9월로"). 2026-08-03 의 '최신 왼쪽' 계약을 뒤집었다.
+        assert op.index("2025/12") < op.index("2026/03"), "최근 분기가 오른쪽이어야"
+        assert op.index("185,098") < op.index("401,923"), "값도 같은 순서여야"
+        assert op.index("+18.1%") < op.index("+31.4%"), "비율도 같은 순서여야"
+        assert op.index("2026/01/08(연결)") < op.index("2026/04/07(연결)"), "발표일 행도 같은 순서여야"
         # 비-KR 은 미표시
         p2 = d._render_stock_info_html({"ticker": "AAPL", "stock_info": {
             "currency": "USD", "current_price": 200, "recommendation_key": "buy"}})

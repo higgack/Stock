@@ -499,3 +499,67 @@ def test_a_schedule_row_without_a_company_cannot_be_clicked():
     _a, cap, co = json.loads(r.stdout)
     assert cap.count('class="pick"') == sum(bool(p.tk) for p in c.Y.plants) < len(c.Y.plants) and "복제약 값 단계 인하" in cap
     assert "NVO · 덴마크(미국 상장)" in co and "LLY · 미국 ·" in co
+
+
+# ── 2022년에 바뀐 품목번호(사용자 2026-12-27 "2022년 이전은 없는거야?") ───────────
+def _oldcall(asked, old=100, name="8517703000"):
+    def call(kind, q, *, path=None):
+        a, h = q["strtYymm"], q["hsSgn"]
+        asked.append(h)
+        ym, rows = f"{a[:4]}.{a[4:]}", []
+        if h in ("851713", "8524") and a >= "202201":
+            rows = [{"year": ym, "hsCode": h, "statKor": "새것", "expDlr": "100", "expWgt": "10"}]
+        elif h == "851712" and a < "202201":
+            rows = [{"year": ym, "hsCode": h, "statKor": "휴대전화", "expDlr": str(old), "expWgt": "10"}]
+        elif h == "851770" and a < "202201":
+            rows = [{"year": ym, "hsCode": "1", "statKor": "액정 디스플레이", "expDlr": str(old), "expWgt": "10"}, {"year": ym, "hsCode": "2", "statKor": "기타", "expDlr": "9000", "expWgt": "1"}]
+        return rows + ([{"year": "총계", "expDlr": str(sum(int(r["expDlr"]) for r in rows))}] if rows else [])
+    return call
+
+
+def _olddb(p):
+    con = up.connect(p)
+    with con:
+        con.execute("INSERT INTO meta VALUES('latest', '2026-11')")
+    con.close()
+
+
+def test_a_renamed_code_is_joined_to_its_old_number(tmp_path, monkeypatch):
+    p, asked, codes = tmp_path / "e.db", [], [("exp", "851713"), ("exp", "8524")]
+    _olddb(p)
+    monkeypatch.setattr(ef, "call", _oldcall(asked))
+    up.sync(codes, path=p, out=lambda s: None)
+    g = up.read(codes, path=p)
+    assert g[codes[0]]["2015-01"] == (100, 10) and g[codes[1]]["2015-01"] == (100, 10)      # '기타' 는 섞지 않는다
+    m = up.memo(codes, g, path=p)
+    assert "8517.12" in m["851713"] and "이어 붙였습니다" in m["8524"]
+    n = len(asked)
+    up.sync(codes, path=p, out=lambda s: None)
+    assert len(asked) == n                                                                   # 한 번 이으면 다시 받지 않는다
+
+
+def test_an_old_number_of_another_size_is_not_joined(tmp_path, monkeypatch):
+    p, codes = tmp_path / "e.db", [("exp", "8524")]
+    _olddb(p)
+    monkeypatch.setattr(ef, "call", _oldcall([], old=30))
+    up.sync(codes, path=p, out=lambda s: None)
+    g = up.read(codes, path=p)
+    assert min(g[codes[0]]) == "2022-01" and "섞여" in up.memo(codes, g, path=p)["8524"]
+
+
+def test_the_graph_starts_where_the_product_starts(auto):
+    ms = ind._months(ind.FIRST, "2026-11")
+    codes = [ind.side(c) for p in AU.exports for c in p.codes]
+    got = {c: {m: (2_000_000, 1000) for m in ms if m >= "2022-01"} for c in codes}
+    x = ind.flows(AU.exports, got, {codes[0][1]: "22년 1월에 새로 생긴 품목번호라"})
+    assert ms[x["rows"][0]["from"]] == "2022-01"
+    html = page.render_one(auto, auto.payload(SAT), None, x)
+    r = subprocess.run(["node", "-e", NODE], input=json.dumps([html, [["data-f", ["y", "999"]]]]), capture_output=True, text=True, timeout=30)
+    assert r.returncode == 0, r.stderr[-600:]
+    a, whole = json.loads(r.stdout)
+    assert "2022년부터" in a and "2015년부터" not in a and whole.count('class="pxs"') == 59 and "새로 생긴 품목번호" in a
+
+
+def test_every_old_number_belongs_to_a_listed_product():
+    got = {h for s, h in price_codes() if s == "exp"}
+    assert set(up.OLD) <= got and set(up.MOVED) <= got and not set(up.OLD) & set(up.MOVED)
