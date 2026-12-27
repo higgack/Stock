@@ -81,7 +81,7 @@ def test_check_says_when_it_resumes(two, monkeypatch, tmp_path):
     monkeypatch.setattr(f, "maps", lambda: two)
     said = []
     f.check(said.append)
-    assert "돌고 있지 않습니다" in said[-1]
+    assert "돌고 있지 않습니다" in said[-1] and said[-1].endswith("남은 곳: semi, bio")
     f._waiting(NOW, "bio")
     with (tmp_path / "fill_all.lock").open("a+") as fh:
         fcntl.flock(fh, fcntl.LOCK_EX)
@@ -105,7 +105,8 @@ def test_it_rests_before_the_morning_brief(two, monkeypatch):
 
 def test_another_failure_does_not_wait(two, monkeypatch):
     left, _s, asked, slept = _go(two, monkeypatch, [("글이 깨짐", "답을 읽지 못함", "")])
-    assert not left and not slept and len(asked) == 2
+    assert left == ["semi"] and not slept and len(asked) == 2                        # 12-27 까지는 빈 목록이라 24/25 를 '모두 채웠다' 고 했다
+    assert any("⚠️ semi — 이번에 못 했습니다" in x and "답을 읽지 못함" in x for x in _s)
 
 
 def test_every_board_is_covered():
