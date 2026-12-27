@@ -35,3 +35,13 @@ def test_the_script_says_the_same_as_the_server():
 def test_every_page_carries_the_same_words():
     for m in (chain_page, agents_page, consumer_growth_page):
         assert p.JS in m.JS and "//PERIOD" not in m.JS
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
+def test_the_level_reads_without_a_guide():
+    """'위치 100' 은 뜻을 알 수 없었다(사용자 2026-12-27) — 최고·최저·상위·하위로 말한다."""
+    i = chain_page.JS.index("function lvl(")
+    js = chain_page.JS[i:chain_page.JS.index("\n", i)]
+    r = subprocess.run(["node", "-e", js + ";console.log(JSON.stringify([100,84,50,49,0,null].map(lvl)))"], capture_output=True, text=True, check=True).stdout
+    assert [x.rsplit('">', 1)[1].split("<")[0] for x in json.loads(r)] == ["최고", "상위 16%", "상위 50%", "하위 49%", "최저", "—"]
+    assert "위치<small>" not in chain_page.JS and chain_page.JS.count("lvl(r.pos)") == 2
