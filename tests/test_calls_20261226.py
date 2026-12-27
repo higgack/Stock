@@ -251,3 +251,77 @@ def test_the_tab_and_the_search_page_are_wired():
     assert used and not [x for x in used if f".{x}" not in page.CSS and x not in ("cl-no",)]
     from bot.earn_results_page import bar                        # 실적 화면 넷이 같은 탭 줄을 쓴다
     assert "href='calls.html'" in bar("earnings") and "aria-current=page" in page.render() and "'#calls'" in page.JS
+
+
+# ── 컨콜이 열린 날(사용자 2026-12-27) ───────────────────────────────────
+@pytest.mark.parametrize("text,want", [
+    ("<p>The Company's management team will conduct a conference call at 8:00 a.m. Eastern Time on October 29, 2026.</p>", "2026-10-29"),
+    ("Company Inc. will host a conference call today at 5:00 p.m. ET to discuss results.", "2026-10-28"),
+    ("A live webcast begins at 2:00 p.m. PT on Thursday, Oct. 29. A replay of the conference call will be available until November 5, 2026.", "2026-10-29"),
+    ("A replay of the webcast will be available through November 5, 2026.", ""),
+    ("Conference Call Details. Date: Friday, October 30, 2026. Time: 9 a.m.", "2026-10-30"),
+    ("Results for the quarter ended September 30, 2026. The dividend is payable on November 2, 2026.", ""),
+    ("Acme Corp. today announced results and will host a webcast.", ""),
+    ("On Thursday, October 29, 2026, Acme will hold a conference call to review results released on October 28, 2026.", "2026-10-29"),
+    ("The company will hold a conference call to discuss results for the quarter ended September 30, 2026 on October 29, 2026.", "2026-10-29")])
+def test_the_call_day_is_read_from_the_release(text, want):
+    from bot import call_day as cd
+    assert cd.announced("SAN JOSE, Calif. – October 28, 2026 – " + text, date(2026, 10, 28)) == want
+
+
+def test_the_call_day_is_never_guessed_from_the_release_day():
+    from bot import call_day as cd
+    ts = [{"en": "Welcome. Statements speak only as of today, October 29, 2026. "}]
+    seen = []
+    fs = lambda tk, lo, hi: seen.append((lo, hi)) or ("1", [("a", date(2026, 10, 28), "d.htm", True)])     # noqa: E731
+    d = cd.find("SIMO", ts, "2026-09-30", filings=fs, texts=lambda *a: 1 / 0)
+    assert (d["day"], d["rel"], d["how"]) == ("2026-10-29", "2026-10-28", "원문에 적힌 날짜")
+    d = cd.find("SIMO", [{"en": "Results for the quarter ended September 30, 2026. Yesterday's release, dated October 28, 2026."}], "2026-09-30", filings=fs, texts=lambda *a: ["no call here"])
+    assert d["day"] == "" and d["rel"] == "2026-10-28" and "없습니다" in d["why"] and not d.get("retry")
+    d = cd.find("SIMO", [], "2026-09-30", filings=fs, texts=lambda *a: ["", "We will host a webcast on October 29, 2026."])
+    assert d["day"] == "2026-10-29" and "발표문" in d["how"]
+
+    def down(*a):
+        raise OSError("x")
+    assert cd.find("SIMO", [], "2026-09-30", filings=down)["retry"] == 1
+
+
+def test_only_result_filings_in_the_window_are_read(monkeypatch):
+    from bot import call_day as cd
+    from bot import edgar_client as ec
+    rec = {"form": ["8-K", "8-K", "6-K", "8-K"], "filingDate": ["2026-10-30", "2026-10-28", "2026-10-20", "2026-07-28"], "accessionNumber": list("abcd"), "primaryDocument": ["x"] * 4, "items": ["5.02", "2.02,9.01", "", "2.02"]}
+    monkeypatch.setattr(ec, "_ticker_to_cik", lambda t: "0000000001")
+    monkeypatch.setattr(ec, "_submissions", lambda c: {"filings": {"recent": rec}})
+    assert [x[0] for x in cd._filings("X", *cd.window("2026-09-30"))[1]] == ["b", "c"]
+
+    class R:
+        def __init__(self, t):
+            self.text = t
+
+        def json(self):
+            return {"directory": {"item": [{"name": n} for n in ("a-index.htm", "R1.htm", "x.htm", "ex99-1.htm", "logo.jpg")]}}
+    asked = []
+    monkeypatch.setattr(ec, "_get", lambda u, timeout=20: asked.append(u.rsplit("/", 1)[1]) or R(u))
+    cd._texts("0000000001", "1-2", "x.htm")
+    assert asked == ["index.json", "ex99-1.htm", "x.htm"]
+
+
+def test_the_tab_finds_the_day_behind_and_keeps_it(con, monkeypatch):
+    from bot import call_day as cd
+    n = []
+    monkeypatch.setattr(cd, "find", lambda tk, ts, end: n.append((tk, len(ts), end)) or {"day": "2026-10-29", "how": "원문에 적힌 날짜", "rel": "2026-10-28", "why": ""})
+    v = c.view("ACME", now=NOW, get=lambda p: body())
+    assert v["held"] == {} and "day" in v["jobs"]
+    for _ in range(100):
+        if c.held(con, "ACME", "2026Q3"):
+            break
+        time.sleep(.02)
+    v = c.view("ACME", now=NOW, get=lambda p: body())
+    assert v["held"]["day"] == "2026-10-29" and n == [("ACME", 5, "2026-09-30")] and c.shelf()["rows"][0]["day"] == "2026-10-29"
+
+
+def test_a_missing_day_is_asked_again_only_when_it_may_change():
+    now = datetime(2026, 12, 26, tzinfo=c.KST).timestamp()
+    h = {"day": "", "retry": 0, "at": now - 86400}
+    assert c.day_due({}, "2020-03-31", now) and c.day_due(h, "2026-09-30", now) and not c.day_due(h, "2025-09-30", now)
+    assert c.day_due(h | {"retry": 1}, "2025-09-30", now) and not c.day_due(h | {"at": now}, "2026-09-30", now) and not c.day_due(h | {"day": "x"}, "2026-09-30", now)

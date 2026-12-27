@@ -36,6 +36,8 @@ CSS = """
 .cl-x mark{background:#ffd54f;color:#1a1a1a;border-radius:2px}
 .cl-q{flex:1 1 140px;min-width:0;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--fg);font:inherit;font-size:13px;padding:6px 10px}
 .cl-n{font-size:12px;color:var(--fg-soft);line-height:1.65;margin:8px 0 0}
+.cl-day{margin:0 0 12px;font-size:15px;color:var(--fg)}
+.cl-day small{font-size:12px;color:var(--fg-soft);margin-left:4px}
 .cl-n a{color:var(--accent)}
 .cl-warn{color:var(--cl-warn)}
 :root{--cl-warn:#a15c00}
@@ -78,15 +80,20 @@ JS = r"""
    +(av?seg('who',[['all','전체'],['co','회사'],['an','애널리스트']],F.who):'<button type="button" class="cl-btn" data-cldo="again">다시 모으기</button>')
    +'<input class="cl-q" id="cl-find" type="search" placeholder="낱말 찾기" aria-label="이 컨콜에서 낱말 찾기" value="'+esc(F.find)+'"></div>'+fail('ko')
    +'<div class="cl-t" id="cl-t">'+lines()+'</div></div>'}
+ function kd(d){return d.slice(0,4)+'년 '+(+d.slice(5,7))+'월 '+(+d.slice(8,10))+'일('+'일월화수목금토'[new Date(d+'T00:00:00Z').getUTCDay()]+')'}
+ function when(){var h=D.held||{};if(D.src!=='av'||!D.ts.length)return '';
+  if(h.day)return '<p class="cl-day"><b>컨콜 '+kd(h.day)+'</b> <small>현지 날짜 · '+esc(h.how)+(h.rel&&h.rel!==h.day?' · 실적 발표 '+kd(h.rel):'')+'</small></p>';
+  if(run('day'))return '<p class="cl-day"><small>컨콜이 열린 날을 찾는 중…</small></p>';
+  return h.at?'<p class="cl-day"><small>컨콜이 열린 날은 확인하지 못했습니다'+(h.why?'('+esc(h.why)+')':'')+(h.rel?' · 실적 발표 '+kd(h.rel):'')+'</small></p>':''}
  function draw(){var b=$('si-cl-body');if(!b||!D)return;var y=$('cl-t')?$('cl-t').scrollTop:0,typing=document.activeElement&&document.activeElement.id==='cl-find',p=typing?document.activeElement.selectionStart:0;
   b.innerHTML='<div class="cl-bar">'+seg('q',D.qs.map(function(x){return [x.q,x.l,!x.have]}),D.q)+(D.us?seg('src',[['av','원문'],['lib','내 자료']],D.src):'')+'</div>'
    +(D.why?'<p class="cl-n cl-warn">'+esc(D.why)+(D.us&&D.src==='av'&&!D.key?' 무료 키는 alphavantage.co 에서 받아 서버의 .env 에 넣으면 됩니다. 그 전에는 [내 자료]를 눌러 모아 둔 글을 볼 수 있습니다.':'')+'</p>':'')
    +(D.warn?'<p class="cl-n cl-warn">'+esc(D.warn)+'</p>':'')
    +(D.src==='lib'&&D.ts.length?'<p class="cl-n">컨콜 원문이 아니라, 내 RAG·텔레그램·블로그에서 이 회사 이름과 컨콜이 함께 나온 글 '+D.ts.length+'건입니다. 쓴 사람이 잘못 옮겼을 수 있습니다.</p>':'')
-   +'<div class="cl-two">'+brief()+text()+'</div>'
+   +when()+'<div class="cl-two">'+brief()+text()+'</div>'
    +'<p class="cl-n">'+(D.src==='av'?'원문: Alpha Vantage'+(D.end?' · '+esc(D.end.slice(0,7))+' 마감 분기':'')+(D.at?' · 받은 때 '+esc(D.at):'')+' · 오늘 더 받을 수 있는 원문 '+D.left+'건(하루 25건). 흐린 분기는 누르면 받습니다.':'분기 마감 뒤 5~95일 사이에 들어온 글을 찾습니다. 한국은 컨콜 원문을 무료로 주는 곳이 없어 이렇게 모읍니다.'+(D.at?' · 모은 때 '+esc(D.at):''))+' · <a href="'+base()+'calls.html">모든 컨콜에서 낱말 찾기</a></p>';
   if($('cl-t'))$('cl-t').scrollTop=y;if(typing&&$('cl-find')){$('cl-find').focus();$('cl-find').setSelectionRange(p,p)}
-  clearTimeout(tm);if(run('brief')||run('ko'))tm=setTimeout(function(){load(D.q,D.src,true)},5000)}
+  clearTimeout(tm);if(run('brief')||run('ko')||run('day'))tm=setTimeout(function(){load(D.q,D.src,true)},5000)}
  function go(i){F.find='';F.who='all';draw();var u=$('cl-u'+i);if(!u)return;var t=$('cl-t');t.scrollTop=u.offsetTop-t.offsetTop-8;if(t.getBoundingClientRect().top>innerHeight*.7||t.getBoundingClientRect().bottom<80)t.scrollIntoView({block:'start'});
   [].forEach.call(t.querySelectorAll('.cl-hit'),function(x){x.classList.remove('cl-hit')});u.classList.add('cl-hit')}
  function load(q,src,quiet){if(busy||!tkr())return;busy=true;if(!quiet)st('컨콜을 불러오는 중… (처음이면 10~40초)');
@@ -132,7 +139,7 @@ SHELF_JS = r"""
  function load(){var w=q.value.trim();n.textContent='찾는 중…';fetch('api/calls?shelf=1&w='+encodeURIComponent(w),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
   if(!j.ok){n.textContent='불러오지 못했습니다: '+(j.error||'');return}
   n.textContent=j.n?(w?'‘'+w+'’가 나온 컨콜 '+j.n+'건':'모아 둔 컨콜 '+j.n+'건')+(j.n>j.rows.length?' 중 최근 '+j.rows.length+'건':''):(w?'‘'+w+'’가 나온 컨콜이 없습니다. 미국 원문은 영어 낱말로 찾아 보십시오.':'아직 모아 둔 컨콜이 없습니다. 종목 화면의 컨콜 탭을 열거나, 키를 넣으면 관심·보유 종목부터 채워집니다.');
-  box.innerHTML=j.rows.map(function(r){return '<div class="ci"><a class="link" href="'+url(r)+'"><b>'+esc(r.tk)+'</b></a><small>'+esc(r.l)+(r.src==='lib'?' · 내 자료':'')+(r.h?' · '+r.h+'번':'')+'</small>'+(r.lead?'<p>'+esc(r.lead)+'</p>':'')
+  box.innerHTML=j.rows.map(function(r){return '<div class="ci"><a class="link" href="'+url(r)+'"><b>'+esc(r.tk)+'</b></a><small>'+esc(r.l)+(r.day?' · '+r.day.replace(/-/g,'.')+' 컨콜':'')+(r.src==='lib'?' · 내 자료':'')+(r.h?' · '+r.h+'번':'')+'</small>'+(r.lead?'<p>'+esc(r.lead)+'</p>':'')
    +r.hits.map(function(h){return '<a class="hit" href="'+url(r,h.i)+'">'+esc(h.t)+' <small>'+esc(h.who)+'</small></a>'}).join('')+'</div>'}).join('')}).catch(function(){n.textContent='대시보드 서버가 답하지 않았습니다.'})}
  document.getElementById('f').addEventListener('submit',function(e){e.preventDefault();load()});load()})();
 """

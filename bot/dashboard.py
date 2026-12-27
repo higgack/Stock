@@ -7360,17 +7360,11 @@ def _render_stock_info_html(rec: dict) -> str:
     # 실적 서프라이즈(KR) — WISEreport 어닝서프라이즈(영업이익·당기순이익 ×
     # 컨센서스/잠정치/Surprise/전년동기). mkt.earnings_surprise = 스냅샷 수집분.
     def _es_table(es: dict) -> str:
-        # wisereport_earnings 는 원본(네이버 소스) 순서 그대로 오래된→최신
-        # 오름차순으로 온다 — 표시는 최신이 왼쪽(사용자 2026-08-03 스크린샷
-        # 지적: 2026/03 이 2026/06 왼쪽에 있던 것 fix). 파서/저장 구조는
-        # 그대로 두고(다른 소비처 없음, dashboard.py 렌더 지점 단일) 렌더
-        # 시점에만 역순 적용.
-        periods = list(reversed(es.get("periods") or []))
+        # 원본 순서 그대로 오래된→최신 — 최근이 오른쪽(사용자 2026-12-27, 2026-08-03 의 '최신 왼쪽' 을 뒤집음).
+        periods = list(es.get("periods") or [])
         if not periods:
             return ""
         ncol = len(periods)
-        def _rev(lst):
-            return list(reversed(lst or []))
         def _amt(v):   # 억원
             return f"{v:,.0f}" if isinstance(v, (int, float)) else "—"
         def _pct(v):
@@ -7383,13 +7377,11 @@ def _render_stock_info_html(rec: dict) -> str:
                             for i in range(ncol))
             edge = ' style="border-top:1px solid var(--border-soft)"' if top else ""
             return f'<tr{edge}><td>{esc(label)}</td>{cells}</tr>\n'
-        ann = _rev(es.get("announce") or [])
+        ann = es.get("announce") or []
         ann_cells = "".join(f'<td class="num">{esc(str(ann[i])) if i < len(ann) else "—"}</td>'
                             for i in range(ncol))
         hdr = "".join(f'<th class="num">{esc(p)}</th>' for p in periods)
-        op_raw, ni_raw = es.get("op", {}), es.get("ni", {})
-        op = {k: _rev(v) for k, v in op_raw.items()}
-        ni = {k: _rev(v) for k, v in ni_raw.items()}
+        op, ni = es.get("op", {}), es.get("ni", {})
         return f"""<div class="si-section" style="margin-top:16px">
     <div class="si-section-title">실적 서프라이즈 <span style="font-weight:400;color:var(--fg-soft);font-size:11px">(영업이익·당기순이익 · 단위 억원, %)</span></div>
     <table class="si-table"><thead><tr><th>항목</th>{hdr}</tr></thead><tbody>

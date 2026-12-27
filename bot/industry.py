@@ -215,7 +215,7 @@ def _yoy(a: float, b: float) -> float | None:
     return round((a / b - 1) * 100, 1) if b else None
 
 
-def flows(items: tuple[Price, ...], got: dict) -> dict | None:
+def flows(items: tuple[Price, ...], got: dict, memo: dict | None = None) -> dict | None:
     """최근 석 달 금액을 1년 전과 견주고, 그 차이를 물량(무게)과 단가로 가른다. 달마다 들쭉날쭉해 석 달을 묶는다."""
     ym = max((m for v in got.values() for m in v), default="")
     if not ym:
@@ -223,12 +223,14 @@ def flows(items: tuple[Price, ...], got: dict) -> dict | None:
     ms, rows = _months(FIRST, ym), []
     for p in items:
         src = [got.get(side(c)) or {} for c in p.codes]
-        r = {"k": p.key, "g": p.group, "n": p.name, "p": p.part, "imp": int(p.codes[0].startswith("<")), "u": [], "w": [], "now": None, "d": None, "y": None, "q": None, "c": None, "pos": None}
+        r = {"k": p.key, "g": p.group, "n": p.name, "p": p.part, "imp": int(p.codes[0].startswith("<")), "u": [], "w": [], "now": None, "d": None, "y": None, "q": None, "c": None, "pos": None,
+             "from": 0, "memo": " ".join(dict.fromkeys(memo[c] for c in p.codes if c in (memo or {})))}
         rows.append(r)
         if not any(src):
             continue
         us, ks = ([sum(s.get(m, (0, 0))[i] for s in src) for m in ms] for i in (0, 1))
         r["u"], r["w"] = [round(u / 1e6, 2) for u in us], [round(u / k, 2) if k else None for u, k in zip(us, ks, strict=True)]
+        r["from"] = next((i for i, x in enumerate(us) if x), 0)
         if max(m for v in src for m in v) < ym:                      # 새 달을 아직 못 받은 품목 — 0 으로 읽으면 수출이 끊긴 것처럼 보인다
             continue
         roll = [sum(us[i - 2:i + 1]) for i in range(2, len(us))]
@@ -261,7 +263,12 @@ def flow_say(rows: list[dict], ym: str = "") -> str:
 
 
 def exports(y: Industry) -> dict | None:
-    return flows(y.exports, _read([side(c) for p in y.exports for c in p.codes])) if y.exports else None
+    if not y.exports:
+        return None
+    from trade.unit_price import memo
+    codes = [side(c) for p in y.exports for c in p.codes]
+    got = _read(codes)
+    return flows(y.exports, got, memo(codes, got))
 
 
 def _read(codes: list[tuple[str, str]]) -> dict:

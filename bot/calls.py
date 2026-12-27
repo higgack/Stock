@@ -33,6 +33,7 @@ CAP, KEEP = 25, 8                  # 무료 하루 한도 · 화면에서 누를
 WAIT = 15                          # 분기 마감 뒤 이만큼은 발표 전으로 본다(가장 빠른 회사가 2주쯤)
 DEPTH = 4                          # 남는 횟수로 채우는 지난 분기 수
 AUTO = 6                           # 타이머 한 번에 정리하는 컨콜 수(구독 한도를 아낀다)
+DAYS = 40                          # 타이머 한 번에 날짜를 찾는 컨콜 수(SEC 무료, 한 건에 몇 번 묻는다)
 CHUNK = 9000                       # 번역 한 번에 보내는 글자
 CLAUDE_SEC = 420
 TALK = re.compile(r"컨콜|컨퍼런스\s*콜|어닝\s*콜|실적\s*발표회|earnings call|conference call", re.I)
@@ -54,6 +55,7 @@ CREATE TABLE IF NOT EXISTS call(tk TEXT, q TEXT, src TEXT, fin TEXT, at REAL, n 
 CREATE TABLE IF NOT EXISTS turn(tk TEXT, q TEXT, src TEXT, i INT, who TEXT, title TEXT, en TEXT, ko TEXT, odd INT, url TEXT, PRIMARY KEY(tk, q, src, i));
 CREATE TABLE IF NOT EXISTS brief(tk TEXT, q TEXT, src TEXT, at REAL, j TEXT, engine TEXT, PRIMARY KEY(tk, q, src));
 CREATE TABLE IF NOT EXISTS miss(tk TEXT, q TEXT, at REAL, n INT, PRIMARY KEY(tk, q));
+CREATE TABLE IF NOT EXISTS held(tk TEXT, q TEXT, day TEXT, how TEXT, rel TEXT, why TEXT, retry INT, at REAL, PRIMARY KEY(tk, q));
 CREATE TABLE IF NOT EXISTS req(at REAL);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);""")
     return con
@@ -195,6 +197,29 @@ def turns(con, tk: str, q: str, src: str) -> list[dict]:
                 r["firm"] = m[1].strip()
         out.append(r)
     return out
+
+
+# ── 컨콜이 열린 날 ─────────────────────────────────────────────────────
+def held(con, tk: str, q: str) -> dict:
+    r = con.execute("SELECT day, how, rel, why, retry, at FROM held WHERE tk=? AND q=?", (tk, q)).fetchone()
+    return dict(zip(("day", "how", "rel", "why", "retry", "at"), r, strict=True)) if r else {}
+
+
+def day_due(h: dict, end: str, now: float | None = None) -> bool:
+    """날짜를 찾아볼 때인가 — 못 찾은 것은 최근 분기이거나 서버가 답하지 않았던 때만 하루 뒤 다시."""
+    now = now or time.time()
+    if not h:
+        return True
+    fresh = (datetime.fromtimestamp(now, KST).date() - date.fromisoformat(end)).days < 120
+    return not h["day"] and now - h["at"] > 20 * 3600 and bool(h["retry"] or fresh)
+
+
+def find_day(con, tk: str, q: str, end: str) -> str:
+    from bot import call_day
+    d = call_day.find(tk, turns(con, tk, q, "av"), end)
+    with con:
+        con.execute("INSERT OR REPLACE INTO held VALUES(?,?,?,?,?,?,?,?)", (tk, q, d["day"], d["how"], d["rel"], d["why"], int(d.get("retry", 0)), time.time()))
+    return ""
 
 
 # ── 내 자료에서 컨콜 글 찾기 ─────────────────────────────────────────────
@@ -546,6 +571,9 @@ def view(tk: str, q: str = "", src: str = "", *, now: datetime | None = None, ge
         sd = (con.execute("SELECT said FROM call WHERE tk=? AND q=? AND src=?", (tk, q, src)).fetchone() or ("",))[0]
         if not ts and not why:
             why = ("이 분기 원문이 아직 올라오지 않았습니다. 발표 뒤 며칠 걸릴 수 있습니다." if src == "av" else "이 분기의 컨콜 글을 내 자료에서 찾지 못했습니다.") if q else "찾을 분기가 없습니다"
+        hd = held(con, tk, q) if src == "av" and ts else {}
+        if src == "av" and ts and day_due(hd, ends[q]):                                      # 원문을 먼저 보여 주고 날짜는 뒤에서 찾는다
+            job("day", tk, q, src, lambda c, e=ends[q]: find_day(c, tk, q, e))
         with _LOCK:
             jobs = {k[0]: v for k, v in _JOBS.items() if k[1:] == (tk, q, src)}
         warn = ""
@@ -553,7 +581,7 @@ def view(tk: str, q: str = "", src: str = "", *, now: datetime | None = None, ge
             warn = f"원문은 스스로를 '{label(sd, True) if len(sd) > 2 else sd[-1] + '분기'}'라고 부릅니다. 원천의 분기 이름이 회사와 다를 수 있습니다."
         day = lambda t: datetime.fromtimestamp(t, KST).strftime("%Y-%m-%d %H:%M")                 # noqa: E731
         return {"ok": True, "tk": tk, "q": q, "ql": label(q, is_us(tk)) if q else "", "end": ends.get(q, ""), "src": src, "us": is_us(tk), "key": env_ready(KEY), "left": left(con),
-                "qs": [{"q": x, "l": label(x, is_us(tk)), "have": x in have} for x in sorted(ends, reverse=True)[:10]], "ts": ts, "why": why, "warn": warn,
+                "qs": [{"q": x, "l": label(x, is_us(tk)), "have": x in have} for x in sorted(ends, reverse=True)[:10]], "ts": ts, "why": why, "warn": warn, "held": hd,
                 "at": day(have[q][1]) if q in have else "", "b": json.loads(b[0]) if b else None, "engine": b[1] if b else "", "bat": day(b[2]) if b else "", "jobs": jobs}
 
 
@@ -597,8 +625,8 @@ def shelf(word: str = "") -> dict:
     word = " ".join(str(word or "").split())[:60]
     with closing(connect()) as con:
         rows = []
-        for tk, q, src, fin, at, n, j in con.execute("SELECT c.tk, c.q, c.src, c.fin, c.at, c.n, b.j FROM call c LEFT JOIN brief b USING(tk, q, src) WHERE c.n > 0 ORDER BY c.fin DESC, c.tk"):
-            r = {"tk": tk, "q": q, "l": label(q, is_us(tk)), "src": src, "n": n, "lead": json.loads(j)["lead"] if j else "", "hits": [], "h": 0}
+        for tk, q, src, fin, at, n, j, day in con.execute("SELECT c.tk, c.q, c.src, c.fin, c.at, c.n, b.j, h.day FROM call c LEFT JOIN brief b USING(tk, q, src) LEFT JOIN held h USING(tk, q) WHERE c.n > 0 ORDER BY c.fin DESC, c.tk"):
+            r = {"tk": tk, "q": q, "l": label(q, is_us(tk)), "src": src, "n": n, "day": (day or "") if src == "av" else "", "lead": json.loads(j)["lead"] if j else "", "hits": [], "h": 0}
             if word:
                 like = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
                 hit = con.execute("SELECT i, who, en, ko FROM turn WHERE tk=? AND q=? AND src=? AND (en LIKE ? ESCAPE '\\' OR ko LIKE ? ESCAPE '\\') ORDER BY i", (tk, q, src, like, like)).fetchall()
@@ -673,6 +701,12 @@ def sync(now: datetime | None = None, *, get=_get, sleep=time.sleep, out=print) 
         for tk, w in todo[:AUTO]:
             why = make_brief(con, tk, w, "av")
             out(f"{'❌' if why else '📝'} {tk} {label(w, True)} 정리{': ' + why if why else ''}")
+        days = [(tk, q, e) for tk, q, e in con.execute("SELECT tk, q, fin FROM call WHERE src='av' AND n > 0 ORDER BY fin DESC").fetchall() if day_due(held(con, tk, q), e)]
+        for tk, q, e in days[:DAYS]:
+            find_day(con, tk, q, e)
+        if days:
+            got = con.execute("SELECT count(*) FROM held WHERE day <> ''").fetchone()[0]
+            out(f"📅 컨콜 날짜 {min(len(days), DAYS)}건 찾아봄(남은 {max(0, len(days) - DAYS)}건) · 지금까지 {got}건 확인")
         out(f"대상 {len(tks)}종목 · 받을 것 {len(plan)}건 중 {min(len(plan), room)}건 시도 · 남은 횟수 {left(con)}")
     mark("calls")
     return 1 if bad and not fresh else 0
@@ -686,6 +720,10 @@ def check(out=print) -> int:
     with closing(connect()) as con:
         n, b, k = (con.execute(s).fetchone()[0] for s in ("SELECT count(*) FROM call WHERE src='av'", "SELECT count(*) FROM brief", "SELECT count(*) FROM turn WHERE ko IS NOT NULL"))
         out(f"미국 원문 {n}건 · 정리 {b}건 · 옮긴 발언 {k}개 · 오늘 남은 횟수 {left(con)}/{CAP} · {note('calls')}")
+        r = con.execute("SELECT count(*), sum(h.day <> ''), sum(h.day = '') FROM call c LEFT JOIN held h USING(tk, q) WHERE c.src='av' AND c.n > 0").fetchone()
+        out(f"컨콜 날짜: 확인 {r[1] or 0}건 · 못 찾음 {r[2] or 0}건 · 아직 안 찾아봄 {r[0] - (r[1] or 0) - (r[2] or 0)}건")
+        for why, m in con.execute("SELECT why, count(*) FROM held WHERE day='' GROUP BY why ORDER BY 2 DESC LIMIT 4"):
+            out(f"  못 찾은 이유: {why} {m}건")
         for tk, q, j, e in con.execute("SELECT tk, q, j, engine FROM brief ORDER BY at DESC LIMIT 5"):
             d = json.loads(j)
             xs = d["points"] + d["guide"] + d["risk"] + d["qa"] + d["diff"]
