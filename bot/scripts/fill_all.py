@@ -129,7 +129,7 @@ def again(c) -> None:
 
 def survey(out, items: list, *, redraw, sleep=time.sleep, clock=lambda: datetime.now(KST)) -> list[str]:
     """지도마다 조사 한 번. 한도에 막히면 거기서 멈춰 기다렸다가 막힌 곳부터. 끝내 못 한 이름들."""
-    waits = 0
+    waits, missed = 0, []
     todo = list(items)
     while todo:
         name, c, kw = todo[0]
@@ -153,21 +153,24 @@ def survey(out, items: list, *, redraw, sleep=time.sleep, clock=lambda: datetime
         st, said = state(c, clock())
         if st == "fail" and LIMIT.search(said):
             if waits >= ROUNDS:
-                return [n for n, _c, _k in todo]
+                return missed + [n for n, _c, _k in todo]
             waits += 1
             now = clock()
             until = (resets_at(said, now) or now + timedelta(seconds=WAIT_SEC - 120)) + timedelta(minutes=2)
             if until - now > timedelta(days=1):                  # 주간 한도 — 이 실행으로는 못 기다린다
                 out(f"⏸ Claude 주간 한도가 찼습니다 — {until:%m-%d %H:%M}에 풀립니다")
-                return [n for n, _c, _k in todo]
+                return missed + [n for n, _c, _k in todo]
             out(f"⏸ Claude 구독 한도가 찼습니다 — {until:%m-%d %H:%M}에 {name}부터 잇습니다(남은 {len(todo)}곳)")
             _waiting(until, name)
             sleep((until - now).total_seconds())
             _waiting(None)
             again(c)
             continue
+        if st != "done":                                         # 한도가 아닌 실패 — 넘어가되 '모두 채웠다' 고 하지 않는다
+            missed.append(name)
+            out(f"⚠️ {name} — 이번에 못 했습니다: {said or '오류'}")
         todo.pop(0)
-    return []
+    return missed
 
 
 def run(out=lambda s: print(f"{datetime.now(KST):%m-%d %H:%M} {s}", flush=True)) -> int:
@@ -215,7 +218,8 @@ def check(out=print) -> int:
             say += f" — {datetime.fromisoformat(w['until']):%m-%d %H:%M}까지 기다렸다가 {w['name']}부터 잇습니다"
         except (OSError, ValueError, KeyError):
             pass
-    out(f"이번 주에 조사한 곳 {n}/{len(got)} · {say}")
+    left = [n for n, st, _s in got if st != "done"]
+    out(f"이번 주에 조사한 곳 {n}/{len(got)} · {say}" + (f" · 남은 곳: {', '.join(left)}" if left else ""))
     return int(n < len(got))
 
 
