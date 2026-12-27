@@ -388,3 +388,13 @@ def test_every_page_in_the_group_shows_the_same_tabs(tmp_path, monkeypatch):
     for p, h in got.items():
         bar = re.search(r"<div class='lay'>(.*?)</div>", h, re.S)[1]
         assert re.findall(r"href='([^']+)'", bar) == [q for q, _n in cp.TABS] and f"<a href='{p}' class=on>" in bar and bar.count("class=on") == 1, p
+
+
+def test_the_bar_compares_speed_and_a_shrinking_layer_is_empty(box):
+    """막대 뜻을 화면이 말하고, 매출이 준 층은 는 층처럼 차 있지 않다(사용자 2026-12-27 "게이지는 뭘 말하는거야")."""
+    d = st.overview(NOW)[0]
+    for r, v in zip(d["rows"], (17.4, 45.4, -45.4, None, 22.7)):
+        r["all"] = {**r["all"], "med": v}
+    h = page.render(d)
+    assert re.findall(r"<i style='width:(\d+)%'>", h) == ["50", "0", "0", "100", "38"]      # 5층이 위
+    assert "막대 = 매출이 느는 속도 비교" in h

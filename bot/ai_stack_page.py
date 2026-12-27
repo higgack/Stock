@@ -30,6 +30,8 @@ CSS = """
 
 GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary><ul>
 <li>젠슨 황이 말한 <b>AI 5단 케이크</b>를 그대로 따릅니다. 아래에서부터 에너지 → 칩 → 인프라 → 모델 → 응용입니다. 층을 누르면 분야별 회사와 계약 근거가 나옵니다.</li>
+<li><b>파란 막대</b>는 매출이 느는 속도를 층끼리 견준 것입니다. 가장 빨리 느는 층이 가득 찬 막대이고, 나머지는 그 층의 몇 %인지입니다. 목표를 얼마나 채웠는지가 아니며, 매출이 준 층은 비웁니다.</li>
+<li><b>매출·계약 20곳 / 80곳</b>은 그 층 회사 80곳 가운데 매출이나 계약까지 원문으로 확인된 곳이 20곳이라는 뜻입니다. 막대와는 관계가 없습니다.</li>
 <li><b>매출 가운데값</b>은 그 층 상장사들의 매출 전년비를 줄 세웠을 때 한가운데 값입니다. 회사 전체 매출이라 AI 몫만은 아닙니다. 회사마다 분기 끝나는 때가 달라 한두 분기 차이가 날 수 있습니다.</li>
 <li><b>+20% 넘는 비중</b>이 높으면 몇 곳만이 아니라 층 전체가 좋다는 뜻입니다.</li>
 <li><b>4주 전 대비</b>는 이 화면이 적어 둔 기록과 견준 값입니다. 기록이 쌓이기 전이나 받은 회사 수가 크게 달라졌을 때는 비워 둡니다.</li>
@@ -60,9 +62,10 @@ def _verdict(rows: list[dict]) -> str:
 
 def render(d: dict) -> str:
     rows = sorted(d["rows"], key=lambda r: -r["no"])             # 5층이 위
-    top = max((abs(r["all"]["med"]) for r in rows if r["all"]["med"] is not None), default=0) or 1
+    top = max((r["all"]["med"] or 0 for r in rows), default=0)
+    wide = lambda v: v / top * 100 if v and v > 0 else 0         # noqa: E731 — 준 층은 비운다(는 층과 같은 막대면 는 것으로 읽힌다)
     cake = "".join(f"<a href='ai_layer{r['no']}.html' style='max-width:{100 - (r['no'] - 1) * 5}%'><span class='no'>{r['no']}</span><span><b>{r['emoji']} {e(r['name'])}</b><small>{e(r['lead'])}</small>"
-                   f"<span class='bar' style='display:block'><i style='width:{abs(r['all']['med'] or 0) / top * 100:.0f}%'></i></span></span>"
+                   f"<span class='bar' style='display:block'><i style='width:{wide(r['all']['med']):.0f}%'></i></span></span>"
                    f"<span class='r'>{_p(r['all']['med'])}<small>매출·계약 {r['ev']}곳 / {r['cos']}곳</small></span></a>" for r in rows)
     table = "".join(f"<tr><td class='nm'><b>{r['no']}층 {e(r['name'])}</b><small>{r['all']['n']}곳 숫자</small></td><td>{_p(r['all']['med'])}</td><td>{'—' if r['all']['hot'] is None else str(r['all']['hot']) + '%'}</td><td>{_p(r['kr']['med'])}</td><td>{_p(r['us']['med'])}</td>"
                     f"<td class='l'>{_p(round(r['all']['med'] - r['was'][1], 1)).replace('%', '%p') if r['was'] else '—'}</td></tr>" for r in rows)
@@ -74,7 +77,7 @@ def render(d: dict) -> str:
     news = "".join(f"<div class='card'><div class='hd'><h2>{r['emoji']} {r['no']}층 {e(r['name'])}</h2><a class='link' href='ai_layer{r['no']}.html'>자세히 →</a></div>"
                    + "".join(f"<div class='nw'><span class='vd {x['s']}'>{e(st.STAGES[x['s']])}</span> <a class='link' href='ai_layer{r['no']}.html#c={e(x['t'])}'>{e(x['n'])}</a> <small>{x['ym'][2:4]}년 {int(x['ym'][5:])}월</small><p>{e(x['x'])} <a class='link' target='_blank' rel='noopener noreferrer' href='{e(x['u'])}'>원문</a></p></div>" for x in r["news"])
                    + "</div>" for r in rows)
-    return cp.shell("🎂 AI 5단", (f"<h1>🎂 AI 5단 케이크</h1><p class='sub'>에너지부터 에이전트까지, 돈이 어느 층에서 늘고 있나 · {e(note('ai_stack') if last('ai_stack') else '첫 자동 갱신은 월요일 07:30')}</p>{nav(0)}<p class='lead'><b>{e(_verdict(d['rows']))}</b></p>{GUIDE}<div class='cake'>{cake}</div>"
+    return cp.shell("🎂 AI 5단", (f"<h1>🎂 AI 5단 케이크</h1><p class='sub'>에너지부터 에이전트까지, 돈이 어느 층에서 늘고 있나 · {e(note('ai_stack') if last('ai_stack') else '첫 자동 갱신은 월요일 07:30')}</p>{nav(0)}<p class='lead'><b>{e(_verdict(d['rows']))}</b></p>{GUIDE}<div class='cake'>{cake}</div><p class='sub'>막대 = 매출이 느는 속도 비교(가장 빠른 층이 가득) · 오른쪽 % = 그 층 상장사 매출 전년비의 가운데값</p>"
                                  f"<div class='card'><div class='hd'><h2>층별 매출 성장</h2><small class='flat'>상장사 매출 전년비의 가운데값</small></div><div class='scroll'><table><thead><tr><th>층</th><th>전체</th><th>+20% 넘는 비중</th><th>한국</th><th>미국</th><th class='l'>4주 전 대비</th></tr></thead><tbody>{table}</tbody></table></div></div>"
                                  f"{cap}<h2>한국·미국 최근 근거</h2>{news}<details class='guide'><summary>이번 주 AI 조사 결과</summary><ul>{scans}</ul></details>"), CSS)
 
