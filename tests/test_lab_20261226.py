@@ -213,3 +213,11 @@ def test_the_companies_found_in_the_search_are_on_the_list():
     """부품마다 회사가 한두 곳뿐이던 자리(사용자 2026-12-26 "밸류체인(기업) 을 더 추가할수 있는게 있는지 조사해서")."""
     out = {s["id"]: {p["k"]: p["of"] for p in s["parts"]} for s in lab.payload()}
     assert min(out["cell"].values()) >= 2 and out["cell"]["sep"] >= 4 and out["plane"]["gear"] >= 2 and out["lng"]["house"] >= 2 and out["bio"]["vir"] >= 4 and out["apt"]["elv"] >= 6
+
+
+def test_both_boards_label_the_note_the_same():
+    """분야 화면은 '볼 점', 실험실은 '볼 것' 이었다 — 말이 어색하다는 지적(2026-12-27)으로 한 낱말로 맞췄다."""
+    from bot import chain_page, lab_page
+    for m in (chain_page, lab_page):
+        s = open(m.__file__, encoding="utf-8").read()
+        assert "<b>체크포인트</b>" in s and "<b>볼 " not in s

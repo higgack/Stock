@@ -2,7 +2,9 @@
 
 현대홈쇼핑·신세계푸드가 2026년 7월 전후 모회사의 주식교환으로 상장이 끝났는데 목록에 그대로 남아 있었다. 회사 이름과 코드는 DART 에 계속
 남으므로 이름 대조(`chain_map.wrong_names`)로는 못 잡는다. 증권사 목표가가 날마다 저장하는 전 종목 종가(한국 KRX · 미국 나스닥 표)에
-없거나 열흘 넘게 멈춘 종목을 고른다. 새로 받는 것은 없다. 일본·유럽 등 다른 시장은 그런 표가 없어 보지 못한다.
+없거나 열흘 넘게 멈춘 종목을 고른다. 일본·유럽 등 다른 시장은 그런 표가 없어 보지 못한다.
+거래정지(회생 신청·실질심사) 종목도 그 표에 없다 — 상장은 그대로라 지우면 안 되므로 KIS 종목 마스터의 거래정지 표시로 가른다
+(`sort_out`, 2026-12-27 대동·엔켐·크라우드웍스를 '상장이 끝났다' 고 적었던 일).
 """
 from __future__ import annotations
 
@@ -48,8 +50,8 @@ def _split(tk: str) -> tuple[str, str] | None:
     return ("us", tk.replace(".", "-")) if re.fullmatch(r"[A-Z]{1,5}([.-][A-Z])?", tk) and not _OTC.fullmatch(tk) else None
 
 
-def gone(con: sqlite3.Connection, who=None) -> tuple[list[str], list[str], int]:
-    """(상장이 끝난 것으로 보이는 회사, 판정하지 못한 시장, 대조한 회사 수)."""
+def gone(con: sqlite3.Connection, who=None) -> tuple[list[tuple[str, str]], list[str], int]:
+    """([(티커, 시세가 없는 회사)], 판정하지 못한 시장, 대조한 회사 수)."""
     px = {m: dict(con.execute("SELECT tk, d FROM px WHERE m=?", (m,))) for m in FULL}
     lo, skip = {}, []
     for m, t in (("kr", "한국"), ("us", "미국")):
@@ -66,5 +68,24 @@ def gone(con: sqlite3.Connection, who=None) -> tuple[list[str], list[str], int]:
         n += 1
         d = px[at[0]].get(at[1])
         if not d or d < lo[at[0]]:
-            bad.append(f"{name}({tk}, {'·'.join(sorted(where))}{', 마지막 시세 ' + d if d else ''})")
+            bad.append((tk, f"{name}({tk}, {'·'.join(sorted(where))}{', 마지막 시세 ' + d if d else ''})"))
     return bad, skip, n
+
+
+def sort_out(bad: list[tuple[str, str]], snap=None) -> tuple[list[str], list[str], list[str]]:
+    """시세가 없는 회사 → (상장이 끝난 것으로 보임, 거래정지, 못 가름). 한국만 마스터가 답한다 — 못 받았거나 표시를 못 읽으면 못 가름."""
+    kr = [tk for tk, _s in bad if tk.endswith((".KS", ".KQ"))]
+    flags, known = {}, False
+    if kr:
+        if snap is None:
+            from bot.kr_stock_flags import snapshot
+            snap = snapshot(cache_only=False, write=False)
+        flags, known = snap["flags"], snap["n"] > 0
+    end, halt, unsure = [], [], []
+    for tk, s in bad:
+        if tk not in kr:
+            end.append(s)
+            continue
+        hit = flags.get(tk[:-3]) or {}
+        (halt if hit.get("거래정지") is True else unsure if not known or "거래정지" in hit else end).append(s)
+    return end, halt, unsure
