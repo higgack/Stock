@@ -35,7 +35,7 @@ COS = _cos("""
 084010.KS|대한제강|Daehan Steel|lng|철근
 104700.KS|한국철강|Kisco|lng|철근
 001430.KS|세아베스틸지주|SeAH Besteel|spc|특수강 봉강
-019440.KS|세아특수강|SeAH Special Steel|spc|냉간 봉강
+058650.KS|세아홀딩스|SeAH Holdings|spc|냉간 봉강(세아특수강) 지주
 306200.KS|세아제강|SeAH Steel|pip trd|강관
 003030.KS|세아제강지주|SeAH Steel Holdings|pip|강관 지주
 005010.KS|휴스틸|Husteel|pip|강관

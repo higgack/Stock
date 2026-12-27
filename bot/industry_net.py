@@ -36,7 +36,6 @@ COS = _cos("""
 307950.KS|현대오토에버|Hyundai AutoEver|sit|현대차 IT
 022100.KS|포스코DX|POSCO DX|sit|공장 자동화
 286940.KS|롯데이노베이트|Lotte Innovate|sit|롯데 IT
-012510.KS|더존비즈온|Douzone|sas|회계·경영 프로그램
 030520.KQ|한글과컴퓨터|Hancom|sas agt|문서 프로그램
 058970.KQ|엠로|Emro|sas|구매 관리
 304100.KQ|솔트룩스|Saltlux|agt pol|AI

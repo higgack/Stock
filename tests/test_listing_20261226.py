@@ -23,13 +23,13 @@ def con():
 
 def test_missing_and_frozen_companies_are_named(con):
     bad, skip, n = L.gone(con, WHO)
-    assert bad == ["사라짐(000002.KQ, 가·나)", "멈춤(000003.KS, 가, 마지막 시세 2026-12-01)", "미국 끝(ZZZ, 나)"] and skip == [] and n == 7
+    assert [s for _t, s in bad] == ["사라짐(000002.KQ, 가·나)", "멈춤(000003.KS, 가, 마지막 시세 2026-12-01)", "미국 끝(ZZZ, 나)"] and skip == [] and n == 7
 
 
 def test_a_short_table_is_not_judged(con):
     con.execute("DELETE FROM px WHERE m='us' AND tk<>'AAA'")
     bad, skip, n = L.gone(con, WHO)
-    assert skip == ["미국(1종목뿐)"] and n == 4 and not any("ZZZ" in b for b in bad)
+    assert skip == ["미국(1종목뿐)"] and n == 4 and not any("ZZZ" in b for _t, b in bad)
 
 
 def test_every_new_board_is_covered():
@@ -37,7 +37,7 @@ def test_every_new_board_is_covered():
     where = set().union(*(w for _n, w in r.values()))
     from bot import industry
     assert {m.T.title for m in industry.ALL.values()} | {"소비 트렌드", "대만 연결", "종목 비교", "소비재 부문"} <= where and len(r) > 1400
-    assert not {"057050.KS", "031440.KS"} & set(r)
+    assert not {"057050.KS", "031440.KS", "012510.KS", "019440.KS"} & set(r)
     assert L._split("BRK.B") == ("us", "BRK-B") and L._split("0126Z0.KS") == ("kr", "0126Z0") and L._split("7203.T") is None
 
 
@@ -52,7 +52,27 @@ def test_the_audit_says_it(tmp_path, monkeypatch, con):
     con.backup(f)
     f.close()
     monkeypatch.setattr(L, "rosters", lambda: WHO)
+    from bot import kr_stock_flags as F
+    calls = []
+
+    def snap(n, flags):
+        monkeypatch.setattr(F, "snapshot", lambda **kw: calls.append(kw) or {"n": n, "flags": flags})
+    snap(2700, {})
     g, s = A.listed_line()
-    assert g == "❌" and "3곳" in s and "사라짐" in s
+    assert g == "❌" and "3곳" in s and "사라짐" in s and "거래정지" not in s
+    assert calls == [{"cache_only": False, "write": False}]        # 점검은 운영 캐시를 쓰지 않는다
+    snap(2700, {"000002": {"거래정지": True}, "000003": {"관리종목": True}})
+    g, s = A.listed_line()
+    assert g == "❌" and "회사 2곳: 멈춤" in s and "거래정지 1곳은 상장이 그대로라 남겨 둠: 사라짐" in s
+    kr = {k: v for k, v in WHO.items() if k != "ZZZ"}
+    monkeypatch.setattr(L, "rosters", lambda: kr)
+    snap(2700, {"000002": {"거래정지": True}, "000003": {"거래정지": True}})
+    g, s = A.listed_line()
+    assert g == "✅" and "거래정지 2곳" in s
+    for n, fl in ((0, {}), (2700, {"000002": {"거래정지": None}, "000003": {"거래정지": None}})):
+        snap(n, fl)                                                # 표를 못 받았거나 표시를 못 읽으면 지우라고 하지 않는다
+        g, s = A.listed_line()
+        assert g == "❓" and "못 가른 2곳" in s
+    calls.clear()
     monkeypatch.setattr(L, "rosters", lambda: {k: WHO[k] for k in ("000001.KS", "AAA")})
-    assert A.listed_line()[0] == "✅"
+    assert A.listed_line()[0] == "✅" and not calls                 # 시세가 다 있으면 상태 표를 묻지 않는다

@@ -427,11 +427,16 @@ def listed_line() -> tuple[str, str]:
             con.close()
     except (FileNotFoundError, sqlite3.OperationalError):
         return "❓", "상장 여부 — 전 종목 시세를 아직 받지 않았습니다"
-    if bad:
-        return "❌", f"상장 여부 — 상장이 끝난 것으로 보이는 회사 {len(bad)}곳: {' · '.join(bad)} — 목록에서 빼거나 합병된 회사로 바꿀 것"
+    end, halt, unsure = listing.sort_out(bad)
+    kept = f" · 거래정지 {len(halt)}곳은 상장이 그대로라 남겨 둠: {' · '.join(halt)}" if halt else ""
+    kept += f" · 거래정지인지 상장이 끝났는지 못 가른 {len(unsure)}곳(종목 상태 표를 못 받음): {' · '.join(unsure)}" if unsure else ""
+    if end:
+        return "❌", f"상장 여부 — 상장이 끝난 것으로 보이는 회사 {len(end)}곳: {' · '.join(end)} — 목록에서 빼거나 합병된 회사로 바꿀 것{kept}"
+    if unsure:
+        return "❓", f"상장 여부 — {n:,}곳 확인{kept}"
     if skip:
-        return "❓", f"상장 여부 — {n:,}곳 확인, 시세 표가 덜 와서 판정하지 않은 시장: {' · '.join(skip)}"
-    return "✅", f"상장 여부 — 한국·미국 회사 {n:,}곳 모두 거래 중(일본·유럽 등은 대조할 표가 없음)"
+        return "❓", f"상장 여부 — {n:,}곳 확인, 시세 표가 덜 와서 판정하지 않은 시장: {' · '.join(skip)}{kept}"
+    return "✅", f"상장 여부 — 한국·미국 회사 {n:,}곳 가운데 상장이 끝난 곳 없음(일본·유럽 등은 대조할 표가 없음){kept}"
 
 
 def main() -> int:

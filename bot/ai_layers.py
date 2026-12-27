@@ -441,7 +441,6 @@ _C5 = _cos("""
 018260.KS|삼성SDS|Samsung SDS;삼성에스디에스|agw|기업용 에이전트 플랫폼
 064400.KS|LG씨엔에스|LG CNS|agw|금융·제조 AI 전환
 058970.KQ|엠로|Emro|agw|구매 업무 에이전트
-012510.KS|더존비즈온|Douzone|agw fin|회계·업무 소프트웨어
 030520.KQ|한글과컴퓨터|Hancom;한컴|agw|문서 AI
 041020.KQ|폴라리스오피스|Polaris Office|agw|문서 AI
 304100.KQ|솔트룩스|Saltlux|agw|기업·공공 에이전트
