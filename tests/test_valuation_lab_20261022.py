@@ -610,3 +610,15 @@ def test_vlab_says_when_snapshot_is_naver_fallback(monkeypatch):
     assert st == 200 and body["ok"], body
     head = body["html"].split("</div>", 1)[0]
     assert "네이버 시세로 채웠습니다" in head
+
+
+def test_tab_order_the_user_asked_for():
+    """사용자 2026-12-27: 10년 재무 → 재무제표 → 분기실적 · 컨콜은 리서치 바로 앞 · 기술 분석 → 기록. 전 시장 같은 순서."""
+    import re
+    for tk in ("AAPL", "005930.KS", "7203.T", "2330.TW", "0700.HK", "600519.SS"):
+        ks = re.findall(r'data-pane="si-(\w+)"', _render(tk)["tabs"])
+        ks = ks[ks.index("overview"):]
+        assert len(ks) == len(set(ks)), ks
+        i = ks.index("longfin")
+        assert ks[i:i + 3] == ["longfin", "financials", "quarterly"], (tk, ks)
+        assert ks[ks.index("research") - 1] == "calls" and ks[-2:] == ["technical", "notes"], (tk, ks)

@@ -7130,15 +7130,15 @@ def _render_stock_info_html(rec: dict) -> str:
   <button type="button" class="si-tab" data-pane="si-consensus">컨센서스</button>
   <button type="button" class="si-tab" data-pane="si-valuation">밸류에이션</button>
 {band_tab}  <button type="button" class="si-tab" data-pane="si-vlab">가치평가 랩</button>
-{quarterly_tab}  <button type="button" class="si-tab" data-pane="si-longfin">10년 재무</button>
+  <button type="button" class="si-tab" data-pane="si-longfin">10년 재무</button>
+{financials_tab}{quarterly_tab}{peers_tab}  <button type="button" class="si-tab" data-pane="si-earnings">실적</button>
   <button type="button" class="si-tab" data-pane="si-calls">컨콜</button>
-{financials_tab}{peers_tab}  <button type="button" class="si-tab" data-pane="si-earnings">실적</button>
   <button type="button" class="si-tab" data-pane="si-research">리서치</button>
   <button type="button" class="si-tab" data-pane="si-holders">주주</button>
 {flow_tab}{disclosure_tab}{risk_tab}  <button type="button" class="si-tab" data-pane="si-news">뉴스</button>
   <button type="button" class="si-tab" data-pane="si-timeline">타임라인</button>
-  <button type="button" class="si-tab" data-pane="si-notes">기록</button>
   <button type="button" class="si-tab" data-pane="si-technical">기술 분석</button>
+  <button type="button" class="si-tab" data-pane="si-notes">기록</button>
 </div>"""
 
     # ── 기업 정보 pane ──────────────────────────────────────────
