@@ -82,6 +82,8 @@ SITES: tuple[Site, ...] = (
     Site("seso report", "seso report", "https://seso.kr/report"),
     # 사용자 2026-12-25: "대시보드랑 Sites 에 모두 추가, 제목은 ramp" — 두 표면 명시라 nav 등재.
     Site("ramp", "ramp", "https://ramp.com/"),
+    # 사용자 2026-12-30: "Sites 랑 Main 대시보드에 추가, 제목은 VLSI Korea" — 두 표면 명시라 nav 등재.
+    Site("VLSI Korea", "VLSI Korea", "https://www.vlsi.kr/ko/"),
 )
 
 
