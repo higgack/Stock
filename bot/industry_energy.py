@@ -49,7 +49,7 @@ COS = _cos("""
 003650.KS|미창석유|Michang Oil|lub|윤활유
 004090.KS|한국석유|Korea Petroleum;한국석유공업|lpg|아스팔트
 XOM|엑슨모빌|ExxonMobil;Exxon|up ref|미국 1위 석유회사
-CVX|셰브런|Chevron|up ref|미국 2위 석유회사
+CVX|셰브론|Chevron|up ref|미국 2위 석유회사
 COP|코노코필립스|ConocoPhillips|up|생산 전문
 OXY|옥시덴털|Occidental|up|미국 셰일
 EOG|EOG리소시스|EOG Resources|up|미국 셰일

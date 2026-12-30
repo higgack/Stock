@@ -950,7 +950,7 @@ def _week_payload(m: str, monday: _date, now: datetime, memo: dict | None = None
     fx = int((last or {}).get("fx_skip") or 0)
     wk["meta"] = (f"받은 날 {len(ok_days)}일 · 종목 {len(rows):,}" +
                   (" · 상대 거래대금 근사 포함" if "approx" in bases else "") +
-                  (f" · 등락 가중에서 뺀 종목(시총 통화가 다르거나 같은 회사의 다른 주식) {fx}" if fx else ""))
+                  (f" · 등락 가중에서 뺀 종목(시총 통화가 다르거나, 같은 회사의 다른 주식이거나, 미국에서는 다른 나라가 주 상장) {fx}" if fx else ""))
     return wk, js
 
 
@@ -965,7 +965,7 @@ def size_rows(m: str, monday: _date, st: dict) -> dict | None:
     # 순위 = 그 주 **첫 거래일** 시총(화면 설명 그대로 — 마지막 날 값이면 그 주 등락이 순위에
     # 섞인다) · 그날 가중 = **그날** 시총의 전일 환산
     items = [it for it in st["stocks"].values()
-             if it["chg"][first] is not None and cap_at(it, first)]
+             if it["chg"][first] is not None and cap_at(it, first) and not it.get("fx")]      # 가중에 안 드는 종목(미국의 TSMC, GOOG)이 '30곳' 의 자리를 차지하지 않게
     items.sort(key=lambda it: -(cap_at(it, first) or 0))
     bands = (("초대형 30", 0, 30), ("31–100위", 30, 100), ("101–500위", 100, 500),
              ("501위 이하", 500, None))
@@ -1015,14 +1015,14 @@ def map_payloads(now: datetime, memo: dict | None = None) -> tuple[dict, dict]:
         hn = _hold_names(m)
         for mm in (mon, mon - timedelta(days=7)):
             wk, js = _week_payload(m, mm, now, memo, hn)
-            need[m] = wk.pop("need")
+            need.setdefault(m, {}).update(wk.pop("need"))      # 이번 주에 처음 들어온 회사는 지난주 목록에 없다
             if not any(c["status"] == "ok" for c in wk["cols"]):
                 continue
             weeks.append(wk)
             js_weeks.append(js)
         pages[m] = {"weeks": weeks}
         jsons[m] = {"market": m, "cur": CURRENCY.get(m, ""), "weeks": js_weeks}
-    _ko_warm([p for m in KO_MARKETS for p in need.get(m) or []][:KO_TOP])
+    _ko_warm([p for m in KO_MARKETS for p in (need.get(m) or {}).items()][:KO_TOP])
     return pages, jsons
 
 

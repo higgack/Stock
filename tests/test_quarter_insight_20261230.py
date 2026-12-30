@@ -34,6 +34,7 @@ def test_profit_quality_signals():
     assert "hollow" in sig(rev=[110, 105, 100], op=[8, 12, 10]) and "hollow" not in sig(rev=[90, 105, 100], op=[8, 12, 10])
     cash = dict(rev=[100, 100, 100], ni=[10, 10, 10], ocf=[-20, 5, 8])
     assert "paper" in sig(**cash, ind="반도체") and "paper" not in sig(**cash, ind="기타금융") and "paper" not in sig(**{**cash, "ocf": [-20, 5, -8]}, ind="반도체")
+    assert "paper" not in sig(**{**cash, "ocf": [-20, 5, None]}, ind="반도체")          # 1년 전을 모르면 '그때는 안 그랬다'고 말하지 않는다
 
 
 def test_record_needs_two_years_and_a_new_high():
@@ -85,8 +86,35 @@ def test_names_already_translated_are_used(tmp_path, monkeypatch):
     for t, n in (("0700.HK", "TENCENT"), ("0001.HK", "CKH")):
         con.execute("INSERT INTO co(id, mk, tk, name, e) VALUES(?,'HK',?,?,'2026-09-30')", (f"HK:{t}", t, n))
         con.execute("INSERT INTO val VALUES(?,'rev','2026-07-01','2026-09-30',5)", (f"HK:{t}",))
-    assert {a["name"] for a in qr.rows(con, "HK")} == {"텐센트", "CKH"}
+    assert {(a["name"], a["org"]) for a in qr.rows(con, "HK")} == {("텐센트", "TENCENT"), ("CKH", "")}
     con.close()
+
+
+@pytest.mark.parametrize("t,no", [("CMOS 이미지센서 신제품", "위탁개발생산(CDMO)"), ("Business Process 개선", "에너지저장장치"), ("오픈소스 플랫폼을 해외 고객에 제공", "식품 수출"), ("김해 공장 증설로 수출 확대", "식품 수출"),
+                                  ("선박 인도 후 생산 재개", "동남아·인도 진출"), ("고객사에 인도하고 신규 라인 가동", "동남아·인도 진출"), ("CUSTOM 제품", "스테이블코인·디지털자산")])
+def test_themes_do_not_match_inside_other_words(t, no):
+    assert no not in {qr.THEMES[i][0] for i in qr.themes([("a", "b", t)])}
+
+
+@pytest.mark.parametrize("t,yes", [("CDMO 수주", "위탁개발생산(CDMO)"), ("ESS용 배터리", "에너지저장장치"), ("북미 ESS 공장", "에너지저장장치"), ("조미김 수출 확대", "식품 수출"), ("인도 첸나이 공장 신축", "동남아·인도 진출"), ("인도에 생산법인 설립", "동남아·인도 진출"), ("인도네시아 라인", "동남아·인도 진출")])
+def test_themes_still_match_the_real_thing(t, yes):
+    assert yes in {qr.THEMES[i][0] for i in qr.themes([("a", "b", t)])}
+
+
+def test_total_stock_is_not_called_finished_goods():
+    y = x(rev=[100, 100, 98], op=[10, 10, 10], inv=[80, 50, None])
+    s = qr.say(y, qr.signals(y))
+    assert "재고가 매출보다 빨리" in s and "완제품" not in s
+    y = x(rev=[100, 100, 98], op=[10, 10, 10], inv=[80, 100, None], util=[80, 70, None])
+    s = qr.say(y, qr.signals(y))
+    assert s.count("가동률") == 1 and "완제품" not in s and "재고가 줄었습니다" in s
+
+
+def test_hong_kong_banks_are_known_as_banks(monkeypatch):
+    from bot import world_sectors as ws
+    monkeypatch.setattr(ws, "stored_dates", lambda m: ["2026-12-30"])
+    monkeypatch.setattr(ws, "load_snapshot", lambda m, d: {"rows": [["HKEX:5", "HSBC", "Finance", "Major Banks", 1, 1, 1, 1, 1, 0]], "labels": {"ind": {"Major Banks": "주요 은행"}, "sec": {}}})
+    assert qr._hk_ind() == {"0005.HK": "Major Banks"} and qr._ko("HK")["Major Banks"] == "주요 은행"
 
 
 def _run(tmp_path, rows, js=""):
@@ -111,7 +139,7 @@ def _many():
     for i in range(48):
         k = i // 6
         out.append({**ROW, "tk": f"{i:06d}", "name": f"회사{i}", "ind": f"업종{k}", "cap": 1e12 - i, "rev": [100 + k * 5 + i % 3, 100, 100], "op": [10 + k - 3, 10, 10], "was": [100, 10], "inv": [50, 40, 40],
-                    "sig": ["sales", "margin", "speed"] if k == 7 else ["hollow", "slow"] if k == 0 else [], "say": f"문장{i}", "th": [3] if i < 4 else [], "filed": "2020-01-01"})
+                    "sig": ["sales", "margin", "cash"] if k == 7 else ["hollow", "slow"] if k == 0 else [], "say": f"문장{i}", "th": [3] if i < 4 else [], "filed": "2020-01-01"})
     return out
 
 
@@ -120,7 +148,7 @@ def test_the_summary_names_the_strongest_and_weakest(tmp_path):
     o = _run(tmp_path, _many())
     s = o["#sum"]
     assert re.search(r"매출이 가장 많이 는 업종은 .*업종7.*가장 약한 업종은 .*업종0", s)
-    assert "좋은 신호만 세 개 넘게 겹친 회사 <b>6곳</b>" in s and 'data-i="000042"' in s and "나쁜 신호가 두 개 넘게 겹친 회사 <b>6곳</b>" in s
+    assert "서로 다른 세 가지 이상에서 좋은 신호만 나온 회사 <b>6곳</b>" in s and 'data-i="000042"' in s and "서로 다른 두 가지 이상에서 나쁜 신호가 나온 회사 <b>6곳</b>" in s
     assert "영업이익이 는 회사는 <b>50%</b>" in s and "좋아진 쪽" in o["#sig"] and "나빠진 쪽" in o["#sig"]
     assert _run(tmp_path, _many()[:3])["#sum"] == ""                                  # 몇 곳뿐이면 '전체가 이렇다'고 말하지 않는다
 
@@ -176,3 +204,97 @@ def test_breadth_country_links_are_readable():
     h = bs.render_page({})
     css = "".join(re.findall(r"<style>(.*?)</style>", h, re.S))
     assert re.search(r"\.bs-ov a\{color:var\(--fg\)", css)
+
+
+# ── 국가별 보드: 종목 구성이 달라진 날끼리는 거래대금을 견주지 않는다 ──
+def test_trading_value_is_compared_only_within_the_same_universe(monkeypatch):
+    from bot import world_sectors as ws
+    ds = [f"2026-12-{i:02d}" for i in range(1, 22)]
+    monkeypatch.setattr(ws, "prev_sessions", lambda m, d, n: ds[:20])
+    monkeypatch.setattr(ws, "load_snapshot", lambda m, d: None)
+    old = {d: {"mkt": {}, "uv": 1} for d in ds[:20]}
+    assert ws.base_aggs("US", ds[20], {**old, ds[20]: {"mkt": {}, "uv": 2}}) is None
+    assert len(ws.base_aggs("US", ds[20], {**old, ds[20]: {"mkt": {}, "uv": 1}})) == 20
+    assert len(ws.base_aggs("JP", ds[20], {d: {"mkt": {}} for d in ds})) == 20
+    monkeypatch.setattr(ws, "load_snapshot", lambda m, d: {"rows": [["NYSE:TSM"]]})
+    assert ws._uni_ver("US", "2026-12-30", {}) == 2 and ws._uni_ver("US", "2026-12-01", {}) == 1
+
+
+def test_names_of_this_weeks_newcomers_are_asked(monkeypatch):
+    from datetime import date, datetime
+
+    from bot import world_sector_pages as wp
+    asked = []
+    monkeypatch.setattr(wp.ws, "MARKETS", ("HK",))
+    monkeypatch.setattr(wp.ws, "latest_monday", lambda m: date(2026, 12, 28))
+    monkeypatch.setattr(wp, "_hold_names", lambda m: {})
+    monkeypatch.setattr(wp, "_week_payload", lambda m, mm, now, memo, hn: ({"need": [("9988.HK", "ALIBABA")] if mm.day == 28 else [("0001.HK", "CKH")], "cols": [{"status": "none"}]}, {}))
+    monkeypatch.setattr(wp, "_ko_warm", asked.extend)
+    wp.map_payloads(datetime(2026, 12, 31))
+    assert asked == [("9988.HK", "ALIBABA"), ("0001.HK", "CKH")]
+
+
+def test_two_name_jobs_do_not_erase_each_other(monkeypatch, tmp_path):
+    from bot import chart_translate as ct
+    from bot import screener
+    monkeypatch.setattr(ct, "_NAME_KR_CACHE", tmp_path / "names_kr.json")
+    monkeypatch.setattr(ct, "_MISS_CACHE", tmp_path / "miss.json")
+    monkeypatch.setattr(ct, "_effective_key", lambda: "k")
+    monkeypatch.setattr(ct, "_log_usage", lambda *a: None)
+
+    def ask(*a, **k):
+        ct._save_name_kr({"1111.TW": "먼저 저장한 이름"})                    # 답을 기다리는 사이 다른 작업이 저장했다
+        return "1. 텐센트", 1, 1
+    monkeypatch.setattr(screener, "_call_pro", ask)
+    assert ct.translate_names_kr([("0700.HK", "TENCENT")]) == {"0700.HK": "텐센트"}
+    assert ct._load_name_kr() == {"1111.TW": "먼저 저장한 이름", "0700.HK": "텐센트"}
+
+
+def test_a_code_of_a_similar_company_is_dropped():
+    from bot import supply_chain_tracker as sc
+    us = {"GM": "General Motors Company Common Stock", "GE": "GE Aerospace Common Stock", "AEIS": "Advanced Energy Industries, Inc.", "MU": "Micron Technology, Inc."}
+    ev = [{"stocks": [{"name": n, "code": c} for n, c in (("General Motors", "GM"), ("General Dynamics", "GM"), ("Advanced Micro Devices", "AEIS"), ("Micron", "MU"))]}]
+    assert sc.check_stocks(ev, None, us) == 2 and [x["code"] for x in ev[0]["stocks"]] == ["GM", "", "", "MU"]
+
+
+def test_a_refused_request_keeps_what_was_received_and_starts_over(tmp_path, monkeypatch):
+    from datetime import datetime
+    monkeypatch.setattr(qr, "db_path", lambda: tmp_path / "q.db")
+    now = datetime(2026, 12, 31, 20, 40, tzinfo=qr.KST)
+    n, urls = [0], []
+
+    def get(url):
+        urls.append(url)
+        n[0] += 1
+        if n[0] == 3:
+            raise ConnectionError("429")
+        return {"data": [{"cik": 1, "start": "2026-07-01", "end": "2026-09-30", "val": 10, "accn": "1-2-3"}]} if url.endswith("CY2026Q3.json") else {}
+    con, uni = qr.connect(), {"AAA": ("Acme", "Machinery", 5e9, "2026-12-30")}
+    say = qr.sync_us(con, now=now, get=get, uni=uni, cik={"AAA": "1"})
+    assert "거절" in say and not qr.meta(con, "us_from")                        # 점검이 '거절' 을 보고 알린다
+    n[0], urls[:] = 99, []
+    qr.sync_us(con, now=now, get=get, uni=uni, cik={"AAA": "1"})
+    assert qr.meta(con, "us_from") and any("CY2024.json" in u for u in urls), "2024년 4분기는 한 해 값에서 나온다"
+    urls.clear()
+    qr.sync_us(con, now=now, get=get, uni=uni, cik={"AAA": "1"})
+    assert not any("CY2024" in u for u in urls)
+    con.close()
+
+
+def test_a_failed_cash_flow_question_is_not_counted_as_asked(tmp_path, monkeypatch):
+    monkeypatch.setattr(qr, "db_path", lambda: tmp_path / "q.db")
+    con = qr.connect()
+    for i in range(8):
+        con.execute("INSERT INTO co VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (f"US:A{i}", "US", f"A{i}", "", "", "", 9 - i, "", "2026-09-30", "", "", "USD", "", "", 0))
+    asked = []
+
+    def get(url):
+        asked.append(url)
+        raise ConnectionError("429")
+    qr.cash_us(con, {f"US:A{i}": i + 1 for i in range(8)}, get=get)
+    assert len(asked) == 5 and not con.execute("SELECT 1 FROM kv WHERE k LIKE 'cash:%'").fetchall()
+    con.close()
+
+
+def test_no_minus_zero_percent():
+    assert [qr._pct0(v) for v in (-0.2, 0.4, -12.6, 26)] == ["0%", "0%", "-13%", "+26%"]
