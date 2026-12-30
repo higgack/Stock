@@ -1,4 +1,4 @@
-"""국가별 섹터 — 5개국(KR·US·JP·TW·CN) 전 종목의 하루치를 장 마감 뒤 TradingView 에서 한 번
+"""국가별 섹터 — 6개국(KR·US·JP·TW·CN·HK) 전 종목의 하루치를 장 마감 뒤 TradingView 에서 한 번
 받아 저장하고, 섹터·업종으로 묶어 시장 대비 등락·상대 거래대금을 잰다(사용자 2026-10-12).
 
 세 보드의 공용 재료다 — 「국가별 섹터혼합」(나라 사이 업종 비교) · 「국가별 심리지도」(나라별
@@ -39,7 +39,7 @@ _SNAP = _DIR / "snap"
 _REC_DIR = _DIR / "records"
 _STATE = _DIR / "state.json"
 
-MARKETS = ("KR", "US", "JP", "TW", "CN_A", "EU")   # EU = 야후로 받는 대형주 512곳(`eu_sectors`), 나머지는 TradingView 전 종목
+MARKETS = ("KR", "US", "JP", "TW", "CN_A", "HK", "EU")   # EU = 야후로 받는 대형주 512곳(`eu_sectors`), 나머지는 TradingView 전 종목
 HOLD_MARKETS = ("KR", "US")      # 섹터종목 — Breadth 전략 섹터 ETF 가 있는 나라(사용자 지정)
 READY_MIN = 180            # 마감 뒤 이만큼 지나서 받는다(지연 15분 + 시간외 단일가·정산 여유)
 TICK_MIN = 15              # 봇이 '받을 때가 됐나' 를 보는 주기(분) — telegram_bot 주기가 이걸 쓴다
@@ -59,11 +59,11 @@ MIN_ROWS = 300             # 한 시장 종목이 이보다 적으면 굽지 않
 _FALLBACK_LOCAL = {
     "KR": ("Asia/Seoul", 9, 0, 15, 30), "US": ("America/New_York", 9, 30, 16, 0),
     "JP": ("Asia/Tokyo", 9, 0, 15, 30), "TW": ("Asia/Taipei", 9, 0, 13, 30),
-    "CN_A": ("Asia/Shanghai", 9, 30, 15, 0), "EU": ("Europe/Berlin", 9, 0, 17, 30),
+    "CN_A": ("Asia/Shanghai", 9, 30, 15, 0), "HK": ("Asia/Hong_Kong", 9, 30, 16, 0), "EU": ("Europe/Berlin", 9, 0, 17, 30),
 }
 _FALLBACK_UTC = {
     "KR": (0, 0, 6, 30), "US": (14, 30, 21, 0), "JP": (0, 0, 6, 30),
-    "TW": (1, 0, 5, 30), "CN_A": (1, 30, 7, 0), "EU": (8, 0, 16, 30),
+    "TW": (1, 0, 5, 30), "CN_A": (1, 30, 7, 0), "HK": (1, 30, 8, 0), "EU": (8, 0, 16, 30),
 }
 # 받을 창의 끝 = 다음 세션 개장 − 이만큼(분). 개장 전에도 장전 거래(미국 프리마켓 04:00 ET ·
 # 한국 NXT 08:00 · 대만·한국 단일가 · 중국 09:15 동시호가)가 값을 움직일 수 있어, 그 전에 창을
@@ -195,7 +195,7 @@ def today_note(market: str, now: datetime | None = None) -> str:
     return f"오늘({h['date']:%m-%d}) 휴장(거래소 달력){nxt}"
 
 
-_HOLIDAY_XCAL = {"KR": "XKRX", "US": "XNYS", "JP": "XTKS", "TW": "XTAI", "CN_A": "XSHG", "EU": "XETR"}
+_HOLIDAY_XCAL = {"KR": "XKRX", "US": "XNYS", "JP": "XTKS", "TW": "XTAI", "CN_A": "XSHG", "HK": "XHKG", "EU": "XETR"}
 
 
 def next_open(market: str, d: str) -> datetime | None:
@@ -390,6 +390,8 @@ def normalize(row: dict) -> list | None:
     sym = str(row.get("symbol") or "")
     if not sym:
         return None
+    if re.fullmatch(r"HKEX:8\d{4}", sym):          # 홍콩의 위안 창구(80700 = 텐센트) — 같은 회사를 두 번 세지 않는다
+        return None
     chg, val = _num(row.get("change")), _num(row.get("Value.Traded"))
     cap, close = _num(row.get("market_cap_basic")), _num(row.get("close"))
     av = _num(row.get("average_volume_30d_calc"))
@@ -397,7 +399,9 @@ def normalize(row: dict) -> list | None:
     cur, fcur = row.get("currency"), row.get("fundamental_currency_code")
     # 시총이 거래 통화가 아닌 통화로 올 수 있다(재무제표 통화 ≠ 거래 통화, #139) — 그런 종목은
     # 시총 가중에서 뺀다(거래대금·종목 수엔 남는다). 통화 열을 원천이 안 주면 판정하지 않는다.
-    fx = 1 if (cur and fcur and str(cur) != str(fcur)) else 0
+    # 홍콩은 본토 회사 다수가 재무를 위안으로 적는다 — 그걸 빼면 큰 은행·보험이 통째로 빠진다. 홍콩달러와 위안은 10% 안팎이라
+    # 시총이 위안으로 왔더라도 비중만 조금 어긋나고 등락률은 그대로다 → 빼지 않는다.
+    fx = 1 if (cur and fcur and str(cur) != str(fcur) and (cur, fcur) != ("HKD", "CNY")) else 0
     name = row.get("description") or row.get("name") or sym
     return [sym, str(name), row.get("sector") or None, row.get("industry") or None,
             chg, val, cap, avg, close, fx]
@@ -1324,7 +1328,7 @@ def _fmt_ret(v) -> str:
 
 
 def why(now: datetime | None = None) -> int:
-    """읽기 전용 — 원천을 부르지도 쓰지도 않는다(#264·#283). 다섯 나라가 다 최신이면 0."""
+    """읽기 전용 — 원천을 부르지도 쓰지도 않는다(#264·#283). 모든 나라가 다 최신이면 0."""
     now = _now(now)
     st = load_state()
     print(f"# world_sectors --why · 지문 {_src_sig()} · {now.strftime('%Y-%m-%d %H:%M KST')}")
@@ -1391,7 +1395,7 @@ def why_summary(kinds: dict[str, list[str]], bad: int) -> str:
         return f"❌ {bad}건 — 나라 수집 실패 또는 보유 목록 없음(사유는 위)"
     all_ok = set(kinds) <= {"ok", "h_ok"} and len(kinds.get("ok", [])) == len(MARKETS)
     if all_ok and len(kinds.get("h_ok", [])) == len(HOLD_MARKETS):
-        return "✅ 여섯 곳 다 받음 · 보유 목록 이상 없음"
+        return "✅ 일곱 곳 다 받음 · 보유 목록 이상 없음"
     # 기다리면 되는 것(⏳)과 사람이 볼 것(⚠️·❓)을 가른다 — '실패는 없음' 옆에 '갱신 실패' 를 적으면
     # 스스로 모순이다(독립 리뷰).
     wait = {"wait": "수집 대기", "none": "받을 세션 없음", "h_none": "보유 목록 아직 안 물음",
@@ -1460,7 +1464,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m bot.world_sectors")
     ap.add_argument("--why", action="store_true", help="읽기 전용 상태 진단")
     ap.add_argument("--probe", nargs="?", const="", metavar="시장",
-                    help="원천을 받아 보기만(아무것도 안 쓴다) — KR·US·JP·TW·CN_A")
+                    help="원천을 받아 보기만(아무것도 안 쓴다) — KR·US·JP·TW·CN_A·HK·EU")
     ap.add_argument("--run", action="store_true", help="한 주기 수집 + 페이지 재생성")
     a = ap.parse_args(argv)
     try:

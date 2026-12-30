@@ -235,15 +235,17 @@ def test_non_kr_empty_info_does_not_ask_naver(monkeypatch):
 
 
 def test_unknown_suffix_asks_no_live_source(monkeypatch):
-    """`.DE` 처럼 실시간 원천을 재 본 적 없는 접미사는 묻지 않는다 — 네이버 해외에 물으면
+    """`.NZ` 처럼 실시간 원천을 재 본 적 없는 접미사는 묻지 않는다 — 네이버 해외에 물으면
     남의 종목이 올 수 있다(#46). 사유에도 원천을 대지 않는다."""
     ss = _stub_empty_yahoo(monkeypatch, {"price": 1.0})
     import bot.world_quote as wq
     asked = []
     monkeypatch.setattr(wq, "fetch_world_quote", lambda t: asked.append(t) or {"price": 9.0})
+    assert ss.collect_stock_snapshot("AIR.NZ", use_cache=False) is None
+    assert "받지 못했습니다" not in ss.last_failure("AIR.NZ")
+    # 유럽은 2026-12-31 부터 야후 저장 시세를 본다 — 네이버 해외엔 여전히 묻지 않는다
     assert ss.collect_stock_snapshot("SIE.DE", use_cache=False) is None
     assert asked == []
-    assert "받지 못했습니다" not in ss.last_failure("SIE.DE")
 
 
 def test_fallback_note_carries_trade_time(monkeypatch):

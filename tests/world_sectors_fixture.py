@@ -24,8 +24,8 @@ IND_KO = {"Semiconductors": "세미컨덕터", "Telecommunications Equipment": "
           "Food: Specialty/Candy": "식품: 특산품/과자", "Household/Personal Care": "가정/개인 위생용품",
           "Packaged Software": "패키지 소프트웨어",
           "Information Technology Services": "정보 기술 서비스"}
-PFX = {"KR": "KRX", "US": "NASDAQ", "JP": "TSE", "TW": "TWSE", "CN_A": "SSE", "EU": "EU"}
-CUR = {"KR": "KRW", "US": "USD", "JP": "JPY", "TW": "TWD", "CN_A": "CNY", "EU": "EUR"}
+PFX = {"KR": "KRX", "US": "NASDAQ", "JP": "TSE", "TW": "TWSE", "CN_A": "SSE", "HK": "HKEX", "EU": "EU"}
+CUR = {"KR": "KRW", "US": "USD", "JP": "JPY", "TW": "TWD", "CN_A": "CNY", "HK": "HKD", "EU": "EUR"}
 N_STOCKS = 320
 
 

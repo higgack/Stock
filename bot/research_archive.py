@@ -40,7 +40,7 @@ log = logging.getLogger(__name__)
 VERSION = "research_archive v1 (2026-12-15)"
 _KST = timezone(timedelta(hours=9))
 KINDS = ("marketcap", "theme", "heatmap", "ws", "portfolio")
-WS_MARKETS = ("US", "KR", "JP", "TW", "CN_A")
+WS_MARKETS = ("US", "KR", "JP", "TW", "CN_A", "HK", "EU")
 
 
 def root() -> Path:

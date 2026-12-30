@@ -2790,7 +2790,7 @@ def _load_model_safe() -> dict:
         return {}
 
 
-_MK_ORDER = ("KR", "US", "JP", "TW", "CN_A", "HK")
+_MK_ORDER = ("KR", "US", "JP", "TW", "CN_A", "HK", "EU")
 
 
 def _asof_order(asof: dict) -> list:

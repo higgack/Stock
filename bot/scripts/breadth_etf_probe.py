@@ -56,8 +56,16 @@ def _name(ticker: str) -> str:
                 return str(q["name"]).strip()
         except Exception as exc:
             print(f"    (네이버 이름 조회 실패: {exc})")
-    try:
+    try:                                       # 일봉 응답에 딸려 오는 이름 — 야후가 .info 를 제한해도 온다
         import yfinance as yf
+        t = yf.Ticker(ticker)
+        t.history(period="5d")
+        meta = t.history_metadata or {}
+        if meta.get("longName") or meta.get("shortName"):
+            return str(meta.get("longName") or meta["shortName"]).strip()
+    except Exception:                                          # noqa: BLE001
+        pass
+    try:
         info = yf.Ticker(ticker).info or {}
         return (info.get("shortName") or info.get("longName") or "").strip()
     except Exception as exc:
@@ -65,8 +73,8 @@ def _name(ticker: str) -> str:
         return ""
 
 
-def _check(ticker: str, label: str) -> tuple[bool, str, dict]:
-    """(통과여부, 사유, 상세). 이름 대조가 핵심 판정."""
+def _check(ticker: str, label: str) -> tuple[bool | None, str, dict]:
+    """(통과여부 — None 은 판정 불가, 사유, 상세). 이름 대조가 핵심 판정."""
     hist = fetch_index_history(ticker, days=280)
     if not hist:
         return False, "❌ 해석 실패(티커 없음/데이터 없음)", {}
@@ -79,7 +87,7 @@ def _check(ticker: str, label: str) -> tuple[bool, str, dict]:
     if rows < _MIN_ROWS:
         return False, f"❌ 히스토리 부족({rows}일 < {_MIN_ROWS})", detail
     if not name:
-        return False, "⚠️ 이름 조회 실패(수동 확인 필요)", detail
+        return None, "❓ 일봉은 정상 · 이름만 못 받음(교체할 이유 아님)", detail
     # 이름 대조는 **한글 라벨이 가능한 시장에서만**. US 는 라벨이 한글이고
     # 종목명은 영문이라 대조가 성립하지 않는다 — 해석·히스토리·유동성만 본다.
     if ticker.endswith((".KS", ".KQ")):
@@ -107,6 +115,7 @@ def main() -> int:
     print(f"── {mkt} 섹터 breadth ETF 검증 ({len(sectors)}개) ──\n")
     ok: dict[str, str] = {}
     bad: list[tuple[str, str, str]] = []
+    unsure: list[tuple[str, str]] = []
     for ticker, label in sectors.items():
         passed, reason, d = _check(ticker, label)
         name = d.get("name", "")
@@ -117,12 +126,15 @@ def main() -> int:
                   f"{d.get('med_vol', 0):,}")
         if passed:
             ok[ticker] = label
+        elif passed is None:
+            unsure.append((ticker, label))
         else:
             bad.append((ticker, label, reason))
         print()
 
     print("=" * 72)
-    print(f"통과 {len(ok)} / {len(sectors)}")
+    print(f"통과 {len(ok)} / {len(sectors)}" + (f" · 이름만 못 받아 판정 불가 {len(unsure)}(일봉은 정상)" if unsure else ""))
+    keep = set(ok) | {t for t, _n in unsure}
     if bad:
         print("\n실패 — 교체 필요:")
         for t, lb, r in bad:
@@ -133,16 +145,16 @@ def main() -> int:
     print("\n── 레지스트리(붙여넣기용 — 실패분은 주석) ──")
     print(f'    "{mkt}": {{')
     for t, lb in sectors.items():
-        if t in ok:
+        if t in keep:
             print(f'        "{t}": "{lb}",')
         else:
             why = next((r for tt, _l, r in bad if tt == t), "")
             print(f'        # "{t}": "{lb}",   # {why}')
     print("    },")
-    if len(ok) < 8:
+    if len(keep) < 8:
         print("\n⚠️ 통과가 8개 미만이면 백분율 해상도가 너무 거칠다 "
               "— 후보를 보강해야 한다.")
-    return 0 if not bad else 1
+    return 1 if bad else 2 if unsure else 0
 
 
 if __name__ == "__main__":
