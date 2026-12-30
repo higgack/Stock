@@ -581,7 +581,8 @@ def main() -> int:
         _p("── Breadth 전략 보드 — 시장별 기준일")
         try:
             from bot import breadth_strategy as bs
-            for mkt in ("KR", "US"):
+            from bot.breadth_sectors import MARKETS as _BM
+            for mkt in _BM:
                 d = bs.build_market(mkt)
                 asof = (d or {}).get("asof")
                 exp, grace = mt._expected_session(mkt)

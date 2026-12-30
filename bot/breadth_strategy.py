@@ -163,7 +163,7 @@ def cash_reason(regime: str | None, state: str | None,
 # 값은 시장타이밍 보드가 쓰는 `market_timing.fetch_vkospi_rows` 를 **그대로
 # 재사용**한다(KIS 지수코드·타당범위 가드·1시간 디스크 캐시가 거기 있다 —
 # 복제하면 두 화면이 갈린다, #38).
-_SENTIMENT_KIND = {"KR": "vkospi"}       # 그 밖의 시장 = "fng"
+_SENTIMENT_KIND = {"KR": "vkospi", "US": "fng"}       # 그 밖의 시장은 싣지 않는다 — 미국 지표를 남의 나라 카드에 적지 않는다
 # VKOSPI 가 빈손인 세 갈래 — 처방이 다르다(#82). `implausible` 은 원천 장애가
 # 아니라 **지수코드가 바뀐 것**이라 로그를 봐야 한다.
 _VKOSPI_WHY = {
@@ -175,8 +175,8 @@ _VKOSPI_WHY = {
 
 
 def sentiment_kind(market: str | None) -> str:
-    """그 시장 카드가 실을 지표 종류 — 'vkospi' | 'fng' (순수)."""
-    return _SENTIMENT_KIND.get(str(market or "").upper(), "fng")
+    """그 시장 카드가 실을 지표 종류 — 'vkospi' | 'fng' | ''(그 나라 지표가 없음) (순수)."""
+    return _SENTIMENT_KIND.get(str(market or "").upper(), "")
 
 
 def sentiment_text(s: dict | None) -> str:
@@ -216,6 +216,8 @@ def _fetch_sentiment(market: str) -> dict:
     화면 문구를 만든다(문구를 두 군데 적으면 한쪽만 고쳐진다, #38).
     """
     kind = sentiment_kind(market)
+    if not kind:
+        return {}
     if kind == "vkospi":
         out = {"kind": "vkospi", "label": "VKOSPI", "value": None, "note": "",
                "source": "KIS", "digits": 2, "why": ""}
@@ -490,7 +492,7 @@ def completed_month_ends(dates: list[str], limit: int = 12) -> list[str]:
 # 전략 표본 = 시장타이밍 breadth 레지스트리 그대로. 사용자 2026-08-16
 # "26개에 맞추지 않아도 돼 … 미국도 마찬가지" — 임계값이 비율이라 분모가
 # 달라도 성립한다. 벤치마크는 각 시장의 대표지수(RS·DD 기준).
-_BENCH = {"KR": ("^KS11", "KOSPI"), "US": ("^GSPC", "S&P 500")}
+# 나라 목록·지수·섹터 표본은 `breadth_sectors` 한 곳이 정한다(사용자 2026-12-30 "다른 나라도 다 포함해서").
 _RS_LOOKBACK_6M = 126        # 약 6개월 거래일
 _RECOVERY_MONTHS = 6         # '최근 6개월 Top3 이력' 창(확정 신호 개수)
 _BACKFILL_MONTHS = 12        # 확정 신호 백필 상한(신규 배포·장기 장애 대비)
@@ -521,7 +523,7 @@ def _assemble(market: str, sectors: dict, bench_name: str, bench_rows: list,
 
     None 이면 전체(=오늘, 중간점검). 월말 확정 신호는 **그 달 마지막 봉**
     까지 잘라 계산한다 — 장중 부분봉이 '월말 종가' 로 박히는 걸 막는다."""
-    from bot.market_timing import _BREADTH_SOURCE_LABEL
+    from bot.breadth_sectors import source_label
     bench_cut = _cut_rows(bench_rows, cut)
     bench_closes = [r["close"] for r in bench_cut]
     sliced = {k: [r["close"] for r in _cut_rows(v, cut)]
@@ -562,7 +564,7 @@ def _assemble(market: str, sectors: dict, bench_name: str, bench_rows: list,
         "market": market.upper(),
         "bench_name": bench_name,
         "breadth": b,
-        "source_label": _BREADTH_SOURCE_LABEL.get(market.upper(), "섹터 ETF"),
+        "source_label": source_label(market),
         "sectors_missing": all_missing,
         "rs_ranked": rs_ranked[:5],
         # ⚠️ 시장마다 **다른 지표**다 — KR=VKOSPI(KIS) · 그 밖=CNN F&G(美).
@@ -617,11 +619,16 @@ def _recovery_pool(market: str, rs_ranked: list[dict],
 def _fetch_market(market: str):
     """섹터·벤치마크 시계열 1회 수집. 중간점검·확정 둘 다 이 한 벌을 쓴다
     (같은 티커를 두 번 받지 않는다 — 확정분은 날짜로 잘라 쓴다)."""
-    from bot.market_timing import _BREADTH_SECTORS
-    sectors = _BREADTH_SECTORS.get(market.upper()) or {}
+    from bot import breadth_sectors as bsec
+    sectors = bsec.sectors(market)
     if not sectors:
         return None
-    bench_ticker, bench_name = _BENCH.get(market.upper(), ("", ""))
+    bench_ticker, bench_name = bsec.BENCH.get(market.upper(), ("", ""))
+    if market.upper() in bsec.EXTRA:
+        bench_rows, rows_by_label, missing = bsec.fetch(market.upper(), _series)
+        if not bench_rows or not rows_by_label:
+            return None
+        return sectors, bench_name, bench_rows, rows_by_label, missing
     bench_rows = _series(bench_ticker) if bench_ticker else []
     rows_by_label: dict[str, list] = {}
     missing: list[str] = []
@@ -678,6 +685,9 @@ def build_with_signals(market: str) -> tuple[dict, list[dict]]:
     have = {str(r.get("month") or ""): str(r.get("asof") or "")
             for r in load_signals(market, limit=10_000)}
     written: list[dict] = []
+    if len(missing) * 4 > len(sectors):       # 섹터를 넷 중 하나 넘게 못 받은 날의 값으로 월말 신호를 굳히지 않는다
+        log.warning("breadth_strategy: %s 섹터 %d/%d 미수신 — 확정 신호는 다음에 기록", market, len(missing), len(sectors))
+        return _assemble(market, sectors, bench_name, bench_rows, rows_by_label, missing, cut=None), written
     for d in completed_month_ends([r["date"] for r in bench_rows],
                                   limit=_BACKFILL_MONTHS):
         # ⚠️ `have` 는 (월 → 기록된 기준일)이다. 같은 달이라도 **더 늦은
@@ -840,6 +850,51 @@ def _breadth_cell(rec: dict) -> str:
     return pct + tail
 
 
+def land(mkt: str) -> str:
+    from bot.breadth_sectors import NAME
+    return NAME.get(mkt, mkt)
+
+
+def _overview(data: dict) -> str:
+    """나라마다 한 줄 — 어느 나라가 어느 구간인지 먼저 본다."""
+    import html as _h
+
+    from bot.breadth_sectors import MARKETS
+    rows = ""
+    for m in MARKETS:
+        d = data.get(m)
+        if not d:
+            rows += f"<tr><td><b>{_h.escape(land(m))}</b></td><td colspan='7' class='si-note'>이번에 자료를 받지 못했습니다. 6시간 뒤 다시 받습니다.</td></tr>"
+            continue
+        b = d.get("breadth") or {}
+        tg = ", ".join(t["name"] for t in d.get("targets") or []) or "없음"
+        rows += (f"<tr><td><b>{_h.escape(land(m))}</b></td><td>{_h.escape(REGIME_LABEL.get(d.get('regime'), '판정 불가'))}</td>"
+                 f"<td>{_h.escape(STATE_LABEL.get(d.get('state'), '—'))}</td>"
+                 f"<td class='num'>{_pct_s(d.get('breadth_pct'), 1)}<div class='si-note'>{b.get('above', 0)}/{b.get('counted', 0)}</div></td>"
+                 f"<td class='num'>{_pct_s(d.get('dd_pct'), 1)}</td><td class='num'>{(d.get('total_w') or 0) * 100:.0f}%</td>"
+                 f"<td>{_h.escape(tg)}</td><td>{_h.escape(str(d.get('asof') or '—'))}</td></tr>")
+    return ("<div class='panel'><div class='panel-title'>🌏 나라별 한눈에</div><div class='bs-wide'><table class='bs-tbl bs-ov'><thead><tr><th>나라</th><th>구간</th><th>상태</th>"
+            "<th class='num'>Breadth</th><th class='num'>지수 낙폭</th><th class='num'>투자비중</th><th>투자 대상</th><th>기준일</th></tr></thead>"
+            f"{rows}</table></div></div>")
+
+
+def _tabs(data: dict) -> str:
+    """나라 단추 + 카드. 스크립트가 안 돌면 전부 펼쳐 보인다."""
+    import html as _h
+
+    from bot.breadth_sectors import MARKETS
+    have = [m for m in MARKETS if data.get(m)]
+    btn = "".join(f"<button type='button' class='bs-b' data-m='{m}'>{_h.escape(land(m))}</button>" for m in have)
+    body = "".join(f"<div class='js-bs-p' data-m='{m}'>{_market_section(data[m])}</div>" for m in have)
+    return f"<div class='bs-bar'>{btn}</div>{body}<script>{_BS_JS}</script>" if have else ""
+
+
+_BS_JS = """(function(){var b=[].slice.call(document.querySelectorAll('.bs-b')),p=[].slice.call(document.querySelectorAll('.js-bs-p'));
+function go(m){b.forEach(function(x){x.classList.toggle('on',x.getAttribute('data-m')===m)});p.forEach(function(x){x.style.display=x.getAttribute('data-m')===m?'':'none'})}
+b.forEach(function(x){x.addEventListener('click',function(){go(x.getAttribute('data-m'));try{history.replaceState(null,'','#'+x.getAttribute('data-m'))}catch(e){}})});
+var h=(location.hash||'').slice(1);if(b.length)go(b.some(function(x){return x.getAttribute('data-m')===h})?h:b[0].getAttribute('data-m'))})();"""
+
+
 def _market_section(d: dict) -> str:
     import html as _h
     if not d:
@@ -878,7 +933,7 @@ def _market_section(d: dict) -> str:
     # ⚠️ 그 **시장의** 지표를 싣는다 — KR=VKOSPI(KIS) · 그 밖=CNN F&G(美).
     # 문구·라벨은 `sentiment_text` 가 만들고 여기선 escape 만 한다(#38).
     sent = d.get("sentiment") or {}
-    sent_s = _h.escape(sentiment_text(sent))
+    sent_s = f"· {_h.escape(sentiment_text(sent))}" if sent or sentiment_kind(mkt) else ""
     hist = "".join(
         f"<tr><td>{_h.escape(str(r.get('month', '')))}"
         # ⚠️ **어느 종가로 확정했는지**를 적는다 — 원천이 늦으면 월말이 며칠
@@ -906,16 +961,16 @@ def _market_section(d: dict) -> str:
     live_cash_why = _live_cash_why(d)
     # ⚠️ 숫자 컬럼은 **헤더도** 우측정렬(class="num") — 셀만 우측이고 헤더가
     # 좌측이면 제목과 값이 어긋나 보인다(사용자 2026-08-16 스크린샷).
-    hist_html = (f"<table class='bs-tbl'><thead><tr><th>월</th><th>구간</th><th>상태</th>"
+    hist_html = (f"<div class='bs-wide'><table class='bs-tbl'><thead><tr><th>월</th><th>구간</th><th>상태</th>"
                  f"<th class='num'>Breadth</th><th class='num'>지수 DD</th>"
                  f"<th class='num'>지수비중</th><th class='num'>최종비중</th>"
                  f"<th class='num'>현금</th></tr></thead><tbody>{hist}"
-                 f"</tbody></table>"
+                 f"</tbody></table></div>"
                  if hist else
                  "<div class='sub'>아직 확정 신호 이력이 없습니다 — "
                  "첫 월말 종가에 기록됩니다.</div>")
     return f"""
-<div class="panel"><div class="panel-title">🧭 {_h.escape(mkt)} — {_h.escape(REGIME_LABEL.get(regime, '판정 불가'))}
+<div class="panel"><div class="panel-title">🧭 {_h.escape(land(mkt))} — {_h.escape(REGIME_LABEL.get(regime, '판정 불가'))}
 · {_h.escape(STATE_LABEL.get(state, state))}</div>
 {badge}
 <div class="stat-grid">
@@ -926,7 +981,7 @@ def _market_section(d: dict) -> str:
 </div>
 {asof_html}
 <div class="sub" style="margin-top:6px">투자 대상 <b>{tgt_html}</b> · RS 순위(상위 5, 지수 대비 6개월) {rs_html}
-· {sent_s}</div>
+{sent_s}</div>
 {live_cash_why}
 {miss_html}
 <div class="sub">표본 {_h.escape(str(d.get('source_label', '')))} {b.get('counted', 0)}개
@@ -934,8 +989,8 @@ def _market_section(d: dict) -> str:
 <div class="sub" style="margin-top:10px">구간별 <b>규칙</b>(고정) — 현재 구간이 강조되고,
 그 행의 '비중' 에 <b>이번 판정의 실제 비중</b>을 덧붙입니다(규칙은 상한이고, 조건을 채운
 대상이 없으면 실제는 0%)</div>
-<table class="bs-tbl"><tr><th>구간</th><th>Breadth</th><th>상태</th>
-<th>전략</th><th>투자 대상</th><th>비중</th></tr>{rows}</table>
+<div class="bs-wide"><table class="bs-tbl"><tr><th>구간</th><th>Breadth</th><th>상태</th>
+<th>전략</th><th>투자 대상</th><th>비중</th></tr>{rows}</table></div>
 <div class="sub" style="margin-top:10px">확정 신호 이력(월말 종가 기준)</div>
 {hist_html}
 </div>"""
@@ -953,6 +1008,11 @@ _BS_CSS = """
    보인다(실수 #201 "너무 크잖아"). 대시보드에 같은 이름이 있어도 이 페이지는
    그 번들을 안 쓴다 — 쓰는 곳이 전부 그 번들인지 먼저 답할 것(#273). */
 .bs-tbl .si-note{font-size:11px;color:var(--muted);font-weight:400}
+.bs-wide{overflow-x:auto}
+.bs-ov td,.bs-ov th{white-space:nowrap}
+.bs-bar{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 4px}
+.bs-b{font:inherit;font-size:13px;padding:6px 12px;border-radius:8px;border:1px solid var(--border,#2a3656);background:transparent;color:var(--muted);cursor:pointer}
+.bs-b.on{border-color:var(--accent,#4da3ff);color:var(--fg,inherit);font-weight:600}
 /* 기준일 줄 — stat-grid 바로 아래, 본문보다 한 톤 또렷하게(묻히면 또 묻는다) */
 .bs-asof{margin-top:8px;font-size:12.5px}
 </style>
@@ -1007,13 +1067,15 @@ def _session_badge(market, asof) -> str:
 
 
 def render_page(data: dict, now=None) -> str:
-    """breadth_strategy.html — KR·US 섹션 + 4구간 표 + 확정 신호 이력."""
+    """breadth_strategy.html — 나라별 한눈에 + 나라마다 4구간 표 + 확정 신호 이력."""
     import html as _h
 
     from bot.fred_boards import _BOARD_CSS, _NAV, _theme_head
     ts = (now or datetime.now(_KST)).strftime("%Y-%m-%d %H:%M KST")
-    sections = "".join(_market_section(data.get(m) or {}) for m in ("KR", "US"))
-    if not sections:
+    sections = _tabs(data)
+    if sections:
+        sections = _overview(data) + sections
+    else:
         sections = ("<div class='panel'><div class='sub'>데이터를 받지 못했습니다 "
                     "— 섹터 ETF 히스토리·지수 조회를 확인하세요.</div></div>")
     return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
@@ -1030,7 +1092,7 @@ def render_page(data: dict, now=None) -> str:
 높으면 전반적 참여.<br>
 <b>카드의 숫자</b> — "Breadth (MA120 상회)" 는 섹터 ETF 중 120일 이평선 위에 있는
 비율(분모 = 히스토리가 충분한 섹터만, 빠진 개수는 같이 적습니다) · "지수 252일 DD" 는
-그 시장 벤치마크 지수(KR=KOSPI · US=S&amp;P 500)의 <b>최근 252거래일 고점 대비 낙폭</b> ·
+그 시장 벤치마크 지수(한국 KOSPI · 미국 S&amp;P 500 · 일본 TOPIX · 대만 가권 · 중국 CSI 300 · 홍콩 항셍 · 유럽 스톡스 600)의 <b>최근 252거래일 고점 대비 낙폭</b> ·
 "최종 투자비중" 은 아래 상태 규칙으로 정한 총 투자 비중, "현금" 은 그 나머지입니다.<br>
 <b>RS(상대강도)</b> — 섹터 ETF 의 <b>6개월(126거래일) 수익률 − 지수의 같은 기간 수익률</b>
 (%p). 양수면 지수를 이긴 것. "RS Top3" 는 이 값이 큰 순서 셋입니다.<br>
@@ -1048,7 +1110,7 @@ def render_page(data: dict, now=None) -> str:
 다만 판정 입력(Breadth·지수 DD·RS)이 <b>일봉 종가</b>라 그 값들이 실제로 바뀌는 건
 거래일마다 한 번(그 시장의 직전 거래일 종가가 확정된 뒤)이고, 기준일을 카드에
 <b>기준일 YYYY-MM-DD</b> 로 적어 둡니다. 같은 줄의 심리·변동성 지표(한국 VKOSPI ·
-그 밖 F&amp;G)는 판정에 쓰지 않는 표시용이라 재계산 때마다(6시간) 최신값으로 바뀝니다.
+미국 F&amp;G)는 판정에 쓰지 않는 표시용이라 재계산 때마다(6시간) 최신값으로 바뀝니다.
 아래 <b>확정 신호 이력</b>만 월말 종가 기준이며, 이력에 기록되는 값은 그 달 마지막
 거래일까지만 잘라 계산해 장중에 조회해도 달라지지 않습니다.<br>
 <b>확정 신호 이력 표의 열</b> — 월 · 구간 · 상태 · Breadth(그 달 마지막 거래일 종가
@@ -1057,11 +1119,11 @@ def render_page(data: dict, now=None) -> str:
 "현금 대기" 옆의 사유는 저장된 (구간·상태·DD)에서 화면이 만들어 붙입니다.<br>
 <b>비추세 구간의 'RS 강도'</b> — 원 전략은 25/50/75/100% 4단계만 밝히고 강도의 정의를
 주지 않아, 여기서는 <b>지수를 이긴 섹터의 비율</b>을 4분위로 나눠 씁니다(≤25%→25% …
-&gt;75%→100%). 표본 수와 무관한 정의라 KR·US 에 같은 뜻으로 적용됩니다 —
+&gt;75%→100%). 표본 수와 무관한 정의라 모든 나라에 같은 뜻으로 적용됩니다 —
 <b>해석이 들어간 유일한 지점</b>이므로 다른 정의를 원하시면 알려주세요.<br>
 <b>심리·변동성 지표</b> — 카드 오른쪽 끝에 <b>그 시장의</b> 지표를 싣습니다:
 한국은 <b>VKOSPI</b>(코스피200 변동성지수 · KRX 산출, KIS 제공 · 종가 기준일 같이 표기),
-그 밖은 <b>CNN Fear &amp; Greed</b>(미국 증시 지표라 <b>美 CNN</b> 을 붙입니다).
+미국은 <b>CNN Fear &amp; Greed</b>(<b>美 CNN</b>)입니다. 다른 나라는 싣지 않습니다(미국 지표를 그 나라 것처럼 적지 않기 위해).
 둘 다 <b>기록·표시만</b> 하고 판정에는 쓰지 않습니다(원 전략에 게이트로 쓴다는
 근거가 없어 임의 규칙을 만들지 않았습니다). 과거값을 되돌릴 수 없는 지표라
 월말 확정 이력에는 남기지 않습니다(오늘 값을 그 달 값인 척하지 않기 위해).
@@ -1073,8 +1135,11 @@ def render_page(data: dict, now=None) -> str:
 모두 채운 과거 리더가 <b>한 개도 없으면</b> 살 대상이 없어 최종 투자비중 0% ·
 현금 100% 가 됩니다. 그래서 현재 구간 행의 '비중' 칸에는 규칙 옆에
 <b>→ 이번 판정 N%</b> 를 덧붙이고, 카드에는 <b>현금인 이유</b>를 한 줄로 적습니다.<br>
-<b>⚠️ 시장 간 Breadth %를 직접 비교하지 마세요</b> — 표본(KODEX 섹터 vs SPDR GICS)과
-섹터 수가 달라 같은 값이 같은 의미가 아닙니다.<br>
+<b>나라별 섹터 표본</b> — 한국 KODEX 섹터 ETF 13 · 미국 SPDR 11 · 일본 TOPIX-17 섹터 ETF 17 · 유럽 스톡스 유럽 600 섹터 ETF 19 ·
+중국 업종 ETF 16 · 대만은 섹터 ETF 묶음이 없어 <b>거래소 업종지수</b> 27 · 홍콩은 ETF 도 받을 수 있는 업종지수도 없어 <b>항셍지수 구성 종목 등
+큰 회사 80여 곳을 16개 섹터로 묶어 하루 등락을 같은 비중으로 평균</b>한 지수를 우리가 만들어 씁니다. 한국·미국 밖은 마지막으로 끝난 거래일까지만 셉니다.<br>
+<b>⚠️ 나라 사이의 Breadth %를 직접 비교하지 마세요</b> — 표본과 섹터 수가 달라 같은 값이 같은 의미가 아닙니다. 원 전략은 한국 시장용이라
+30/40/60%와 낙폭 기준이 다른 나라에도 맞는지는 검증하지 않았습니다.<br>
 자동 신호이므로 참고용 — 확정 판단 금지.
 </details>
 {sections}
@@ -1083,10 +1148,11 @@ def render_page(data: dict, now=None) -> str:
 
 
 def build_all() -> dict:
-    """KR·US 중간점검 스냅샷 + 미기록 확정 달 백필(멱등). 한 시장이 실패해도
+    """나라별 중간점검 스냅샷 + 미기록 확정 달 백필(멱등). 한 시장이 실패해도
     다른 시장은 그대로 만든다."""
+    from bot.breadth_sectors import MARKETS
     out: dict = {}
-    for mkt in ("KR", "US"):
+    for mkt in MARKETS:
         try:
             live, written = build_with_signals(mkt)
         except Exception as exc:
@@ -1275,7 +1341,7 @@ if __name__ == "__main__":                                     # pragma: no cove
         description="Breadth 전략 확정 신호 진단(읽기 전용)")
     _ap.add_argument("--why", nargs="?", const="", metavar="YYYY-MM",
                      help="그 달 확정 신호를 재계산해 대조(생략 시 최신 달)")
-    _ap.add_argument("--market", default="KR", help="KR 또는 US")
+    _ap.add_argument("--market", default="KR", help="KR·US·JP·TW·CN_A·HK·EU")
     _a = _ap.parse_args()
     if _a.why is not None:
         raise SystemExit(_cli_why(_a.market, _a.why or None))

@@ -62425,7 +62425,9 @@ class TestBreadthMarketSentiment20260911:
         assert bs.sentiment_kind("KR") == "vkospi"
         assert bs.sentiment_kind("kr") == "vkospi"
         assert bs.sentiment_kind("US") == "fng"
-        assert bs.sentiment_kind(None) == "fng"
+        # 2026-12-30 일곱 나라로 넓히며 바뀜: 등재 안 된 나라엔 미국 지표를 붙이지 않는다
+        assert bs.sentiment_kind(None) == "" == bs.sentiment_kind("JP")
+        assert bs._fetch_sentiment("JP") == {}
 
     def test_registry_is_the_single_source_not_a_literal(self, monkeypatch):
         """레지스트리가 **실제로 판정을 정하는가** — 합성 소스로 태워서 본다.
@@ -62454,9 +62456,9 @@ class TestBreadthMarketSentiment20260911:
         out = bs._fetch_sentiment("US")
         assert calls == ["vk"], calls
         assert out["kind"] == "vkospi" and out["label"] == "VKOSPI"
-        # 반대 방향 — 레지스트리에서 KR 을 빼면 KR 이 F&G 로 간다
+        # 반대 방향 — 레지스트리에서 KR 을 fng 로 바꾸면 KR 이 F&G 로 간다
         calls.clear()
-        monkeypatch.delitem(bs._SENTIMENT_KIND, "KR")
+        monkeypatch.setitem(bs._SENTIMENT_KIND, "KR", "fng")
         assert bs._fetch_sentiment("KR")["kind"] == "fng"
         assert calls == ["fng"], calls
 
