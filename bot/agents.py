@@ -4,7 +4,7 @@
 에이전트의 주인(구글의 제미나이처럼 자기 것)은 세지 않는다. 근거 대조·주간 조사는 `bot.chain_map` 규칙 그대로이고, 다른 것은 단계의 뜻뿐이다:
 쓰는 중(이용자가 지금 쓸 수 있음) · 계약·제휴 · 시험 · 예정.
 
-첫 목록은 2026-12-27 웹 검색으로 찾았고 원문 전체를 읽은 것은 아니다 — 서버가 원문을 받아 대조한다. 연결됐다는 것이 매출이 난다는 뜻은 아니다.
+첫 목록은 2026-12-27(한국·미국 밖은 12-30) 웹 검색으로 찾았고 원문 전체를 읽은 것은 아니다 — 서버가 원문을 받아 대조한다. 연결됐다는 것이 매출이 난다는 뜻은 아니다.
 
   cd ~/stock && .venv/bin/python -m bot.agents --check
 """
@@ -17,6 +17,7 @@ from typing import NamedTuple
 
 from bot.chain_map import NEW, RANK, STAGES, Chain, cid
 from bot.humanoid_catalog import Claim, Co, Part, Topic
+from bot.trend_catalog import land
 
 log = logging.getLogger("bot.agents")
 
@@ -37,13 +38,16 @@ AGENTS = (
     Agent("시리", "애플", "AAPL", r"시리(?!즈)|\bsiri\b|애플|\bapple\b"),
     Agent("퍼플렉시티", "퍼플렉시티", "", r"퍼플렉시티|perplexity|comet"),
     Agent("그록", "xAI", "", r"그록|\bgrok\b|\bxai\b"),
-    Agent("메타 AI", "메타", "META", r"메타|\bmeta\b"),
+    Agent("메타 AI", "메타", "META", r"메타|\bmeta\b|\bmuse\b|뮤즈"),
     Agent("에이전트포스", "세일즈포스", "CRM", r"에이전트\s*포스|agentforce|세일즈포스|salesforce"),
     Agent("서비스나우", "서비스나우", "NOW", r"서비스나우|service\s*now"),
     Agent("카카오 AI", "카카오", "035720.KS", r"카카오|카나나|kakao|kanana"),
     Agent("네이버 에이전트", "네이버", "035420.KS", r"네이버|naver|에이전트\s*N\b"),
     Agent("에이닷", "SK텔레콤", "017670.KS", r"에이닷|SK\s*텔레콤|\bSKT\b"),
     Agent("갤럭시 AI", "삼성전자", "005930.KS", r"갤럭시|galaxy|빅스비|bixby|삼성전자|samsung"),
+    Agent("위챗 AI", "텐센트", "0700.HK", r"위챗|wechat|weixin|微信|yuanbao|元宝|텐센트|tencent"),
+    Agent("큐원", "알리바바", "9988.HK", r"큐원|qwen|千问|알리바바|alibaba"),
+    Agent("더우바오", "바이트댄스", "", r"더우바오|doubao|豆包|바이트댄스|bytedance"),
 )
 BY_NAME = {a.name: a for a in AGENTS}
 _RE = [(a, re.compile(a.alias, re.I)) for a in AGENTS]
@@ -113,6 +117,42 @@ CRWV|코어위브|CoreWeave|cloud|AI 전문 클라우드
 007070.KS|GS리테일|GS25;GS 리테일|shop|편의점
 001040.KS|CJ|올리브영;올영|shop|올리브영 모회사
 CPNG|쿠팡|쿠팡이츠;Coupang|trip shop|배달·쇼핑
+AC.PA|아코르|Accor|trip|호텔(소피텔·이비스)
+IHG.L|인터컨티넨탈호텔|IHG;InterContinental|trip|호텔(홀리데이인)
+RMV.L|라이트무브|Rightmove|life|영국 1위 부동산 장터
+MONY.L|머니슈퍼마켓|MoneySuperMarket;MONY|life|영국 보험·금융 비교
+AUTO.L|오토트레이더|Autotrader;Auto Trader|shop|영국 1위 중고차 장터
+ASC.L|에이소스|ASOS|shop|영국 온라인 패션
+ZAL.DE|잘란도|Zalando|shop|유럽 온라인 패션
+CA.PA|까르푸|Carrefour|shop|프랑스 대형마트
+SAP.DE|SAP|SAP|work|기업용 소프트웨어
+LSEG.L|런던증권거래소그룹|LSEG;London Stock Exchange|work|금융 자료
+REL.L|렐엑스|LexisNexis;RELX|work|법률 자료(렉시스넥시스)
+CAP.PA|캡제미니|Capgemini|work|기업 IT 구축
+ADYEN.AS|아디옌|Adyen|pay|결제
+PRX.AS|프로수스|Just Eat;JustEat;Prosus|trip|배달(저스트잇) 모회사
+DTE.DE|도이치텔레콤|Telekom|door|통신·휴대폰
+4385.T|메루카리|メルカリ;Mercari|shop|중고 장터
+4689.T|LY(라인야후)|LINEヤフー;Yahoo!ショッピング;LY Corp|shop|쇼핑·메신저
+4478.T|프리|freee|work|회계 소프트웨어
+3994.T|머니포워드|Money Forward;マネーフォワード|life|가계부·회계
+4337.T|피아|チケットぴあ;ぴあ;Pia|trip|입장권(티켓피아)
+9961.HK|트립닷컴|Trip.com;Skyscanner;Trip.Biz;Ctrip|trip|여행 예약(스카이스캐너 포함)
+3690.HK|메이투안|Meituan|trip|배달·동네 가게
+9618.HK|징둥|JD.com;JD|shop|온라인 쇼핑
+0780.HK|퉁청여행|Tongcheng|trip|여행 예약
+000333.SZ|메이디|Midea|life|가전
+2097.HK|미쉐|Mixue|shop|음료 가게
+9987.HK|얌차이나|KFC;Yum China|shop|KFC·피자헛 중국
+LKNCY|루이싱커피|Luckin|shop|중국 1위 커피
+600115.SS|동방항공|China Eastern|trip|항공
+000063.SZ|ZTE|ZTE;Nubia|door|휴대폰·통신장비
+8454.TW|모모|momo|shop|대만 1위 온라인 쇼핑
+8044.TWO|피씨홈|PChome|shop|대만 온라인 쇼핑
+2618.TW|에바항공|EVA Air;長榮航空|trip|항공
+WOW.AX|울워스|Woolworths|shop|호주 1위 대형마트
+XRO.AX|제로|Xero|work|회계 소프트웨어
+SWIGGY.NS|스위기|Swiggy|trip shop|인도 배달·장보기
 """
 COS = tuple(Co(t, n, en, tuple(p.split()), w) for t, n, en, p, w in (x.split("|") for x in _C.strip().splitlines()))
 
@@ -191,10 +231,59 @@ OKTA|id|서비스나우|order|2026-09|문제가 생긴 에이전트를 멈추는
 007070.KS|shop|카카오 AI|order|2026-12|카카오의 사업자용 에이전트 연결 플랫폼에 GS25가 첫 협력사로 들어갔다.|https://www.etoday.co.kr/news/view/2661823
 CPNG|trip|카카오 AI|sales|2026-08|카카오톡 AI에서 쿠팡이츠로 주문과 배달까지 이어진다.|https://www.newsis.com/view/NISX20260806_0003738743
 001040.KS|shop|카카오 AI|sales|2026-03|카카오 AI의 연결 서비스에 올리브영이 들어갔다.|https://www.ddaily.co.kr/page/view/2026032410291144020
+AC.PA|trip|챗GPT|sales|2026-01|챗GPT 안에서 호텔을 찾고 값을 견준다. 예약은 아코르 누리집에서 한다.|https://www.hospitalitynet.org/news/4130658/accor-leads-hospitality-innovation-with-the-launch-of-its-all-accor-app-in-chatgpt
+IHG.L|trip|챗GPT|sales|2026-06|챗GPT 안에서 7,000곳 넘는 호텔의 빈방과 값을 본다. 예약은 자사 누리집에서 한다.|https://www.ihgplc.com/en/news-and-media/news-releases/2026/ihg-hotels-and-resorts-advances-conversational-ai-search-capabilities
+RMV.L|life|챗GPT|sales|2026-03|영국 부동산 장터 가운데 처음으로 챗GPT에 앱을 열었다.|https://www.rightmove.co.uk/press-centre/rightmove-becomes-first-uk-property-portal-to-launch-in-chatgpt/
+MONY.L|life|챗GPT|sales|2026-02|챗GPT 안에서 자동차보험 견적을 견준다. 뒤에 주택보험·카드·에너지가 더해졌다.|https://businessnewswales.com/moneysupermarket-launches-the-first-uk-financial-services-chatgpt-app/
+AUTO.L|shop|챗GPT|sales|2026-05|챗GPT 안에서 말로 중고차를 찾는다.|https://www.motortrader.com/motor-trader-news/automotive-news/autotrader-app-now-available-in-chatgpt-15-05-2026
+ASC.L|shop|챗GPT|sales|2026-05|챗GPT 안에서 옷차림을 추천받는다. 결제는 에이소스 누리집에서 한다.|https://www.asosplc.com/news-and-media/latest-news/asos-launches-asos-stylist-app-in-chatgpt/
+CA.PA|shop|챗GPT|sales|2026-03|챗GPT 안에서 장바구니를 채운다. 결제는 까르푸 누리집에서 한다.|https://www.connexionfrance.com/news/carrefour-customers-in-france-can-now-use-ai-to-do-their-shopping/781130
+CA.PA|shop|제미나이|order|2026-01|구글의 에이전트 쇼핑 규약(UCP)에 참여했다. 제미나이 쇼핑은 준비 중이다.|https://www.connexionfrance.com/news/carrefour-customers-in-france-can-now-use-ai-to-do-their-shopping/781130#gemini
+ZAL.DE|shop|제미나이|order|2026-01|구글의 에이전트 쇼핑 규약(UCP)에 유럽 첫 참여사로 들어갔다.|https://retailtechinnovationhub.com/home/2026/1/12/zalando-taps-googles-universal-commerce-protocol-with-new-checkout-feature-first-up
+SAP.DE|work|클로드|order|2026-05|SAP의 업무 에이전트(쥴)가 클로드로 추론한다. 기능은 나뉘어 나온다.|https://news.sap.com/2026/05/sap-anthropic-to-bring-claude-sap-business-ai-platform/
+LSEG.L|work|챗GPT|sales|2025-12|챗GPT 안에서 금융 자료와 뉴스를 불러 쓴다(이용권이 있는 고객).|https://www.lseg.com/en/media-centre/press-releases/2025/lseg-announces-new-collaboration-with-openai
+LSEG.L|work|클로드|sales|2026-12|클로드에서 재무·추정치 자료를 바로 불러 쓴다(이용권이 있는 고객).|https://www.lseg.com/en/data-analytics/products/workspace/updates/trusted-lseg-workspace-data-now-available-in-your-ai-platforms
+LSEG.L|work|코파일럿|sales|2026-12|마이크로소프트 코파일럿에서 금융 자료를 바로 불러 쓴다(이용권이 있는 고객).|https://www.lseg.com/en/data-analytics/products/workspace/updates/trusted-lseg-workspace-data-now-available-in-your-ai-platforms#copilot
+LSEG.L|work|제미나이|sales|2026-07|구글 제미나이에서 금융 자료를 불러 쓴다(회사가 밝힌 지원 목록).|https://www.lseg.com/en/solutions/ai-finance-solutions/lseg-mcp
+REL.L|work|클로드|order|2026-05|법률 자료(렉시스넥시스)에 클로드 법률 기능을 붙이기로 했다.|https://www.lexisnexis.com/community/pressroom/b/news/posts/what-we-learned-from-evaluating-mcp-based-workflows-for-authoritative-legal-ai
+CAP.PA|work|챗GPT|order|2026-02|오픈AI의 기업용 에이전트를 함께 구축하는 네 회사에 들었다.|https://siliconangle.com/2026/02/23/openai-allies-4-big-consulting-giants-agentic-enterprise-battle-heats/
+ADYEN.AS|pay|챗GPT|order|2026-06|에이전트가 물건을 사고 돈을 내는 결제 기능을 내놓았다. 미국 큰 가게부터 제한적으로 쓴다.|https://docs.adyen.com/online-payments/agentic-commerce.md
+ADYEN.AS|pay|제미나이|order|2026-06|에이전트가 물건을 사고 돈을 내는 결제 기능을 내놓았다. 미국 큰 가게부터 제한적으로 쓴다.|https://docs.adyen.com/online-payments/agentic-commerce.md#gemini
+ADYEN.AS|pay|코파일럿|order|2026-06|에이전트가 물건을 사고 돈을 내는 결제 기능을 내놓았다. 미국 큰 가게부터 제한적으로 쓴다.|https://docs.adyen.com/online-payments/agentic-commerce.md#copilot
+PRX.AS|trip|알렉사+|plan|2026-03|영국 알렉사+에 음식 배달(저스트잇)이 붙을 예정이다.|https://www.macrumors.com/2026/03/19/amazons-alexa-launches-uk-free-early-access/
+DTE.DE|door|퍼플렉시티|sales|2025-08|퍼플렉시티 비서를 넣은 AI 휴대폰을 유럽에서 판다.|https://www.telekom.com/en/newsroom/latest-updates/media-information/2025/8/_our_-ai-phone-brings-ai-for-everyone
+4385.T|shop|챗GPT|sales|2026-06|챗GPT 안에서 상품을 찾고 판매 글을 쓴다.|https://netshop.impress.co.jp/n/2026/06/24/16294
+4385.T|shop|메타 AI|plan|2026-10|메타 뮤즈의 일본 연결 상대로 이름이 나왔다.|https://gori.me/facebook/facebook-news/171704
+4689.T|shop|챗GPT|sales|2026-05|야후쇼핑 상품을 챗GPT 안에서 찾는다.|https://www.lycorp.co.jp/ja/news/release/020386/
+4478.T|work|챗GPT|sales|2026-02|챗GPT 안에서 세금 신고를 묻고 회계 서비스로 이어진다.|https://xtrend.nikkei.com/atcl/contents/casestudy/00012/01826/
+4478.T|work|클로드|sales|2026-03|클로드에서 회계·급여·청구서 자료를 읽고 쓴다.|https://gihyo.jp/article/2026/03/freee-mcp
+4478.T|work|메타 AI|plan|2026-12|메타 뮤즈에 세금 신고를 붙일 예정이다.|https://www.businessinsider.jp/article/2612-meta-muse-freee-kakuteishinkoku/
+3994.T|life|메타 AI|plan|2026-10|메타 뮤즈의 일본 연결 상대로 이름이 나왔다(가계부).|https://gori.me/facebook/facebook-news/171704
+4337.T|trip|메타 AI|plan|2026-10|메타 뮤즈의 일본 연결 상대로 이름이 나왔다(입장권).|https://gori.me/facebook/facebook-news/171704
+9961.HK|trip|챗GPT|sales|2026-02|자회사 스카이스캐너가 챗GPT 안에서 항공권을 찾아 준다.|https://globetrender.com/2026/02/27/skyscanner-launches-chatgpt-app-flight-search/
+9961.HK|trip|더우바오|sales|2026-09|출장 예약 에이전트를 더우바오 업무용에 연결했다.|https://chinatravelnews.com/article/190714/
+9961.HK|trip|위챗 AI|test|2026-06|위챗 에이전트의 첫 시험 참여사. 항공권과 호텔 예약.|https://www.caixinglobal.com/2026-06-09/wechat-opens-ai-agent-ecosystem-for-food-orders-and-flight-bookings-102452631.html
+3690.HK|trip|위챗 AI|test|2026-06|위챗 에이전트의 첫 시험 참여사. 음식 주문.|https://www.caixinglobal.com/2026-06-09/wechat-opens-ai-agent-ecosystem-for-food-orders-and-flight-bookings-102452631.html
+0780.HK|trip|위챗 AI|test|2026-06|위챗 에이전트의 첫 시험 참여사. 여행 일정과 예약.|https://www.caixinglobal.com/2026-06-09/wechat-opens-ai-agent-ecosystem-for-food-orders-and-flight-bookings-102452631.html
+9618.HK|shop|위챗 AI|test|2026-06|위챗 에이전트의 첫 시험 참여사. 쇼핑과 배달.|https://global.chinadaily.com.cn/a/202606/10/WS6a28c5c8a310d6866eb4d680.html
+000333.SZ|life|위챗 AI|test|2026-06|위챗 에이전트의 첫 시험 참여사.|https://crossingriver.substack.com/p/4-million-mini-programs-one-ai-agent
+2097.HK|shop|큐원|test|2026-06|큐원 앱 안에서 음료 주문을 시험하는 첫 회사들에 들었다.|https://www.caixinglobal.com/2026-06-04/alibaba-opens-qwen-ai-to-third-party-services-in-push-for-agent-dominance-102450730.html
+9987.HK|shop|큐원|test|2026-06|KFC가 큐원 앱 안에서 주문을 시험하는 첫 회사들에 들었다.|https://www.caixinglobal.com/2026-06-04/alibaba-opens-qwen-ai-to-third-party-services-in-push-for-agent-dominance-102450730.html
+LKNCY|shop|큐원|test|2026-06|큐원에게 말해 가까운 매장을 찾고 커피를 미리 주문한다.|https://www.caixinglobal.com/2026-06-04/alibaba-opens-qwen-ai-to-third-party-services-in-push-for-agent-dominance-102450730.html
+600115.SS|trip|큐원|test|2026-06|큐원 앱 안에서 항공 서비스를 시험하는 첫 회사들에 들었다.|https://www.caixinglobal.com/2026-06-04/alibaba-opens-qwen-ai-to-third-party-services-in-push-for-agent-dominance-102450730.html
+000063.SZ|door|더우바오|sales|2025-12|더우바오 비서를 넣은 휴대폰(누비아)을 팔았다. 2026년 7월 다음 제품을 공개했다.|https://thenextweb.com/news/china-agentic-ai-smartphones-zte-navix-doubao-waic
+8454.TW|shop|메타 AI|order|2026-12|메타 뮤즈의 대만 첫 협력사. 상품 찾기와 값 비교.|https://www.bnext.com.tw/article/93551/meta-muse-ai-agent-coupang-shopee-momo
+8044.TWO|shop|메타 AI|order|2026-12|메타 뮤즈의 대만 첫 협력사. 상품 찾기와 값 비교.|https://www.bnext.com.tw/article/93551/meta-muse-ai-agent-coupang-shopee-momo
+2618.TW|trip|메타 AI|order|2026-12|메타 뮤즈 대만판에 연결된 11곳 가운데 하나.|https://www.aiposthub.com/en/meta-muse-goes-live-in-taiwan-integrates-11-services-including-momo-pchome-and-eva-air-what-it-can-do-and-how-to-think-about-privacy-and-pay-en-79c7d0/
+WOW.AX|shop|제미나이|order|2026-01|쇼핑 비서(올리브)를 제미나이로 움직인다. 7월부터 손님에게 열기로 했다.|https://www.itnews.com.au/news/woolworths-to-incorporate-agentic-ai-into-its-olive-chatbot-622907
+XRO.AX|work|클로드|sales|2026-09|클로드가 회계 장부를 읽고 답한다.|https://blog.xero.com/product-updates/claude-for-small-business-chatgpt-ai-integrations-launch/
+XRO.AX|work|챗GPT|sales|2026-09|챗GPT에서 손익과 청구서를 바로 묻는다.|https://blog.xero.com/product-updates/claude-for-small-business-chatgpt-ai-integrations-launch/#chatgpt
+SWIGGY.NS|trip|챗GPT|sales|2026-01|챗GPT 안에서 음식 배달·장보기·식당 예약을 한다.|https://www.swiggy.com/corporate/press-release/swiggy-now-lets-you-order-food-dineout-and-shop-on-instamart-directly-inside-chatgpt-and-claude/
+SWIGGY.NS|trip|클로드|sales|2026-01|클로드 안에서 음식 배달·장보기·식당 예약을 한다.|https://www.swiggy.com/corporate/press-release/swiggy-now-lets-you-order-food-dineout-and-shop-on-instamart-directly-inside-chatgpt-and-claude/#claude
 """
 CLAIMS = tuple(Claim(*x.split("|")) for x in _L.strip().splitlines())
 
-LIVE = re.compile(r"available|launch|\bnow\b|can (?:use|book|order|shop|buy|browse|search)|connect(?:s|ed)|integrat|rolling out|출시|연동|이용할 수|쓸 수|적용|탑재|주문|결제할", re.I)
+LIVE = re.compile(r"available|launch|提供を?開始|利用でき|に対応|\bnow\b|can (?:use|book|order|shop|buy|browse|search)|connect(?:s|ed)|integrat|rolling out|출시|연동|이용할 수|쓸 수|적용|탑재|주문|결제할", re.I)
 DEAL = re.compile(r"계약|제휴|협력|협약|파트너|수주|공동|partner|agreement|contract|deal\b|team(?:s|ed|ing)? up|co-develop|sign", re.I)
 TEST = re.compile(r"시범|시험|실증|베타|파일럿|pilot|beta|trial|test", re.I)
 
@@ -215,7 +304,7 @@ class Agents(Chain):
         cos = ", ".join(f"{c.name}={c.tk}" for c in self.COS)
         old = "\n".join(f"- [{cid(c)}] {c.tk} · {c.part.removeprefix(NEW)} · {c.who} · {self.LABELS[c.stage]} · {c.ym}" for c in known if not c.of)
         new = sorted({c.part.removeprefix(NEW) for c in known if c.part.startswith(NEW)})
-        return (f"오늘은 {today} 입니다. 최근 45일 안에 나온, **AI 에이전트에 새로 연결된 상장사** 소식을 찾으십시오. 한국과 미국 상장사를 먼저.\n"
+        return (f"오늘은 {today} 입니다. 최근 45일 안에 나온, **AI 에이전트에 새로 연결된 상장사** 소식을 찾으십시오. 한국·미국뿐 아니라 유럽·일본·중국·홍콩·대만 상장사도 고루.\n"
                 f"찾는 것: 아래 에이전트가 그 회사의 서비스·결제·자료·신원관리·클라우드·모델을 쓰기로 했거나 쓰고 있다는 사실. 한 회사가 여러 에이전트에 붙는 소식을 가장 먼저.\n"
                 f"에이전트(who 에는 이 이름을 그대로. 목록에 없는 에이전트는 이름을 적음): {', '.join(f'{a.name}({a.who})' for a in AGENTS)}\n"
                 "빼십시오: 자기 회사 에이전트의 출시 소식, 주식 추천 글, 블로그·커뮤니티, 회사가 직원용으로 산 소식. 회사 발표와 주요 언론만 쓰십시오.\n"
@@ -246,7 +335,7 @@ def overlap(d: dict) -> list[dict]:
                 if a not in BY_NAME or BY_NAME[a].owner != c["t"]:
                     by.setdefault(a, []).append(x)
         live = [a for a, xs in by.items() if any(x["s"] == "sales" for x in xs)]
-        out.append({"t": c["t"], "n": c["n"], "m": c["m"], "w": c["w"], "p": c["p"], "num": c["num"], "live": len(live),
+        out.append({"t": c["t"], "n": c["n"], "m": land(c["t"]), "w": c["w"], "p": c["p"], "num": c["num"], "live": len(live),
                     "a": [[a, max(xs, key=lambda x: (RANK[x["s"]], x["ym"]))] for a, xs in sorted(by.items(), key=lambda i: (i[0] not in live, i[0]))]})
     return sorted((x for x in out if x["a"]), key=lambda x: (-len(x["a"]), -x["live"], x["n"]))
 

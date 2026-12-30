@@ -285,7 +285,7 @@ def of_consumer(ws: list[str], q: str) -> list[Src]:
     def tl(x: dict) -> str:
         m = x["m"] or {}
         return (f"{x['n']}({x['g']}): " + (f"주요국 수입 전년비 {p(m.get('g'))}" if m else "통계 품목 없음") + (f", 위키 관심도 전년비 {p(x['w'])}" if x.get("w") is not None else "")
-                + f" · {x['tr']} · 위험 {x['rk']} · 회사 " + ", ".join(f"{c[0]}({c[1]})" for c in x["cos"][:8]))
+                + f" · {x['tr']} · 위험 {x['rk']} · 회사 " + ", ".join(f"{c[0]}({c[1]})" for c in x["cos"][:16]))
     ts = t.get("tr", []) + t.get("cand", [])
     for s, x in sorted(((hit(ws, x["n"], x["g"]) or co_hit(ws, *(c[0] for c in x["cos"])), x) for x in ts), key=lambda x: -x[0])[:5]:
         if s:

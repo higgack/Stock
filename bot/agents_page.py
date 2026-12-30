@@ -7,6 +7,7 @@ from bot import agents as ag
 from bot import chain_page as cp
 from bot.feed_health import last, note
 from bot.period import JS as PERIOD_JS
+from bot.trend_catalog import LANDS
 
 PAGE = "agents.html"
 e = html.escape
@@ -40,7 +41,7 @@ function pct(v){return v==null?'<span class="flat">—</span>':'<span class="'+(
 //PERIOD
 function ym(m){return m.slice(2,4)+'년 '+(+m.slice(5))+'월'}
 function part(k){return D.parts[k]||k.replace(/^new:/,'')}
-function vis(){return D.cos.filter(function(c){return (!S.m||(S.m==='ETC'?c.m!=='KR'&&c.m!=='US':c.m===S.m))&&(!S.p||c.a.some(function(a){return a[1].p===S.p}))})}
+function vis(){return D.cos.filter(function(c){return (!S.m||c.m===S.m)&&(!S.p||c.a.some(function(a){return a[1].p===S.p}))})}
 function chk(x){return x.ok===1||x.q?'':x.ok===2?' · 원문을 자동으로 열지 못해 대조하지 못했습니다':' · 원문 대조 전'}
 function line(a){var x=a[1];return '<div class="row"><b>'+esc(a[0])+'</b> <span class="vd '+esc(x.s)+'">'+esc(D.st[x.s])+'</span> <small>'+esc(part(x.p))+' · '+ym(x.ym)+(x.old?' · 1년 넘은 소식':'')+chk(x)+'</small><p>'+esc(x.x)+' <a class="link" target="_blank" rel="noopener noreferrer" href="'+esc(x.u)+'">원문</a></p>'+(x.gone?'<p class="gone">'+esc(D.st[x.gone[0]])+' '+ym(x.gone[1])+' — '+esc(x.gone[2])+'</p>':'')+'</div>'}
 function cos(){var a=vis();return a.length?'<div class="card"><div class="scroll"><table><thead><tr><th>회사</th><th>에이전트</th><th class="g">붙어 있는 에이전트</th><th class="k">매출 전년비<small>1년 전 같은 분기 대비</small></th></tr></thead><tbody>'+a.map(function(c){return '<tr class="pick" data-c="'+esc(c.t)+'"><td class="nm"><button type="button" class="link">'+esc(c.n)+'</button><small>'+esc(c.w)+'</small></td><td><span class="cnt">'+c.a.length+'</span><small>쓰는 중 '+c.live+'</small></td><td class="g">'+c.a.map(function(x){return '<span class="ch'+(x[1].s==='sales'?' on':'')+'">'+esc(x[0])+'</span>'}).join('')+'</td><td class="k">'+(c.num?pct(c.num[3])+'<small>'+esc(ql(c.num[0]))+'</small>':'<span class="flat">—</span>')+'</td></tr>'}).join('')+'</tbody></table></div></div>':'<p class="empty">해당하는 회사가 없습니다.</p>'}
@@ -50,7 +51,7 @@ function byAgent(){var m={},a=vis();a.forEach(function(c){c.a.forEach(function(x
 function one(t){var c=D.cos.filter(function(x){return x.t===t})[0];if(!c)return list();
  $('main').innerHTML='<p class="nav"><button type="button" class="link" data-c="">← 목록</button></p><div class="card"><div class="hd"><h2>'+esc(c.n)+'</h2><a class="link" href="lookup/'+encodeURIComponent(c.t)+'">종목 조회 ↗</a></div><p class="note">'+esc(c.t)+' · '+esc(c.w)+(c.num?' · 회사 전체 매출 '+esc(ql(c.num[0]))+' 전년비('+esc(ql(c.num[0],1))+' 대비) '+pct(c.num[3]):'')+'</p>'+c.a.map(line).join('')+'</div>'}
 function list(){function b(k,o){return '<span class="seg">'+o.map(function(x){return '<button type="button" data-k="'+k+'" data-v="'+x[0]+'"'+(S[k]===x[0]?' class="on"':'')+'>'+x[1]+'</button>'}).join('')+'</span>'}
- $('main').innerHTML='<div class="bar3">'+b('tab',[['co','회사별'],['ag','에이전트별']])+b('m',[['','전체'],['KR','한국'],['US','미국'],['ETC','그 밖']])+'<select id="p" aria-label="역할"><option value="">모든 역할</option>'+Object.keys(D.parts).map(function(k){return '<option value="'+esc(k)+'"'+(S.p===k?' selected':'')+'>'+esc(D.parts[k])+'</option>'}).join('')+'</select></div>'+(S.tab==='co'?cos():byAgent())}
+ $('main').innerHTML='<div class="bar3">'+b('tab',[['co','회사별'],['ag','에이전트별']])+b('m',[['','전체']].concat(Object.keys(D.lands).filter(function(k){return D.cos.some(function(c){return c.m===k})}).map(function(k){return [k,D.lands[k]]})))+'<select id="p" aria-label="역할"><option value="">모든 역할</option>'+Object.keys(D.parts).map(function(k){return '<option value="'+esc(k)+'"'+(S.p===k?' selected':'')+'>'+esc(D.parts[k])+'</option>'}).join('')+'</select></div>'+(S.tab==='co'?cos():byAgent())}
 function route(){var m=decodeURIComponent(location.hash.slice(1)).match(/^c=(.+)$/);if(m){one(m[1]);window.scrollTo(0,0)}else list()}
 document.addEventListener('click',function(ev){var b=ev.target.closest('[data-k]');if(b){S[b.getAttribute('data-k')]=b.getAttribute('data-v');return list()}if(ev.target.closest('a'))return;b=ev.target.closest('[data-c]');if(b){var t=b.getAttribute('data-c');if(t)location.hash='c='+t;else{history.pushState(null,'',location.pathname+location.search);list()}}});
 document.addEventListener('change',function(ev){if(ev.target.id==='p'){S.p=ev.target.value;list()}});
@@ -62,7 +63,7 @@ window.addEventListener('hashchange',route);window.addEventListener('popstate',r
 def render(d: dict) -> str:
     cos = ag.overlap(d)
     names = {p["k"]: p["n"] for p in d["parts"]} | {p["k"]: p["n"] for p in d["new"]}
-    data = {"cos": cos, "parts": names, "st": ag.Agents.LABELS, "who": {a.name: a.who for a in ag.AGENTS}}
+    data = {"cos": cos, "parts": names, "st": ag.Agents.LABELS, "who": {a.name: a.who for a in ag.AGENTS}, "lands": LANDS}
     top = [c for c in cos if len(c["a"]) >= 2]
     n = {a for c in cos for a, _x in c["a"]}
     best = max((len(c["a"]) for c in cos), default=0)
