@@ -299,6 +299,20 @@ def quarters(now):
     return datetime.fromisoformat(at), " · ".join(f"{qr.LAND[k]} {n[k]:,}곳" for k in qr.MKS if n.get(k)) + f" · 재고 종류 {kinds:,}곳", bad
 
 
+def quarters_live(now):
+    from bot import quarter_report as qr
+    con = _ro(qr.db_path())
+    try:
+        at = qr.meta(con, "live_at")
+        n, late, last = con.execute("SELECT count(*), coalesce(sum(num IS NULL AND got<?), 0), max(got) FROM live", ((now - timedelta(hours=24)).isoformat(),)).fetchone()
+    finally:
+        con.close()
+    if not at:
+        raise FileNotFoundError
+    bad = [f"올라온 지 하루가 지나도 재무제표 숫자를 못 받은 보고서가 {late:,}건입니다(DART 자료 모양 확인)"] if n >= 20 and late > n * .3 else []
+    return datetime.fromisoformat(at), f"받은 보고서 {n:,}건" + (f" · 마지막 {last[5:16].replace('T', ' ')}" if last else "") + f" · 숫자 대기 {late:,}건", bad
+
+
 def targets(now):
     from bot import targets as tg
     con = _ro(tg.db_path())
@@ -374,6 +388,7 @@ BOARDS = (
     Board("🎙 컨콜", "calls", "calls.html", 50, calls),
     Board("📊 실적 발표 결과", "earn-results", "earnings_results.html", 26, results),
     Board("📑 분기실적분석", "quarter-report", "quarter_report.html", 30, quarters),
+    Board("📑 분기실적분석 실시간(DART)", "quarter-live", "quarter_report.html", 70, quarters_live),
     Board("🎯 증권사 목표가", "targets", "targets.html", 26, targets),
     Board("🇪🇺 유럽 급등락·신고저", "highlow-scan", "", 110, europe),
     Board("🧪 실험실", "", "lab.html", 1e9, static),

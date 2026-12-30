@@ -277,7 +277,7 @@ ROW = dict(tk="000010", name="가나<전기>", seg="코스피", ind="전기·전
 @pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
 def test_the_screen_draws_filters_and_opens_a_company(tmp_path):
     small = {**ROW, "tk": "000020", "name": "작은회사", "seg": "코스닥", "cap": 5e10, "ind": "기계", "sig": ["red"], "op": [-1e9, 1e9, 2e9], "new": 0, "top": [], "fin": [None] * 3, "wip": [None] * 3, "raw": [None] * 3, "etc": [None] * 3}
-    kr = {"ok": True, "k": list(qr.KEYS), "r": [[a[k] for k in qr.KEYS] for a in (ROW, small)]}
+    kr = {"ok": True, "at": "1", "k": list(qr.KEYS), "r": [[a[k] for k in qr.KEYS] for a in (ROW, small)]}
     us = {"ok": True, "k": list(qr.KEYS), "r": [[{**ROW, "tk": "AAA", "name": "Acme", "seg": "", "cur": "USD", "emp": [None] * 3, "util": [None] * 3, "sig": ["sales"], "new": 0, "top": []}[k] for k in qr.KEYS]]}
     one = {"ok": True, "news": [["신사업", "1. 사업의 개요", "유리기판 <b>신규</b> 사업"]], "seen": 3, "rate": [["MLCC", 91.0, 85.0]]}
     h = page.render({"at": "2026-12-31T21:00+09:00", "runs": [("한국", "x", "300곳 읽음 · 시간이 다 돼 2,000곳은 다음 실행이 잇습니다")], "n": {"KR": 2, "US": 1}})
@@ -287,6 +287,7 @@ def test_the_screen_draws_filters_and_opens_a_company(tmp_path):
     def run(js):
         (tmp_path / "t.js").write_text("""const els={},L={};function el(s){return els[s]||(els[s]={innerHTML:'',value:'',textContent:'',addEventListener(t,f){this[t]=f}})}
 el('data').textContent=%s;global.location={hash:''};global.document={getElementById:el,querySelector:el,addEventListener(t,f){L[t]=f}};
+let every=0;global.setInterval=(f,ms)=>{every=ms};
 const net=%s;global.fetch=u=>Promise.resolve({json:()=>Promise.resolve(net[u.split('?')[1]])});
 %s
 function tap(a,v){const at={};at[a]=v;L.click({target:{closest:s=>s==='a'?null:({hasAttribute:n=>n in at,getAttribute:n=>at[n]})}})}
@@ -309,6 +310,9 @@ const wait=()=>new Promise(r=>setTimeout(r,5));
     d = run("tap('data-i','000010')")
     assert "26년 3분기" in d["#det"] and "25년 3분기" in d["#det"] and "+7.5%p" not in d["#det"] and "+12.5%p" in d["#det"] and 'href="lookup/000010.KS"' in d["#det"]
     assert "유리기판 &lt;b&gt;" in d["#news"] and "MLCC" in d["#rate"]
+    new = json.dumps({**kr, "at": "2", "r": [[{**ROW, "name": "방금낸회사"}[k] for k in qr.KEYS]]})
+    f = run(f"tap('data-i','000010');await wait();if(every!==60000)throw 1;net['at=KR']={{ok:true,at:'1'}};net['m=KR']={new};fresh();await wait();if(els['#tbl'].innerHTML.includes('방금'))throw 2;net['at=KR']={{ok:true,at:'2'}};fresh();await wait()")
+    assert "방금낸회사" in f["#tbl"] and "26년 3분기" in f["#det"], "새 자료가 있을 때만 표를 바꾸고, 열어 둔 회사는 닫지 않는다"
     u = run("tap('data-f','x');F.mk='US';load()")
     assert "Acme" in u["#tbl"] and "직원 수" not in u["#tabs"] and "코스닥" not in u["#ctl"]
 

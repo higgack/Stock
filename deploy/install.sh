@@ -66,6 +66,7 @@ for unit in \
     earn-results.service            earn-results.timer \
     targets.service                 targets.timer \
     quarter-report.service          quarter-report.timer \
+    quarter-live.service            quarter-live.timer \
     blog-watch.service              blog-watch.timer \
     realestate-byte.service         realestate-byte.timer \
     realestate-byte-monthly.service realestate-byte-monthly.timer \
@@ -213,6 +214,7 @@ if [ -f "$DEPLOY_DIR/consumer-growth.timer" ]; then
     systemctl enable --now earn-results.timer
     systemctl enable --now targets.timer
     systemctl enable --now quarter-report.timer
+    systemctl enable --now quarter-live.timer
 fi
 # 새로 만든 화면을 한 번에 채운다(2026-12-26 사용자) — 끝나면 표식을 남기므로 한 번만 돈다. 타이머는 없다.
 if [ -f "$DEPLOY_DIR/first-fill.service" ] && [ ! -f /home/higgack/.tradingagents/first_fill.done ]; then
