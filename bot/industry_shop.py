@@ -77,6 +77,13 @@ FDX|페덱스|FedEx|log|택배
 601888.SS|중국중면|China Tourism Group;中国中免|dty|중국 면세 1위
 2912.TW|프레지던트체인|President Chain;統一超|cvs|대만 세븐일레븐
 LHA.DE|루프트한자|Lufthansa|air|유럽 항공
+TSCO.L|테스코|Tesco|mrt cvs|영국 최대 마트
+AD.AS|아홀드델헤이즈|Ahold Delhaize|mrt|네덜란드·미국 마트
+CA.PA|까르푸|Carrefour|mrt cvs|프랑스 마트
+ZAL.DE|잘란도|Zalando|onl|유럽 패션 온라인몰
+RYA.IR|라이언에어|Ryanair|air|유럽 최대 저비용 항공
+AC.PA|아코르|Accor|hot|프랑스 호텔
+IHG.L|인터컨티넨탈호텔|InterContinental Hotels;IHG|hot|영국 호텔
 AF.PA|에어프랑스KLM|Air France|air|유럽 항공
 3099.T|미쓰코시이세탄|Isetan Mitsukoshi|dep|일본 백화점
 M|메이시스|Macy's|dep|미국 백화점

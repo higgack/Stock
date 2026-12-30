@@ -245,6 +245,16 @@ def calls(now):
     return _when(last("calls").replace(" ", "T")), f"미국 원문 {n}건 · 정리 {b}건", [] if n else ["키는 있는데 받은 원문이 하나도 없습니다"]
 
 
+def europe(now):
+    from bot import eu_universe as eu
+    from bot.finviz_client import _CACHE_DIR, _cached
+    p = Path(_CACHE_DIR) / eu.PX_CACHE
+    if not p.exists():
+        raise FileNotFoundError
+    n = len((_cached(eu.PX_CACHE, ttl=30 * 86400) or {}).get("px") or {})
+    return datetime.fromtimestamp(p.stat().st_mtime, KST), f"{n}/{len(eu.ALL)}종목", [] if n >= len(eu.ALL) * 0.8 else [f"종목이 {n}개뿐입니다(목록 {len(eu.ALL)}개) — cd ~/stock && .venv/bin/python -m bot.eu_universe --probe"]
+
+
 def results(now):
     from bot import earn_results as er
     con = _ro(er.db_path())
@@ -344,6 +354,7 @@ BOARDS = (
     Board("🎙 컨콜", "calls", "calls.html", 50, calls),
     Board("📊 실적 발표 결과", "earn-results", "earnings_results.html", 26, results),
     Board("🎯 증권사 목표가", "targets", "targets.html", 26, targets),
+    Board("🇪🇺 유럽 급등락·신고저", "highlow-scan", "", 110, europe),
     Board("🧪 실험실", "", "lab.html", 1e9, static),
     Board("💬 자료 질문", "", "ask.html", 1e9, questions),
     Board("🔔 조건 알림·자동 요약", "watchlist-check", "", 1e9, alerts),

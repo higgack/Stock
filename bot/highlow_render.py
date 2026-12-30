@@ -49,7 +49,7 @@ from bot.naver_pages import _fmt_vol, _pct_cell
 
 # 시장 → (통화기호, 가격 소수자릿수). CJK 통화는 정수 표기가 자연스러움.
 _CUR = {"US": ("$", 2), "KR": ("₩", 0), "JP": ("¥", 0),
-        "TW": ("NT$", 2), "CN_A": ("¥", 2), "HK": ("HK$", 2)}
+        "TW": ("NT$", 2), "CN_A": ("¥", 2), "HK": ("HK$", 2), "EU": ("", 2)}
 
 # 시장별 장 시간(현지·KST 병기) — 대시보드 부제에 '장 시작·종료' 명시(사용자
 # 2026-06-16 '각 대시보드에 장시작·종료·마지막 update·한계 명확히'). 서머타임 변동
@@ -61,6 +61,7 @@ _MKT_HOURS = {
     "TW": "장 09:00–13:30 TST(=KST 10:00–14:30)",
     "CN_A": "장 09:30–15:00 CST(=KST 10:30–16:00)",
     "US": "장 09:30–16:00 ET(=KST 22:30–05:00, EDT 기준)",
+    "EU": "장 09:00–17:30 중부유럽(=KST 17:00–01:30, 서머타임엔 1시간 빠름)",
 }
 
 
@@ -93,7 +94,7 @@ def movers_freshness(market: str) -> str:
     now = datetime.now(timezone.utc)
     is_open = (bool(s) and now.weekday() < 5
                and (s[0], s[1]) <= (now.hour, now.minute) < (s[2], s[3]))
-    return "장중 30초 갱신" if is_open else "장 마감 · 마지막 거래일 종가 기준"
+    return ("장중 1시간마다 갱신" if market == "EU" else "장중 30초 갱신") if is_open else "장 마감 · 마지막 거래일 종가 기준"
 
 
 # 다중선택 드롭다운 공유 컨트롤 (필터 — 사용자 2026-06-17 '검색 말고 선택, 중복선택').
@@ -542,6 +543,8 @@ def fmt_mcap(mcap, market: str, with_sym: bool = True) -> str:
         if v >= 10:                # 10억$ = $1B
             return f"{s}{v / 10:.1f}B"
         return f"{s}{v * 100:.0f}M"
+    if market == "EU":             # 백만 유로 — 하루 거래대금이 억 유로보다 작은 종목이 많다(머리글이 단위를 말한다)
+        return f"{v * 100:,.0f}"
     sym = _CUR.get(market, ("", 2))[0] if with_sym else ""
     if v >= 10000:                 # 10000억 = 1조
         return f"{sym}{v / 10000:.1f}조"

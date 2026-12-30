@@ -83,6 +83,12 @@ PGR|프로그레시브|Progressive|non|자동차보험
 8316.T|미쓰이스미토모|Sumitomo Mitsui;三井住友|bnk|일본 2위
 8766.T|도쿄해상|Tokio Marine;東京海上|non|손보
 HSBA.L|HSBC|HSBC|bnk|아시아 은행
+SAN.MC|산탄데르|Santander|bnk|스페인 최대 은행
+ISP.MI|인테사산파올로|Intesa Sanpaolo|bnk val|이탈리아 최대 은행
+DBK.DE|도이체방크|Deutsche Bank|bnk|독일 최대 은행
+CS.PA|악사|AXA|ins non|프랑스 보험
+MUV2.DE|뮌헨재보험|Munich Re|non|재보험 1위권
+ADYEN.AS|아디옌|Adyen|crd|네덜란드 결제
 BNP.PA|BNP파리바|BNP Paribas|bnk brk|유로존 1위
 UBSG.SW|UBS|UBS|ast brk|자산관리
 ALV.DE|알리안츠|Allianz|non ins|보험

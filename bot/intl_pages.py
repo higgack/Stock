@@ -11,7 +11,7 @@ from bot.tw_pages import _asia_back, _market_nav, _tw_shell
 log = logging.getLogger("bot.intl_pages")
 
 _FLAG = {"JP": "🇯🇵 일본", "CN_A": "🇨🇳 중국 A주", "HK": "🇭🇰 홍콩",
-         "KR": "🇰🇷 한국"}
+         "KR": "🇰🇷 한국", "EU": "🇪🇺 유럽"}
 
 
 def render_intl_highlow52_page(market: str) -> str:
@@ -87,6 +87,9 @@ def _render_intl_highlow52(market: str) -> str:
         _show = _kr or _has_vol
         # 업종은 KR 포함 전 시장 표시(KR=네이버 업종맵, 나머지=yfinance).
         _opt = dict(name_only=_kr, show_ind=True, show_vol=_show, show_value=_show)
+        if market == "EU":          # 값은 그 나라 통화라 거래대금(유로) 순으로 놓고, 시총은 원천이 싸게 주지 않아 뺐다
+            hi, lo = high, low
+            _opt.update(show_mcap=False, value_label="거래대금(백만€)")
         _dist = ind_dist_line
         # 당일 52주 고가/저가 '갱신'한 진짜 신고가/신저가 (사용자 2026-06-13).
         body = ('<div class="grid">'
@@ -111,6 +114,8 @@ def _render_intl_highlow52(market: str) -> str:
         _ind_lbl = "업종=네이버 · "
     elif market in ("HK", "JP", "CN_A"):
         _ind_lbl = "거래량·거래대금·시총·종목명=네이버 · 업종=네이버+yfinance · "
+    elif market == "EU":
+        _ind_lbl, _fresh_lbl = "현재가는 그 나라 통화(표시 없으면 유로) · ", "장중 1시간마다"
     else:
         _ind_lbl = "업종=yfinance · "
     _hrs = market_hours_label(market)
@@ -125,7 +130,7 @@ def _render_intl_highlow52(market: str) -> str:
     sub = (f"{src}{_scope} · {(_hrs + ' · ') if _hrs else ''}"
            f"{_ind_lbl}{_fresh_lbl}{(' · 마지막 갱신 ' + ts) if ts else ''}")
     _active = {"KR": "kr52", "JP": "jp52", "HK": "hk52",
-               "CN_A": "cn52"}.get(market, "")
+               "CN_A": "cn52", "EU": "eu52"}.get(market, "")
     return _tw_shell(f"{flag} 52주 신고가·신저가", sub, body,
                      nav=_market_nav(market, _active), back=_asia_back(market))
 
@@ -146,7 +151,7 @@ def render_intl_movers_page(market: str) -> str:
     if not up and not down:
         if data.get("building"):
             body = ('<div class="empty">⏳ 급등·급락 산출 중…<br>'
-                    '네이버 등락 랭킹 수집 중. 잠시 후 새로고침해 주세요.</div>')
+                    f'{"주요 종목 일봉" if market == "EU" else "네이버 등락 랭킹"} 수집 중. 잠시 후 새로고침해 주세요.</div>')
         else:
             body = ('<div class="empty">급등·급락 데이터를 불러올 수 없습니다.<br>'
                     '(잠시 후 다시 시도해 주세요.)</div>')
@@ -156,6 +161,8 @@ def render_intl_movers_page(market: str) -> str:
         # 네이버 무버: 거래량·거래대금·시총 native + yfinance 업종(야후방식).
         # 기본 등락률순(사용자 2026-06-15, 헤더로 시총 재정렬).
         _o = dict(show_vol=True, show_value=True, show_ind=True)
+        if market == "EU":
+            _o.update(show_mcap=False, value_label="거래대금(백만€)")
         up, down = sort_by_pct(up, gainers=True), sort_by_pct(down, gainers=False)
         body = ('<div class="grid">'
                 + stock_panel("🚀 가장 많이 오른 TOP 30", up, "mv-up", market,
@@ -168,14 +175,14 @@ def render_intl_movers_page(market: str) -> str:
     # 부제 간결화 (사용자 2026-06-14 '쓸데없는건 빼고').
     # 업종 소스 정직 표기 — CN/JP=네이버 우선+야후 폴백, HK=야후 우선+네이버 폴백.
     _ind_src = ("업종=네이버+yfinance" if market in ("CN_A", "JP")
-                else "업종=yfinance+네이버" if market == "HK" else "업종=네이버")
+                else "업종=yfinance+네이버" if market == "HK" else "현재가는 그 나라 통화(표시 없으면 유로)" if market == "EU" else "업종=네이버")
     from bot.highlow_render import market_hours_label as _mhl
     from bot.highlow_render import movers_freshness as _mf
     _hrs = _mhl(market)
     sub = (f"{flag} 당일 등락 상·하위 30 · {src} · {(_hrs + ' · ') if _hrs else ''}"
            f"{_ind_src} · {_mf(market)}"
            + (f" · 마지막 갱신 {ts}" if ts else ""))
-    _active = {"JP": "jpmovers", "CN_A": "cnmovers", "HK": "hkmovers"}.get(market, "hkmovers")
+    _active = {"JP": "jpmovers", "CN_A": "cnmovers", "HK": "hkmovers", "EU": "eumovers"}.get(market, "hkmovers")
     return _tw_shell(f"{flag} 급등·급락", sub, body,
                      nav=_market_nav(market, _active), back=_asia_back(market))
 

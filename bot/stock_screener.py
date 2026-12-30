@@ -666,6 +666,8 @@ def run_screen(conditions: list[Condition],
         result = _screen_cn(conditions)
     elif market == "TW":
         result = _screen_tw(conditions)
+    elif market == "EU":
+        result = _screen_eu(conditions)
     else:
         log.warning("stock_screener: market %s not yet supported", market)
         result = ScreenResult(conditions=conditions, hits=[], total_universe=0,
@@ -1197,6 +1199,21 @@ def _screen_tw(conditions: list[Condition]) -> ScreenResult:
     return res
 
 
+def _screen_eu(conditions: list[Condition]) -> ScreenResult:
+    """유럽 대형주 — 목록과 한글 이름은 `bot.eu_universe`. 시총은 나라 통화가 섞이지 않게 유로로 바꾼다(환율을 못 받은 통화는 비운다)."""
+    from bot.eu_universe import BIG, cur_of, eur_rate
+    res = _screen_yf(conditions, list(BIG), "EU", names={t: n for t, (n, _i) in BIG.items()})
+    rate: dict = {}
+    for h in res.hits:
+        c = "GBP" if cur_of(h["ticker"]) == "GBp" else cur_of(h["ticker"])      # 야후 시총은 파운드다(주가만 펜스)
+        if c not in rate:
+            rate[c] = eur_rate(c)
+        h["name"] = BIG[h["ticker"]][0]
+        h["mcap"] = round(h["mcap"] * rate[c], 0) if h.get("mcap") and rate[c] else None
+    res.hits.sort(key=lambda h: h.get("mcap") or 0, reverse=True)
+    return res
+
+
 def _translate_hit_names_kr(hits: list[dict]) -> None:
     """결과 종목명을 한국어로 번역 — 신고가/급등과 동일 chart_translate.translate_
     titles_kr(영구캐시 공유, TSMC 같은 통용명은 영문 유지). 中文/영문 명칭 시장(TW)
@@ -1417,9 +1434,9 @@ def format_list_message() -> str:
         "\n<b>연산자:</b> <code>&gt; &lt; &gt;= &lt;= =</code>"
         "\n<b>시장:</b> KR(KOSPI+KOSDAQ) 기본 · <code>us</code>=S&amp;P500 ·"
         " <code>jp</code>=닛케이격 · <code>hk</code>=홍콩 · <code>cn</code>=본토 ·"
-        " <code>tw</code>=대만 (해외=시총상위 ~225)."
+        " <code>tw</code>=대만 (해외=시총상위 ~225) · <code>eu</code>=유럽 대형주."
         "\n  KR: Phase 1 pykrx 전 종목 → Phase 2 yfinance 생존만"
-        "\n  해외(us/jp/hk/cn/tw): yfinance 개별 조회 (~1-2분, Phase 1 지표도 yfinance)"
+        "\n  해외(us/jp/hk/cn/tw/eu): yfinance 개별 조회 (~1-2분, Phase 1 지표도 yfinance)"
         "\n  QoQ: 전분기 대비 성장률 (yfinance 분기 재무제표 기반)"
         "\n비용 ₩0. 24h 캐시."
     )
@@ -1484,10 +1501,10 @@ def format_result_message(result: ScreenResult) -> list[str]:
 # 시장 표시 메타 — 결과 헤더 태그 + 시총 통화기호(전 surface 단일 소스).
 _MKT_TAG = {
     "US": "US S&amp;P 500", "JP": "JP 닛케이225격", "HK": "HK 홍콩 시총상위",
-    "CN_A": "CN 본토 CSI300+500", "TW": "TW 대만 거래대금상위", "KR": "KR",
+    "CN_A": "CN 본토 CSI300+500", "TW": "TW 대만 거래대금상위", "EU": "EU 유럽 대형주", "KR": "KR",
 }
 # 통화기호 — 아시아권은 현지통화 조/억(10^12/10^8) 규약. US 는 별도($B/M).
-_MKT_CCY = {"JP": "¥", "HK": "HK$", "CN_A": "元", "TW": "NT$"}
+_MKT_CCY = {"JP": "¥", "HK": "HK$", "CN_A": "元", "TW": "NT$", "EU": "€"}
 
 
 def fmt_mcap_display(market: str, mcap_millions: float, bracket: bool = True) -> str:

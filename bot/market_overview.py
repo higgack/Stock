@@ -1410,11 +1410,15 @@ _INTL_EARN_PEERS = {
     "TW": "_TW_INDUSTRY_PEERS",
     "CN_A": "_CN_A_INDUSTRY_PEERS",
     "HK": "_HK_INDUSTRY_PEERS",
+    "EU": "",                    # 목록은 bot.eu_universe
 }
 
 
 def _intl_earnings_universe(market: str) -> list[tuple[str, str]]:
     """peer 맵의 unique 티커(주요종목). 이름은 ticker 기본(맵에 명칭 없음)."""
+    if market == "EU":
+        from bot.eu_universe import BIG
+        return [(t, n) for t, (n, _i) in BIG.items()]
     attr = _INTL_EARN_PEERS.get(market)
     if not attr:
         return []
@@ -1471,7 +1475,7 @@ def fetch_earnings_calendar_intl(market: str, days_ahead: int = 90,
     cache_file = cache_dir / f"earnings_{market}_{today.isoformat()}_{_CODE_SALT}.json"
     if cache_file.exists():
         try:
-            if cache_only or (time.time() - cache_file.stat().st_mtime) / 3600 < 6:
+            if cache_only or (time.time() - cache_file.stat().st_mtime) / 3600 < (24 if market == "EU" else 6):   # 유럽은 350곳이라 하루 한 번
                 return json.loads(cache_file.read_text())
         except Exception:
             pass
@@ -2002,7 +2006,7 @@ def fetch_recent_research_intl(market: str, limit: int = 25) -> list[dict]:
     ⚠️ 커버리지 한계: yfinance 해외 애널리스트 등급변경 데이터가 얇아 결과가
     희소(빈 시장 가능)할 수 있음 — 이 trial 의 '판단' 대상. 그래서 윈도는 US
     7일 대신 30일로 넓힘. graceful — 실패/없음 시 빈 리스트."""
-    if market not in _INTL_EARN_PEERS:
+    if market not in _INTL_EARN_PEERS or market == "EU":        # 유럽 의견 변경은 목표가 화면이 맡는다
         return []
     cache_dir = _CACHE_DIR / "research"
     cache_dir.mkdir(parents=True, exist_ok=True)
@@ -2216,6 +2220,7 @@ def fetch_all_market_data() -> dict[str, Any]:
         earn_tw_fut = pool.submit(fetch_earnings_calendar_intl, "TW", 90)
         earn_cn_fut = pool.submit(fetch_earnings_calendar_intl, "CN_A", 90)
         earn_hk_fut = pool.submit(fetch_earnings_calendar_intl, "HK", 90)
+        earn_eu_fut = pool.submit(fetch_earnings_calendar_intl, "EU", 90)
         # limit 은 7일치 전부 커버용 상한(사용자 2026-06-11 "limit 80?" —
         # 한국 종목 리포트는 주당 200+ 가능 → 넉넉히).
         kr_fut = pool.submit(fetch_recent_research_kr, 300)
@@ -2249,7 +2254,8 @@ def fetch_all_market_data() -> dict[str, Any]:
         _tw_e = sorted(earn_tw_fut.result() or [], key=_key)
         _cn_e = sorted(earn_cn_fut.result() or [], key=_key)
         _hk_e = sorted(earn_hk_fut.result() or [], key=_key)
-        earnings = _kr_e + _us_e + _jp_e + _tw_e + _cn_e + _hk_e
+        _eu_e = sorted(earn_eu_fut.result() or [], key=_key)
+        earnings = _kr_e + _us_e + _jp_e + _tw_e + _cn_e + _hk_e + _eu_e
 
         # note 는 수집이 끝난 **뒤에** 읽어야 사유가 들어 있다. dict 리터럴의
         # 평가 순서에 기대면 키 하나만 옮겨도 조용히 빈 note 가 된다 —

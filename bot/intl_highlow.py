@@ -37,6 +37,7 @@ _CFG = {
     # (1콜·더 쌈)는 VM 검증 대기 → 우선 검증된 yfinance 유니버스 스캔으로.
     "KR": ("_KR_INDUSTRY_PEERS", "highlow_kr_v2.json",
            "kr_highlow_status.json", "한국 주요종목", (".KS", ".KQ")),
+    "EU": ("", "highlow_eu_v1.json", "eu_highlow_status.json", "유럽 주요종목", ()),
 }
 # v3 (2026-06-14): 네이버 이름맵 + 거래대금(value) 반영 — stale 장-밖 캐시 강제
 # 재스캔(옛 v2 는 이름/거래대금 비어있던 포맷).
@@ -343,6 +344,12 @@ def _compute(market: str) -> None:
     try:
         if market == "KR":
             _compute_kr_full()
+            return
+        if market == "EU":          # 한 번 받아 급등락 저장분도 같이 쓴다
+            from bot import eu_universe
+            _status_write(market, "running", total=len(eu_universe.ALL))
+            out = eu_universe.compute()
+            _status_write(market, "done", high=len(out.get("high", [])), low=len(out.get("low", [])))
             return
         from bot.finviz_client import _compute_highlow_from
         uni, names = _universe(market)

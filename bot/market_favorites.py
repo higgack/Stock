@@ -202,6 +202,9 @@ def _detect_country(ticker: str) -> str:
         return "DE"
     if t.endswith(".PA"):
         return "FR"
+    from bot.eu_universe import is_eu
+    if is_eu(t):                 # 나라 코드 — 화면의 국기 표와 같은 이름
+        return {"AS": "NL", "SW": "CH", "MI": "IT", "MC": "ES", "ST": "SE", "CO": "DK", "OL": "NO", "HE": "FI", "BR": "BE", "LS": "PT", "VI": "AT", "IR": "IE", "WA": "PL"}[t.rpartition(".")[2]]
     return "US"
 
 

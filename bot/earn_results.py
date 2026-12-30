@@ -36,7 +36,7 @@ ASIA_MAX = 60
 PX_MAX, PX_PACK = 480, 80        # 한 번에 종가를 묻는 종목 수 · 묶음
 PX_TRIES = 6
 BIG = 5e8                        # 주가 반응까지 재는 미국 회사의 예상 매출(달러) — 관심·보유는 크기와 무관
-ASIA = {"JP": "jp", "HK": "hk", "TW": "tw", "CN_A": "cn"}
+ASIA = {"JP": "jp", "HK": "hk", "TW": "tw", "CN_A": "cn", "EU": "eu"}
 COLS = ("m", "tk", "d", "name", "hour", "per", "eps_e", "eps_a", "rev_e", "rev_a", "op_e", "op_a", "op_y", "ni_e", "ni_a", "rev_y", "turn", "url", "src")
 
 
@@ -293,11 +293,12 @@ def sync_due(con, today: date, *, month=None, kr=_kr_soon) -> tuple[int, int]:
 
 # ── 일본·홍콩·대만·중국 ───────────────────────────────────────────────
 def asia_names() -> dict[str, str]:
-    """일본·대만·중국·홍콩 회사의 한글 이름 — 우리 산업·AI·휴머노이드 목록에서."""
+    """일본·대만·중국·홍콩·유럽 회사의 한글 이름 — 우리 산업·AI·휴머노이드 목록과 유럽 목록에서."""
     from bot.ai_layers import LAYERS
+    from bot.eu_universe import names as eu_names
     from bot.humanoid_catalog import COS
     from bot.industry_catalog import industries
-    return {co.tk: co.name for cos in (COS, *(y.topic.cos for y in (*LAYERS, *industries()))) for co in cos if co.tk.rpartition(".")[2] in ("T", "TW", "TWO", "SS", "SZ", "HK")}
+    return {co.tk: co.name for cos in (COS, *(y.topic.cos for y in (*LAYERS, *industries()))) for co in cos if co.tk.rpartition(".")[2] in ("T", "TW", "TWO", "SS", "SZ", "HK")} | eu_names()
 
 
 def asia_label(rs: list[dict]) -> None:
@@ -325,7 +326,8 @@ def sync_asia_back(con, today: date, *, universe=None, table=None, paused=None, 
     if universe is None:
         from bot.market_overview import _intl_earnings_universe as uni
         universe = {t: m for mk, m in ASIA.items() for t, _n in uni(mk)}
-        universe |= {t: {"T": "jp", "HK": "hk", "TW": "tw", "TWO": "tw"}.get(t.rpartition(".")[2], "cn") for t in asia_names()}
+        from bot.eu_universe import is_eu
+        universe |= {t: "eu" if is_eu(t) else {"T": "jp", "HK": "hk", "TW": "tw", "TWO": "tw"}.get(t.rpartition(".")[2], "cn") for t in asia_names()}
     seen = {r["tk"]: r["at"] for r in con.execute("SELECT tk, at FROM asked WHERE d='back'")}
     todo, n = [t for t in universe if now - seen.get(t, 0) > 30 * 86400], 0
     lo, got = (today - timedelta(days=BACK)).isoformat(), []
@@ -565,9 +567,10 @@ def names_kr(con) -> dict[str, str]:
 
 def card(tk: str, d: str = "", *, fin=None) -> dict:
     """발표 카드 한 장 — 그 발표, 지난 발표들의 반응, 최근 분기 흐름."""
+    from bot.eu_universe import is_eu
     from bot.market import detect_market
     tk = tk.upper()
-    m = {"US": "us", "KR": "kr", **ASIA}.get(detect_market(tk) if "." in tk else "KR" if re.fullmatch(r"\d[0-9A-Z]{5}", tk) else "US", "")
+    m = "eu" if is_eu(tk) else {"US": "us", "KR": "kr", **ASIA}.get(detect_market(tk) if "." in tk else "KR" if re.fullmatch(r"\d[0-9A-Z]{5}", tk) else "US", "")
     code = re.sub(r"\.K[SQ]$", "", tk) if m == "kr" else tk
     hist: list = []
     if db_path().exists():
@@ -656,7 +659,7 @@ def check(out=print) -> int:
     with closing(connect()) as con:
         xs = rows(con, since)
         out(f"마지막 실행 {meta(con, 'at')[:16] or '없음'} · 최근 {BACK}일 {len(xs):,}건")
-        for m, nm in (("kr", "🇰🇷 한국"), ("us", "🇺🇸 미국"), ("jp", "🇯🇵 일본"), ("hk", "🇭🇰 홍콩"), ("tw", "🇹🇼 대만"), ("cn", "🇨🇳 중국")):
+        for m, nm in (("kr", "🇰🇷 한국"), ("us", "🇺🇸 미국"), ("jp", "🇯🇵 일본"), ("hk", "🇭🇰 홍콩"), ("tw", "🇹🇼 대만"), ("cn", "🇨🇳 중국"), ("eu", "🇪🇺 유럽")):
             r = [x for x in xs if x["m"] == m]
             if r:
                 out(f"  {nm} {len(r):,}건 · 예상 있음 {sum(bool(x['v']) for x in r):,} · 상회 {sum(x['v'] == '상회' for x in r):,} · 하회 {sum(x['v'] == '하회' for x in r):,}"

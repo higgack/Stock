@@ -52,6 +52,7 @@ _MARKET_NAV = {
     "HK": [("hk52", "📈 신고가·신저가"), ("hkmovers", "🚀 급등·급락")],
     "CN_A": [("cn52", "📈 신고가·신저가"),
              ("cnmovers", "🚀 급등·급락")],   # 52주 재도입(사용자 2026-06-17)
+    "EU": [("eu52", "📈 신고가·신저가"), ("eumovers", "🚀 급등·급락")],
 }
 
 
@@ -70,8 +71,8 @@ def _market_nav(market: str, active: str) -> str:
 def _asia_back(market: str) -> tuple[str, str]:
     """ASIA 자식(JP/CN/HK/TW)의 '홈으로'는 메인 홈이 아니라 ASIA 대시보드로
     (사용자 2026-06-15 '아시아 자식에서 홈으로 누르면 아시아 대시보드로'). KR 은
-    홈(market.html) — KR 은 홈에 그대로 있으므로. → (href, label)."""
-    return (("market.html", "← 홈으로") if (market or "").upper().startswith("KR")
+    홈(market.html) — KR·EU 는 홈에 그대로 있으므로. → (href, label)."""
+    return (("market.html", "← 홈으로") if (market or "").upper().startswith(("KR", "EU"))
             else ("asia.html", "← ASIA"))
 
 

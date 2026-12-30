@@ -4,7 +4,7 @@
 한번씩") — 원화 환율(`fx_lookup`)은 그대로 1시간.
 
 시세는 화면들이 이미 쓰는 실시간 경로 그대로다(`chart_data` 와 같은 갈래, #38): 국내 = 네이버 polling
-(`naver_quote`) · 대만 = TWSE 공식(`tw_quote`, 네이버 미지원) · 미·일·홍·중 = 네이버 해외(`world_quote`).
+(`naver_quote`) · 대만 = TWSE 공식(`tw_quote`, 네이버 미지원) · 유럽 = 야후 1시간 저장분(`eu_universe`) · 미·일·홍·중 = 네이버 해외(`world_quote`).
 값은 원천이 준 **정규장** '직전 종가 대비' 등락률이다 — 장 중이면 지금 값, 장이 끝났으면 마지막 세션 값.
 장전·장후 시간외 등락은 싣지 않는다(사용자 2026-06-16 "현재가 모든 곳·모든 나라 정규장 기준" — 네이버
 파서도 `pct` 를 정규장에 두고 시간외는 `over_pct` 로만 낸다, 리뷰 2026-10-13). 네이버 두 갈래는
@@ -50,7 +50,10 @@ def market_of(t: str) -> str:
 def fetch_one(t: str) -> dict | None:
     """한 티커의 실시간 {pct, ts, src}. 못 받거나 등락률이 없으면 None."""
     m = market_of(t)
-    if m == "TW":
+    from bot.eu_universe import is_eu, quote as eu_quote
+    if is_eu(t):                 # 유럽은 1시간마다 받아 둔 야후 값
+        f, src, m = eu_quote, "야후", "EU"
+    elif m == "TW":
         from bot.tw_quote import fetch_tw_quote as f
         src = "TWSE"
     elif m in ("KR", "US", "JP", "HK", "CN_A"):

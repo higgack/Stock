@@ -397,7 +397,7 @@ def _mark(e: dict) -> str:
 # yfinance .calendar). 사용자 2026-06-13 '캘린더에도 다른나라들'. (cal_key → (mkt, 라벨)).
 # HK 를 TW 앞으로 (사용자 2026-06-14 '대만·홍콩 순서' — market.html 통일).
 _INTL_CAL_MAP = {"jp": ("JP", "🇯🇵 일본"), "hk": ("HK", "🇭🇰 홍콩"),
-                 "cn": ("CN_A", "🇨🇳 중국"), "tw": ("TW", "🇹🇼 대만")}
+                 "cn": ("CN_A", "🇨🇳 중국"), "tw": ("TW", "🇹🇼 대만"), "eu": ("EU", "🇪🇺 유럽")}
 
 
 def _market_toggle(year: int, month: int, market: str,
@@ -462,7 +462,7 @@ def render_page(year: int, month: int, market: str = "kr") -> str:
     except Exception:
         _us_names = {}
     _stamp("names")
-    market = market if market in ("kr", "us", "jp", "tw", "cn", "hk") else "kr"
+    market = market if market in ("kr", "us", "jp", "tw", "cn", "hk", "eu") else "kr"
     _us_reason = ""          # us 분기 밖에서도 참조된다(#63 조기 바인딩)
     # intl 가용성 — cache_only(동기 스캔 0·페이지 hang 방지). 데이터 있는 시장만
     # 토글 노출. 캐시는 market.html 백그라운드 갱신 + 아침 pre-warm 이 데움.

@@ -77,6 +77,7 @@ APP|앱러빈|AppLovin|adv|게임 광고
 9999.HK|넷이즈|NetEase;网易;網易|mob pcg|게임
 UMG.AS|유니버설뮤직|Universal Music|idl|음반 1위
 UBI.PA|유비소프트|Ubisoft|pcg|어쌔신크리드
+CDR.WA|CD프로젝트|CD Projekt|pcg|폴란드, 위쳐·사이버펑크
 089600.KQ|KT나스미디어|나스미디어;Nasmedia|adv|온라인 광고 대행
 OMC|옴니콤|Omnicom|adv|세계 최대 광고 그룹(인터퍼블릭 합병)
 PUB.PA|퍼블리시스|Publicis|adv|프랑스 광고 그룹

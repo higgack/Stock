@@ -82,6 +82,11 @@ EOSE|에오스|Eos|ess|아연 배터리
 BE|블룸에너지|Bloom Energy|gas|연료전지
 FSLR|퍼스트솔라|First Solar|ren|미국 태양광
 ENR.DE|지멘스에너지|Siemens Energy|gas trf|가스터빈·송전
+IBE.MC|이베르드롤라|Iberdrola|ren dis|스페인, 풍력·송배전
+ENEL.MI|에넬|Enel|ren dis|이탈리아 최대 전력
+RWE.DE|RWE|RWE|ren gas|독일, 해상풍력·가스 발전
+ORSTED.CO|오스테드|Orsted;Ørsted|ren|덴마크, 해상풍력 1위
+NG.L|내셔널그리드|National Grid|dis|영국 송전망
 SU.PA|슈나이더|Schneider Electric|dis|배전
 PRY.MI|프리즈미안|Prysmian|cab|전선 1위
 NEX.PA|넥상스|Nexans|cab|해저케이블

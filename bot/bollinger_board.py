@@ -9,7 +9,7 @@
 (20/10)은 예시로만 쓴다. 산식·판정은 전부 `bot/bollinger.py`(순수)에 있고 이
 모듈은 **유니버스·수집·저장·렌더·진단**만 한다.
 
-시장: KR·US·JP·HK·CN_A·TW — 계산·판정·저장·감사 경로는 6시장 **완전 동일**하고
+시장: KR·US·JP·HK·CN_A·TW — 계산·판정·저장·감사 경로는 7시장 **완전 동일**하고
 시장 게이트가 없다. 다른 것은 두 원천뿐이다(원천이 시장별이라서) — 유니버스
 원천(정의는 **카드 라벨이 항상 말한다**, #34)과 원천 응답에 기대 완결 세션이
 없을 때 그 하루 종가를 채우는 벌크 원천(`_SESSION_FILL`, 현재 KR=KRX 만 — 채웠으면
@@ -40,7 +40,7 @@ _KST = timezone(timedelta(hours=9))
 _HOME = Path(os.environ.get("TRADINGAGENTS_HOME") or Path.home())
 _SERIES_DIR = _HOME / ".tradingagents" / "bollinger"
 
-MARKETS = ("KR", "US", "JP", "HK", "CN_A", "TW")
+MARKETS = ("KR", "US", "JP", "HK", "CN_A", "TW", "EU")
 
 # 배치 크기·간격은 52주 신고저 스캐너(`finviz_client._compute_highlow_from`)에서
 # 검증된 값 그대로. 이 보드는 6시간에 한 번 ~1,800종목을 도므로 그 스캐너
@@ -71,7 +71,7 @@ _ROWS_KEEP = 5
 # 사실상 그 지수의 크기이고, JP/HK/TW 는 그 시장에 검증된 지수 구성종목 원천이
 # 없어 시총/거래대금 상위로 자른 값이다(계획서 §3.2).
 _DEFAULT_CAP = {"KR": 400, "US": 600, "JP": 225, "HK": 225, "CN_A": 320,
-                "TW": 225}
+                "TW": 225, "EU": 400}
 
 
 def _now_kst() -> datetime:
@@ -711,7 +711,7 @@ def kr_universe(*, probe: bool = False,
 
 # ── 시장별 유니버스 ────────────────────────────────────────────────────────
 # ⚠️ 시장 게이트가 아니다 — **원천이 시장별**이라 여기만 갈린다. 계산·판정·
-# 저장·감사는 아래에서 6시장 완전히 같은 경로를 탄다(UNIVERSAL CHANGES ONLY).
+# 저장·감사는 아래에서 7시장 완전히 같은 경로를 탄다(UNIVERSAL CHANGES ONLY).
 def _universe(market: str) -> tuple[dict, dict]:
     """(유니버스 {ticker: {name, mcap, index}}, 메타 {label, reason, ...})."""
     m = (market or "").upper()
@@ -765,6 +765,10 @@ def _universe(market: str) -> tuple[dict, dict]:
             tickers, names = list(tickers or []), names or {}
             # 시총이 아니라 **거래대금** 상위다 — 라벨이 그렇게 말해야 한다(#34).
             meta["label"] = "거래대금 상위 (TWSE/TPEx)"
+        elif m == "EU":
+            from bot.eu_universe import BIG
+            tickers, names = list(BIG), {t: n for t, (n, _i) in BIG.items()}
+            meta["label"] = "유럽 대형주"
         else:
             return {}, {"label": "", "reason": f"미지원 시장 {market}"}
     except Exception as exc:                                   # noqa: BLE001
@@ -1172,8 +1176,8 @@ def _overlay(rows: list, market: str, uni: dict) -> None:
         r["name"] = info.get("name") or r.get("name") or r["ticker"]
         if info.get("mcap") is not None:
             r["mcap"] = info["mcap"]
-    if m == "KR":
-        return                       # KIS 마스터가 이름·시총을 이미 줬다
+    if m in ("KR", "EU"):
+        return                       # KR = KIS 마스터가 이름·시총을 이미 줬다 · EU = 목록에 한글 이름이 있고 시총은 싣지 않는다
     try:
         from bot.finviz_client import (_backfill_korean_names, _fetch_mcaps,
                                        _naver_worldstock_overlay,
@@ -1400,7 +1404,7 @@ def _avg5_chart(rows: list) -> list:
 
 
 def build_all() -> dict:
-    """6시장 payload. 한 시장이 실패해도 나머지는 그대로 만든다."""
+    """7시장 payload. 한 시장이 실패해도 나머지는 그대로 만든다."""
     out: dict = {}
     for m in MARKETS:
         try:
@@ -1439,6 +1443,7 @@ _BB_CSS = """
 _MARKET_META = {
     "KR": ("🇰🇷", "한국"), "US": ("🇺🇸", "미국"), "JP": ("🇯🇵", "일본"),
     "HK": ("🇭🇰", "홍콩"), "CN_A": ("🇨🇳", "중국 A주"), "TW": ("🇹🇼", "대만"),
+    "EU": ("🇪🇺", "유럽"),
 }
 
 # 한 유니버스에 거래소가 둘 이상 섞이는 시장은 티커 접미사로 어느 거래소인지
@@ -1449,6 +1454,8 @@ _EXCHANGE_TAG = {
     ".KS": "코스피", ".KQ": "코스닥",
     ".TW": "TWSE", ".TWO": "TPEx",
     ".SS": "상해", ".SZ": "심천",
+    ".DE": "독일", ".PA": "프랑스", ".AS": "네덜란드", ".L": "영국", ".SW": "스위스", ".MI": "이탈리아", ".MC": "스페인", ".ST": "스웨덴",
+    ".CO": "덴마크", ".OL": "노르웨이", ".HE": "핀란드", ".BR": "벨기에", ".LS": "포르투갈", ".VI": "오스트리아", ".IR": "아일랜드", ".WA": "폴란드",
 }
 
 
@@ -1649,6 +1656,7 @@ _UNIVERSE_DESC = {
     "HK": "HKEX 상장목록 중 시총상위 225",
     "CN_A": "CSI 300 구성종목",
     "TW": "TWSE/TPEx 거래대금 상위 225(시총 아님)",
+    "EU": "유럽 16개국 거래소의 대형주(우리 목록, 돌파 표의 가격은 그 나라 통화)",
 }
 
 
@@ -1970,7 +1978,7 @@ def _js(obj) -> str:
 
 
 def render_page(data: dict, now=None) -> str:
-    """bollinger.html — 6시장 카드 + 일별 차트 + 돌파 종목 표."""
+    """bollinger.html — 7시장 카드 + 일별 차트 + 돌파 종목 표."""
     import html as _h
 
     from bot.fred_boards import _BOARD_CSS, _CHARTJS_NAME, _NAV, _theme_head

@@ -60,6 +60,7 @@ WAB|웹텍|Wabtec|veh sig|기관차·부품
 PLD|프롤로지스|Prologis|con|물류창고 임대 1위
 DHL.DE|DHL|Deutsche Post|par fwd|독일 특송
 DSV.CO|DSV|DSV A/S|fwd|덴마크 운송 주선 1위권
+KNIN.SW|퀴네앤드나겔|Kuehne + Nagel;Kuehne+Nagel;Kühne|fwd con|스위스, 해상 운송 주선 1위권
 ALO.PA|알스톰|Alstom|veh sig|프랑스 철도차량
 9064.T|야마토|Yamato Holdings;ヤマト|par|일본 택배 1위
 9143.T|SG홀딩스|SG Holdings;佐川急便|par|사가와 택배

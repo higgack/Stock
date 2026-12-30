@@ -68,6 +68,7 @@ MC.PA|LVMH|LVMH;Sephora|ret lux|세포라 모회사
 PG|P&G|Procter|hair lux|SK-II·팬틴
 UL|유니레버|Unilever|hair skin|도브
 BEI.DE|바이어스도르프|Beiersdorf|sun skin|니베아
+HEN3.DE|헨켈|Henkel|hair|독일, 헤어·세제
 GIVN.SW|지보단|Givaudan|ing|향료
 4911.T|시세이도|Shiseido;資生堂|lux sun|일본 1위
 4452.T|가오|Kao;花王|hair sun|비오레

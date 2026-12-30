@@ -28,6 +28,7 @@ _MARKET_TO_XCAL = {
     "TW": "XTAI",
     "CN_A": "XSHG",
     "HK": "XHKG",
+    "EU": "XETR",          # 나라마다 쉬는 날이 조금씩 다르다 — 독일 달력을 대표로 쓴다
 }
 
 # get_calendar() 는 비싸므로(수년치 세션 생성) 모듈 캐시.
