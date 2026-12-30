@@ -298,9 +298,10 @@ CSS = """<style>
 .sc-total{font-size:40px;font-weight:700;text-align:right;line-height:1}
 .sc-total small{display:block;font-size:12px;color:var(--muted);font-weight:400}
 .sc-pills{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:14px 0}
-.sc-pill{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:10px 12px}
+.sc-pill{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:10px 12px;font:inherit;text-align:left;cursor:pointer}
+.sc-pill:hover{border-color:var(--text)}
 .sc-pill b{display:block;font-size:22px;margin-top:4px}
-.sc-pill-all{background:var(--text);color:var(--bg);border-color:var(--text)}
+.sc-pill-on{background:var(--text);color:var(--bg);border-color:var(--text)}
 .sc-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:middle}
 .sc-card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px 18px;margin:12px 0}
 .sc-card h2{font-size:17px;margin:0 0 4px}
@@ -331,6 +332,15 @@ CSS = """<style>
 .sc-foot{font-size:11.5px;color:var(--muted);line-height:1.7;margin-top:22px;border-top:1px solid var(--border);padding-top:10px}
 @media (max-width:760px){.sc-pills{grid-template-columns:repeat(2,1fr)}}
 </style>"""
+
+JS = r"""
+(function(){var L=document.getElementById('sc-list'),N=document.getElementById('sc-n');
+ function pick(k,go){var n=0;L.querySelectorAll('.sc-ev').forEach(function(x){var on=!k||x.getAttribute('data-b')===k;x.hidden=!on;if(on)n++});
+  var name='';document.querySelectorAll('[data-scb]').forEach(function(b){var on=b.getAttribute('data-scb')===k;b.classList.toggle('sc-pill-on',on);b.setAttribute('aria-pressed',on);if(on&&k)name=b.childNodes[1].textContent+' '});
+  N.textContent=name+n+'건';if(go)L.scrollIntoView({block:'start',behavior:'smooth'})}
+ document.addEventListener('click',function(e){var b=e.target.closest('[data-scb]');if(b)pick(b.getAttribute('data-scb'),true)});
+})();
+"""
 
 
 def _e(s) -> str:
@@ -441,9 +451,11 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
                  '</div>'
                  '<div class="sc-sub">비용 = Gemini 로 돌린 실행만(Claude 구독으로 돌린 실행은 ₩0) · Daily Byte 비용에 합산됩니다.'
                  + (f' 마지막 수집: {_e(cs["engine"])}' if cs.get("engine") else "") + '</div>')
-    P.append('<div class="sc-pills"><div class="sc-pill sc-pill-all">전체<b>' + str(total) + '건</b></div>' + "".join(
-        f'<div class="sc-pill"><span class="sc-dot" style="background:{b["color"]}"></span>{_e(b["name"])}'
-        f'<b>{by_b.get(b["key"], 0)}건</b></div>' for b in BUCKETS) + '</div>')
+    # 칸을 누르면 그 묶음의 기록만 남기고 목록으로 내려간다(사용자 2026-12-29)
+    P.append('<div class="sc-pills"><button type="button" class="sc-pill sc-pill-on" data-scb="" aria-pressed="true">전체<b>' + str(total) + '건</b></button>' + "".join(
+        f'<button type="button" class="sc-pill" data-scb="{b["key"]}" aria-pressed="false"><span class="sc-dot" style="background:{b["color"]}"></span>{_e(b["name"])}'
+        f'<b>{by_b.get(b["key"], 0)}건</b></button>' for b in BUCKETS) + '</div>'
+        '<div class="sc-sub">칸을 누르면 그 묶음의 기록만 모아 보여 줍니다.</div>')
     # 다가오는 정책 절벽
     up = [c for c in store.get("cliffs") or [] if c["date"] >= today.isoformat()]
     rows = []
@@ -516,7 +528,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
         src = (f'<a href="{_e(e["url"])}" rel="noopener" target="_blank">원문 보기 · {_e(e.get("source") or "")} ↗</a>'
                if e.get("url") else _e(e.get("source") or ""))
         items.append(
-            f'<div class="sc-ev"><div class="sc-ev-meta">{_e(e["date"].replace("-", "."))} · {_e(e.get("type"))} · '
+            f'<div class="sc-ev" data-b="{_e(e["bucket"])}"><div class="sc-ev-meta">{_e(e["date"].replace("-", "."))} · {_e(e.get("type"))} · '
             f'<span class="sc-dot" style="background:{_BCOLOR.get(e["bucket"], "#888")}"></span>{_e(_BNAME.get(e["bucket"], ""))}'
             + ('<span class="sc-new">NEW</span>' if k in new_keys else "") + '</div>'
             f'<div class="sc-ev-t">{_e(e["title"])}</div>'
@@ -524,7 +536,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
             f'<div class="sc-body">{_e(e.get("summary"))}</div>'
             '<div class="sc-chips">' + "".join(f'<span class="sc-chip">{_e(t)}</span>' for t in e.get("tags") or []) + '</div>'
             f'<div class="sc-src">{src}</div></div>')
-    P.append(f'<div class="sc-card"><h2>기록 목록 {total}건</h2>'
+    P.append(f'<div class="sc-card" id="sc-list"><h2>기록 목록 <span id="sc-n">{total}건</span></h2>'
              + ("".join(items) or '<div class="sc-sub">아직 기록이 없습니다 — 화·금 08:30 KST 에 수집합니다.</div>') + '</div>')
     P.append('<div class="sc-foot">수집: Claude(구독) 또는 Gemini 2.5 Pro 의 웹 검색. 날짜는 각국 관보·보도 기준이며 연장·유예 여부는 '
              '수시로 바뀔 수 있습니다. 투자 권유가 아닙니다.</div>')
@@ -532,7 +544,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
     # Daily Byte 목록과 같은 nav(사용자 2026-12-23 "Daily bite 와 같게") + 돌아갈 Daily Byte 링크
     nav = ('<div class="nav"><a href="market.html">🌍 홈</a> · <a href="index.html">🦉 종목분석</a> · '
            '<a href="daily_byte.html">📰 Daily Byte</a> · <a href="daily_inst.html">🏦 Daily 기관매수</a></div>')
-    return head + CSS + f'<div class="sc-wrap">{nav}{"".join(P)}</div></body></html>'
+    return head + CSS + f'<div class="sc-wrap">{nav}{"".join(P)}</div><script>{JS}</script></body></html>'
 
 
 def regenerate_page(store: dict | None = None, *, new_keys: set[str] | None = None) -> bool:

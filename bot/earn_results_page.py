@@ -116,6 +116,7 @@ GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary
 <li><b>차이 %</b>는 예상이 적자이거나 0에 가까우면 비율이 뜻을 잃어 비워 둡니다. 상회·하회 판정은 그대로 합니다.</li>
 <li><b>주가 반응</b>은 미국 장전 발표면 전날 종가에서 그날 종가까지, 장후 발표면 그날 종가에서 다음 거래일 종가까지입니다. 발표 시각을 모르는 한국·아시아는 전날 종가에서 다음 거래일 종가까지 이틀을 재므로 시장 전체의 움직임이 더 섞입니다. 시장 등락은 빼지 않았습니다.</li>
 <li><b>반응 지도</b>의 오른쪽 아래는 예상보다 잘 냈는데 주가가 내린 회사, 왼쪽 위는 못 냈는데 오른 회사입니다. 점을 누르면 발표 카드가 열립니다. 화면 밖으로 나가는 값은 가장자리에 붙입니다.</li>
+<li><b>무엇을 싣나</b> — 미국: 상장사 가운데 발표일·실제값이 나왔고 예상이 있는 회사 전부. 한국: 잠정실적을 공시한 회사 전부. 일본·대만·중국·홍콩: 시장마다 대표 회사와 이 대시보드의 산업·AI 목록에 있는 회사(모두 400곳 남짓)만이고, 주당순이익만 봅니다. 최근 60일을 보여 줍니다.</li>
 <li>미국의 주가 반응은 예상 매출 5억 달러 이상이거나 관심·보유 종목일 때만 잽니다. 예상이 아예 없는 작은 회사는 싣지 않습니다.</li>
 <li>한국은 증권사 예상이 있는 회사가 일부라, 나머지는 '예상 없음'으로 두고 작년 같은 분기와 견준 값만 보입니다. 잠정실적 공시를 내지 않고 정기보고서만 내는 회사는 나오지 않습니다.</li></ul></details>"""
 
@@ -129,8 +130,8 @@ JS = r"""
  function pool(){var lo=S.n?new Date(Date.parse(D.today)-S.n*864e5).toISOString().slice(0,10):'',q=S.q.trim().toLowerCase();
   return R.filter(function(r){return (S.m==='all'||(S.m==='asia'?r.m!=='kr'&&r.m!=='us':r.m===S.m))&&(!S.d||r.d===S.d)&&(!lo||r.d>lo)&&(!S.own||r.own)&&(!q||(r.name+' '+r.tk).toLowerCase().indexOf(q)>=0)})}
  function seg(id,xs){return '<span class="seg">'+xs.map(function(x){return '<button type="button" data-set="'+id+'" data-val="'+x[0]+'" aria-pressed="'+(String(S[id])===String(x[0]))+'"'+(String(S[id])===String(x[0])?' class="on"':'')+'>'+x[1]+'</button>'}).join('')+'</span>'}
- function ctl(){var asia=R.some(function(r){return r.m!=='kr'&&r.m!=='us'});
-  $('seg').innerHTML=seg('m',[['kr','🇰🇷 한국'],['us','🇺🇸 미국']].concat(asia?[['asia','🌏 아시아']]:[],[['all','전체']]))+seg('v',[['all','전체'],['상회','상회'],['하회','하회'],['부합','부합'],['','예상 없음']])
+ function ctl(){
+  $('seg').innerHTML=seg('m',[['kr','🇰🇷 한국'],['us','🇺🇸 미국'],['jp','🇯🇵 일본'],['tw','🇹🇼 대만'],['cn','🇨🇳 중국'],['hk','🇭🇰 홍콩'],['all','전체']])+seg('v',[['all','전체'],['상회','상회'],['하회','하회'],['부합','부합'],['','예상 없음']])
    +(S.d?'<button type="button" class="link" data-set="d" data-val="">'+S.d+' 하루만 보는 중 ✕</button>':seg('n',[[7,'7일'],[14,'14일'],[30,'30일'],[60,'60일']]))}
  function stat(P){var j=P.filter(function(r){return r.v}),c=function(v){return j.filter(function(r){return r.v===v})},x=function(v){return c(v).filter(function(r){return r.x!=null}).map(function(r){return r.x})},u=x('상회'),d=x('하회');
   function one(t,a){return '<div>'+(a.length?(pc(med(a))||'0.0%'):'—')+'<small>'+t+' 주가 중간값 · '+a.length+'건</small></div>'}
@@ -151,7 +152,7 @@ JS = r"""
   function th(k,t,l){return '<th'+(l?' class="co"':'')+'><button type="button" data-sort="'+k+'"'+(S.key===k?' class="on"':'')+'>'+t+(S.key===k?(S.dir<0?' ▼':' ▲'):'')+'</button></th>'}
   $('tbl').innerHTML=L.length?'<table><tr>'+th('d','발표일')+th('name','회사',1)+'<th>실제</th><th>예상</th>'+th('v','결과')+th('g','차이')+'<th>매출</th>'+th('x','주가 반응')+'</tr>'+L.slice(0,S.show).map(function(r){var n=nums(r),rv=r.m==='kr'?(r.rev_a==null?'—':F.eok(r.rev_a)+(r.rev_y!=null?'<small>작년보다 '+pc(r.rev_y)+'</small>':'')):r.rev_a==null?'—':F.usd(r.rev_a)+(F.gp(r.rev_a,r.rev_e,0)!=null?'<small>예상보다 '+pc(F.gp(r.rev_a,r.rev_e,0))+'</small>':'');
    return '<tr class="pick'+(id(r)===S.on?' sel':'')+'" data-id="'+esc(id(r))+'"><td>'+r.d.slice(5)+(r.hour==='bmo'?'<small>장전</small>':r.hour==='amc'?'<small>장후</small>':'')+'</td><td class="co">'+(r.own?'<span class="star">★</span> ':'')+FL[r.m]+' <button type="button" class="link" data-id="'+esc(id(r))+'">'+esc(r.name||r.tk)+'</button><small>'+esc(r.tk)+(r.per?' · '+esc(r.per):'')+'</small></td><td>'+n[0]+'</td><td>'+n[1]+'</td><td class="v '+(r.v==='상회'?'up':r.v==='하회'?'down':'flat')+'">'+(r.v||(r.op_y!=null?'<small>작년보다 '+pc(r.op_y)+'</small>':r.turn?esc(r.turn):'예상 없음'))+'</td><td>'+(pc(r.g)||'—')+'</td><td>'+rv+'</td><td>'+(pc(r.x)||'—')+'</td></tr>'}).join('')+'</table>'
-   +(L.length>S.show?'<button type="button" class="more" id="more">더 보기 ('+S.show+'/'+L.length.toLocaleString()+')</button>':''):'<p class="note">조건에 맞는 발표가 없습니다.'+(S.d?' '+S.d+' 발표는 아직 모으지 않았거나 없습니다.':'')+'</p>'}
+   +(L.length>S.show?'<button type="button" class="more" id="more">더 보기 ('+S.show+'/'+L.length.toLocaleString()+')</button>':''):'<p class="note">조건에 맞는 발표가 없습니다.'+(FL[S.m]&&S.m!=='kr'&&S.m!=='us'&&S.v==='all'&&!S.q?' 이 시장은 3·6·9·12월 결산 뒤 한두 달에 발표가 몰리고, 야후가 실제값을 늦게 싣는 회사도 있습니다.':'')+(S.d?' '+S.d+' 발표는 아직 모으지 않았거나 없습니다.':'')+'</p>'}
  function draw(){var P=pool();ctl();stat(P);map(P);table(P.filter(function(r){return S.v==='all'||r.v===S.v}))}
  var seq=0;
  function open(k){var a=k.split('|'),c=$('card'),me=++seq;S.on=k;draw();c.hidden=false;c.innerHTML='<p class="note">발표 카드를 불러오는 중… (처음 여는 회사는 10~40초)</p>';c.scrollIntoView({block:'nearest'});

@@ -129,6 +129,7 @@ SHELF_CSS = """
 .ci{border-top:1px solid var(--border);padding:11px 0;line-height:1.6}
 .ci:first-child{border-top:0}
 .ci small{color:var(--muted);margin-left:6px}
+.ci .day{color:var(--strong);font-weight:650}
 .ci p{margin:3px 0 0;font-size:14px}
 .ci a.hit{display:block;margin-top:6px;font-size:13px;color:inherit;text-decoration:none;border-left:3px solid var(--accent);padding-left:9px}
 """
@@ -136,10 +137,12 @@ SHELF_JS = r"""
 (function(){var box=document.getElementById('list'),q=document.getElementById('w'),n=document.getElementById('n');
  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
  function url(r,i){return 'lookup/'+encodeURIComponent(r.tk)+'#call='+r.src+'-'+r.q+'-'+(i||1)}
+ function kd(d){return d.slice(0,4)+'년 '+(+d.slice(5,7))+'월 '+(+d.slice(8,10))+'일'}
+ function when(r){return r.day?' · <span class="day" title="'+esc(r.how)+'">컨콜 '+kd(r.day)+'</span>':r.nod?' · '+(r.rel?'실적 발표 '+kd(r.rel)+' · ':'')+'컨콜 날짜 없음: '+esc(r.nod):''}
  function load(){var w=q.value.trim();n.textContent='찾는 중…';fetch('api/calls?shelf=1&w='+encodeURIComponent(w),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){
   if(!j.ok){n.textContent='불러오지 못했습니다: '+(j.error||'');return}
   n.textContent=j.n?(w?'‘'+w+'’가 나온 컨콜 '+j.n+'건':'모아 둔 컨콜 '+j.n+'건')+(j.n>j.rows.length?' 중 최근 '+j.rows.length+'건':''):(w?'‘'+w+'’가 나온 컨콜이 없습니다. 미국 원문은 영어 낱말로 찾아 보십시오.':'아직 모아 둔 컨콜이 없습니다. 종목 화면의 컨콜 탭을 열거나, 키를 넣으면 관심·보유 종목부터 채워집니다.');
-  box.innerHTML=j.rows.map(function(r){return '<div class="ci"><a class="link" href="'+url(r)+'"><b>'+esc(r.tk)+'</b></a><small>'+esc(r.l)+(r.day?' · '+r.day.replace(/-/g,'.')+' 컨콜':'')+(r.src==='lib'?' · 내 자료':'')+(r.h?' · '+r.h+'번':'')+'</small>'+(r.lead?'<p>'+esc(r.lead)+'</p>':'')
+  box.innerHTML=j.rows.map(function(r){return '<div class="ci"><a class="link" href="'+url(r)+'"><b>'+esc(r.tk)+'</b></a><small>'+esc(r.l)+when(r)+(r.src==='lib'?' · 내 자료':'')+(r.h?' · '+r.h+'번':'')+'</small>'+(r.lead?'<p>'+esc(r.lead)+'</p>':'')
    +r.hits.map(function(h){return '<a class="hit" href="'+url(r,h.i)+'">'+esc(h.t)+' <small>'+esc(h.who)+'</small></a>'}).join('')+'</div>'}).join('')}).catch(function(){n.textContent='대시보드 서버가 답하지 않았습니다.'})}
  document.getElementById('f').addEventListener('submit',function(e){e.preventDefault();load()});load()})();
 """
@@ -148,6 +151,10 @@ SHELF_JS = r"""
 def render() -> str:
     from bot.earn_results_page import bar
     return cp.shell("🎙️ 컨콜 찾기", (bar(PAGE) + "<h1>🎙️ 컨콜 찾기</h1><p class='sub'>모아 둔 컨콜 전체에서 낱말을 찾습니다. 줄을 누르면 그 발언으로 갑니다</p>"
+                                    "<details class='guide'><summary>ℹ️ 어디서 모으나</summary><ul><li><b>미국</b> — Alpha Vantage의 컨콜 원문(무료, 하루 25건). 매일 14:20에 관심·보유 종목부터 최근 네 분기를 채우고, 종목 화면의 컨콜 탭을 열면 그 자리에서 받습니다.</li>"
+                                    "<li><b>한국 등</b> — 무료 원문이 없어 내 RAG·텔레그램·블로그에서 그 회사와 컨콜이 함께 나온 글을 모읍니다('내 자료' 표시).</li>"
+                                    "<li><b>컨콜 날짜</b> — 원문에서 회사가 말한 날, 없으면 회사가 SEC에 낸 실적 발표문의 안내에서 읽습니다. 발표문에 시각만 있으면 발표일과 같은 날로 봅니다. 둘 다 없으면 까닭을 적습니다.</li>"
+                                    "<li><b>AI 정리</b>는 컨콜마다 한 번만 만들고 저장합니다. 다시 열면 저장분이 나오고 비용이 없습니다.</li></ul></details>"
                                     "<form class='cs' id='f'><input id='w' type='search' placeholder='예: HBM, capex, 감산' aria-label='찾을 낱말'><button type='submit'>찾기</button></form>"
                                     f"<p class='note' id='n'></p><div class='card' id='list'></div><script>{SHELF_JS}</script>"), SHELF_CSS)
 

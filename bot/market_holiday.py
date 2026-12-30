@@ -36,7 +36,7 @@ SYMBOL_XCAL = {
     "nvi:.FCHI": "XPAR", "nvi:.FTMIB": "XMIL", "nvi:.AEX": "XAMS",
 }
 # 업종 등락 위젯의 시장 → 달력 코드.
-MARKET_XCAL = {"KR": "XKRX", "US": "XNYS", "JP": "XTKS", "CN": "XSHG", "HK": "XHKG", "TW": "XTAI"}
+MARKET_XCAL = {"KR": "XKRX", "US": "XNYS", "JP": "XTKS", "CN": "XSHG", "HK": "XHKG", "TW": "XTAI", "EU": "XETR"}
 _EXCHANGE = {
     "XKRX": "한국거래소", "XNYS": "미국 증시", "XTKS": "도쿄거래소", "XSHG": "중국 증시",
     "XHKG": "홍콩거래소", "XTAI": "대만거래소", "XKLS": "말레이시아거래소",

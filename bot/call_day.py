@@ -82,6 +82,17 @@ def announced(text: str, filed: date) -> str:
     return ""
 
 
+def clocked(text: str) -> bool:
+    """발표문이 컨콜의 시각만 적고 날짜를 안 적었나 — 이런 발표문은 당일 컨콜이다('내일' 이라고 적은 것은 뺀다)."""
+    t = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", re.sub(r"(?is)<(style|script).*?</\1>", " ", text or ""))).split())
+    for m in _CALL.finditer(t):
+        near = t[max(0, m.start() - 200):m.end() + 250]
+        near = near[:r.start()] if (r := _REPLAY.search(near)) else near
+        if re.search(r"\b\d{1,2}(?::\d\d)?\s*[ap]\.?\s?m\b", near, re.I) and not re.search(r"tomorrow|following (?:day|morning)|next (?:day|morning)", near, re.I) and not _DATE.search(near):
+            return True
+    return False
+
+
 def _filings(tk: str, lo: date, hi: date) -> tuple[str, list[tuple[str, date, str, bool]]]:
     """(회사 번호, [(제출번호, 제출일, 본문 파일, 실적 공시인가)]) — 실적 공시(8-K 2.02)가 먼저, 그다음 6-K 를 이른 순서로."""
     from bot import edgar_client as ec
@@ -119,13 +130,20 @@ def find(tk: str, turns: list[dict], end: str, *, filings=_filings, texts=_texts
         cik, fs = filings(tk, lo, hi)
         out["rel"] = next((d.isoformat() for _a, d, _doc, ok in fs if ok), "")
         if not out["day"]:
+            same = ""
             for a, d, doc, ok in fs:
-                got = next((x for t in texts(cik, a, doc) if (x := announced(t, d))), "")
+                ts = texts(cik, a, doc)
+                got = next((x for t in ts if (x := announced(t, d))), "")
                 if got:
                     out |= {"day": got, "how": "회사가 SEC에 낸 발표문", "rel": out["rel"] or d.isoformat()}
                     break
+                if ok and not same and any(clocked(t) for t in ts):
+                    same = d.isoformat()
             else:
-                out["why"] = "원문과 회사 발표문에 컨콜 날짜가 없습니다" if fs else "SEC에 이 분기 실적 발표문이 없습니다"
+                if same:
+                    out |= {"day": same, "how": "발표문에 시각만 있어 실적 발표일과 같은 날로 봄"}
+                else:
+                    out["why"] = "원문과 회사 발표문에 컨콜 날짜가 없습니다" if fs else "SEC에 이 분기 실적 발표문이 없습니다"
     except Exception as exc:                                     # noqa: BLE001 — 날짜를 못 찾아도 원문은 보여 준다
         log.info("call_day: %s %s 발표문을 못 읽음: %s", tk, end, exc)
         if not out["day"]:

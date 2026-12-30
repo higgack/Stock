@@ -171,7 +171,7 @@ function route(){var m=/^#c=(.+)$/.exec(location.hash);if(m)detail(decodeURIComp
 document.addEventListener('click',function(e){var t=e.target.closest('a,[data-t],[data-p],[data-x],[data-f],[data-c],[data-more],[data-home]');if(!t||t.tagName==='A')return;
  if(t.hasAttribute('data-t')){F.t=t.getAttribute('data-t');F.n=40;home()}
  else if(t.hasAttribute('data-p')){F.p=t.getAttribute('data-p');F.t='part';if(location.hash)location.hash='';else home()}
- else if(t.hasAttribute('data-x')){F.x=t.getAttribute('data-x');F.t=D.ex?'ex':'px';if(location.hash)location.hash='';else home();var g=$('.pxc');if(g&&g.scrollIntoView)g.scrollIntoView({block:'nearest'})}
+ else if(t.hasAttribute('data-x')){F.x=t.getAttribute('data-x');var kx=t.getAttribute('data-x');F.t=D.ex&&D.ex.rows.some(function(r){return r.k===kx})?'ex':'px';if(location.hash)location.hash='';else home();var g=$('.pxc');if(g&&g.scrollIntoView)g.scrollIntoView({block:'nearest'})}
  else if(t.hasAttribute('data-f')){F[t.getAttribute('data-f')]=t.getAttribute('data-v');F.n=40;home()}
  else if(t.hasAttribute('data-more')){F.n+=60;home()}
  else if(t.hasAttribute('data-home')){location.hash=''}

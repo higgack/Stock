@@ -4462,7 +4462,7 @@ def diagnose_detail_sources(ticker: str) -> dict:
                 csec = _ek("NAVER_CLIENT_SECRET")
                 try:
                     rr = _rq.get(_API_URL,
-                                 params={"query": q, "display": 5, "sort": "date"},
+                                 params={"query": q, "display": 5},
                                  headers={"X-Naver-Client-Id": cid,
                                           "X-Naver-Client-Secret": csec},
                                  timeout=12)
@@ -19448,6 +19448,25 @@ def _render_us_sector_movers(movers: dict) -> str:
     )
 
 
+def _render_eu_sector_movers(movers: dict) -> str:
+    """🇪🇺 유럽 업종 등락 — 나라별이 아니라 유럽 전체(스톡스 유럽 600 업종 19개, 사용자 2026-12-29)."""
+    m = movers or {}
+    head = "🇪🇺 유럽 업종 등락 TOP 10"
+    if m.get("up") or m.get("down"):
+        when = f"{m['day']} 장 · 값 수집 {m.get('ts', '')}" if m.get("day") else m.get("ts", "")
+        return (_render_etf_sector_movers(dict(m, ts=when, source="스톡스 유럽 600 업종 ETF"), head, market="EU")
+                + '<div class="sm-note">유럽 17개국 대표 600개 회사를 업종 19개로 나눈 ETF의 하루 등락입니다(유로 기준).'
+                + (f" 오늘 시세가 없는 {m['of'] - m['n']}개는 뺐습니다." if m.get("of", 0) > m.get("n", 0) else "") + "</div>")
+    if m.get("n"):
+        why = "모든 업종이 보합입니다"
+    else:
+        why = m.get("reason") or ""
+    if not why:
+        return ""
+    return (f'<div class="section-hd"><h2>{head}</h2>{_hol_note("EU")}</div>'
+            f'<div class="empty-msg">⚠️ 지금은 표시할 수 없습니다 — {_html.escape(why)}</div>')
+
+
 def _render_macro_snapshot(macro: dict) -> str:
     """Full macro snapshot section: cards + 3 charts. Empty string if no data."""
     if not macro:
@@ -20068,6 +20087,7 @@ def _render_market_page(data: dict) -> str:
     parts.append(_render_liquidity_section(macro, deposit))
     parts.append(_render_sector_movers(sector_movers))
     parts.append(_render_us_sector_movers(us_sector_movers))
+    parts.append(_render_eu_sector_movers(data.get("eu_sector_movers", {})))
     # JP/TW/CN/HK 업종 등락 — 섹터 ETF 합성(Phase 1). TW 는 TWSE 類股(~30) 우선.
     # HK 는 ETF 희소(~4-6)지만 사용자 2026-06-17 요청으로 'Top 10' 라벨 통일(가용분
     # 만큼 표시). 신고저 링크(주요종목 유니버스 스캔).

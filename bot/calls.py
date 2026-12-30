@@ -33,6 +33,7 @@ CAP, KEEP = 25, 8                  # 무료 하루 한도 · 화면에서 누를
 WAIT = 15                          # 분기 마감 뒤 이만큼은 발표 전으로 본다(가장 빠른 회사가 2주쯤)
 DEPTH = 4                          # 남는 횟수로 채우는 지난 분기 수
 AUTO = 6                           # 타이머 한 번에 정리하는 컨콜 수(구독 한도를 아낀다)
+RULE_AT = 1798675200                # 2026-12-31 09:00 KST — 날짜 읽는 규칙이 바뀐 때. 그 전에 못 찾은 것은 한 번 더 본다
 DAYS = 40                          # 타이머 한 번에 날짜를 찾는 컨콜 수(SEC 무료, 한 건에 몇 번 묻는다)
 CHUNK = 9000                       # 번역 한 번에 보내는 글자
 CLAUDE_SEC = 420
@@ -211,7 +212,7 @@ def day_due(h: dict, end: str, now: float | None = None) -> bool:
     if not h:
         return True
     fresh = (datetime.fromtimestamp(now, KST).date() - date.fromisoformat(end)).days < 120
-    return not h["day"] and now - h["at"] > 20 * 3600 and bool(h["retry"] or fresh)
+    return not h["day"] and now - h["at"] > 20 * 3600 and bool(h["retry"] or fresh or h["at"] < RULE_AT)
 
 
 def find_day(con, tk: str, q: str, end: str) -> str:
@@ -625,8 +626,8 @@ def shelf(word: str = "") -> dict:
     word = " ".join(str(word or "").split())[:60]
     with closing(connect()) as con:
         rows = []
-        for tk, q, src, fin, at, n, j, day in con.execute("SELECT c.tk, c.q, c.src, c.fin, c.at, c.n, b.j, h.day FROM call c LEFT JOIN brief b USING(tk, q, src) LEFT JOIN held h USING(tk, q) WHERE c.n > 0 ORDER BY c.fin DESC, c.tk"):
-            r = {"tk": tk, "q": q, "l": label(q, is_us(tk)), "src": src, "n": n, "day": (day or "") if src == "av" else "", "lead": json.loads(j)["lead"] if j else "", "hits": [], "h": 0}
+        for tk, q, src, fin, at, n, j, day, how, rel, why in con.execute("SELECT c.tk, c.q, c.src, c.fin, c.at, c.n, b.j, h.day, h.how, h.rel, h.why FROM call c LEFT JOIN brief b USING(tk, q, src) LEFT JOIN held h USING(tk, q) WHERE c.n > 0 ORDER BY c.fin DESC, c.tk"):
+            r = {"tk": tk, "q": q, "l": label(q, is_us(tk)), "src": src, "n": n, "day": (day or "") if src == "av" else "", "how": how or "", "rel": rel or "", "nod": "" if day or src != "av" else why or "날짜를 아직 찾지 않았습니다(매일 14:20에 찾습니다)", "end": (fin or "")[:7], "lead": json.loads(j)["lead"] if j else "", "hits": [], "h": 0}
             if word:
                 like = "%" + word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
                 hit = con.execute("SELECT i, who, en, ko FROM turn WHERE tk=? AND q=? AND src=? AND (en LIKE ? ESCAPE '\\' OR ko LIKE ? ESCAPE '\\') ORDER BY i", (tk, q, src, like, like)).fetchall()

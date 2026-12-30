@@ -186,7 +186,7 @@ def test_the_list_is_safe_html(box, monkeypatch):
 
 def test_what_the_ai_wrote_is_escaped():
     x = "a < b & <img src=x>"
-    h = qa.row_html({"id": "1", "at": "2026-12-26T00:00:00", "q": x, "status": "done", "engine": x, "bad": [x], "a": {"answer": [{"t": x, "src": []}], "missing": x, "next": [x], "srcs": {"1": [x, "a.html", x]}, "odd": [x]}}, True)
+    h = qa.row_html({"id": "1", "at": "2026-12-26T00:00:00", "q": x, "status": "done", "engine": x, "bad": [x], "a": {"answer": [{"t": x, "src": []}], "missing": x, "next": [x], "srcs": {"1": [x, "a.html", x]}, "odd": [x]}})
     assert "<img" not in h and h.count("&lt;img") == 10
 
 
@@ -365,7 +365,7 @@ def test_the_answer_can_rest_on_the_graph_and_other_pages(box, kg, monkeypatch):
 
 
 def test_a_source_without_an_address_is_not_a_link():
-    h = qa.row_html({"id": "1", "at": "2026-12-26T00:00:00", "q": "q", "status": "done", "find_sec": 7.2, "a": {"answer": [{"t": "글", "src": [1, 2]}], "missing": "", "next": [], "odd": [], "srcs": {"1": ["지식그래프 · 위키", "", ""], "2": ["원문", "https://a.example", ""]}}}, True)
+    h = qa.row_html({"id": "1", "at": "2026-12-26T00:00:00", "q": "q", "status": "done", "find_sec": 7.2, "a": {"answer": [{"t": "글", "src": [1, 2]}], "missing": "", "next": [], "odd": [], "srcs": {"1": ["지식그래프 · 위키", "", ""], "2": ["원문", "https://a.example", ""]}}})
     assert "<span class='rf'" in h and "<span class='nl'" in h and "href=''" not in h and h.count("target='_blank'") == 2 and "자료 찾기 7초" in h
 
 

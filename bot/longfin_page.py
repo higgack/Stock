@@ -33,6 +33,8 @@ CSS = """
 .lf-ch figcaption{font-size:12.5px;font-weight:600;margin-bottom:4px}
 .lf-ch svg{width:100%;height:auto;display:block}
 .lf-ch text{font-size:10px;fill:var(--fg-soft)}
+.lf-ch text.lf-v{fill:var(--fg)}
+.lf-ch text.lf-tight{font-size:9px;letter-spacing:-.2px}
 .lf-note{font-size:12px;color:var(--fg-soft);line-height:1.65;margin:8px 0 0}
 .lf-warn{color:var(--neg)}
 @media(max-width:640px){.lf-t th:nth-child(2),.lf-t td:nth-child(2):not([colspan]){display:none}.lf-t .lf-n{min-width:104px}}
@@ -66,11 +68,12 @@ JS = r"""
   var v=p.map(function(x){return x[1]}),a=Math.min.apply(null,v),b=Math.max.apply(null,v),n=L.length-1||1;
   return '<svg class="lf-s" viewBox="0 0 58 18" aria-hidden="true"><polyline fill="none" stroke="var(--accent)" stroke-width="1.4" points="'+p.map(function(x){return (x[0]/n*56+1).toFixed(1)+','+(b===a?9:16-(x[1]-a)/(b-a)*14).toFixed(1)}).join(' ')+'"/></svg>'}
  function chart(L,all,r){var k=r[0],W=460,H=170,b0=24,v=L.map(function(x){return x.v[k]}),ok=v.filter(function(x){return x!=null});if(!ok.length)return '';
-  var hi=Math.max.apply(null,ok.concat(0)),lo=Math.min.apply(null,ok.concat(0)),s=(H-b0-22)/((hi-lo)||1),y0=16+hi*s,w=W/L.length,g='';
+  var hi=Math.max.apply(null,ok.concat(0)),lo=Math.min.apply(null,ok.concat(0)),s=(H-b0-22)/((hi-lo)||1),y0=16+hi*s,w=W/L.length,g='',jo=T.cur==='KRW'&&r[3]!=='e'&&r[3]!=='s'&&Math.max(hi,-lo)>=1e13;
+  function tag(a){return jo?(a/1e12).toLocaleString('en-US',{minimumFractionDigits:1,maximumFractionDigits:1})+'조':num(a,r[3])}
   L.forEach(function(x,i){var a=x.v[k],cx=i*w+w/2;if(a!=null){var h=Math.max(Math.abs(a)*s,1),y=a>=0?y0-h:y0;g+='<rect x="'+(cx-w*.34).toFixed(1)+'" y="'+y.toFixed(1)+'" width="'+(w*.68).toFixed(1)+'" height="'+h.toFixed(1)+'" rx="2" fill="var(--'+(a<0?'neg':'accent')+')" opacity="'+(i===L.length-1?1:.62)+'"><title>'+esc(x.p)+' '+num(a,r[3])+'</title></rect>';
-   if(L.length<=8||i===L.length-1||i===0)g+='<text text-anchor="middle" x="'+cx.toFixed(1)+'" y="'+(a>=0?y-4:y+h+10).toFixed(1)+'">'+num(a,r[3])+'</text>'}
+   g+='<text class="lf-v'+(L.length>8?' lf-tight':'')+'" text-anchor="middle" x="'+cx.toFixed(1)+'" y="'+(a>=0?y-4:y+h+10).toFixed(1)+'">'+tag(a)+'</text>'}
    g+='<text text-anchor="middle" x="'+cx.toFixed(1)+'" y="'+(H-6)+'">'+short(x.p)+'</text>'});
-  return '<figure><figcaption>'+esc(r[1])+' <span class="lf-note">'+(r[3]==='e'?esc(T.cur)+'/주':r[3]==='s'?'백만 주':unit()[1])+'</span></figcaption><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(r[1])+' 추이"><line x1="0" x2="'+W+'" y1="'+y0.toFixed(1)+'" y2="'+y0.toFixed(1)+'" stroke="var(--border)"/>'+g+'</svg></figure>'}
+  return '<figure><figcaption>'+esc(r[1])+' <span class="lf-note">'+(r[3]==='e'?esc(T.cur)+'/주':r[3]==='s'?'백만 주':jo?'조원':unit()[1])+'</span></figcaption><svg viewBox="0 0 '+W+' '+H+'" role="img" aria-label="'+esc(r[1])+' 추이"><line x1="0" x2="'+W+'" y1="'+y0.toFixed(1)+'" y2="'+y0.toFixed(1)+'" stroke="var(--border)"/>'+g+'</svg></figure>'}
  function short(p){var m=/^FY\d\d(\d\d)(?: (\d)분기)?/.exec(p);return m?(m[2]?m[1]+'.'+m[2]+'Q':"'"+m[1]):esc(p)}
  function table(){
   var all=T[F.k],n=F.k==='q'?12:F.n,L=all.slice(-n),off=all.length-L.length,rows=ROWS.filter(function(r){return r[2]===F.st});

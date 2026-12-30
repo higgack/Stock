@@ -61,16 +61,10 @@ SITES: tuple[Site, ...] = (
     # 사용자 2026-09-02: "Sites 랑 대시보드에 제목은 'Quantflow' 로" —
     # 두 표면 명시라 nav 등재.
     Site("Quantflow", "Quantflow", "https://quantflow.io.kr/dashboard"),
-    # 사용자 2026-09-12: "이걸 Sites 에 추가, 제목은 '모소밤부', 대시보드에도
-    # 추가해주고 제목은 똑같이 '모소밤부'" — 두 표면 명시라 nav 등재.
-    Site("모소밤부", "모소밤부", "https://mosobamboocompany.github.io/"),
     # 사용자 2026-09-16: "네이버증권을 메인대시보드에 연결해줘. 제목은
     # '네이버증권'. Sites 는 추가안해줘도 되고 대시보드에만 연결해주면 돼."
     # → nav 전용(in_sites=False).
     Site("네이버증권", "네이버증권", "https://stock.naver.com/", in_sites=False),
-    # 사용자 2026-09-28: "Sites 와 메인대시보드에 이 주소추가, 제목은 둘다
-    # 'Axis'" — 두 표면 명시라 nav 등재.
-    Site("Axis", "Axis", "https://dashboard.camelresearch.com/"),
     # 사용자 2026-10-22: "Sites 랑 메인대시보드에 둘다 추가, 제목은
     # 'Cryptoquant'" — 두 표면 명시라 nav 등재.
     Site("Cryptoquant", "Cryptoquant", "https://consensus.cryptoquant.com/"),

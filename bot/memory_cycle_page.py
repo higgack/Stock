@@ -42,6 +42,7 @@ GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary
 <li><b>회사</b>의 국면은 매출 전년비와 영업이익률이 앞 분기보다 올랐는지로 정합니다. 삼성전자는 회사 전체 숫자라 판정에서 뺐습니다.</li>
 <li><b>재고 부담</b>은 재고 ÷ 분기 매출입니다. 1.0이면 한 분기 매출만큼 재고가 쌓여 있다는 뜻입니다(재고는 원가, 매출은 판매가라 회사끼리보다 같은 회사의 변화를 보십시오).</li>
 <li><b>지난 사이클</b>은 석 달 전년비가 플러스였던 구간입니다. 두 달 이하의 끊김은 이어진 것으로 봅니다. 사례가 몇 번뿐이라 평균처럼 쓰면 안 됩니다.</li>
+<li><b>TSMC 월매출</b>은 메모리가 아닌 파운드리(위탁생산) 매출입니다. 메모리와 비메모리가 같이 가는지 견주려고 넣었고 판정에는 쓰지 않습니다. 대만달러 기준이라 환율 변화가 섞입니다.</li>
 <li>D램 현물 가격은 자동으로 받을 수 있는 무료 원천이 없어 넣지 않았습니다. 매수·매도 신호가 아닙니다.</li></ul></details>"""
 
 JS = r"""
@@ -105,7 +106,7 @@ def render(d: dict) -> str:
                  + (f"<td>이익률 {_n(s['y3'], '%')}<small>앞 분기 {_n(s['was'], '%')}</small></td>" if firm else f"<td>{_p(s['y3'])}<small>앞 석 달 {_p(s['was'])}</small></td>") + "</tr>")
     sigs = f"<div class='card sg'><div class='hd'><h2>신호</h2></div><div class='scroll'><table><thead><tr><th>신호</th><th>국면</th><th class='l'>최근 값</th><th>전년비</th><th>석 달 전년비·이익률</th></tr></thead><tbody>{rows}</tbody></table></div></div>" if rows else ""
     ch = [{"n": s["n"], "h": s["h"]} for s in d["sig"] if s["h"]]
-    first = [n for n in ("D램 수출 단가", "D램 수출액", "낸드 수출 단가", "대만 메모리", "대만 후공정·테스트", "대만 AI 서버 조립") if any(c["n"] == n for c in ch)]
+    first = [n for n in ("D램 수출 단가", "D램 수출액", "낸드 수출 단가", "낸드 수출액", "대만 메모리", mc.TSMC, "대만 후공정·테스트", "대만 AI 서버 조립") if any(c["n"] == n for c in ch)]
     ch = sorted((c for c in ch if c["n"] in first), key=lambda c: first.index(c["n"]))
     chart = ("<div class='card'><div class='hd'><h2>국면이 바뀌어 온 길</h2><small class='flat'>석 달 합의 전년비 · 바탕색이 국면</small></div><div class='pick'>" + "".join(f"<button type='button' data-i='{i}'{' class=on' if not i else ''}>{e(c['n'])}</button>" for i, c in enumerate(ch))
              + "</div><div class='read' id='rd'></div><div id='ch'></div></div>") if ch else ""

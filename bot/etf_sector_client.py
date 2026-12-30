@@ -45,6 +45,14 @@ _SECTOR_ETFS: dict[str, list[tuple[str, str]]] = {
         ("3033.HK", "항셍테크"), ("2828.HK", "H주(은행·보험·석유)"),
         ("2778.HK", "부동산"), ("2800.HK", "항셍지수(시장)"),
     ],
+    # 유럽은 나라별이 아니라 전체로 본다(사용자 2026-12-29) — 스톡스 유럽 600 을 업종으로 나눈 iShares ETF(독일 거래소, 17개국 회사가 섞여 있다).
+    "EU": [
+        ("EXV1.DE", "은행"), ("EXV2.DE", "통신"), ("EXV3.DE", "기술"), ("EXV4.DE", "헬스케어"),
+        ("EXV5.DE", "자동차·부품"), ("EXV6.DE", "광물·금속"), ("EXV7.DE", "화학"), ("EXV8.DE", "건설·자재"),
+        ("EXV9.DE", "여행·레저"), ("EXH1.DE", "석유·가스"), ("EXH2.DE", "증권·금융서비스"), ("EXH3.DE", "음식료"),
+        ("EXH4.DE", "산업재·방산"), ("EXH5.DE", "보험"), ("EXH6.DE", "미디어"), ("EXH7.DE", "개인·생활용품"),
+        ("EXH8.DE", "유통"), ("EXH9.DE", "전력·가스·수도"), ("EXI5.DE", "부동산"),
+    ],
 }
 
 _CACHE_DIR = Path.home() / ".tradingagents" / "cache" / "etf_sector"
@@ -105,7 +113,7 @@ def _fetch_etf_pcts(etfs: list[tuple[str, str]]) -> list[dict]:
             closes = sub["Close"].dropna()
             if len(closes) >= 2 and closes.iloc[-2]:
                 pct = (closes.iloc[-1] / closes.iloc[-2] - 1) * 100.0
-                rows.append({"name": name_of[tk], "pct": round(float(pct), 2)})
+                rows.append({"name": name_of[tk], "pct": round(float(pct), 2), "day": str(closes.index[-1])[:10]})
         except Exception:
             continue
     return rows
@@ -121,7 +129,11 @@ def fetch_sector_movers_etf(market: str, top_n: int = 10) -> dict:
     if c is not None:
         return c
     rows = _fetch_etf_pcts(etfs)
+    day = max((r["day"] for r in rows if r.get("day")), default="")
+    if market == "EU":                       # 거래가 뜸한 ETF 는 며칠 전 봉이 마지막일 수 있다 — 같은 날 등락끼리만 줄 세운다
+        rows = [r for r in rows if r.get("day") == day]
     result = _rank_sector_etfs(rows, top_n)
+    result["day"], result["n"], result["of"] = day, len(rows), len(etfs)
     result["ts"] = _now_kst_label()
     result["source"] = "섹터 ETF·yfinance"
     if rows:                      # 빈 결과는 캐시 안 함(다음 호출 재시도)
