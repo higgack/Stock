@@ -386,8 +386,11 @@ def _num(v) -> float | None:
 
 
 def _rows(tv, market: str, raw: list[dict]) -> list[list]:
-    """원천의 행 → 저장 행. 같은 회사의 다른 주식은 거래대금에만 들고 등락 가중에선 뺀다(fx=1)."""
+    """원천의 행 → 저장 행. 같은 회사의 다른 주식과, 미국에서는 주 상장이 다른 나라인 회사(TSMC · 셸)를 거래대금에만 넣고 등락 가중에선 뺀다(fx=1).
+    셸처럼 달러로 결산하는 회사는 통화만 봐서는 걸러지지 않는다. 홍콩·중국은 알리바바·공상은행이 그 시장의 큰 축이라 넣는다."""
     two = tv.twins(raw) if market in tv.ALL_LISTED else set()
+    if market == "US":
+        two |= {str(x.get("symbol")) for x in raw if x.get("is_primary") is False}
     rows = [r for r in (normalize(x) for x in raw) if r]
     for r in rows:
         if r[0] in two:
@@ -410,7 +413,8 @@ def normalize(row: dict) -> list | None:
     # 시총이 거래 통화가 아닌 통화로 올 수 있다(재무제표 통화 ≠ 거래 통화, #139) — 그런 종목은
     # 시총 가중에서 뺀다(거래대금·종목 수엔 남는다). 통화 열을 원천이 안 주면 판정하지 않는다.
     # 홍콩은 본토 회사 다수가 재무를 위안으로 적는다 — 그걸 빼면 큰 은행·보험이 통째로 빠진다. 홍콩달러와 위안은 10% 안팎이라
-    # 시총이 위안으로 왔더라도 비중만 조금 어긋나고 등락률은 그대로다 → 빼지 않는다.
+    # 시총이 위안으로 왔더라도 비중만 조금 어긋나고 등락률은 그대로다 → 빼지 않는다. 달러로 결산하는 곳(HSBC)은 시총이 달러로 왔으면
+    # 8분의 1로 잡히므로 뺀다 — 어느 돈인지는 `--probe HK` 가 HSBC 의 시총÷종가로 보여 준다(약 170억 주면 홍콩달러이니 그때 넣는다).
     fx = 1 if (cur and fcur and str(cur) != str(fcur) and (cur, fcur) != ("HKD", "CNY")) else 0
     name = row.get("description") or row.get("name") or sym
     return [sym, str(name), row.get("sector") or None, row.get("industry") or None,
@@ -498,11 +502,28 @@ def classify(rel: float | None, rv: float | None, thr: float, vthr: float) -> st
             ("down", True): "hot_down", ("down", False): "fade"}[(side, hot)]
 
 
+# 종목을 고르는 규칙이 바뀐 판. 새로 들어온 회사(미국의 TSMC, 홍콩의 알리바바)의 거래대금을 그 회사가 없던 날의 평균과 견주면
+# 그 업종에 돈이 몰린 것처럼 보인다 → 판이 같은 날끼리만 견주고, 20일이 쌓일 때까지는 30일 평균 거래량 근사를 쓴다.
+UNI_VER = {"US": 2, "CN_A": 2, "HK": 2}
+_UNI_MARK = {"US": "NYSE:TSM", "HK": "HKEX:9988"}      # 판을 적기 전(2026-12-30~31)에 받은 날은 이 종목이 있으면 새 판이다
+
+
+def _uni_ver(market: str, d: str, agg: dict | None) -> int:
+    if agg is None or market not in UNI_VER:
+        return UNI_VER.get(market, 1)
+    if "uv" not in agg:
+        sym = _UNI_MARK.get(market) if d >= "2026-12-29" else None
+        rows = (load_snapshot(market, d) or {}).get("rows") if sym else None
+        agg["uv"] = 2 if any(r[0] == sym for r in rows or []) else 1
+    return agg["uv"]
+
+
 def base_aggs(market: str, d: str, aggs: dict[str, dict]) -> list[dict] | None:
     """상대 거래대금의 '직전 20거래일' — 달력 세션 20개 중 자체 이력이 `BASE_MIN` 개 이상이면
     그 이력들, 아니면 None(근사로 간다)."""
     prev = prev_sessions(market, d, BASE_N)
-    have = [aggs[x] for x in prev if x in aggs]
+    v = _uni_ver(market, d, aggs.get(d))
+    have = [aggs[x] for x in prev if x in aggs and _uni_ver(market, x, aggs[x]) == v]
     if len(prev) >= BASE_N and len(have) >= BASE_MIN:
         return have
     return None
@@ -720,7 +741,7 @@ def save_snapshot(market: str, d: str, rows: list[list], labels: dict, meta: dic
                    "labels": labels, "meta": meta}, fh, ensure_ascii=False)
     os.replace(tmp, p)
     agg = aggregate(rows)
-    agg.update({"date": d, "fetched_at": _iso(now), "labels": labels, "meta": meta})
+    agg.update({"date": d, "fetched_at": _iso(now), "labels": labels, "meta": meta, "uv": UNI_VER.get(market, 1)})
     _write_json(agg_path(market, d), agg)
     return agg
 
@@ -1367,7 +1388,7 @@ def why(now: datetime | None = None) -> int:
             base = base_aggs(m, last, aggs_for(m, stored_dates(m)))
             print(f"   {last}: 종목 {a.get('rows', 0):,} · 섹터 {len(a.get('sec') or {})} · 업종 "
                   f"{len(a.get('ind') or {})} · 시장 등락 {_fmt_ret(ret(a['mkt']))}"
-                  f" · 등락 가중에서 뺀 종목(시총 통화가 다르거나 같은 회사의 다른 주식) {a.get('fx_skip', 0)} · 상대 거래대금 기준 "
+                  f" · 등락 가중에서 뺀 종목(시총 통화가 다르거나, 같은 회사의 다른 주식이거나, 미국에서는 다른 나라가 주 상장) {a.get('fx_skip', 0)} · 상대 거래대금 기준 "
                   f"{'직전 20거래일' if base else '30일 평균 거래량 근사(자체 이력 부족)'}")
             lab = (a.get("labels") or {})
             print(f"   한국어 이름: 섹터 {len(lab.get('sec') or {})} · 업종 {len(lab.get('ind') or {})}"
@@ -1455,7 +1476,9 @@ def probe(market: str | None = None) -> int:
         # 시총 통화가 거래 통화와 다른 종목(ADR 등) — 등락 가중에서 빠진다. 시총÷종가(= 내재 주식
         # 수)를 같이 찍어, 원천이 그 시총을 어느 통화로 주는지 사람이 가늠하게 한다(재지 못했다, #165)
         fxr = [r for r in norm if r[9]]
-        print(f"   등락 가중에서 뺀 종목(시총 통화가 다르거나 같은 회사의 다른 주식) {len(fxr):,}"
+        if m == "HK" and (h := next((r for r in norm if r[0] == "HKEX:5" and r[6] and r[8]), None)):
+            print(f"   HSBC 시총 {h[6]:,.0f} ÷ 종가 {h[8]:,.2f} = {h[6] / h[8]:,.0f}주 — 170억 주 안팎이면 시총이 홍콩달러로 온 것(20억 안팎이면 달러)")
+        print(f"   등락 가중에서 뺀 종목(시총 통화가 다르거나, 같은 회사의 다른 주식이거나, 미국에서는 다른 나라가 주 상장) {len(fxr):,}"
               + ("" if not fxr else " · 예: " + ", ".join(
                   f"{r[0]} 시총 {r[6]:,.0f} ÷ 종가 {r[8]:,.2f} = {r[6] / r[8]:,.0f}주"
                   if r[6] and r[8] else f"{r[0]} 시총·종가 없음" for r in fxr[:3])))

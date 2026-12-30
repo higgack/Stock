@@ -246,7 +246,7 @@ def signals(x: dict) -> list[str]:
     if x.get("high") and any(x["high"]):
         out.append("high")
     ocf = x.get("ocf") or [None] * 3
-    if not _BANK.search(x.get("ind") or "") and ni[0] is not None and ocf[0] is not None and ni[0] > 0 > ocf[0] and (ocf[2] is None or ocf[2] > 0) and (rev[0] or 0) > 0 and -ocf[0] >= rev[0] * .03:
+    if not _BANK.search(x.get("ind") or "") and None not in (ni[0], ocf[0], ocf[2]) and ni[0] > 0 > ocf[0] and ocf[2] > 0 and (rev[0] or 0) > 0 and -ocf[0] >= rev[0] * .03:
         out.append("paper")
     if fcf[0] is not None and fcf[2] is not None and fcf[0] > 0 > fcf[2]:
         out.append("cash")
@@ -285,7 +285,7 @@ SIGNS = {
     "high": ("2년 새 최대", 1, "매출이나 영업이익이 우리가 가진 지난 2년 넘는 기간에서 가장 크다. 모아 둔 기록이 2년이 안 되는 회사는 재지 않는다"),
     "margin": ("이익률 개선", 1, "영업이익률이 1년 전보다 5%p 넘게 높고 직전 분기보다도 높다"),
     "cash": ("현금 흑자전환", 1, "잉여현금흐름이 1년 전 마이너스에서 플러스로"),
-    "sold": ("완제품 재고 감소", 1, "매출은 줄지 않았는데 완제품 재고가 10% 넘게 줄었다"),
+    "sold": ("완제품 재고 감소", 1, "매출은 줄지 않았는데 완제품 재고(따로 모르면 전체 재고)가 10% 넘게 줄었다"),
     "raw": ("원재료 쌓는 중", 1, "원재료·부품 재고가 직전 분기보다 20% 넘게 늘었다. 생산을 늘릴 준비일 수 있다"),
     "busy": ("가동률 상승", 1, "직전 보고서보다 5%p 넘게 올랐다"),
     "hire": ("직원 증가", 1, "직전 분기보다 5% 또는 1년 전보다 10% 넘게 늘었다"),
@@ -295,7 +295,7 @@ SIGNS = {
     "hollow": ("팔아도 덜 남음", -1, "매출은 5% 넘게 늘었는데 영업이익은 10% 넘게 줄었다. 원가나 비용이 더 빨리 늘었다는 뜻이다"),
     "slow": ("성장이 느려짐", -1, "매출의 1년 전 대비 증가율이 직전 분기보다 10%p 넘게 낮아졌다. 아직 두 배 넘게 크는 회사는 뺀다"),
     "paper": ("현금이 안 들어옴", -1, "순이익은 났는데 영업에서 현금이 빠져나갔고, 1년 전에는 그렇지 않았다. 외상값이나 재고가 늘었을 수 있다"),
-    "pile": ("완제품 재고 쌓임", -1, "완제품 재고가 매출보다 15%p 넘게 빨리 늘었다"),
+    "pile": ("완제품 재고 쌓임", -1, "완제품 재고(따로 모르면 전체 재고)가 매출보다 15%p 넘게 빨리 늘었다"),
     "idle": ("가동률 하락", -1, "직전 보고서보다 5%p 넘게 내렸다"),
     "cut": ("직원 감소", -1, "직전 분기보다 5% 또는 1년 전보다 10% 넘게 줄었다"),
 }
@@ -334,16 +334,17 @@ def say(x: dict, sig: list[str]) -> str:
         out.append(f"{b}{'은' if b == '영업이익' else '는'} {how}" + (" (1년 전 대비)" if "돌아" not in how else ""))
     s = set(sig)
     sa, sb = speed(x)
+    stock = "완제품 재고" if None not in x["fin"][:2] else "재고"          # 완제품을 따로 모르면 전체 재고로 잰 것이다
     more = [
         ("hollow", "더 팔고도 남는 돈은 줄었으니 원가와 판매비가 왜 늘었는지 볼 만합니다"),
-        ("pile", "완제품이 매출보다 빨리 쌓여 다음 분기에 값을 내리거나 생산을 줄일 수 있습니다"),
+        ("pile", f"{stock}가 매출보다 빨리 쌓여 다음 분기에 값을 내리거나 생산을 줄일 수 있습니다"),
         ("paper", "이익은 났지만 영업에서 현금이 빠져나가 외상값과 재고를 확인할 필요가 있습니다"),
-        ("sold", "완제품 재고가 줄어 만드는 것보다 많이 팔리고 있습니다" + (". 가동률도 올랐습니다" if "busy" in s else "")),
+        ("sold", (f"{stock}가 줄어 만드는 것보다 많이 팔리고 있습니다" if stock != "재고" else "매출은 줄지 않았는데 재고가 줄었습니다") + (". 가동률도 올랐습니다" if "busy" in s else "")),
         ("slow", f"성장 속도는 직전 분기 {sb:+.0f}%에서 {sa:+.0f}%로 느려졌습니다" if None not in (sa, sb) else ""),
         ("speed", f"성장 속도는 직전 분기 {sb:+.0f}%에서 {sa:+.0f}%로 빨라졌습니다" if None not in (sa, sb) else ""),
         ("lever", "이익이 매출보다 훨씬 빨리 늘어, 더 팔수록 남는 몫이 커지는 모습입니다"),
         ("raw", "원재료를 늘려 생산을 늘릴 준비를 하는 것일 수 있습니다"),
-        ("busy", "가동률이 올랐습니다"), ("idle", "가동률이 떨어졌습니다"),
+        ("busy", "" if "sold" in s else "가동률이 올랐습니다"), ("idle", "가동률이 떨어졌습니다"),
         ("high", ("매출과 영업이익이" if all(x.get("high") or [0]) else "매출이" if (x.get("high") or [0])[0] else "영업이익이") + " 우리가 가진 기간에서 가장 큽니다"),
         ("hire", "사람을 늘리고 있습니다"), ("cut", "직원이 줄었습니다"),
     ]
@@ -353,12 +354,12 @@ def say(x: dict, sig: list[str]) -> str:
 # 여러 회사가 같은 때 새로 적는 말 — (이름, 찾는 말)
 THEMES = [(n, re.compile(p, re.I)) for n, p in (
     ("AI 데이터센터", r"데이터\s*센터|AI\s*서버|AI\s*인프라"), ("고대역폭 메모리(HBM)", r"HBM|고대역폭"), ("첨단 패키징", r"첨단\s*패키|어드밴스드\s*패키|2\.5D|칩렛|하이브리드\s*본딩|FC-?BGA"),
-    ("유리기판", r"유리\s*기판|글[라래]스\s*기판|TGV"), ("로봇", r"로봇|휴머노이드|액추에이터"), ("자율주행", r"자율\s*주행|ADAS|라이다"),
-    ("전력기기", r"변압기|차단기|배전반|전력\s*기기|전력망|HVDC|초고압"), ("원전", r"원전|원자력|SMR"), ("에너지저장장치", r"ESS|에너지\s*저장"), ("2차전지", r"2차\s*전지|이차\s*전지|배터리|양극재|음극재|전고체"),
+    ("유리기판", r"유리\s*기판|글[라래]스\s*기판|(?<![A-Za-z])TGV(?![A-Za-z])"), ("로봇", r"로봇|휴머노이드|액추에이터"), ("자율주행", r"자율\s*주행|(?<![A-Za-z])ADAS|라이다"),
+    ("전력기기", r"변압기|차단기|배전반|전력\s*기기|전력망|HVDC|초고압"), ("원전", r"원전|원자력|(?<![A-Za-z])SMR(?![A-Za-z])"), ("에너지저장장치", r"(?<![A-Za-z])ESS(?![A-Za-z])|에너지\s*저장"), ("2차전지", r"2차\s*전지|이차\s*전지|배터리|양극재|음극재|전고체"),
     ("태양광·풍력", r"태양광|풍력"), ("수소", r"수소|연료\s*전지"), ("방산", r"방산|방위\s*산업|유도\s*무기|탄약|무인기|드론"), ("우주·위성", r"우주|위성|발사체"), ("조선·해양", r"LNG|선박|조선소|해양\s*플랜트"),
-    ("비만·당뇨 치료제", r"비만|GLP-?1|당뇨"), ("신약 임상", r"임상\s*[123I]|품목\s*허가|FDA"), ("위탁개발생산(CDMO)", r"CDMO|CMO|위탁\s*(개발)?\s*생산"), ("화장품", r"화장품|뷰티|스킨케어"), ("식품 수출", r"(식품|라면|김|음료|소스).{0,30}(수출|해외)"),
-    ("미국 공장·법인", r"(미국|텍사스|조지아|애리조나|인디애나|테네시).{0,40}(공장|법인|생산|라인|투자)"), ("동남아·인도 진출", r"(베트남|인도|태국|말레이시아|인도네시아|필리핀).{0,40}(공장|법인|생산|라인|진출)"),
-    ("관세", r"관세"), ("희토류·광물", r"희토류|핵심\s*광물|영구\s*자석"), ("스테이블코인·디지털자산", r"스테이블\s*코인|가상\s*자산|디지털\s*자산|토큰\s*증권|STO\b"), ("AI 서비스", r"생성형|LLM|거대\s*언어|AI\s*(에이전트|솔루션|서비스|플랫폼)"),
+    ("비만·당뇨 치료제", r"비만|GLP-?1|당뇨"), ("신약 임상", r"임상\s*[123I]|품목\s*허가|FDA"), ("위탁개발생산(CDMO)", r"(?<![A-Za-z])CD?MO(?![A-Za-z])|위탁\s*(개발)?\s*생산"), ("화장품", r"화장품|뷰티|스킨케어"), ("식품 수출", r"(식품|라면|조미\s*김|김밥|음료|(?<![가-힣])소스).{0,30}(수출|해외)"),
+    ("미국 공장·법인", r"(미국|텍사스|조지아|애리조나|인디애나|테네시).{0,40}(공장|법인|생산|라인|투자)"), ("동남아·인도 진출", r"(베트남|인도(?!네시아|하|받|될|되|한|량|일|기|를|가|금|조건|시점|\s*(완료|예정|시점|기준|후|이후))|태국|말레이시아|인도네시아|필리핀).{0,40}(공장|법인|생산|라인|진출)"),
+    ("관세", r"관세"), ("희토류·광물", r"희토류|핵심\s*광물|영구\s*자석"), ("스테이블코인·디지털자산", r"스테이블\s*코인|가상\s*자산|디지털\s*자산|토큰\s*증권|(?<![A-Za-z])STO(?![A-Za-z])"), ("AI 서비스", r"생성형|(?<![A-Za-z])s?LLM|거대\s*언어|AI\s*(에이전트|솔루션|서비스|플랫폼)"),
 )]
 
 
@@ -1111,12 +1112,35 @@ def _sec(url: str):
     import requests
 
     from bot.edgar_client import _UA
-    time.sleep(.15)
-    r = requests.get(url, headers={"User-Agent": _UA}, timeout=40)
+    for wait in (20, 60, 0):                                         # 너무 자주 물었다고(429) 하거나 잠깐 막히면 쉬었다가 다시
+        time.sleep(.15)
+        try:
+            r = requests.get(url, headers={"User-Agent": _UA}, timeout=40)
+        except (requests.ConnectionError, requests.Timeout):
+            if not wait:
+                raise
+        else:
+            if not wait or r.status_code != 429 and r.status_code < 500:
+                break
+        time.sleep(wait)
     if r.status_code == 404:
         return {}
     r.raise_for_status()
     return r.json()
+
+
+def _hk_ind() -> dict[str, str]:
+    """{0700.HK: 업종(영문)} — 저장된 홍콩 전 종목 표에서. 은행·보험을 가려내고 업종끼리 묶는 데 쓴다."""
+    from bot import world_sectors as ws
+    ds = ws.stored_dates("HK")
+    rs = (ws.load_snapshot("HK", max(ds)) or {}).get("rows") if ds else []
+    out = {}
+    for r in rs or []:
+        x = dict(zip(ws.ROW, r))
+        c = str(x["sym"]).rpartition(":")[2]
+        if c.isdigit():
+            out[f"{int(c):04d}.HK"] = x["industry"] or x["sector"] or ""
+    return out
 
 
 def universe(mk: str) -> dict[str, tuple[str, str, float | None, str]]:
@@ -1127,7 +1151,8 @@ def universe(mk: str) -> dict[str, tuple[str, str, float | None, str]]:
     if mk == "HK":
         from bot.bollinger_board import _universe
         u, _m = _universe("HK")
-        return {t: (str(x.get("name") or t), "", x.get("mcap"), "") for t, x in u.items()}
+        ind = _hk_ind()
+        return {t: (str(x.get("name") or t), ind.get(t, ""), x.get("mcap"), "") for t, x in u.items()}
     from bot import world_sectors as ws
     key = {"CN": "CN_A"}.get(mk, mk)
     d = next(iter(sorted(ws.stored_dates(key), reverse=True)), None)
@@ -1168,17 +1193,24 @@ def sync_us(con, *, now: datetime | None = None, get=_sec, uni=None, cik=None, o
         if t in cik:
             who.setdefault(int(cik[t]), t)
     lastq = yq((now.date() - timedelta(days=20)).isoformat())
-    qs = [back(qend(*lastq), i) for i in range(9)]              # 이번 달력 분기부터 — 11월에 분기를 닫는 회사(코스트코·마이크론)는 벌써 냈다
-    old = meta(con, "us_from")
+    qs = [back(qend(*lastq), i) for i in range(11)]             # 이번 달력 분기부터 — 11월에 분기를 닫는 회사(코스트코·마이크론)는 벌써 냈다
+    full = (meta(con, "us_from") or "9") > qs[-1]              # 처음이거나 더 옛 분기가 필요해졌으면 전부
     got: dict[tuple[str, str, str, str], float] = {}
     filed: dict[str, tuple[str, str]] = {}
     acc: dict[str, dict[str, str]] = defaultdict(dict)
-    plan = [(k, t, f"CY{yq(e)[0]}Q{yq(e)[1]}") for i, e in enumerate(qs) if not old or i < 4 for k, ts in US_FLOW.items() for t in ts]
-    plan += [(k, t, f"CY{yq(e)[0]}Q{yq(e)[1]}I") for i, e in enumerate(qs) if not old or i < 4 for k, ts in US_AT.items() for t in ts]
-    plan += [(k, t, f"CY{y}") for y in {yq(qs[1])[0], yq(qs[1])[0] - 1} for k, ts in US_FLOW.items() for t in ts]
-    n = 0
+    plan = [(k, t, f"CY{yq(e)[0]}Q{yq(e)[1]}") for i, e in enumerate(qs) if full or i < 4 for k, ts in US_FLOW.items() for t in ts]
+    plan += [(k, t, f"CY{yq(e)[0]}Q{yq(e)[1]}I") for i, e in enumerate(qs) if full or i < 4 for k, ts in US_AT.items() for t in ts]
+    plan += [(k, t, f"CY{y}") for y in range(yq(qs[1])[0] - (2 if full else 1), yq(qs[1])[0] + 1) for k, ts in US_FLOW.items() for t in ts]
+    n, cut = 0, ""
     for k, t, per in plan:
-        for x in frame(t, per, get):
+        try:
+            fs = frame(t, per, get)
+        except Exception as exc:                                     # noqa: BLE001 — 받은 데까지는 쓴다. 나머지는 다음 실행이 처음부터 다시 받는다
+            code = getattr(getattr(exc, "response", None), "status_code", None)
+            log.warning("quarter_report: SEC %s %s 실패: %s", t, per, exc)
+            cut = f"SEC 가 거절했습니다({f'HTTP {code}' if code else type(exc).__name__}) — 표 {n}/{len(plan)}장까지 받고 멈춤"
+            break
+        for x in fs:
             tk = who.get(x["cik"])
             if not tk:
                 continue
@@ -1200,8 +1232,11 @@ def sync_us(con, *, now: datetime | None = None, get=_sec, uni=None, cik=None, o
         con.execute("INSERT INTO co VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, ind=excluded.ind, cap=CASE WHEN excluded.e>co.e THEN excluded.cap ELSE co.cap END, "
                     "cap_d=CASE WHEN excluded.e>co.e THEN excluded.cap_d ELSE co.cap_d END, e=excluded.e, url=excluded.url, at=excluded.at", (
                         cid, "US", t, nm, ind, "", cap, d, a["e"], "", f"https://www.sec.gov/Archives/edgar/data/{a['cik']}/{a['accn'].replace('-', '')}/", "USD", now.isoformat(timespec="minutes"), "", 0))
-    meta(con, "us_from", qs[-1])
+    if not cut:
+        meta(con, "us_from", qs[-1])
     con.commit()
+    if cut:
+        return f"{cut} · {len(acc):,}곳 · 새 분기 {new:,}곳"
     c = cash_us(con, {f"US:{t}": k for k, t in who.items()}, get=get)
     return f"표 {n}장 · {len(acc):,}곳 · 새 분기 {new:,}곳 · 현금흐름 {c} · 빈 분기 채움 {fill_us(con, {f'US:{t}': k for k, t in who.items()}, get=get)}"
 
@@ -1246,10 +1281,12 @@ def cash_us(con, cik: dict[str, int], *, get=_sec, cap: int = CASH_RUN, budget: 
     """현금흐름표는 누적으로만 내는 회사가 많아 회사별로 받는다 — 아직 이번 분기 현금흐름이 없는 회사, 큰 곳부터."""
     todo = [r[0] for r in con.execute("""SELECT id FROM co WHERE mk='US' AND (SELECT count(DISTINCT v.item) FROM val v WHERE v.id=co.id AND v.item IN ('ocf','ppe') AND v.e=co.e)<2
         AND COALESCE((SELECT v FROM kv WHERE k='cash:'||co.id), '')<>co.e||':3' ORDER BY cap DESC""")]
-    n, t0, left = 0, time.time(), len(todo)
+    n, t0, left, bad = 0, time.time(), len(todo), 0
     for cid in todo[:cap]:
         if time.time() - t0 > budget or cid not in cik:
             continue
+        if bad >= 5:
+            break
         e = con.execute("SELECT e FROM co WHERE id=?", (cid,)).fetchone()[0]
         try:
             for k, tags in US_CASH.items():
@@ -1258,9 +1295,11 @@ def cash_us(con, cik: dict[str, int], *, get=_sec, cap: int = CASH_RUN, budget: 
                     con.executemany("INSERT OR REPLACE INTO val VALUES(?,?,?,?,?)", [(cid, k, f["start"], f["end"], float(f["val"])) for f in fs])
                     if fs and max(f["end"] for f in fs) >= e:         # 항목 이름을 바꾼 회사는 옛 이름에 옛 값만 남아 있다
                         break
-            n, left = n + 1, left - 1
-        except Exception as exc:                                     # noqa: BLE001
+            n, left, bad = n + 1, left - 1, 0
+        except Exception as exc:                                     # noqa: BLE001 — 못 물어본 것은 '세 번 물어도 없음' 에 세지 않는다
             log.warning("quarter_report: %s 현금흐름 실패: %s", cid, exc)
+            bad += 1
+            continue
         p, _, k = meta(con, f"cash:{cid}").partition(":")
         meta(con, f"cash:{cid}", f"{e}:{min(int(k or 0) + 1, 3) if p == e else 1}")
     con.commit()
@@ -1290,11 +1329,11 @@ def sync_cn(con, *, now: datetime | None = None, get=_em, uni=None, out=print) -
     cur = [x for x in (back(e, 1), back(e, 2)) if x >= FIRST and (now.date() - _d(x)).days <= 200]
     say = []
     for x in cur:
-        need = [x] + [y for y in (back(x, 1), back(x, 2), back(x, 4), back(x, 5), back(x, 6)) if not meta(con, f"cn:{y}")]
+        need = [x] + [y for y in (back(x, i) for i in range(1, 10)) if not meta(con, f"cn:{y}")]
         at_, cnt = (meta(con, f"cn:{x}").split("|") + ["", ""])[:2]
         if at_ and now - datetime.fromisoformat(at_) < (timedelta(days=7) if int(cnt or 0) >= len(uni) * .97 else timedelta(hours=20)):
             say.append(f"{label(x)} 최근에 받음({cnt}곳)")
-            continue
+            need = need[1:]                                          # 견줄 옛 분기를 덜 받았으면 그것만 마저 받는다
         for y in need:
             rows, seen, note = [], set(), {}
             for rep, cols in CN:
@@ -1413,7 +1452,7 @@ def sync_yahoo(con, *, now: datetime | None = None, get=_yahoo, unis=None, pause
 
 
 # ── 화면이 읽는 자료 ────────────────────────────────────────────────────
-KEYS = ("tk", "name", "seg", "ind", "cap", "capd", "e", "filed", "url", "cur", "n", "es", "rev", "op", "ni", "fcf", "inv", "fin", "wip", "raw", "etc", "emp", "util", "sig", "new", "top", "why", "ocf", "was", "high", "say", "th")
+KEYS = ("tk", "name", "seg", "ind", "cap", "capd", "e", "filed", "url", "cur", "n", "es", "rev", "op", "ni", "fcf", "inv", "fin", "wip", "raw", "etc", "emp", "util", "sig", "new", "top", "why", "ocf", "was", "high", "say", "th", "org")
 
 
 def _slim(v):
@@ -1433,10 +1472,12 @@ def rows(con, mk: str) -> list[dict]:
     for i, e, tag, sec, t in con.execute("SELECT id, e, tag, sec, t FROM news WHERE id>=? AND id<? ORDER BY id, e, n", (f"{mk}:", f"{mk};")):
         news[f"{i}|{e}"].append((tag, sec, t))
     ind, kor = _ko(mk), _names(con, mk)
+    hk = _hk_ind() if mk == "HK" else {}
     out = []
     for i, tk, name, d, seg, cap, capd, e, filed, url, cur, why in con.execute("SELECT id, tk, name, ind, seg, cap, cap_d, e, filed, url, cur, why FROM co WHERE mk=? ORDER BY cap DESC", (mk,)):
         if not e or label(e) < label(FIRST):
             continue
+        d = d or hk.get(tk, "")
         x = row(vals[i], e)
         if all(x[k][0] is None for k in ("rev", "op", "ni")) and not news.get(f"{i}|{e}") and mk != "KR":
             continue
@@ -1445,14 +1486,14 @@ def rows(con, mk: str) -> list[dict]:
         sig = signals(x)
         if any(t[0] in ("신사업", "신제품·개발") for t in ns):
             sig.append("new")
-        x.update(tk=tk, name=kor.get(tk) or name, seg=seg, ind=ind.get(d, d), cap=cap, capd=capd, e=e, filed=filed, url=url, cur=cur, why=why or "", sig=sig, new=len(ns), top=list(ns[0][::2]) if ns else [], say=say(x, sig), th=themes(ns))
+        x.update(tk=tk, name=kor.get(tk) or name, seg=seg, ind=ind.get(d, d), cap=cap, capd=capd, e=e, filed=filed, url=url, cur=cur, why=why or "", sig=sig, new=len(ns), top=list(ns[0][::2]) if ns else [], say=say(x, sig), th=themes(ns), org=name if kor.get(tk, name) != name else "")
         out.append({k: _slim(x.get(k)) for k in KEYS})
     return out
 
 
 def _ko(mk: str) -> dict[str, str]:
     """업종 영문 → 한국어. 나라별 전 종목 표가 같이 실어 온 이름을 쓴다."""
-    if mk in ("KR", "EU", "HK"):
+    if mk in ("KR", "EU"):
         return {}
     try:
         from bot import world_sectors as ws

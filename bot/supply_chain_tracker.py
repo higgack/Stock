@@ -266,6 +266,12 @@ def merge(store: dict, got: dict, today: _date) -> list[dict]:
 
 
 # ── 받은 것 대조 ────────────────────────────────────────────────────────────────
+def _words(name: str) -> list[str]:
+    """회사 이름의 앞 두 낱말 — Inc·Corp 같은 꼬리말은 뺀다."""
+    tail = {"inc", "corp", "corporation", "co", "company", "ltd", "limited", "plc", "holdings", "holding", "group", "the", "common", "stock", "class", "ordinary", "shares", "sa", "nv", "ag", "se"}
+    return [w for w in re.findall(r"[a-z0-9]+", name.lower()) if w not in tail][:2]
+
+
 def check_stocks(events: list[dict], kr_name=None, us_names: dict | None = None) -> int:
     """AI 가 적은 종목코드를 DART·거래소 회사명과 대조한다 — 다르거나 확인 못 하면 코드를 지우고 이름만 남긴다. 지운 수를 돌려준다.
     한국·미국만 대조할 표가 있어 그 밖(7203.T 등)은 코드를 남기지 않는다."""
@@ -280,10 +286,10 @@ def check_stocks(events: list[dict], kr_name=None, us_names: dict | None = None)
                 real = kr_name(c) if kr_name else None
                 ok = bool(real) and same_co(x["name"], real)
             else:
-                # 한글로 적은 미국 회사명은 견줄 수 없다 — 영문 이름의 첫 낱말이 같을 때만 믿는다
+                # 한글로 적은 미국 회사명은 견줄 수 없다 — 영문 이름의 앞 두 낱말이 같을 때만 믿는다
                 real = (us_names or {}).get(c.replace("-", ".")) or ""
-                w = lambda t: (re.findall(r"[a-z0-9]+", t.lower()) or [""])[0]      # noqa: E731
-                ok = bool(real) and w(real) == w(x["name"])
+                a, b = _words(real), _words(x["name"])
+                ok = bool(a and b) and a[0] == b[0] and (len(a) < 2 or len(b) < 2 or a[1] == b[1])      # General Motors 와 General Electric 을 가른다
             if not ok:
                 x["code"] = ""
                 bad += 1

@@ -99,7 +99,7 @@ function lk(x){return 'lookup/'+encodeURIComponent(F.mk==='KR'?x.tk+(x.seg==='�
 function tg(k){var s=S[k];return '<span class="qr-t '+(s[1]>0?'p':s[1]<0?'m':'z')+'" title="'+esc(s[2])+'">'+esc(s[0])+'</span>'}
 function capi(x){var c=CAPS[F.mk];if(!c.length||x.cap==null)return -1;for(var i=0;i<c.length;i++)if(x.cap>=c[i][0])return i;return -1}
 function ago(n){return new Date(Date.now()+324e5-(n-1)*864e5).toISOString().slice(0,10)}
-function base(){var q=F.s.trim().toLowerCase();return D.filter(function(x){return(!F.seg||x.seg===F.seg)&&(F.cap===''||capi(x)===+F.cap)&&(!F.ind||x.ind===F.ind)&&(!F.per||per(x.e)===F.per)&&(!F.day||x.filed&&x.filed>=ago(+F.day))&&(F.th===''||(x.th||[]).indexOf(+F.th)>=0)&&(!q||(x.name+' '+x.tk+' '+x.ind+' '+(x.top[1]||'')+' '+(x.th||[]).map(function(i){return M.themes[i]}).join(' ')).toLowerCase().indexOf(q)>=0)})}
+function base(){var q=F.s.trim().toLowerCase();return D.filter(function(x){return(!F.seg||x.seg===F.seg)&&(F.cap===''||capi(x)===+F.cap)&&(!F.ind||x.ind===F.ind)&&(!F.per||per(x.e)===F.per)&&(!F.day||x.filed&&x.filed>=ago(+F.day))&&(F.th===''||(x.th||[]).indexOf(+F.th)>=0)&&(!q||(x.name+' '+(x.org||'')+' '+x.tk+' '+x.ind+' '+(x.top[1]||'')+' '+(x.th||[]).map(function(i){return M.themes[i]}).join(' ')).toLowerCase().indexOf(q)>=0)})}
 function pick(){var a=base();return F.sig?a.filter(function(x){return x.sig.indexOf(F.sig)>=0}):a}
 function seg(k,o){return '<span class="seg">'+o.map(function(x){return '<button type="button" data-f="'+k+'" data-v="'+esc(x[0])+'"'+(String(F[k])===String(x[0])?' class="on"':'')+'>'+esc(x[1])+'</button>'}).join('')+'</span>'}
 function sel(k,all,o){return '<select data-s="'+k+'" aria-label="'+all+'"><option value="">'+all+'</option>'+o.map(function(x){return '<option value="'+esc(x[0])+'"'+(String(F[k])===String(x[0])?' selected':'')+'>'+esc(x[1])+'</option>'}).join('')+'</select>'}
@@ -114,7 +114,8 @@ function ctl(){var i=cnt(D,function(x){return x.ind}),p=cnt(D,function(x){return
 function card(k,r){return '<button type="button" class="qr-s'+(F.sig===k?' on':'')+'" data-k="'+k+'" title="'+esc(S[k][2])+'"><b><span>'+esc(S[k][0])+'</span><i class="'+(S[k][1]>0?'up':'down')+'">'+r.length.toLocaleString()+'</i></b><small>'+r.slice(0,3).map(function(x){return esc(x.name)}).join(', ')+(r.length>3?' 등':'')+'</small></button>'}
 function cards(){var a=base(),h='';[[1,'좋아진 쪽'],[-1,'나빠진 쪽']].forEach(function(g){var c=Object.keys(S).filter(function(k){return S[k][1]===g[0]}).map(function(k){var r=a.filter(function(x){return x.sig.indexOf(k)>=0});return r.length?card(k,r):''}).join('');if(c)h+='<div class="qr-gh">'+g[1]+'</div><div class="qr-g">'+c+'</div>'});$('#sig').innerHTML=h||'<p class="sub">조건에 맞는 신호가 없습니다.</p>';top5(a)}
 function who(a){return a.map(function(x){return '<button type="button" class="qr-o" data-i="'+esc(x.tk)+'">'+esc(x.name)+'</button>'}).join(', ')}
-function many(x,s){return x.sig.filter(function(k){return S[k][1]===s}).length}
+var KIN={black:1,netblack:1,profit:1,lever:1,margin:1,red:1,thin:1,hollow:1,sales:2,speed:2,high:2,slow:2,cash:3,paper:3,sold:4,raw:4,pile:4,busy:5,idle:5,hire:6,cut:6,'new':7};
+function many(x,s){var g={};x.sig.forEach(function(k){if(S[k]&&S[k][1]===s)g[KIN[k]||k]=1});return Object.keys(g).length}
 function top5(a){var o=[],r=a.filter(function(x){return gr(x.rev[0],x.rev[2])!=null}),p=a.filter(function(x){return x.op[0]!=null&&x.op[2]!=null});
  if(r.length<5){$('#sum').innerHTML='';return}
  var u=Math.round(r.filter(function(x){return x.rev[0]>x.rev[2]}).length/r.length*100),v=p.length>4?Math.round(p.filter(function(x){return x.op[0]>x.op[2]}).length/p.length*100):null;
@@ -124,8 +125,8 @@ function top5(a){var o=[],r=a.filter(function(x){return gr(x.rev[0],x.rev[2])!=n
  if(!F.ind){var g=groups(a).filter(function(x){return x.n>=5&&x.mid!=null}).sort(function(x,y){return y.mid-x.mid}),w=function(l){return l.map(function(x){return '<button type="button" class="qr-o" data-g="'+esc(x.k)+'">'+esc(x.k)+'</button> '+sg(x.mid,'%')}).join(', ')};
   if(g.length>=6)o.push('매출이 가장 많이 는 업종은 '+w(g.slice(0,3))+', 가장 약한 업종은 '+w(g.slice(-3).reverse())+'입니다(업종 안 가운데 회사의 1년 전 대비).')}
  var by=function(x,y){return (y.cap||0)-(x.cap||0)},good=a.filter(function(x){return many(x,1)>=3&&!many(x,-1)}).sort(by),bad=a.filter(function(x){return many(x,-1)>=2}).sort(by);
- if(good.length)o.push('좋은 신호만 세 개 넘게 겹친 회사 <b>'+good.length.toLocaleString()+'곳</b>. 큰 곳부터 '+who(good.slice(0,5))+(good.length>5?' 등':'')+'입니다.');
- if(bad.length)o.push('나쁜 신호가 두 개 넘게 겹친 회사 <b>'+bad.length.toLocaleString()+'곳</b>. 큰 곳부터 '+who(bad.slice(0,5))+(bad.length>5?' 등':'')+'입니다.');
+ if(good.length)o.push('이익·매출·현금·재고처럼 서로 다른 세 가지 이상에서 좋은 신호만 나온 회사 <b>'+good.length.toLocaleString()+'곳</b>. 큰 곳부터 '+who(good.slice(0,5))+(good.length>5?' 등':'')+'입니다.');
+ if(bad.length)o.push('서로 다른 두 가지 이상에서 나쁜 신호가 나온 회사 <b>'+bad.length.toLocaleString()+'곳</b>. 큰 곳부터 '+who(bad.slice(0,5))+(bad.length>5?' 등':'')+'입니다.');
  $('#sum').innerHTML='<div class="qr-i"><h2>이번 분기에 눈에 띄는 것</h2><ul>'+o.map(function(x){return '<li>'+x+'</li>'}).join('')+'</ul></div>'}
 function chips(){var c={};D.forEach(function(x){(x.th||[]).forEach(function(i){c[i]=(c[i]||0)+1})});var k=Object.keys(c).sort(function(a,b){return c[b]-c[a]});return k.length?'<div class="qr-gh">여러 회사가 새로 적은 말</div><div>'+k.slice(0,18).map(function(i){return '<button type="button" class="qr-c'+(String(F.th)===i?' on':'')+'" data-th="'+i+'">'+esc(M.themes[i])+' '+c[i]+'곳</button>'}).join('')+'</div>':''}
 function fast(x){var a=gr(x.rev[0],x.rev[2]),b=gr(x.rev[1],(x.was||[])[0]);return a==null||b==null?null:a-b}

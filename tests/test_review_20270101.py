@@ -114,9 +114,9 @@ def test_adrs_count_and_a_second_share_class_does_not_count_twice():
         ("NYSE:BRK.B", "Berkshire Hathaway Inc. Class B", 2.0, 1e12, False), ("NYSE:BRK.A", "Berkshire Hathaway Inc. Class A", 2.0, 1e12, True), ("NASDAQ:AAPL", "Apple Inc.", 0.0, 5e12, True))]
     assert tv.twins(raw) == {"NASDAQ:GOOG", "NYSE:BRK.B"}
     rows = ws._rows(tv, "US", raw)
-    assert {r[0]: r[9] for r in rows} == {"NASDAQ:GOOG": 1, "NASDAQ:GOOGL": 0, "NYSE:TSM": 0, "NYSE:BRK.B": 1, "NYSE:BRK.A": 0, "NASDAQ:AAPL": 0}
+    assert {r[0]: r[9] for r in rows} == {"NASDAQ:GOOG": 1, "NASDAQ:GOOGL": 0, "NYSE:TSM": 1, "NYSE:BRK.B": 1, "NYSE:BRK.A": 0, "NASDAQ:AAPL": 0}
     m = ws.aggregate(rows)["mkt"]
-    assert m["cap"] == 11e12 and m["val"] == 3e8, "시가총액은 회사마다 한 번, 거래대금은 전부"
+    assert m["cap"] == 10e12 and m["val"] == 3e8, "등락 가중은 미국이 주 상장인 회사마다 한 번, 거래대금은 전부"
     assert not any(r[9] for r in ws._rows(tv, "JP", raw)), "주 상장만 받는 나라는 이름이 같아도 그대로"
 
 

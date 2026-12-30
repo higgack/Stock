@@ -1877,7 +1877,7 @@ def test_map_json_uses_the_same_korean_name_as_the_etf_table(store, monkeypatch)
 def test_map_meta_names_the_currency_mismatch_count(pages):
     meta = pages["map_payload"]["KR"]["weeks"][0]["meta"]
     n = sum(1 for i in range(fx.N_STOCKS) if i % fx.FX_EVERY == 7)
-    assert f"등락 가중에서 뺀 종목(시총 통화가 다르거나 같은 회사의 다른 주식) {n}" in meta, meta
+    assert f"등락 가중에서 뺀 종목(시총 통화가 다르거나, 같은 회사의 다른 주식이거나, 미국에서는 다른 나라가 주 상장) {n}" in meta, meta
 
 
 def test_regenerate_reads_each_week_once(tmp_path, monkeypatch):

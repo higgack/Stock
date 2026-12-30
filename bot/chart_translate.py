@@ -458,6 +458,9 @@ def translate_names_en(names: list[str]) -> dict:
 _NAME_KR_CACHE = _HOME / "names_kr.json"
 
 
+_NAME_SAVE_LOCK = threading.Lock()
+
+
 def _load_name_kr() -> dict:
     return _read_json_cache(_NAME_KR_CACHE)
 
@@ -536,8 +539,10 @@ def translate_names_kr(pairs: list, cache_only: bool = False) -> dict:
         for tk, _src in todo:
             if tk not in out and tk not in explained:   # 구체적 사유를 덮지 않는다
                 _miss_record(miss_cache, tk, fp, "모델 응답에 그 줄이 없습니다")
-        _save_name_kr(cache)
-        _atomic_write_json(_MISS_CACHE, miss_cache)
+        # 답을 기다리는 사이 다른 작업(신고저·볼린저·국가별 보드)이 저장했을 수 있다 — 다시 읽어 이번 것만 얹는다
+        with _NAME_SAVE_LOCK:
+            _save_name_kr({**_load_name_kr(), **{tk: cache[tk] for tk, _n in todo if tk in cache}})
+            _atomic_write_json(_MISS_CACHE, {**{k: v for k, v in _miss_load().items() if k not in out}, **{tk: miss_cache[tk] for tk, _n in todo if tk in miss_cache}})
     except Exception:
         pass
     return out
