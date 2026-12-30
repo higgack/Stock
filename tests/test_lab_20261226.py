@@ -59,6 +59,15 @@ def test_the_bonding_model_does_what_the_words_say():
     assert max(b for (a, b), o in zip(lo, [o for o in obj if seen(o, 2) and o["k"] in ("cu", "oxide")]) if o["k"] == "cu") < .5      # 구리는 절연막보다 낮다
 
 
+def test_the_bonding_model_names_the_makers_of_each_step():
+    """전공정 장비 전체를 이어 두어 구리 패드에 ASML 이 나오고 베시·한미반도체는 빠졌다(사용자 2026-12-31 "회사목록 고쳐줘")."""
+    parts = {p["k"]: p for p in next(s for s in lab.payload() if s["id"] == "bond")["parts"]}
+    who = {k: {c["n"] for c in p["cos"]} for k, p in parts.items()}
+    assert {"베시", "한미반도체", "한화비전"} <= who["cu"] and "케이씨텍" in who["cmp"] and "HPSP" in who["heat"]
+    assert not {"ASML", "주성엔지니어링", "유진테크"} & set().union(*who.values())
+    assert len({parts[k]["watch"] for k in ("oxide", "cu", "cmp", "plasma", "heat")}) == 5
+
+
 def test_the_rack_has_the_published_number_of_trays():
     n = {}
     for o in lab.rack()["obj"]:
