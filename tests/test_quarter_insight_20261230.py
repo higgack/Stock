@@ -294,3 +294,7 @@ def test_a_failed_cash_flow_question_is_not_counted_as_asked(tmp_path, monkeypat
     qr.cash_us(con, {f"US:A{i}": i + 1 for i in range(8)}, get=get)
     assert len(asked) == 5 and not con.execute("SELECT 1 FROM kv WHERE k LIKE 'cash:%'").fetchall()
     con.close()
+
+
+def test_no_minus_zero_percent():
+    assert [qr._pct0(v) for v in (-0.2, 0.4, -12.6, 26)] == ["0%", "0%", "-13%", "+26%"]
