@@ -1220,6 +1220,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_expert_qa_get()
         if raw == "/api/tw_revenue":
             return self._handle_tw_revenue()
+        if raw == "/api/quarter_report":
+            return self._handle_quarter_report()
         if raw == "/api/watch":
             return self._handle_watch(None)
         return self._serve_static_with_gzip("GET")
@@ -2868,6 +2870,26 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._reply_json(200, api({k: v[0][:60] for k, v in q.items()}))
         except Exception as exc:                                # noqa: BLE001
             log.exception("tw_revenue: 조회 실패")
+            self._reply_json(200, {"ok": False, "why": f"처리 중 오류가 났습니다({type(exc).__name__})."})
+
+    def _handle_quarter_report(self) -> None:
+        """GET /api/quarter_report?m=KR | id=KR:005930 — 📑 분기실적분석(저장분만 읽는다)."""
+        import urllib.parse as _uparse
+        try:
+            from bot.quarter_report import api
+            q = _uparse.parse_qs(_uparse.urlparse(self.path).query)
+            got = api({k: v[0][:40] for k, v in q.items()})
+            if "gzip" not in (self.headers.get("Accept-Encoding") or ""):
+                return self._reply_json(200, got)
+            import gzip                                         # 한국 한 나라가 1MB 안팎이라 줄여 보낸다
+            b = gzip.compress(json.dumps(got, ensure_ascii=False, separators=(",", ":")).encode("utf-8"), 5)
+            self.send_response(200)
+            for k, v in (("Content-Type", "application/json; charset=utf-8"), ("Content-Encoding", "gzip"), ("Content-Length", str(len(b)))):
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(b)
+        except Exception as exc:                                # noqa: BLE001
+            log.exception("quarter_report: 조회 실패")
             self._reply_json(200, {"ok": False, "why": f"처리 중 오류가 났습니다({type(exc).__name__})."})
 
     def _handle_watch(self, path: str | None) -> None:

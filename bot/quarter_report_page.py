@@ -1,0 +1,181 @@
+"""📑 분기실적분석 화면 — `quarter_report.html`. 자료는 `bot.quarter_report` 가 나라마다 구워 둔 파일을 화면이 불러 그린다."""
+from __future__ import annotations
+
+import html
+import logging
+import sqlite3
+from contextlib import closing
+
+from bot import chain_page as cp
+from bot import quarter_report as qr
+
+log = logging.getLogger("bot.quarter_report_page")
+PAGE = "quarter_report.html"
+
+CSS = """
+.qr-h{margin:0 0 4px}
+.qr-f{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px;align-items:center}
+.qr-f select,.qr-f input{font:inherit;font-size:13px;color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:8px;padding:6px 9px;min-width:0;max-width:100%}
+.qr-f input{flex:1 1 180px}
+.qr-f .seg{overflow-x:auto;max-width:100%}
+.qr-f .seg button{white-space:nowrap;flex:none}
+.qr-g{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:10px;margin-bottom:14px}
+.qr-s{text-align:left;border:1px solid var(--border);border-radius:12px;background:var(--card);padding:11px 13px;font:inherit;color:var(--text);cursor:pointer;min-width:0}
+.qr-s:hover,.qr-s.on{border-color:var(--accent)}
+.qr-s.on{background:var(--sel)}
+.qr-s b{display:flex;justify-content:space-between;gap:8px;font-size:13.5px;color:var(--strong)}
+.qr-s i{font-style:normal;font-size:18px;font-weight:650;font-variant-numeric:tabular-nums}
+.qr-s small{display:block;font-size:12px;color:var(--muted);line-height:1.45;margin-top:3px}
+.qr-t{display:inline-block;border-radius:6px;padding:1px 7px;margin:0 4px 3px 0;font-size:11.5px;font-weight:600;white-space:nowrap}
+.qr-t.p{background:#e5484d1f;color:var(--up)}
+.qr-t.m{background:#3b82f61f;color:var(--down)}
+.qr-t.z{background:#8882;color:var(--muted)}
+td.qr-n{white-space:normal;min-width:130px}
+td.qr-n b{color:var(--strong);font-weight:600}
+td.qr-w{white-space:normal;min-width:150px;text-align:left}
+.qr-d{border:1px solid var(--accent);border-radius:12px;background:var(--card);padding:14px 16px;margin-bottom:14px}
+.qr-dh{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap;margin-bottom:8px}
+.qr-dh h2{font-size:18px}
+.qr-2{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:18px}
+.qr-3{font-size:13px;font-weight:650;color:var(--strong);margin:14px 0 6px}
+.qr-3:first-child{margin-top:0}
+.qr-p{border-left:3px solid var(--border);padding:2px 0 2px 10px;margin:0 0 10px;font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.qr-p small{display:block;color:var(--muted);font-size:11.5px}
+.qr-b{display:flex;height:14px;border-radius:4px;overflow:hidden;gap:2px;margin:3px 0 4px;background:var(--card)}
+.qr-b span{display:block;min-width:2px}
+.qr-k1{background:#4f7df0}.qr-k2{background:#d98a00}.qr-k3{background:#0f9d76}.qr-k4{background:#8a8f99}
+.qr-l{font-size:12px;color:var(--muted);line-height:1.7}
+.qr-l u{text-decoration:none;display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:4px}
+.qr-x{border:0;background:none;color:var(--accent);font:inherit;font-size:13px;cursor:pointer;padding:2px 4px}
+.qr-m{display:block;margin:10px auto 0;border:1px solid var(--border);border-radius:8px;background:none;color:var(--accent);font:inherit;font-size:13px;padding:7px 18px;cursor:pointer}
+@media(max-width:820px){.qr-2{grid-template-columns:minmax(0,1fr)}.qr-g{grid-template-columns:repeat(2,minmax(0,1fr))}}
+"""
+
+GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary><ul>
+<li>회사가 분기마다 내는 보고서를 읽어 <b>1년 전 같은 분기</b>와 <b>직전 분기</b>에 견줍니다. 2026년 3분기 보고서부터 쌓고, 새 보고서가 나오면 회사별로 넘어갑니다.</li>
+<li><b>위쪽 신호 칸</b>을 누르면 해당 회사만 남습니다. 빨강은 좋아진 쪽, 파랑은 나빠진 쪽입니다. 칸을 다시 누르면 풀립니다. 표에서 회사를 누르면 자세한 비교가 열립니다.</li>
+<li><b>한국</b>은 DART 보고서 전부를 읽습니다. 순이익은 비지배 몫까지 포함한 금액, 잉여현금흐름(FCF)은 영업활동 현금흐름에서 유형자산 취득을 뺀 값입니다. 시가총액과 업종은 <b>보고서를 낸 날</b>의 거래소 표입니다.</li>
+<li><b>재고</b>의 완제품·만드는 중·원재료는 보고서의 표에서 읽습니다. 합계가 재무상태표와 맞는 표만 쓰므로, 표를 못 찾은 회사는 총액만 나옵니다. 완제품이 매출보다 빨리 늘면 안 팔리고 쌓이는 것일 수 있고, 원재료가 늘면 생산을 늘릴 준비일 수 있습니다.</li>
+<li><b>가동률</b>은 보고서의 합계 줄, 없으면 두 보고서에 다 있는 품목의 단순 평균입니다. 회사마다 재는 법이 달라 회사끼리 견주기보다 <b>같은 회사의 변화</b>를 보십시오.</li>
+<li><b>새로 적힌 것</b>은 직전 보고서의 '회사의 개요'와 '사업의 내용'에 없던 문장입니다. 숫자만 바뀐 문장은 뺐습니다. 신사업·증설·신제품 같은 말로 고른 것이라 중요하지 않은 문장이 섞이거나 빠지는 것이 있을 수 있습니다. 원문 링크로 확인하십시오.</li>
+<li><b>미국</b>은 SEC, <b>중국 본토</b>는 거래소 공시 집계라 대부분의 회사가 있습니다. <b>일본·대만·홍콩·유럽</b>은 야후에서 받는 큰 회사만입니다. 이 나라들은 직원 수·가동률·새 문장이 없고, 시가총액은 자료를 받을 때 값입니다. 유럽과 홍콩에는 여섯 달마다 내는 회사가 많아 <span class='tag'>반기</span>로 표시하고 직전 반기와 견줍니다.</li>
+<li>은행·보험은 매출의 뜻이 달라 비거나 크게 움직일 수 있습니다. 1년 전 값이 적자면 비율 대신 흑자전환·적자 확대처럼 말로 적습니다.</li></ul></details>"""
+
+JS = r"""
+var M=JSON.parse(document.getElementById('data').textContent),S=M.signs,D=[],F={mk:'KR',seg:'',cap:'',ind:'',per:'',sig:'',t:'num',s:'',sort:'cap',dir:-1,n:60,id:''},SEQ=0,$=function(s){return document.querySelector(s)};
+var CUR={KRW:'원',USD:'달러',CNY:'위안',JPY:'엔',TWD:'대만달러',HKD:'홍콩달러',EUR:'유로',GBP:'파운드',CHF:'스위스프랑',SEK:'크로나',DKK:'덴마크크로네',NOK:'노르웨이크로네',PLN:'즈워티'};
+var HOME={KR:'KRW',US:'USD',CN:'CNY',JP:'JPY',TW:'TWD',HK:'HKD',EU:'EUR'};
+var CAPS={KR:[[1e13,'10조원 이상'],[1e12,'1조~10조원'],[3e11,'3천억~1조원'],[1e11,'1천억~3천억원'],[0,'1천억원 미만']],US:[[1e11,'1천억달러 이상'],[1e10,'100억~1천억달러'],[2e9,'20억~100억달러'],[0,'20억달러 미만']],CN:[[2e11,'2천억위안 이상'],[5e10,'500억~2천억위안'],[1e10,'100억~500억위안'],[0,'100억위안 미만']],JP:[[5e12,'5조엔 이상'],[1e12,'1조~5조엔'],[3e11,'3천억~1조엔'],[0,'3천억엔 미만']],TW:[[5e11,'5천억대만달러 이상'],[1e11,'1천억~5천억'],[0,'1천억 미만']],HK:[[2e11,'2천억홍콩달러 이상'],[5e10,'500억~2천억'],[0,'500억 미만']],EU:[]};
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function big(v){var a=Math.abs(v),t;if(a>=1e12){t=(a/1e12).toLocaleString('en-US',{maximumFractionDigits:a>=1e14?0:a>=1e13?1:2})+'조'}else if(a>=1e8){t=Math.round(a/1e8).toLocaleString()+'억'}else if(a>=1e4){t=(a/1e8).toFixed(a>=1e7?1:2)+'억'}else t=String(Math.round(a));return (v<0?'-':'')+t}
+function mon(v){return v==null?'<span class="flat">—</span>':(v<0?'<span class="down">'+big(v)+'</span>':big(v))}
+function sg(v,u,n){if(v==null||!isFinite(v))return '<span class="flat">—</span>';var x=+v.toFixed(n==null?1:n);if(Math.abs(x)>=1000)return '<span class="'+(x>0?'up':'down')+'">'+(x>0?Math.round(x/100+1)+'배':'-'+Math.abs(x)+u)+'</span>';return '<span class="'+(x>0?'up':x<0?'down':'flat')+'">'+(x>0?'+':'')+(x||0).toFixed(n==null?1:n)+u+'</span>'}
+function gr(a,b){return a==null||b==null||b<=0?null:(a/b-1)*100}
+function turn(a,b){if(a==null||b==null)return '<span class="flat">—</span>';if(b>0&&a>0)return sg(gr(a,b),'%');if(b<=0&&a>0)return '<span class="up">흑자전환</span>';if(b>0)return '<span class="down">적자전환</span>';return a<b?'<span class="down">적자 확대</span>':'<span class="up">적자 축소</span>'}
+function mg(x,k,i){var a=x[k][i],r=x.rev[i];return a==null||r==null||r<=0||Math.abs(a/r)>10?null:a/r*100}
+function pp(x,k,i){var a=mg(x,k,0),b=mg(x,k,i);return a==null||b==null?null:a-b}
+function per(e){var d=new Date(Date.parse(e)-45*864e5),y=d.getUTCFullYear(),q=Math.floor(d.getUTCMonth()/3)+1;return String(y).slice(2)+'년 '+q+'분기'}
+function pn(x,i){var e=x.es[i];if(!e)return '자료 없음';if(x.n===6){var m=+e.slice(5,7);return e.slice(2,4)+'년 '+m+'월까지 반년'}return per(e)}
+function lk(x){return 'lookup/'+encodeURIComponent(F.mk==='KR'?x.tk+(x.seg==='코스닥'?'.KQ':'.KS'):x.tk)}
+function tg(k){var s=S[k];return '<span class="qr-t '+(s[1]>0?'p':s[1]<0?'m':'z')+'" title="'+esc(s[2])+'">'+esc(s[0])+'</span>'}
+function capi(x){var c=CAPS[F.mk];if(!c.length||x.cap==null)return -1;for(var i=0;i<c.length;i++)if(x.cap>=c[i][0])return i;return -1}
+function base(){var q=F.s.trim().toLowerCase();return D.filter(function(x){return(!F.seg||x.seg===F.seg)&&(F.cap===''||capi(x)===+F.cap)&&(!F.ind||x.ind===F.ind)&&(!F.per||per(x.e)===F.per)&&(!q||(x.name+' '+x.tk+' '+x.ind+' '+(x.top[1]||'')).toLowerCase().indexOf(q)>=0)})}
+function pick(){var a=base();return F.sig?a.filter(function(x){return x.sig.indexOf(F.sig)>=0}):a}
+function seg(k,o){return '<span class="seg">'+o.map(function(x){return '<button type="button" data-f="'+k+'" data-v="'+esc(x[0])+'"'+(String(F[k])===String(x[0])?' class="on"':'')+'>'+esc(x[1])+'</button>'}).join('')+'</span>'}
+function sel(k,all,o){return '<select data-s="'+k+'" aria-label="'+all+'"><option value="">'+all+'</option>'+o.map(function(x){return '<option value="'+esc(x[0])+'"'+(String(F[k])===String(x[0])?' selected':'')+'>'+esc(x[1])+'</option>'}).join('')+'</select>'}
+function cnt(a,f){var m={};a.forEach(function(x){var k=f(x);if(k!=null&&k!=='')m[k]=(m[k]||0)+1});return m}
+function ctl(){var i=cnt(D,function(x){return x.ind}),p=cnt(D,function(x){return per(x.e)}),h=seg('mk',M.lands);
+ if(F.mk==='KR')h+=seg('seg',[['','전체'],['코스피','코스피'],['코스닥','코스닥']]);
+ if(CAPS[F.mk].length)h+=sel('cap','모든 시가총액',CAPS[F.mk].map(function(c,j){return [j,c[1]]}));
+ h+=sel('ind','모든 업종',Object.keys(i).sort(function(a,b){return i[b]-i[a]}).map(function(k){return [k,k+' '+i[k]]}));
+ if(Object.keys(p).length>1)h+=sel('per','모든 분기',Object.keys(p).sort().reverse().map(function(k){return [k,k+' '+p[k].toLocaleString()+'곳']}));
+ $('#ctl').innerHTML=h}
+function cards(){var a=base(),ks=Object.keys(S),h='';ks.forEach(function(k){var r=a.filter(function(x){return x.sig.indexOf(k)>=0});if(!r.length)return;h+='<button type="button" class="qr-s'+(F.sig===k?' on':'')+'" data-k="'+k+'" title="'+esc(S[k][2])+'"><b><span>'+esc(S[k][0])+'</span><i class="'+(S[k][1]>0?'up':'down')+'">'+r.length.toLocaleString()+'</i></b><small>'+r.slice(0,3).map(function(x){return esc(x.name)}).join(', ')+(r.length>3?' 등':'')+'</small></button>'});$('#sig').innerHTML=h||'<p class="sub">조건에 맞는 신호가 없습니다.</p>'}
+function key(x){var k=F.sort;switch(k){case 'cap':return x.cap;case 'rev':return x.rev[0];case 'ry':return gr(x.rev[0],x.rev[2]);case 'rq':return gr(x.rev[0],x.rev[1]);case 'op':return x.op[0];case 'oy':return gr(x.op[0],x.op[2]);case 'om':return mg(x,'op',0);case 'omy':return pp(x,'op',2);case 'ni':return x.ni[0];case 'niy':return gr(x.ni[0],x.ni[2]);case 'nm':return mg(x,'ni',0);case 'fcf':return x.fcf[0];case 'inv':return x.inv[0];case 'iq':return gr(x.inv[0],x.inv[1]);case 'fq':return gr(x.fin[0],x.fin[1]);case 'wq':return gr(x.wip[0],x.wip[1]);case 'aq':return gr(x.raw[0],x.raw[1]);case 'ut':return x.util[0];case 'uq':return x.util[0]==null||x.util[1]==null?null:x.util[0]-x.util[1];case 'emp':return x.emp[0];case 'eq':return gr(x.emp[0],x.emp[1]);case 'ey':return gr(x.emp[0],x.emp[2]);case 'new':return x['new'];case 'sig':return x.sig.reduce(function(a,s){return a+S[s][1]},0)+x.sig.length/100;case 'd':return x.filed?Date.parse(x.filed):null}return null}
+function sorted(a){return a.map(function(x){return [key(x),x]}).sort(function(p,q){if(p[0]==null)return q[0]==null?0:1;if(q[0]==null)return -1;return F.dir*(p[0]-q[0])}).map(function(p){return p[1]})}
+function th(k,n,s){return '<th><button type="button" data-o="'+k+'"'+(F.sort===k?' class="on"':'')+'>'+n+(F.sort===k?(F.dir<0?' ↓':' ↑'):'')+'</button>'+(s?'<small>'+s+'</small>':'')+'</th>'}
+function name(x){return '<td class="qr-n"><b>'+esc(x.name)+'</b>'+(x.n===6?'<span class="tag">반기</span>':'')+'<small>'+esc([x.tk,x.seg,x.ind].filter(Boolean).join(' · '))+(x.cap!=null?' · '+big(x.cap):'')+'</small></td>'}
+var T={num:{h:function(){return th('rev','매출')+th('ry','1년 전 대비')+th('rq','직전 대비')+th('op','영업이익')+th('oy','1년 전 대비')+th('om','영업이익률')+th('omy','변화','1년 전 대비')+th('ni','순이익')+th('niy','1년 전 대비')+th('nm','순이익률')+th('fcf','FCF')},r:function(x){var m=mg(x,'op',0),n=mg(x,'ni',0);return '<td>'+mon(x.rev[0])+'</td><td>'+sg(gr(x.rev[0],x.rev[2]),'%')+'</td><td>'+sg(gr(x.rev[0],x.rev[1]),'%')+'</td><td>'+mon(x.op[0])+'</td><td>'+turn(x.op[0],x.op[2])+'</td><td>'+(m==null?'<span class="flat">—</span>':m.toFixed(1)+'%')+'</td><td>'+sg(pp(x,'op',2),'%p')+'</td><td>'+mon(x.ni[0])+'</td><td>'+turn(x.ni[0],x.ni[2])+'</td><td>'+(n==null?'<span class="flat">—</span>':n.toFixed(1)+'%')+'</td><td>'+mon(x.fcf[0])+'</td>'}},
+inv:{h:function(){return th('inv','재고 합계')+th('iq','직전 대비')+th('fq','완제품','직전 대비')+th('wq','만드는 중','직전 대비')+th('aq','원재료·부품','직전 대비')+th('rq','매출','직전 대비')+th('ut','가동률')+th('uq','변화','직전 보고서 대비')},r:function(x){function c(k){return '<td>'+sg(gr(x[k][0],x[k][1]),'%')+(x[k][0]!=null?'<small>'+big(x[k][0])+'</small>':'')+'</td>'}return '<td>'+mon(x.inv[0])+'</td><td>'+sg(gr(x.inv[0],x.inv[1]),'%')+'</td>'+c('fin')+c('wip')+c('raw')+'<td>'+sg(gr(x.rev[0],x.rev[1]),'%')+'</td><td>'+(x.util[0]==null?'<span class="flat">—</span>':x.util[0].toFixed(1)+'%')+'</td><td>'+sg(x.util[0]==null||x.util[1]==null?null:x.util[0]-x.util[1],'%p')+'</td>'},f:function(x){return x.inv[0]!=null||x.util[0]!=null}},
+emp:{h:function(){return th('emp','직원 수')+th('eq','직전 분기 대비')+th('ey','1년 전 대비')+th('ry','매출','1년 전 대비')+'<th>직원 1명당 매출<small>석 달</small></th>'},r:function(x){function d(i){var a=x.emp[0],b=x.emp[i];return a==null||b==null?'<span class="flat">—</span>':sg(gr(a,b),'%')+'<small>'+(a>=b?'+':'')+(a-b).toLocaleString()+'명</small>'}return '<td>'+(x.emp[0]==null?'—':x.emp[0].toLocaleString()+'명')+'</td><td>'+d(1)+'</td><td>'+d(2)+'</td><td>'+sg(gr(x.rev[0],x.rev[2]),'%')+'</td><td>'+(x.emp[0]&&x.rev[0]!=null?big(x.rev[0]/x.emp[0]):'—')+'</td>'},f:function(x){return x.emp[0]!=null}},
+txt:{h:function(){return th('new','새 문장')+'<th class="l">가장 눈에 띄는 것</th>'+th('d','보고서 낸 날')},r:function(x){return '<td>'+x['new']+'</td><td class="w">'+(x.top.length?'<span class="qr-t z">'+esc(x.top[0])+'</span>'+esc(x.top[1].length>170?x.top[1].slice(0,170)+'…':x.top[1]):'')+'</td><td>'+esc(x.filed||'')+'</td>'},f:function(x){return x['new']>0}},
+all:{h:function(){return th('sig','신호')+th('ry','매출','1년 전 대비')+th('oy','영업이익','1년 전 대비')+th('d','보고서 낸 날')},r:function(x){return '<td class="qr-w">'+(x.sig.map(tg).join('')||'<span class="flat">—</span>')+'</td><td>'+sg(gr(x.rev[0],x.rev[2]),'%')+'</td><td>'+turn(x.op[0],x.op[2])+'</td><td>'+esc(x.filed||'—')+'</td>'}}};
+function med(a){a=a.filter(function(v){return v!=null&&isFinite(v)}).sort(function(p,q){return p-q});return a.length?a[Math.floor((a.length-1)/2)]:null}
+function sum(a,k,i,j){var p=0,q=0;a.forEach(function(x){if(x[k][i]!=null&&x[k][j]!=null){p+=x[k][i];q+=x[k][j]}});return [p,q]}
+function inds(){var g={};pick().forEach(function(x){if(x.ind)(g[x.ind]=g[x.ind]||[]).push(x)});var r=Object.keys(g).filter(function(k){return g[k].length>=3}).map(function(k){var a=g[k],s=sum(a,'rev',0,2),o=sum(a,'op',0,2);return {k:k,n:a.length,rv:gr(s[0],s[1]),mid:med(a.map(function(x){return gr(x.rev[0],x.rev[2])})),o:o,om:med(a.map(function(x){return pp(x,'op',2)})),iv:med(a.map(function(x){return gr(x.inv[0],x.inv[1])})),up:a.filter(function(x){return x.op[0]!=null&&x.op[2]!=null&&x.op[0]>x.op[2]}).length,t:a.filter(function(x){return x.op[0]!=null&&x.op[2]!=null}).length}}).sort(function(a,b){return (b.rv==null?-1e9:b.rv)-(a.rv==null?-1e9:a.rv)});
+ return r.length?'<div class="scroll"><table><thead><tr><th>업종</th><th>회사</th><th>매출 합계<small>1년 전 대비</small></th><th>매출 가운데 값<small>1년 전 대비</small></th><th>영업이익 합계<small>1년 전 대비</small></th><th>이익 는 회사</th><th>이익률 변화<small>가운데 값</small></th><th>재고 변화<small>직전 대비 가운데 값</small></th></tr></thead><tbody>'+r.map(function(x){return '<tr class="pick" data-g="'+esc(x.k)+'"><td>'+esc(x.k)+'</td><td>'+x.n+'</td><td>'+sg(x.rv,'%')+'</td><td>'+sg(x.mid,'%')+'</td><td>'+turn(x.o[0],x.o[1])+'</td><td>'+(x.t?Math.round(x.up/x.t*100)+'%':'—')+'</td><td>'+sg(x.om,'%p')+'</td><td>'+sg(x.iv,'%')+'</td></tr>'}).join('')+'</tbody></table></div><p class="note">합계는 두 기간 값이 다 있는 회사끼리만 더했습니다. 업종을 누르면 그 업종 회사만 봅니다.</p>':'<p class="sub">업종으로 묶을 회사가 아직 모자랍니다.</p>'}
+function list(){var t=T[F.t],a;if(F.t==='ind'){$('#tbl').innerHTML=inds();return}a=pick();if(t.f)a=a.filter(t.f);a=sorted(a);
+ $('#tbl').innerHTML='<p class="sub">'+(F.sig?'<b>'+esc(S[F.sig][0])+'</b>: '+esc(S[F.sig][2])+' · ':'')+a.length.toLocaleString()+'곳'+(HOME[F.mk]&&F.mk!=='EU'?' · 금액 단위 '+CUR[HOME[F.mk]]+(F.mk==='HK'?'(회사 보고 통화가 다르면 그 통화)':''):' · 금액은 회사 보고 통화')+'</p>'+(a.length?'<div class="scroll"><table><thead><tr>'+th('cap','회사','시가총액 순')+t.h()+'</tr></thead><tbody>'+a.slice(0,F.n).map(function(x){return '<tr class="pick'+(x.tk===F.id?' mark':'')+'" data-i="'+esc(x.tk)+'">'+name(x)+t.r(x)+'</tr>'}).join('')+'</tbody></table></div>'+(a.length>F.n?'<button type="button" class="qr-m" data-m="1">더 보기('+(a.length-F.n).toLocaleString()+'곳)</button>':''):'<p>조건에 맞는 회사가 없습니다.</p>')}
+function bar(x,i){var ks=[['fin','qr-k1'],['wip','qr-k2'],['raw','qr-k3'],['etc','qr-k4']],s=0;ks.forEach(function(k){s+=Math.max(x[k[0]][i]||0,0)});return s?'<div class="qr-l">'+esc(pn(x,i))+' · '+big(x.inv[i]!=null?x.inv[i]:s)+'</div><div class="qr-b">'+ks.map(function(k){var v=x[k[0]][i];return v>0?'<span class="'+k[1]+'" style="flex:'+(v/s).toFixed(4)+'"></span>':''}).join('')+'</div>':''}
+function detail(x){var l=[['매출','rev'],['영업이익','op'],['영업이익률','op',1],['순이익','ni'],['순이익률','ni',1],['잉여현금흐름','fcf'],['재고 합계','inv'],['· 완제품','fin'],['· 만드는 중','wip'],['· 원재료·부품','raw'],['가동률','util',2],['직원 수','emp',3]],h='';
+ l.forEach(function(r){var k=r[1],v=x[k];if(r[2]===1){if(mg(x,k,0)==null)return;h+='<tr><td>'+r[0]+'</td>'+[0,1,2].map(function(i){var m=mg(x,k,i);return '<td>'+(m==null?'—':m.toFixed(1)+'%')+'</td>'}).join('')+'<td>'+sg(pp(x,k,1),'%p')+'</td><td>'+sg(pp(x,k,2),'%p')+'</td></tr>';return}
+  if(v[0]==null&&v[1]==null)return;var f=r[2]===2?function(a){return a==null?'—':a.toFixed(1)+'%'}:r[2]===3?function(a){return a==null?'—':a.toLocaleString()+'명'}:mon,d=r[2]===2?function(i){return sg(v[0]==null||v[i]==null?null:v[0]-v[i],'%p')}:/op|ni|fcf/.test(k)?function(i){return turn(v[0],v[i])}:function(i){return sg(gr(v[0],v[i]),'%')};
+  h+='<tr><td>'+r[0]+'</td><td>'+f(v[0])+'</td><td>'+f(v[1])+'</td><td>'+f(v[2])+'</td><td>'+d(1)+'</td><td>'+d(2)+'</td></tr>'});
+ var bs=bar(x,0)+bar(x,1);
+ return '<div class="qr-d"><div class="qr-dh"><h2>'+esc(x.name)+' <small class="sub">'+esc([x.tk,x.seg,x.ind].filter(Boolean).join(' · '))+'</small></h2><button type="button" class="qr-x" data-x="1">닫기</button></div><p class="sub">'+(x.cap!=null?'시가총액 '+big(x.cap)+(CUR[HOME[F.mk]]||'')+(x.capd?' ('+esc(x.capd)+')':'')+' · ':'')+(x.filed?'보고서 '+esc(x.filed)+' 제출 · ':'')+'<a class="link" href="'+esc(x.url)+'" target="_blank" rel="noopener">보고서 원문</a> · <a class="link" href="'+lk(x)+'">종목 화면</a></p><p>'+x.sig.map(tg).join('')+'</p>'+(x.why?'<p class="warn">'+esc(x.why)+'</p>':'')
+ +'<div class="qr-2"><div><div class="scroll"><table><thead><tr><th>'+esc(CUR[x.cur]||x.cur||'보고 통화')+'</th><th>'+esc(pn(x,0))+'</th><th>'+esc(pn(x,1))+'</th><th>'+esc(pn(x,2))+'</th><th>직전 대비</th><th>1년 전 대비</th></tr></thead><tbody>'+h+'</tbody></table></div>'+(bs?'<div class="qr-3">재고의 종류</div>'+bs+'<div class="qr-l"><u class="qr-k1"></u>완제품 <u class="qr-k2"></u>만드는 중 <u class="qr-k3"></u>원재료·부품 <u class="qr-k4"></u>기타</div>':'')+'<div id="rate"></div></div><div id="news">'+(F.mk==='KR'?'<p class="sub">불러오는 중입니다.</p>':'<p class="sub">직원 수, 가동률, 새로 적힌 문장은 한국 회사만 읽습니다.</p>')+'</div></div></div>'}
+function open(tk){var x=D.filter(function(r){return r.tk===tk})[0];if(!x)return;F.id=tk;$('#det').innerHTML=detail(x);list();$('#det').scrollIntoView&&$('#det').scrollIntoView({block:'start'});if(F.mk!=='KR')return;
+ fetch('api/quarter_report?id=KR:'+encodeURIComponent(tk)).then(function(r){return r.json()}).then(function(j){if(F.id!==tk)return;var e=$('#news');if(!j.ok){e.innerHTML='<p class="warn">'+esc(j.why)+'</p>';return}
+  e.innerHTML='<div class="qr-3">직전 보고서에 없던 내용</div>'+(j.news.length?j.news.map(function(n){return '<div class="qr-p"><span class="qr-t z">'+esc(n[0])+'</span>'+esc(n[2])+'<small>'+esc(n[1])+'</small></div>'}).join(''):'<p class="sub">'+(j.seen==null?'직전 보고서와 견주지 못했습니다.':'새로 적힌 문장 '+j.seen+'개 가운데 신사업·증설·신제품 같은 내용은 없습니다.')+'</p>');
+  if(j.rate.length)$('#rate').innerHTML='<div class="qr-3">가동률</div><div class="scroll"><table><thead><tr><th>품목·공장</th><th>이번</th><th>직전 보고서</th><th>변화</th></tr></thead><tbody>'+j.rate.slice(0,14).map(function(r){return '<tr><td class="qr-n">'+esc(r[0])+'</td><td>'+r[1].toFixed(1)+'%</td><td>'+(r[2]==null?'—':r[2].toFixed(1)+'%')+'</td><td>'+sg(r[2]==null?null:r[1]-r[2],'%p')+'</td></tr>'}).join('')+'</tbody></table></div>'}).catch(function(){if(F.id===tk)$('#news').innerHTML='<p class="warn">불러오지 못했습니다. 잠시 뒤 다시 눌러 주십시오.</p>'})}
+function tabs(){var o=[['num','경영 숫자'],['inv','재고·가동률'],['emp','직원 수'],['txt','새로 적힌 것'],['ind','업종별'],['all','신호 모아 보기']].filter(function(t){return F.mk==='KR'||t[0]!=='emp'&&t[0]!=='txt'});if(!o.some(function(t){return t[0]===F.t}))F.t='num';$('#tabs').innerHTML=o.map(function(t){return '<button type="button" data-t="'+t[0]+'"'+(F.t===t[0]?' class="on"':'')+'>'+t[1]+'</button>'}).join('')}
+function draw(){tabs();ctl();cards();list()}
+function load(){var q=++SEQ,mk=F.mk;$('#det').innerHTML='';F.id='';$('#tbl').innerHTML='<p class="sub">불러오는 중입니다.</p>';$('#sig').innerHTML='';D=[];tabs();ctl();
+ fetch('api/quarter_report?m='+mk).then(function(r){return r.json()}).then(function(j){if(q!==SEQ)return;if(!j.ok){$('#tbl').innerHTML='<p class="warn">'+esc(j.why)+'</p>';return}D=j.r.map(function(r){var o={};j.k.forEach(function(k,i){o[k]=r[i]});return o});draw();var h=decodeURIComponent((location.hash||'').slice(1));if(h&&q===1)open(h)}).catch(function(){if(q===SEQ)$('#tbl').innerHTML='<p class="warn">자료를 불러오지 못했습니다. 새로고침해 주십시오.</p>'})}
+document.addEventListener('click',function(e){var b=e.target.closest('[data-f],[data-k],[data-o],[data-t],[data-m],[data-x],[data-g],[data-i]');if(!b||e.target.closest('a'))return;var g=function(n){return b.getAttribute(n)};
+ if(b.hasAttribute('data-f')){F[g('data-f')]=g('data-v');F.n=60;if(g('data-f')==='mk'){F.seg=F.cap=F.ind=F.per=F.sig='';load();return}}
+ else if(b.hasAttribute('data-k')){F.sig=F.sig===g('data-k')?'':g('data-k');F.n=60;if(F.t==='num'&&F.sig){F.t={pile:'inv',sold:'inv',raw:'inv',busy:'inv',idle:'inv',hire:'emp',cut:'emp','new':'txt'}[F.sig]||'num'}}
+ else if(b.hasAttribute('data-o')){if(F.sort===g('data-o'))F.dir=-F.dir;else{F.sort=g('data-o');F.dir=-1}list();return}
+ else if(b.hasAttribute('data-t')){F.t=g('data-t');F.n=60;F.sort={txt:'new',all:'sig'}[F.t]||'cap';F.dir=-1;tabs();list();return}
+ else if(b.hasAttribute('data-m')){F.n+=120;list();return}
+ else if(b.hasAttribute('data-x')){$('#det').innerHTML='';F.id='';list();return}
+ else if(b.hasAttribute('data-g')){F.ind=g('data-g');F.t='num'}
+ else{open(g('data-i'));return}
+ draw()});
+document.addEventListener('change',function(e){var k=e.target.getAttribute&&e.target.getAttribute('data-s');if(k){F[k]=e.target.value;F.n=60;draw()}});
+$('#q').addEventListener('input',function(e){F.s=e.target.value;F.n=60;cards();list()});
+load();
+"""
+
+
+def state() -> dict:
+    """머리글에 쓰는 사실 — 마지막 수집과 나라별 회사 수. 네트워크 0."""
+    out = {"at": "", "runs": [], "n": {}}
+    if not qr.db_path().exists():
+        return out
+    try:
+        with closing(sqlite3.connect(f"file:{qr.db_path()}?mode=ro", uri=True, timeout=10)) as con:
+            out["at"] = qr.meta(con, "at")
+            out["runs"] = [(k[4:], *v.split("|", 1)) for k, v in con.execute("SELECT k, v FROM kv WHERE k LIKE 'run:%'")]
+            out["n"] = dict(con.execute("SELECT mk, count(*) FROM co WHERE e>='2026-08-16' GROUP BY mk"))
+    except sqlite3.Error as exc:
+        log.warning("quarter_report: 저장분을 못 읽었습니다: %s", exc)
+    return out
+
+
+def warnings(st: dict) -> list[str]:
+    """보는 사람이 알아야 할 것만 — 멈춘 나라와 아직 채우는 중인 것."""
+    out = []
+    for name, _at, said in st["runs"]:
+        if said.startswith("실패"):
+            out.append(f"{name}: 지난 수집이 실패해 그 전 자료를 보여 줍니다.")
+        elif "다음 실행이 잇습니다" in said or "오늘 몫을 다" in said or "호출이 많아" in said:
+            out.append(f"{name}: 회사가 많아 며칠에 나눠 읽는 중입니다. 시가총액이 큰 회사부터 채웁니다." if name == "한국" else f"{name}: 나눠 받는 중입니다.")
+    return out
+
+
+def render(st: dict | None = None) -> str:
+    st = st or state()
+    n = st["n"]
+    data = {"signs": {k: list(v) for k, v in qr.SIGNS.items()}, "lands": [[k, qr.LAND[k]] for k in qr.MKS]}
+    sub = "분기보고서가 나올 때마다 회사마다 무엇이 달라졌나 · " + (" · ".join(f"{qr.LAND[k]} {n[k]:,}곳" for k in qr.MKS if n.get(k)) or "첫 수집 전입니다")
+    foot = "한국 DART·KRX · 미국 SEC · 중국 거래소 공시 집계(동방재부) · 일본·대만·홍콩·유럽 야후 · 매일 20:40 갱신" + (f" · 마지막 {st['at'].replace('T', ' ')[:16]} KST" if st["at"] else "")
+    return cp.shell("📑 분기실적분석", (
+        f"<h1>📑 분기실적분석</h1><p class='sub'>{html.escape(sub)}</p>" + "".join(f"<p class='warn'>{html.escape(x)}</p>" for x in warnings(st)) + GUIDE
+        + "<div id='ctl' class='qr-f'></div><div class='qr-f'><input id='q' type='search' placeholder='회사·업종·내용 찾기 (예: 삼성전기, 반도체, 로봇)' aria-label='회사·업종·내용 찾기'></div>"
+        "<div id='sig' class='qr-g'></div><div id='det'></div><div id='tabs' class='tabs'></div><div class='card' id='tbl'></div>"
+        f"<p class='note'>{html.escape(foot)}</p><script id='data' type='application/json'>{cp.blob(data)}</script><script>{JS}</script>"), CSS)
+
+
+def regenerate() -> bool:
+    return cp.save(PAGE, render())

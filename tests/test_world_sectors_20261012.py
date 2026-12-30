@@ -53,7 +53,7 @@ def test_query_is_common_or_dr_on_primary_listing_in_korean():
     kr = tv.build_query("KR", ["name"], 0, 10)
     assert kr["markets"] == ["korea"]
     assert not any(f.get("left") == "exchange" for f in kr["filter"])
-    assert [tv.MARKETS[m][0] for m in ws.MARKETS] == ["korea", "america", "japan", "taiwan", "china"]
+    assert [tv.MARKETS[m][0] for m in ws.MARKETS] == ["korea", "america", "japan", "taiwan", "china", ""]   # 유럽은 이 원천에서 받지 않는다
 
 
 def test_unknown_field_detection_needs_the_quoted_token():
@@ -968,7 +968,7 @@ def test_regenerate_follows_a_status_line_change(store, monkeypatch):
     """대기 → 놓침 같은 시각 전이는 새 데이터 없이도 화면 상태 줄을 바꾼다 — 한 시간 기다리지 않는다."""
     calls = []
     monkeypatch.setattr(wp, "regenerate", lambda now=None: calls.append(now) or [])
-    seq = iter([("wait", "a")] * 5 + [("missed", "b")] + [("wait", "a")] * 4)
+    seq = iter([("wait", "a")] * len(ws.MARKETS) + [("missed", "b")] + [("wait", "a")] * (len(ws.MARKETS) - 1))
     monkeypatch.setattr(ws, "market_verdict", lambda m, st, now=None: next(seq))
     t0 = _at(2026, 10, 13, 9, 30)
     assert ws.maybe_regenerate(t0, changed=False) == [] and len(calls) == 1
@@ -2017,13 +2017,15 @@ def test_regenerate_memo_holds_only_the_sector_stock_markets(tmp_path, monkeypat
 
     def spy(now, memo=None):
         out = real(now, memo)
-        seen["keys"] = {m for m, _mon in memo}
+        seen["raw"] = {k[0] for k in memo if k[0] != "top"}
+        seen["top"] = {k[1] for k in memo if k[0] == "top"}
         return out
     monkeypatch.setattr(wp, "map_payloads", spy)
     with fx.patched(tmp_path) as fake:
         fx.simulate(fake, _at(2026, 10, 6, 0), 6)
         wp.regenerate(_at(2026, 10, 12, 9, 0))
-    assert seen["keys"] == set(wp.STOCK_MARKETS)
+    assert seen["raw"] == set(ws.HOLD_MARKETS), "하루치 전체를 붙드는 것은 ETF 보유 목록과 짝지을 나라뿐"
+    assert seen["top"] == set(ws.MARKETS) - set(ws.HOLD_MARKETS), "나머지는 섹터별 상위 종목만 남긴다"
 
 
 # ── 2026-10-12 VM 실측 뒤(사용자 nav 순서 · --why 거짓 ✅) ───────────────────────────
@@ -2044,19 +2046,19 @@ def test_why_says_all_received_only_when_every_market_and_holding_is_ok(store, c
     ws._refresh_holdings(now)
     assert ws.why(now) == 0
     last = capsys.readouterr().out.strip().splitlines()[-1]
-    assert last == "판정: ✅ 다섯 나라 다 받음 · 보유 목록 이상 없음", last
+    assert last == "판정: ✅ 여섯 곳 다 받음 · 보유 목록 이상 없음", last
 
 
 @pytest.mark.parametrize("kinds, bad, want", [
     ({"ok": list(ws.MARKETS), "h_ok": ["KR", "US"]}, 0, "✅"),
     ({"ok": list(ws.MARKETS), "h_none": ["KR", "US"]}, 0, "⏳"),
-    ({"ok": ["KR"], "wait": ["US", "JP", "TW", "CN_A"], "h_ok": ["KR", "US"]}, 0, "⏳"),
-    ({"ok": list(ws.MARKETS)[:4], "holiday": ["CN_A"], "h_ok": ["KR", "US"]}, 0, "⚠️"),
+    ({"ok": ["KR"], "wait": ["US", "JP", "TW", "CN_A", "EU"], "h_ok": ["KR", "US"]}, 0, "⏳"),
+    ({"ok": [m for m in ws.MARKETS if m != "CN_A"], "holiday": ["CN_A"], "h_ok": ["KR", "US"]}, 0, "⚠️"),
     ({"fail": ["KR"]}, 1, "❌"),
     ({"ok": ["KR", "US"], "h_ok": ["KR", "US"]}, 0, "⚠️"),     # 두 나라만 판정됨 → '판정 없음' 을 이름으로
     ({"ok": list(ws.MARKETS)}, 0, "⚠️"),                        # 보유 목록 판정이 아예 없음
     ({"ok": list(ws.MARKETS), "h_ok": ["KR"]}, 0, "⚠️"),        # 보유 목록 하나만
-    ({"ok": list(ws.MARKETS)[:4], "stale": ["CN_A"], "h_ok": ["KR", "US"]}, 0, "⚠️"),
+    ({"ok": [m for m in ws.MARKETS if m != "CN_A"], "stale": ["CN_A"], "h_ok": ["KR", "US"]}, 0, "⚠️"),
     ({"ok": list(ws.MARKETS), "h_ok": ["KR"], "h_error": ["US"]}, 0, "⚠️"),
 ])
 def test_why_summary_branches(kinds, bad, want):
@@ -2073,7 +2075,7 @@ def test_why_summary_never_says_no_failure_next_to_a_failure():
     line = ws.why_summary({"ok": list(ws.MARKETS), "h_ok": ["KR"], "h_stale": ["US"]}, 0)
     assert line.startswith("⚠️ 확인할 것 — ") and "보유 목록 오늘 갱신 실패" in line
     assert "실패는 없음" not in line
-    line = ws.why_summary({"ok": ["KR", "JP", "TW", "CN_A"], "wait": ["US"], "h_none": ["KR", "US"]}, 0)
+    line = ws.why_summary({"ok": ["KR", "JP", "TW", "CN_A", "EU"], "wait": ["US"], "h_none": ["KR", "US"]}, 0)
     assert line == "⏳ 아직 다 받지 않음 — 수집 대기 US · 보유 목록 아직 안 물음 KR·US"
     line = ws.why_summary({"ok": list(ws.MARKETS), "h_ok": ["KR"]}, 0)
     assert line == "⚠️ 확인할 것 — 판정 없음 보유 US", "빈 꼬리로 끝내지 않는다"

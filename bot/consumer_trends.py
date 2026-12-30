@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from bot import consumer_growth as cg
-from bot.trend_catalog import BY_HS, IMPORTERS, KOREA, KOREAN, PRODUCTS, TRENDS
+from bot.trend_catalog import BY_HS, IMPORTERS, KOREA, KOREAN, LANDS, PRODUCTS, TRENDS, land
 
 log = logging.getLogger("bot.consumer_trends")
 KST = cg.KST
@@ -328,7 +328,7 @@ def companies(path: Path | None = None) -> dict[str, dict]:
         for r in cg.rows(con):
             x = out.setdefault(r["tk"], {})
             if r["axis"] == "all":
-                x |= {"y": r["y"], "turn": r["turn"], "ym": r["ym"]}
+                x |= {"y": r["y"], "turn": r["turn"], "ym": r["ym"]} | ({"h": 1} if cg.back(r["ym"], 4) >= r["s"][:7] else {})
             elif r["rank"] and r["y"] is not None and r["y"] > (x.get("seg") or ["", -1e9])[1]:
                 x["seg"] = [r["n"], r["y"]]
         return {k: v for k, v in out.items() if v}
@@ -370,8 +370,8 @@ def korea_of(ex: list, hs) -> dict | None:
 
 
 def market(tk: str) -> int:
-    """화면 차례 — 한국 0 · 미국 1 · 그 밖 2."""
-    return 0 if tk.endswith((".KS", ".KQ")) else 1 if "." not in tk else 2
+    """화면 차례 — 한국 0 · 미국 1 · 유럽 · 일본 · 중국 · 홍콩 · 대만 · 그 밖."""
+    return list(LANDS).index(land(tk))
 
 
 def payload() -> dict:
@@ -389,7 +389,7 @@ def payload() -> dict:
             wiki.setdefault(t, {})[ym] = v
 
         def firm(c):
-            return [c[0], c[1], c[2], co.get(c[1].split(".")[0]) or None]
+            return [c[0], c[1], c[2], co.get(c[1][:6] if c[1].endswith((".KS", ".KQ")) else c[1]) or None, land(c[1])]
 
         def row(key, group, name, fit, hs, cos, trait, risk, w="", **more):
             m = b.measure(hs, key in KOREAN) if hs else None

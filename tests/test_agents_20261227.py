@@ -111,15 +111,17 @@ function tap(k,v){L.click({target:{closest:function(s){return s==='[data-k]'?{ge
 
 def test_the_page_works(box):
     h = page.render(ag.MAP.payload(NOW))
-    assert "가장 많이 겹치는 곳은 부킹홀딩스(4개)" in h and "None" not in h
+    assert "가장 많이 겹치는 곳은 런던증권거래소그룹, 부킹홀딩스(4개)" in h and "None" not in h
     o = _run(h, box)
     assert o.index("부킹홀딩스") < o.index("우버") < o.index("GS리테일") and "쓰는 중 4" in o and "비자" not in o
     kr = _run(h, box, "tap('m','KR')")
     assert "카카오" in kr and "부킹홀딩스" not in kr
+    jp = _run(h, box, "tap('m','JP')")
+    assert "메루카리" in jp and "트립닷컴" not in jp and all(f">{n}</button>" in o for n in ("유럽", "일본", "중국", "홍콩", "대만", "그 밖"))
     pay = _run(h, box, "L.change({target:{id:'p',value:'pay'}})")
     assert "페이팔" in pay and "우버" not in pay
     a = _run(h, box, "tap('tab','ag')")
-    assert "챗GPT" in a and "오픈AI · 17곳" in a and "부킹홀딩스 <small>여행" in a
+    assert "챗GPT" in a and f"오픈AI · {len({c.tk for c in ag.CLAIMS if c.who == '챗GPT'})}곳" in a and "부킹홀딩스 <small>여행" in a
     one = _run(h, box, hash_="#c=BKNG")
     assert "종목 조회" in one and one.count('class="row"') == 4 and "1년 넘은 소식" in one and "원문 대조 전" in one
     used = {c for m in re.findall(r"""class=["']([a-zA-Z][\w \-]*)["']""", h + o + a + one) for c in m.split()}

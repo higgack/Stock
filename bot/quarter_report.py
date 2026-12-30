@@ -1,0 +1,1243 @@
+"""📑 분기실적분석 — 분기보고서가 나올 때마다 회사마다 무엇이 달라졌나(사용자 2026-12-30). 2026년 3분기 보고서부터 쌓는다.
+
+원천(전부 무료 · AI 0)
+  · 한국: DART 정기보고서 — 재무제표 전체 계정(한 번 부르면 이번 분기와 1년 전 같은 분기가 같이 온다) · 직원 현황 · 보고서 원문
+    (재고의 종류, 가동률, 새로 적힌 문장). 시가총액·업종·코스피/코스닥은 보고서를 낸 날의 KRX 표.
+  · 미국: SEC 'frames'(한 번 부르면 그 분기의 전 회사 값) + 현금흐름만 회사별. 중국 본토: 동방재부가 모은 공시 집계(전 상장사).
+  · 일본·대만·홍콩·유럽: 야후(큰 회사만).
+
+지키는 것
+  · 석 달 값이 없고 누적만 있으면(현금흐름표, 넷째 분기, 중국) 같은 해 앞 분기 누적을 빼서 만든다. 재료가 없으면 비운다.
+  · 재고의 종류는 보고서 표에서 읽되, 합계가 재무상태표의 재고자산과 맞는 표만 쓴다 — 단위와 열을 짐작하지 않는다.
+  · '새로 적힌 것'은 직전 보고서에 없던 문장이다. 숫자만 바뀐 문장은 세지 않는다.
+
+  python -m bot.quarter_report --sync             받고 화면 자료를 다시 만든다(타이머: 매일 20:40 KST, 이어받기)
+  python -m bot.quarter_report --check            저장분 상태(원천을 부르지 않는다)
+  python -m bot.quarter_report --why 005930       한 회사를 지금 받아 단계마다 무엇이 나왔는지 찍는다(저장하지 않는다)
+"""
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import logging
+import os
+import re
+import sqlite3
+import sys
+import time
+import zipfile
+import zlib
+from collections import defaultdict
+from contextlib import closing
+from datetime import date, datetime, timedelta, timezone
+from html import unescape
+from pathlib import Path
+
+log = logging.getLogger("bot.quarter_report")
+KST = timezone(timedelta(hours=9))
+FIRST = "2026-09-30"                 # 이보다 앞에 끝난 분기의 보고서는 '이번'으로 싣지 않는다(견주는 값으로만 쓴다)
+RUN_SEC = 5400                       # 한 번에 쓰는 시간
+DART_DAY = 6000                      # 하루에 이 화면이 쓰는 DART 호출(키 한도 2만, 공시 수집과 나눠 쓴다)
+DART_ALL = 13000                     # 다른 수집까지 합쳐 오늘 이만큼 썼으면 멈춘다
+YAHOO_RUN = 260                      # 한 번에 야후에 묻는 회사
+CASH_RUN = 600                       # 한 번에 SEC 에 현금흐름을 묻는 회사
+MKS = ("KR", "US", "CN", "JP", "TW", "HK", "EU")
+LAND = {"KR": "한국", "US": "미국", "CN": "중국", "JP": "일본", "TW": "대만", "HK": "홍콩", "EU": "유럽"}
+FLOW = ("rev", "op", "ni", "ocf", "ppe")
+STOCK = ("inv", "fin", "wip", "raw", "etc", "emp", "util")
+API = "https://opendart.fss.or.kr/api"
+
+
+class Stop(RuntimeError):
+    """더 물어도 답이 바뀌지 않는다(한도·키) — 이번 실행의 그 원천을 멈춘다."""
+
+
+def db_path() -> Path:
+    return Path(os.environ.get("TRADINGAGENTS_QREP_DB") or Path.home() / ".tradingagents" / "quarter_report.db")
+
+
+def connect() -> sqlite3.Connection:
+    p = db_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(p, timeout=30)
+    con.executescript("""
+CREATE TABLE IF NOT EXISTS co(id TEXT PRIMARY KEY, mk TEXT, tk TEXT, name TEXT, ind TEXT, seg TEXT, cap REAL, cap_d TEXT, e TEXT, filed TEXT, url TEXT, cur TEXT, at TEXT, why TEXT, tries INT DEFAULT 0);
+CREATE TABLE IF NOT EXISTS val(id TEXT, item TEXT, s TEXT, e TEXT, v REAL, PRIMARY KEY(id, item, s, e)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS rate(id TEXT, e TEXT, name TEXT, v REAL, PRIMARY KEY(id, e, name)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS doc(id TEXT, e TEXT, rcept TEXT, z BLOB, PRIMARY KEY(id, e));
+CREATE TABLE IF NOT EXISTS news(id TEXT, e TEXT, n INT, tag TEXT, sec TEXT, t TEXT, PRIMARY KEY(id, e, n));
+CREATE TABLE IF NOT EXISTS seen(id TEXT, e TEXT, n INT, kept INT, PRIMARY KEY(id, e));
+CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);""")
+    return con
+
+
+def meta(con, k: str, v: str | None = None) -> str:
+    if v is not None:
+        con.execute("INSERT OR REPLACE INTO kv VALUES(?,?)", (k, v))
+        con.commit()
+        return v
+    r = con.execute("SELECT v FROM kv WHERE k=?", (k,)).fetchone()
+    return r[0] if r else ""
+
+
+# ── 기간 ──────────────────────────────────────────────────────────────
+def _d(s: str) -> date:
+    return date.fromisoformat(s)
+
+
+def qend(y: int, q: int) -> str:
+    return f"{y}-{('03-31', '06-30', '09-30', '12-31')[q - 1]}"
+
+
+def yq(e: str) -> tuple[int, int]:
+    return int(e[:4]), (int(e[5:7]) + 2) // 3
+
+
+def back(e: str, n: int) -> str:
+    y, q = yq(e)
+    k = y * 4 + q - 1 - n
+    return qend(k // 4, k % 4 + 1)
+
+
+def label(e: str) -> str:
+    """끝난 날 → '26년 3분기'. 회계연도가 다른 회사가 많아 달력 분기로 부른다(두 달 안쪽 어긋남은 가까운 분기로)."""
+    d = _d(e) - timedelta(days=45)
+    return f"{d.year % 100}년 {(d.month + 2) // 3}분기"
+
+
+Vals = dict[str, dict[tuple[str, str], float]]
+
+
+def flow(vs: dict[tuple[str, str], float], e: str, lo: int = 75, hi: int = 105) -> float | None:
+    """e 에 끝나는 한 기간(기본 석 달)의 값. 그대로 있으면 그것, 없으면 같은 날 시작한 누적 둘의 차, 그것도 없으면 연간 − 앞의 세 분기."""
+    longs = []
+    for (s, x), v in vs.items():
+        if not s or abs((_d(x) - _d(e)).days) > 3:
+            continue
+        n = (_d(x) - _d(s)).days + 1
+        if lo <= n <= hi:
+            return v
+        if n > hi:
+            longs.append((n, s, x, v))
+    for _n, s, x, v in sorted(longs):
+        for (s0, x0), v0 in vs.items():
+            if s0 == s and lo <= (_d(x) - _d(x0)).days <= hi:
+                return v - v0
+    for n, s, x, v in longs:
+        if 350 <= n <= 380 and hi < 130:
+            got, end = 0.0, _d(s) - timedelta(days=1)
+            for _i in range(3):
+                nxt = next(((b, w) for (a, b), w in vs.items() if a and abs((_d(a) - end).days - 1) <= 3 and lo <= (_d(b) - _d(a)).days + 1 <= hi), None)
+                if nxt is None:
+                    break
+                got, end = got + nxt[1], _d(nxt[0])
+            else:
+                if lo <= (_d(x) - end).days <= 125:                      # 넷째 분기를 16~17주로 잡는 회사가 있다(코스트코)
+                    return v - got
+    return None
+
+
+def step(vs: Vals) -> int:
+    """이 회사가 석 달마다 내나(3) 여섯 달마다 내나(6). 매출이나 순이익이 끝난 날의 간격으로 본다."""
+    es = sorted({_d(e) for k in ("rev", "ni", "op") for (s, e) in vs.get(k, {}) if s})
+    gap = [(b - a).days for a, b in zip(es, es[1:]) if (b - a).days > 40]
+    return 6 if gap and min(gap) > 150 else 3
+
+
+def at(vs: dict[tuple[str, str], float], e: str) -> float | None:
+    """시점 값(재고·직원) — 끝난 날이 열흘 안쪽인 것."""
+    return next((v for (s, x), v in vs.items() if not s and abs((_d(x) - _d(e)).days) <= 10), None)
+
+
+def near(ends: list[str], e: str, months: int) -> str | None:
+    want = _d(e) - timedelta(days=round(months * 30.44))
+    got = min(ends, key=lambda x: abs((_d(x) - want).days), default=None)
+    return got if got and abs((_d(got) - want).days) <= 20 else None
+
+
+def row(vs: Vals, e: str) -> dict:
+    """한 회사의 이번 · 직전 · 1년 전. {항목: [이번, 직전, 1년 전]}"""
+    n = step(vs)
+    lo, hi = (75, 105) if n == 3 else (165, 200)
+    ends = sorted({x for d in vs.values() for (_s, x) in d})
+    three = [e, near(ends, e, n), near(ends, e, 12)]
+    out: dict = {"n": n, "es": three}
+    for k in FLOW:
+        out[k] = [flow(vs.get(k, {}), x, lo, hi) if x else None for x in three]
+    for k in STOCK:
+        out[k] = [at(vs.get(k, {}), x) if x else None for x in three]
+    out["fcf"] = [a - abs(b) if a is not None and b is not None else None for a, b in zip(out.pop("ocf"), out.pop("ppe"))]
+    return out
+
+
+# ── 신호 ──────────────────────────────────────────────────────────────
+def grow(a, b) -> float | None:
+    return round((a / b - 1) * 100, 1) if a is not None and b is not None and b > 0 else None
+
+
+def margin(a, r) -> float | None:
+    return a / r * 100 if a is not None and r is not None and r > 0 else None
+
+
+def signals(x: dict) -> list[str]:
+    """화면 맨 위와 '신호' 칸이 쓰는 표식. 이름은 `SIGNS` 에 있다."""
+    out = []
+    rev, op, ni, fcf = x["rev"], x["op"], x["ni"], x["fcf"]
+    ry, rq = grow(rev[0], rev[2]), grow(rev[0], rev[1])
+    if op[0] is not None and op[2] is not None:
+        if op[0] > 0 >= op[2]:
+            out.append("black")
+        elif op[0] <= 0 < op[2]:
+            out.append("red")
+    if ry is not None and ry >= 30 and (rq is None or rq > 0):
+        out.append("sales")
+    if op[0] is not None and op[2] is not None and op[2] > 0 and op[0] >= op[2] * 1.5 and (op[1] is None or op[0] > op[1]):
+        out.append("profit")
+    m = [margin(a, r) for a, r in zip(op, rev)]
+    if m[0] is not None and m[2] is not None and abs(m[0]) <= 100:
+        d = m[0] - m[2]
+        if d >= 5 and (m[1] is None or m[0] > m[1]):
+            out.append("margin")
+        elif d <= -5 and (m[1] is None or m[0] < m[1]):
+            out.append("thin")
+    if fcf[0] is not None and fcf[2] is not None and fcf[0] > 0 > fcf[2]:
+        out.append("cash")
+    if ni[0] is not None and ni[2] is not None and ni[0] > 0 >= ni[2] and "black" not in out:
+        out.append("netblack")
+    fin = grow(*(x["fin"][:2] if x["fin"][0] is not None and x["fin"][1] is not None else x["inv"][:2]))
+    big = x["inv"][0] is not None and rev[0] and x["inv"][0] >= rev[0] * .1            # 재고가 매출의 1할도 안 되면 의미가 없다
+    if fin is not None and big and rq is not None:
+        if fin >= 15 and fin - rq >= 15:
+            out.append("pile")
+        elif fin <= -10 and rq >= 0:
+            out.append("sold")
+    raw = grow(*x["raw"][:2])
+    if raw is not None and big and raw >= 20 and (x["raw"][0] or 0) >= (x["inv"][0] or 0) * .15:
+        out.append("raw")
+    u = x["util"]
+    if u[0] is not None and u[1] is not None and abs(u[0] - u[1]) >= 5:
+        out.append("busy" if u[0] > u[1] else "idle")
+    q, y = grow(*x["emp"][:2]), grow(x["emp"][0], x["emp"][2])
+    if (x["emp"][0] or 0) >= 50:
+        if (q is not None and q >= 5) or (y is not None and y >= 10):
+            out.append("hire")
+        elif (q is not None and q <= -5) or (y is not None and y <= -10):
+            out.append("cut")
+    return out
+
+
+# 이름, 좋은 쪽(+1)·나쁜 쪽(−1)·그냥 변화(0), 뜻
+SIGNS = {
+    "black": ("영업 흑자전환", 1, "1년 전 같은 분기는 영업적자, 이번은 흑자"),
+    "netblack": ("순이익 흑자전환", 1, "1년 전은 순손실, 이번은 순이익(영업이익은 그대로 흑자이거나 자료 없음)"),
+    "sales": ("매출 급증", 1, "1년 전보다 30% 넘게 늘고 직전 분기보다도 늘었다"),
+    "profit": ("영업이익 급증", 1, "1년 전보다 50% 넘게 늘고 직전 분기보다도 늘었다"),
+    "margin": ("이익률 개선", 1, "영업이익률이 1년 전보다 5%p 넘게 높고 직전 분기보다도 높다"),
+    "cash": ("현금 흑자전환", 1, "잉여현금흐름이 1년 전 마이너스에서 플러스로"),
+    "sold": ("완제품 재고 감소", 1, "매출은 줄지 않았는데 완제품 재고가 10% 넘게 줄었다"),
+    "raw": ("원재료 쌓는 중", 1, "원재료·부품 재고가 직전 분기보다 20% 넘게 늘었다. 생산을 늘릴 준비일 수 있다"),
+    "busy": ("가동률 상승", 1, "직전 보고서보다 5%p 넘게 올랐다"),
+    "hire": ("직원 증가", 1, "직전 분기보다 5% 또는 1년 전보다 10% 넘게 늘었다"),
+    "new": ("새 사업", 1, "직전 보고서에 없던 신사업·신제품 문장이 있다"),
+    "red": ("영업 적자전환", -1, "1년 전은 영업흑자, 이번은 적자"),
+    "thin": ("이익률 악화", -1, "영업이익률이 1년 전보다 5%p 넘게 낮고 직전 분기보다도 낮다"),
+    "pile": ("완제품 재고 쌓임", -1, "완제품 재고가 매출보다 15%p 넘게 빨리 늘었다"),
+    "idle": ("가동률 하락", -1, "직전 보고서보다 5%p 넘게 내렸다"),
+    "cut": ("직원 감소", -1, "직전 분기보다 5% 또는 1년 전보다 10% 넘게 줄었다"),
+}
+
+
+# ── 보고서 원문: 글 ────────────────────────────────────────────────────
+_TITLE = re.compile(r"<TITLE[^>]*>(.*?)</TITLE>", re.S | re.I)
+_TAG = re.compile(r"<[^>]+>")
+_BLOCK = re.compile(r"<TABLE\b.*?</TABLE>|<P\b[^>]*>.*?</P>", re.S | re.I)
+_TR = re.compile(r"<TR\b.*?</TR>", re.S | re.I)
+_CELL = re.compile(r"<T[DHUE]\b[^>]*>(.*?)</T[DHUE]>", re.S | re.I)
+_CUT = re.compile(r"(?<=[다음임함됨][.])\s+|(?<=니다\.)\s*|(?<=[.])\s+(?=[가-힣A-Z(\[①-⑳■○●-])")
+
+
+def plain(s: str) -> str:
+    return re.sub(r"\s+", " ", unescape(_TAG.sub(" ", s))).strip()
+
+
+def sections(mark: str) -> list[tuple[str, str]]:
+    """[(소제목, 글 뭉치)] — I. 회사의 개요(개요·연혁·정관만)와 II. 사업의 내용."""
+    hit = [(m.start(), m.end(), plain(m[1])) for m in _TITLE.finditer(mark)]
+    out, part = [], ""
+    for i, (_a, b, t) in enumerate(hit):
+        if m := re.match(r"\s*([IVX]+|[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+)\s*\.", t):
+            part = {"Ⅰ": "I", "Ⅱ": "II"}.get(m[1], m[1])
+        if part not in ("I", "II") or part == "I" and not re.search(r"회사의\s*개요|연혁|정관", t):
+            continue
+        out.append((t, mark[b:hit[i + 1][0] if i + 1 < len(hit) else len(mark)]))
+    return out
+
+
+def units(mark: str) -> list[tuple[str, str]]:
+    """[(소제목, 문장 또는 표의 한 줄)]"""
+    out = []
+    for t, body in sections(mark):
+        for m in _BLOCK.finditer(body):
+            b = m[0]
+            if b[:6].upper() == "<TABLE":
+                for r in _TR.findall(b):
+                    cs = [c for c in (plain(x) for x in _CELL.findall(r)) if c and c != "-"]
+                    if s := " | ".join(cs):
+                        out.append((t, s))
+            else:
+                out += [(t, s.strip()) for s in _CUT.split(plain(b)) if s.strip()]
+    return out
+
+
+def bare(s: str) -> str:
+    return re.sub(r"[^가-힣a-z]", "", s.lower())
+
+
+def grams(s: str) -> set[str]:
+    b = bare(s)
+    return {b[i:i + 5] for i in range(len(b) - 4)}
+
+
+TAGS = [  # (표식, 무게, 찾는 말) — 앞에 있는 것이 먼저
+    ("신사업", 6, r"신규\s*사업|신사업|신성장|새로운\s*사업|사업\s*목적.{0,20}(추가|신설)|(시장|사업|분야)(에|으로)\s*(신규\s*)?진출|사업을?\s*(개시|시작|추진|준비|다각화)"),
+    ("중단·매각", 5, r"(사업|생산|판매|영업|운영|공장|법인|점포|서비스)[^.|]{0,16}(중단|철수|종료|폐쇄|정지|청산|양도|매각)"),
+    ("증설·투자", 5, r"증설|신설|착공|준공|신규\s*(시설|라인|공장|투자)|공장[^.|]{0,14}(건설|설립|확장|완공)|생산능력[^.|]{0,14}(확대|확충|증가)|설비\s*투자를?\s*(결정|진행|계획|추진)"),
+    ("신제품·개발", 4, r"신제품|신규\s*(제품|모델|브랜드|서비스|품목)|출시|런칭|상용화|양산|개발(을|에)?\s*(완료|성공)|시제품|품목\s*허가|임상|인증(을)?\s*(획득|취득)|특허"),
+    ("인수·재편", 4, r"인수|합병|분할|편입|(지분|주식)[^.|]{0,12}취득|(법인|자회사|종속회사|합작)[^.|]{0,14}(설립|신설)"),
+    ("수주·고객", 4, r"수주|공급\s*계약|계약을?\s*체결|(고객사?|거래처|매출처)[^.|]{0,14}(확보|추가|확대|다변화)|납품을?\s*(시작|개시)|공급을?\s*(시작|개시)"),
+]
+_RX = [(n, w, re.compile(p)) for n, w, p in TAGS]
+_DULL = re.compile(r"감사인|회계(처리|정책|기준)|기준서|공정가치|손상|상각|이자율|환율|의결권|이사회|주주총회|사외이사|보통주|우선주|전환사채|신주인수권|배당|신용위험|유동성\s*위험|법률|시행령|규정에|작성기준|기재하지|해당\s*사항|참조|참고하|하시기 바랍니다|공시서류|단위\s*:")
+_OURS = re.compile(r"당사|회사는|회사의|연결실체|연결회사|지배기업|자회사|종속|당분기|올해|금년|2026|2027")
+
+
+def fresh(now: list[tuple[str, str]], old: list[tuple[str, str]], top: int = 14) -> tuple[list[tuple[str, str, str]], int]:
+    """직전 보고서에 없던 문장 [(표식, 소제목, 글)] 과 새 문장의 수. 말의 다섯 글자 토막이 절반 넘게 새로우면 새 문장으로 본다."""
+    had: set[str] = set()
+    for _t, s in old:
+        had |= grams(s)
+    got, n, dup = [], 0, set()
+    for t, s in now:
+        g = grams(s)
+        if len(g) < 8:
+            continue
+        new = len(g - had) / len(g)
+        if new < .5:
+            continue
+        n += 1
+        k = bare(s)[:60]
+        if k in dup or _DULL.search(s):
+            continue
+        hit = next(((a, w) for a, w, rx in _RX if rx.search(s)), None)
+        if hit:
+            dup.add(k)
+            got.append((hit[1] * new + (2 if _OURS.search(s) else 0) + (1 if len(s) < 260 else 0), hit[0], t, s if len(s) <= 320 else s[:320] + "…"))
+    got.sort(key=lambda x: -x[0])
+    return [x[1:] for x in got[:top]], n
+
+
+# ── 보고서 원문: 표 ────────────────────────────────────────────────────
+_TABLE = re.compile(r"<TABLE\b.*?</TABLE>", re.S | re.I)
+_SPAN = re.compile(r"\b(COL|ROW)SPAN\s*=\s*[\"']?(\d+)", re.I)
+_CELLS = re.compile(r"<T[DHUE]\b([^>]*)>(.*?)</T[DHUE]>", re.S | re.I)
+
+
+def grid(tab: str) -> list[list[str]]:
+    """합친 칸을 펴서 네모난 표로."""
+    out: list[list[str]] = []
+    hold: dict[int, tuple[int, str]] = {}
+    for tr in _TR.findall(tab):
+        r: list[str] = []
+
+        def fill(r=r):
+            while len(r) in hold:
+                n, v = hold[len(r)]
+                if n <= 1:
+                    del hold[len(r)]
+                else:
+                    hold[len(r)] = (n - 1, v)
+                r.append(v)
+        for a, b in _CELLS.findall(tr):
+            fill()
+            sp = {k.upper(): min(int(n), 40) for k, n in _SPAN.findall(a)}
+            v = plain(b)
+            for _i in range(max(sp.get("COL", 1), 1)):
+                if sp.get("ROW", 1) > 1:
+                    hold[len(r)] = (sp["ROW"] - 1, v)
+                r.append(v)
+        fill()
+        if r:
+            out.append(r)
+    return out
+
+
+def number(s: str) -> float | None:
+    t = s.replace(",", "").replace(" ", "").replace("△", "-").replace("▲", "-")
+    if m := re.fullmatch(r"\((\d+(?:\.\d+)?)\)", t):
+        return -float(m[1])
+    return float(t) if re.fullmatch(r"-?\d+(?:\.\d+)?", t) else None
+
+
+KINDS = [("wip", r"재공|반제품|미완성|미성|가공중|제작중|미분양|건설중"), ("raw", r"원재료|부재료|원부|저장|부품|재료|포장재|소모품|원료"), ("fin", r"제품|상품|완성|제조품|판매용|주택")]
+_SUM = re.compile(r"^(소\s*계|합\s*계|총\s*계|계|총합계|합|재고자산\s*(합계|총계)?|재고자산계|합계금액)$")
+
+
+def kind(name: str) -> str:
+    return next((k for k, p in KINDS if re.search(p, name)), "etc")
+
+
+def _match(cells: list[tuple[str, float]], total: float) -> dict[str, float] | None:
+    """[(이름, 값)] 의 합이 재무상태표 재고자산과 맞으면 종류별 합(원). 묶음마다 합계가 따로 있으면 묶음 하나가 맞아도 된다."""
+    packs, cur = [], []
+    for n, v in cells:
+        if _SUM.match(n.strip()):
+            packs.append(cur)
+            cur = []
+        else:
+            cur.append((n, v))
+    packs.append(cur)
+    packs = [p for p in packs if len(p) >= 2]
+    for p in [*packs, [x for q in packs for x in q]]:
+        s = sum(v for _n, v in p)
+        for u in (1, 1e3, 1e6, 1e8):
+            if s > 0 and abs(s * u / total - 1) <= .006 and len({kind(n) for n, _v in p} & {"fin", "wip", "raw"}) >= 2:
+                out: dict[str, float] = defaultdict(float)
+                for n, v in p:
+                    out[kind(n)] += v * u
+                return dict(out)
+    return None
+
+
+def stocks(mark: str, total: float | None) -> dict[str, float] | None:
+    """재고의 종류별 금액 {fin, wip, raw, etc}. 합계가 재무상태표와 맞는 표를 찾지 못하면 None."""
+    if not total or total <= 0:
+        return None
+    best = None
+    for m in _TABLE.finditer(mark):
+        t = m[0]
+        if len(t) > 60_000 or not re.search(r"재\s*공\s*품|원\s*재\s*료|반제품|저장품", t):
+            continue
+        g = grid(t)
+        w = max(map(len, g), default=0)
+        g = [r + [""] * (w - len(r)) for r in g]
+        for a in (g, [list(c) for c in zip(*g)]):                  # 종류가 세로로 놓인 표와 가로로 놓인 표
+            wide = max(map(len, a), default=0)
+            for nm in range(min(3, wide)):
+                for col in range(nm + 1, wide):
+                    cs = [(re.sub(r"\s+", "", r[nm]), v) for r in a if r[nm] and (v := number(r[col])) is not None]
+                    if 2 <= len(cs) <= 80 and (got := _match(cs, total)) and (best is None or len(got) > len(best)):
+                        best = got
+        if best and len(best) >= 3:
+            break
+    return best
+
+
+def rates(html_table: str) -> dict[str, float]:
+    """가동률 표 → {품목·공장: %}. '가동률' 머리글이 있는 열, 없으면 '가동률' 이라고 적힌 줄."""
+    g = grid(html_table)
+    out: dict[str, float] = {}
+    if not g:
+        return out
+    w = max(map(len, g))
+    g = [r + [""] * (w - len(r)) for r in g]
+    hot = re.compile(r"가\s*동\s*[률율]")
+
+    def pct(s: str) -> float | None:
+        v = number(s.replace("%", ""))
+        return v if v is not None and 0 <= v <= 250 else None
+    head = next((i for i, r in enumerate(g) if any(hot.search(c) for c in r)), None)
+    if head is None:
+        return out
+    cols = [i for i, c in enumerate(g[head]) if hot.search(c) and not re.search(r"시간|전기|전년|제\s*\d+\s*기.*제\s*\d+", c)]
+    body = [r for r in g[head + 1:] if not any(hot.search(c) for c in r)]
+    for r in body:
+        for c in cols[:1] if len(cols) > 1 else cols:
+            v = pct(r[c])
+            name = " ".join(dict.fromkeys(x for x in r[:c] if x and number(x) is None and "%" not in x))[:40]
+            if v is not None and name:
+                out.setdefault(name, v)
+    if not out:
+        for r in g:
+            i = next((i for i, c in enumerate(r) if hot.search(c)), None)
+            if i is None:
+                continue
+            for c in range(i + 1, w):
+                if "%" in r[c] and (v := pct(r[c])) is not None:
+                    out.setdefault(" ".join(dict.fromkeys(x for x in (g[0][c] if g[0] is not r else "", r[0] if i else "") if x and not hot.search(x)))[:40] or "전체", v)
+                    break
+    return out
+
+
+def rate_of(now: dict[str, float], old: dict[str, float]) -> tuple[float | None, float | None]:
+    """한 숫자로 — 합계 줄이 있으면 그것, 없으면 두 보고서에 다 있는 품목끼리의 단순 평균."""
+    for k in now:
+        if re.search(r"합\s*계|총\s*계|평\s*균|전\s*체|^계$", k):
+            return now[k], old.get(k)
+    both = [k for k in now if k in old]
+    if both:
+        return sum(now[k] for k in both) / len(both), sum(old[k] for k in both) / len(both)
+    return (sum(now.values()) / len(now) if now else None), None
+
+
+# ── 한국: DART ─────────────────────────────────────────────────────────
+CODE = {1: "11013", 2: "11012", 3: "11014", 4: "11011"}
+
+
+class Dart:
+    """호출 수를 세며 묻는다. 한도·키 오류는 `Stop`."""
+
+    def __init__(self, key: str, *, get=None, cap: int = DART_DAY, sleep=time.sleep):
+        import requests
+        self.key, self.n, self.cap, self.sleep = key, 0, cap, sleep
+        self.get = get or requests.get
+
+    def _ask(self, path: str, timeout: int, **kw):
+        from bot.dart_feed import _budget_add, _budget_today
+        if self.n >= self.cap:
+            raise Stop("이 화면의 오늘 몫을 다 썼습니다")
+        if _budget_today() > DART_ALL:
+            raise Stop("오늘 DART 호출이 많아 멈춥니다")
+        self.n += 1
+        _budget_add(1)
+        self.sleep(.06)
+        r = self.get(f"{API}/{path}", params={"crtfc_key": self.key, **kw}, timeout=timeout)
+        r.raise_for_status()
+        return r
+
+    def js(self, path: str, **kw) -> dict:
+        d = self._ask(path, 25, **kw).json()
+        st = str(d.get("status"))
+        if st in ("010", "011", "012", "020", "021", "901"):
+            raise Stop(f"DART 가 거절했습니다({st} {str(d.get('message'))[:40]})")
+        if st == "800":
+            raise ConnectionError("DART 점검 중")
+        return d if st == "000" else {}
+
+    def doc(self, rcept: str) -> str:
+        """보고서 본문 마크업. 원문이 없으면 LookupError."""
+        b = self._ask("document.xml", 60, rcept_no=rcept).content
+        if b[:2] != b"PK":
+            if b"<status>020" in b[:300]:
+                raise Stop("DART 하루 한도를 넘었습니다")
+            raise LookupError("DART 가 보고서 원문을 주지 않습니다")
+        z = zipfile.ZipFile(io.BytesIO(b))
+        ns = [n for n in z.namelist() if n.lower().endswith(".xml")] or z.namelist()
+        raw = z.read(next((n for n in ns if n == f"{rcept}.xml"), max(ns, key=lambda n: z.getinfo(n).file_size)))
+        try:
+            return raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return raw.decode("cp949", errors="replace")
+
+
+_RPT = re.compile(r"(분기|반기|사업)보고서\s*\((\d{4})\.(\d{2})\)")
+
+
+def filings(dart: Dart, bgn: date, end: date) -> dict[tuple[str, str], dict]:
+    """(종목코드, 분기 끝) → 보고서. 정정이 있으면 본문은 나중 것, 낸 날은 처음 것. 12월 결산이 아닌 회사의 어긋난 분기는 뺀다."""
+    out: dict[tuple[str, str], dict] = {}
+    for cls in ("Y", "K"):
+        page, last = 1, 1
+        while page <= last:
+            d = dart.js("list.json", bgn_de=f"{bgn:%Y%m%d}", end_de=f"{end:%Y%m%d}", pblntf_ty="A", corp_cls=cls, page_no=page, page_count=100, sort="date", sort_mth="asc")
+            last = int(d.get("total_page") or 0)
+            for x in d.get("list") or []:
+                m = _RPT.search(x.get("report_nm") or "")
+                code = (x.get("stock_code") or "").strip()
+                if not m or not code or "첨부" in x["report_nm"]:
+                    continue
+                y, mo = int(m[2]), int(m[3])
+                if (m[1], mo) not in (("분기", 3), ("반기", 6), ("분기", 9), ("사업", 12)):
+                    continue
+                k = (code, qend(y, mo // 3))
+                day = f"{x['rcept_dt'][:4]}-{x['rcept_dt'][4:6]}-{x['rcept_dt'][6:]}"
+                old = out.get(k)
+                out[k] = {"corp": x["corp_code"], "name": x["corp_name"].strip(), "rcept": x["rcept_no"], "filed": old["filed"] if old else day, "seg": "코스피" if cls == "Y" else "코스닥"}
+            page += 1
+    return out
+
+
+def fin_vals(items: list[dict], y: int, q: int) -> dict[tuple[str, str, str], float]:
+    """재무제표 응답 한 벌 → {(항목, 시작, 끝): 값}. 이번 해와 1년 전이 같이 온다."""
+    from bot.dart_client import _extract_dart_financials as take
+    name = {"매출": "rev", "영업이익": "op", "당기순이익": "ni", "영업활동현금흐름": "ocf", "유형자산취득": "ppe", "재고자산": "inv"}
+    out: dict[tuple[str, str, str], float] = {}
+
+    def add(field: str, yy: int, keys: tuple, how: str) -> None:
+        f = take(items, amount_field=field)
+        part = f.get("_component_accounts") or {}
+        for ko in keys:
+            v, k = f.get(ko), name[ko]
+            if v is None or ko in part:                             # 이자수익처럼 매출의 일부만 담은 계정은 매출로 쓰지 않는다
+                continue
+            v = abs(v) if k == "ppe" else v
+            key = (k, "", qend(yy, 4) if how == "ye" else qend(yy, q)) if how in ("at", "ye") else (k, qend(yy - 1, 4) if how == "cum" else back(qend(yy, q), 1), qend(yy, q))
+            if key[1]:
+                key = (key[0], (_d(key[1]) + timedelta(days=1)).isoformat(), key[2])
+            out.setdefault(key, float(v))
+    inc, cash = ("매출", "영업이익", "당기순이익"), ("영업활동현금흐름", "유형자산취득")
+    if q == 4:
+        add("thstrm_amount", y, inc + cash, "cum")
+        add("frmtrm_amount", y - 1, inc + cash, "cum")
+    else:
+        add("thstrm_add_amount", y, inc, "cum")
+        add("frmtrm_add_amount", y - 1, inc, "cum")
+        cum = {k for k in out}
+        add("thstrm_amount", y, inc, "3m")
+        add("frmtrm_q_amount", y - 1, inc, "3m")
+        if q > 1:                                                    # 석 달 칸에 누적을 적어 낸 회사 — 석 달 값으로 믿지 않는다
+            for k in ("rev", "op", "ni"):
+                for yy in (y, y - 1):
+                    a, b = (k, f"{yy}-01-01", qend(yy, q)), (k, (_d(back(qend(yy, q), 1)) + timedelta(days=1)).isoformat(), qend(yy, q))
+                    if a in cum and out.get(b) is not None and out[a] == out[b] != 0:
+                        del out[b]
+        add("thstrm_amount", y, cash, "cum")
+        for f in ("frmtrm_q_amount", "frmtrm_amount", "frmtrm_add_amount"):
+            add(f, y - 1, cash, "cum")
+    add("thstrm_amount", y, ("재고자산",), "at")
+    add("frmtrm_amount", y - 1, ("재고자산",), "ye")
+    return out
+
+
+def staff(rows: list[dict]) -> float | None:
+    """직원 현황 → 합계 인원. '성별합계' 줄이 있으면 그것만 더한다(부문 줄과 겹쳐 두 번 세지 않게)."""
+    def n(x, k):
+        return number(str(x.get(k) or "").strip()) or 0
+    tot = [x for x in rows if re.search(r"합\s*계|총\s*계", str(x.get("fo_bbm") or ""))]
+    use = tot or rows
+    v = sum(n(x, "sm") or n(x, "rgllbr_co") + n(x, "cnttk_co") for x in use)
+    return v or None
+
+
+def kr_one(dart: Dart, code: str, f: dict, e: str, prev: dict | None, con=None, say=None) -> dict:
+    """회사 하나 — {vals, rates, docs, news, seen, why}. 어느 단계가 안 됐는지는 why 에 남기고 나머지는 그대로 싣는다."""
+    say = say or (lambda s: None)
+    cid, (y, q) = f"KR:{code}", yq(e)
+    vals: dict[tuple[str, str, str], float] = {}
+    why: list[str] = []
+    have = {r[0] for r in con.execute("SELECT DISTINCT e FROM val WHERE id=? AND item='rev' AND s<>''", (cid,))} if con else set()
+    p = back(e, 1)
+
+    def fin(yy: int, qq: int) -> int:
+        for div in ("CFS", "OFS"):
+            it = dart.js("fnlttSinglAcntAll.json", corp_code=f["corp"], bsns_year=yy, reprt_code=CODE[qq], fs_div=div).get("list") or []
+            if it and (got := fin_vals(it, yy, qq)):
+                vals.update({k: v for k, v in got.items() if k not in vals})
+                say(f"재무 {yy}년 {qq}분기 {'연결' if div == 'CFS' else '별도'}: 계정 {len(it)}줄 → {len(got)}칸")
+                return len(got)
+        return 0
+    if not fin(y, q):
+        why.append("재무제표를 DART 자료로 받지 못했습니다")
+    if p not in have:
+        fin(*yq(p))
+    if q == 4 and back(e, 4) and not have & {back(e, 5)}:             # 1년 전 넷째 분기를 만들려면 그해 셋째 분기 누적이 있어야 한다 — 올해 3분기 보고서가 실어 온다
+        pass
+    for yy, qq in {yq(e), yq(p), yq(back(e, 4))}:
+        t = qend(yy, qq)
+        if con and con.execute("SELECT 1 FROM val WHERE id=? AND item='emp' AND e=?", (cid, t)).fetchone():
+            continue
+        n = staff(dart.js("empSttus.json", corp_code=f["corp"], bsns_year=yy, reprt_code=CODE[qq]).get("list") or [])
+        say(f"직원 {yy}년 {qq}분기: {n if n else '없음'}")
+        if n:
+            vals[("emp", "", t)] = n
+    res = {"vals": vals, "rates": {}, "docs": {}, "news": [], "seen": None, "why": why}
+
+    def total(t: str) -> float | None:
+        v = vals.get(("inv", "", t))
+        if v is None and con:
+            r = con.execute("SELECT v FROM val WHERE id=? AND item='inv' AND s='' AND e=?", (cid, t)).fetchone()
+            v = r[0] if r else None
+        return v
+
+    def read(rcept: str, t: str) -> list[tuple[str, str]]:
+        from bot.dart_production import parse_production
+        mark = dart.doc(rcept)
+        us = units(mark)
+        st = stocks(mark, total(t))
+        pr = parse_production(re.sub(r"\s+", " ", mark))
+        rt = rates(pr["table_html"]) if pr and pr["has_rate"] else {}
+        say(f"원문 {label(t)}: {len(mark):,}자 · 문장·줄 {len(us):,} · 재고 종류 {st or '못 찾음'} · 가동률 {rt or '없음'}")
+        for k, v in (st or {}).items():
+            vals[(k, "", t)] = v
+        res["rates"][t] = rt
+        res["docs"][t] = (rcept, us)
+        return us
+    try:
+        now = read(f["rcept"], e)
+        old = None
+        if con and (r := con.execute("SELECT z FROM doc WHERE id=? AND e=?", (cid, p)).fetchone()):
+            old = [tuple(x) for x in json.loads(zlib.decompress(r[0]))]
+            res["rates"][p] = dict(con.execute("SELECT name, v FROM rate WHERE id=? AND e=?", (cid, p)))
+        elif prev:
+            old = read(prev["rcept"], p)
+        if old:
+            res["news"], n = fresh(now, old)
+            res["seen"] = (n, len(res["news"]))
+            say(f"새 문장 {n}개 가운데 {len(res['news'])}개를 싣습니다")
+        elif now:
+            why.append("직전 보고서가 없어 새로 적힌 것을 가려내지 못했습니다")
+    except LookupError as exc:
+        why.append(str(exc))
+    a, b = rate_of(res["rates"].get(e) or {}, res["rates"].get(p) or {})
+    for t, v in ((e, a), (p, b)):
+        if v is not None:
+            vals[("util", "", t)] = round(v, 1)
+    return res
+
+
+def krx_day(day: str, *, stock=None) -> dict[str, tuple[str, str, str, float]]:
+    """그날(쉬는 날이면 바로 앞 거래일)의 {코드: (이름, 시장, 업종, 시가총액)}. KRX 업종 분류표 두 번."""
+    if stock is None:
+        from bot.daily_inst import _pykrx_stock
+        stock = _pykrx_stock()
+    for i in range(9):
+        d = _d(day) - timedelta(days=i)
+        if d.weekday() > 4:
+            continue
+        out = {}
+        for mkt, ko in (("KOSPI", "코스피"), ("KOSDAQ", "코스닥")):
+            df = stock.get_market_sector_classifications(f"{d:%Y%m%d}", mkt)
+            if df is None or not len(df):
+                break
+            for c, r in df.iterrows():
+                out[str(c).zfill(6)] = (str(r["종목명"]), ko, str(r["업종명"]), float(r["시가총액"]))
+        else:
+            return out
+    return {}
+
+
+def save(con, cid: str, res: dict, e: str) -> None:
+    con.executemany("INSERT OR REPLACE INTO val VALUES(?,?,?,?,?)", [(cid, k, s, t, v) for (k, s, t), v in res["vals"].items()])
+    for t, rt in res["rates"].items():
+        con.executemany("INSERT OR REPLACE INTO rate VALUES(?,?,?,?)", [(cid, t, n, v) for n, v in rt.items()])
+    for t, (rc, us) in res["docs"].items():
+        con.execute("INSERT OR REPLACE INTO doc VALUES(?,?,?,?)", (cid, t, rc, zlib.compress(json.dumps(us, ensure_ascii=False).encode(), 9)))
+    con.execute("DELETE FROM doc WHERE id=? AND e<?", (cid, back(e, 1)))
+    if res["seen"]:
+        con.execute("DELETE FROM news WHERE id=? AND e=?", (cid, e))
+        con.executemany("INSERT INTO news VALUES(?,?,?,?,?,?)", [(cid, e, i, *x) for i, x in enumerate(res["news"])])
+        con.execute("INSERT OR REPLACE INTO seen VALUES(?,?,?,?)", (cid, e, *res["seen"]))
+
+
+def sync_kr(con, *, dart: Dart | None = None, day=krx_day, now: datetime | None = None, out=print, budget: float = RUN_SEC) -> str:
+    """새로 나온 정기보고서를 시가총액이 큰 회사부터 읽는다. 다 못 읽으면 다음 실행이 잇는다."""
+    now, t0 = now or datetime.now(KST), time.time()
+    if dart is None:
+        from bot.env_keys import env_key
+        if not (key := env_key("DART_API_KEY")):
+            return "DART 키가 없습니다"
+        dart = Dart(key)
+    today, n, bad, why = now.date(), 0, 0, ""
+    try:
+        fl = filings(dart, today - timedelta(days=88), today)
+        cur: dict[str, str] = {}
+        for c, e in fl:
+            if e >= FIRST and e > cur.get(c, ""):
+                cur[c] = e
+        done = {r[0][3:]: (r[1], r[2], r[3]) for r in con.execute("SELECT id, e, why, tries FROM co WHERE mk='KR'")}
+        todo = [c for c, e in cur.items() if c not in done or done[c][0] < e or done[c][1] and done[c][2] < 3]
+        if not todo:
+            return f"새 보고서 없음(보고서 {len(cur):,}곳은 이미 읽었습니다)"
+        prev = {}
+        if any(c not in done for c in todo):                         # 처음 보는 회사 — 직전 보고서를 찾는다(석 달 넘게 거슬러 두 번 나눠 묻는다)
+            for a, b in ((176, 89), (264, 177)):
+                prev = {**filings(dart, today - timedelta(days=a), today - timedelta(days=b)), **prev}
+        prev = {**prev, **fl}
+        days: dict[str, dict] = {}
+
+        def px(d: str) -> dict:
+            if d not in days:
+                try:
+                    days[d] = day(d)
+                except Exception as exc:                             # noqa: BLE001 — 시총을 못 받아도 숫자는 싣는다
+                    log.warning("quarter_report: %s KRX 표를 못 받았습니다: %s", d, exc)
+                    days[d] = {}
+            return days[d]
+        last = px(today.isoformat())
+        todo.sort(key=lambda c: -(last.get(c) or ("", "", "", 0))[3])
+        for i, c in enumerate(todo):
+            if time.time() - t0 > budget:
+                why = f"시간이 다 돼 {len(todo) - i:,}곳은 다음 실행이 잇습니다"
+                break
+            f, e = fl[(c, cur[c])], cur[c]
+            try:
+                res = kr_one(dart, c, f, e, prev.get((c, back(e, 1))), con)
+                errs = "; ".join(res["why"])
+                save(con, f"KR:{c}", res, e)
+                n += 1
+            except Stop:
+                raise
+            except Exception as exc:                                 # noqa: BLE001 — 한 회사가 나머지를 막지 않는다
+                log.warning("quarter_report: %s 실패: %s: %s", c, type(exc).__name__, exc)
+                errs, bad = f"받다가 멈췄습니다({type(exc).__name__})", bad + 1
+            x = px(f["filed"]).get(c) or last.get(c)
+            tries = (done[c][2] if c in done and done[c][0] == e else 0) + 1
+            con.execute("INSERT OR REPLACE INTO co VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+                f"KR:{c}", "KR", c, f["name"], x[2] if x else "", x[1] if x else f["seg"], x[3] if x else None, f["filed"] if px(f["filed"]).get(c) else today.isoformat(), e, f["filed"],
+                f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={f['rcept']}", "KRW", now.isoformat(timespec="minutes"), errs, tries))
+            con.commit()
+            if n and not n % 200:
+                build(con, ("KR",))                                  # 첫 며칠은 한 번에 한 시간 넘게 돈다 — 읽은 만큼 먼저 보이게
+    except Stop as exc:
+        why = str(exc)
+    return f"{n:,}곳 읽음 · 실패 {bad} · DART {dart.n:,}번" + (f" · {why}" if why else "")
+
+
+# ── 미국: SEC ──────────────────────────────────────────────────────────
+US_FLOW = {"rev": ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax", "RevenuesNetOfInterestExpense"],
+           "op": ["OperatingIncomeLoss"], "ni": ["NetIncomeLoss", "ProfitLoss"]}
+US_AT = {"inv": ["InventoryNet"], "fin": ["InventoryFinishedGoodsNetOfReserves"], "wip": ["InventoryWorkInProcessNetOfReserves"],
+         "raw": ["InventoryRawMaterialsNetOfReserves", "InventoryRawMaterialsAndSuppliesNetOfReserves"]}
+US_CASH = {"ocf": ["NetCashProvidedByUsedInOperatingActivities"], "ppe": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"]}
+
+
+def _sec(url: str):
+    import requests
+
+    from bot.edgar_client import _UA
+    time.sleep(.15)
+    r = requests.get(url, headers={"User-Agent": _UA}, timeout=40)
+    if r.status_code == 404:
+        return {}
+    r.raise_for_status()
+    return r.json()
+
+
+def universe(mk: str) -> dict[str, tuple[str, str, float | None, str]]:
+    """{야후 표기: (이름, 업종, 시가총액, 그날)} — 이미 받아 둔 나라별 전 종목 표에서. 유럽은 정해 둔 대형주."""
+    if mk == "EU":
+        from bot.eu_universe import ALL
+        return {t: (n, ind, None, "") for t, (n, ind) in ALL.items()}
+    if mk == "HK":
+        from bot.bollinger_board import _universe
+        u, _m = _universe("HK")
+        return {t: (str(x.get("name") or t), "", x.get("mcap"), "") for t, x in u.items()}
+    from bot import world_sectors as ws
+    key = {"CN": "CN_A"}.get(mk, mk)
+    d = next(iter(sorted(ws.stored_dates(key), reverse=True)), None)
+    snap = ws.load_snapshot(key, d) if d else None
+    out = {}
+    for r in (snap or {}).get("rows") or []:
+        x = dict(zip(ws.ROW, r))
+        ex, _, s = str(x["sym"]).rpartition(":")
+        s = s.replace(".", "-") if mk == "US" else s
+        t = {"JP": f"{s}.T", "TW": f"{s}.{'TWO' if 'TPEX' in ex else 'TW'}", "CN": f"{s}.{'SS' if s[:1] in '69' else 'SZ'}"}.get(mk, s)
+        out[t] = (x["name"], x["industry"] or x["sector"] or "", x["cap"], d)
+    return out
+
+
+FLOOR = {"US": 3e8, "CN": 5e9, "JP": 1e11, "TW": 1e10}              # 이보다 작은 회사는 싣지 않는다(그 나라 돈)
+
+
+def frame(tag: str, per: str, get=_sec) -> list[dict]:
+    return (get(f"https://data.sec.gov/api/xbrl/frames/us-gaap/{tag}/USD/{per}.json") or {}).get("data") or []
+
+
+def ciks() -> dict[str, str]:
+    from bot import edgar_client as ec
+    ec._ticker_to_cik("AAPL")
+    return ec._load_cache("company_tickers", max_age_h=24 * 60) or {}
+
+
+def sync_us(con, *, now: datetime | None = None, get=_sec, uni=None, cik=None, out=print) -> str:
+    now = now or datetime.now(KST)
+    uni = uni if uni is not None else {t: x for t, x in universe("US").items() if (x[2] or 0) >= FLOOR["US"]}
+    cik = cik if cik is not None else ciks()
+    if not uni or not cik:
+        return "미국 종목표나 SEC 회사 번호를 못 읽었습니다"
+    who: dict[int, str] = {}
+    for t in sorted(uni, key=lambda t: -(uni[t][2] or 0)):           # 같은 회사의 여러 종류 주식은 큰 쪽 하나로
+        if t in cik:
+            who.setdefault(int(cik[t]), t)
+    lastq = yq((now.date() - timedelta(days=20)).isoformat())
+    qs = [back(qend(*lastq), i) for i in range(1, 9)]
+    old = meta(con, "us_from")
+    got: dict[tuple[str, str, str, str], float] = {}
+    filed: dict[str, tuple[str, str]] = {}
+    acc: dict[str, dict[str, str]] = defaultdict(dict)
+    plan = [(k, t, f"CY{yq(e)[0]}Q{yq(e)[1]}") for i, e in enumerate(qs) if not old or i < 3 for k, ts in US_FLOW.items() for t in ts]
+    plan += [(k, t, f"CY{yq(e)[0]}Q{yq(e)[1]}I") for i, e in enumerate(qs) if not old or i < 3 for k, ts in US_AT.items() for t in ts]
+    plan += [(k, t, f"CY{y}") for y in {yq(qs[0])[0], yq(qs[0])[0] - 1} for k, ts in US_FLOW.items() for t in ts]
+    n = 0
+    for k, t, per in plan:
+        for x in frame(t, per, get):
+            tk = who.get(x["cik"])
+            if not tk:
+                continue
+            key = (f"US:{tk}", k, x.get("start") or "", x["end"])
+            if key not in got or k == "rev" and x["val"] > got[key]:  # 매출은 일부만 담은 이름을 피한다
+                got[key] = float(x["val"])
+            if x.get("start") and x["end"] > acc[key[0]].get("e", ""):
+                acc[key[0]] = {"e": x["end"], "accn": x["accn"], "cik": str(x["cik"])}
+        n += 1
+    con.executemany("INSERT OR REPLACE INTO val VALUES(?,?,?,?,?)", [(*k, v) for k, v in got.items()])
+    was = {r[0]: r[1] for r in con.execute("SELECT id, e FROM co WHERE mk='US'")}
+    new = 0
+    for cid, a in acc.items():
+        if a["e"] < "2026-08-16" or a["e"] < was.get(cid, ""):       # 3분기로 부르는 가장 이른 끝(8월 중순)
+            continue
+        t = cid[3:]
+        new += a["e"] > was.get(cid, "")
+        nm, ind, cap, d = uni[t]
+        con.execute("INSERT INTO co VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, ind=excluded.ind, cap=CASE WHEN excluded.e>co.e THEN excluded.cap ELSE co.cap END, "
+                    "cap_d=CASE WHEN excluded.e>co.e THEN excluded.cap_d ELSE co.cap_d END, e=excluded.e, url=excluded.url, at=excluded.at", (
+                        cid, "US", t, nm, ind, "", cap, d, a["e"], "", f"https://www.sec.gov/Archives/edgar/data/{a['cik']}/{a['accn'].replace('-', '')}/", "USD", now.isoformat(timespec="minutes"), "", 0))
+    meta(con, "us_from", qs[-1])
+    con.commit()
+    c = cash_us(con, {f"US:{t}": k for k, t in who.items()}, get=get)
+    return f"표 {n}장 · {len(acc):,}곳 · 새 분기 {new:,}곳 · 현금흐름 {c}"
+
+
+def cash_us(con, cik: dict[str, int], *, get=_sec, cap: int = CASH_RUN, budget: float = 1200) -> str:
+    """현금흐름표는 누적으로만 내는 회사가 많아 회사별로 받는다 — 아직 이번 분기 현금흐름이 없는 회사, 큰 곳부터."""
+    todo = [r[0] for r in con.execute("""SELECT id FROM co WHERE mk='US' AND NOT EXISTS(SELECT 1 FROM val v WHERE v.id=co.id AND v.item='ocf' AND v.e=co.e)
+        AND COALESCE((SELECT v FROM kv WHERE k='cash:'||co.id), '')<>co.e||':3' ORDER BY cap DESC""")]
+    n, t0, left = 0, time.time(), len(todo)
+    for cid in todo[:cap]:
+        if time.time() - t0 > budget or cid not in cik:
+            continue
+        try:
+            for k, tags in US_CASH.items():
+                for tag in tags:
+                    fs = ((get(f"https://data.sec.gov/api/xbrl/companyconcept/CIK{cik[cid]:010d}/us-gaap/{tag}.json") or {}).get("units") or {}).get("USD") or []
+                    fs = [f for f in fs if f.get("start") and f["end"] >= "2025-01-01"]
+                    if fs:
+                        con.executemany("INSERT OR REPLACE INTO val VALUES(?,?,?,?,?)", [(cid, k, f["start"], f["end"], float(f["val"])) for f in sorted(fs, key=lambda f: f["filed"])])
+                        break
+            n, left = n + 1, left - 1
+        except Exception as exc:                                     # noqa: BLE001
+            log.warning("quarter_report: %s 현금흐름 실패: %s", cid, exc)
+        e = con.execute("SELECT e FROM co WHERE id=?", (cid,)).fetchone()[0]
+        p, _, k = meta(con, f"cash:{cid}").partition(":")
+        meta(con, f"cash:{cid}", f"{e}:{min(int(k or 0) + 1, 3) if p == e else 1}")
+    con.commit()
+    return f"{n:,}곳" + (f"(남은 {left:,}곳)" if left else "")
+
+
+# ── 중국 본토: 공시 집계 ────────────────────────────────────────────────
+CN = (("RPT_DMSK_FN_INCOME", {"rev": "TOTAL_OPERATE_INCOME", "op": "OPERATE_PROFIT", "ni": "PARENT_NETPROFIT"}),
+      ("RPT_DMSK_FN_CASHFLOW", {"ocf": "NETCASH_OPERATE", "ppe": "CONSTRUCT_LONG_ASSET"}), ("RPT_DMSK_FN_BALANCE", {"inv": "INVENTORY"}))
+
+
+def _em(report: str, day: str, page: int) -> dict:
+    import requests
+    r = requests.get("https://datacenter.eastmoney.com/securities/api/data/v1/get", timeout=40, params={
+        "reportName": report, "columns": "ALL", "pageSize": 500, "pageNumber": page, "sortColumns": "SECURITY_CODE", "sortTypes": 1, "filter": f"(REPORT_DATE='{day}')"})
+    r.raise_for_status()
+    return (r.json() or {}).get("result") or {}
+
+
+def sync_cn(con, *, now: datetime | None = None, get=_em, uni=None, out=print) -> str:
+    """분기 말마다 전 상장사. 누적 값이라 석 달 값은 앞 분기를 빼서 만든다. 낸 회사가 다 차면 일주일에 한 번만 다시 묻는다."""
+    now = now or datetime.now(KST)
+    uni = uni if uni is not None else {t: x for t, x in universe("CN").items() if (x[2] or 0) >= FLOOR["CN"]}
+    if not uni:
+        return "중국 종목표를 못 읽었습니다"
+    e = qend(*yq((now.date() - timedelta(days=12)).isoformat()))
+    cur = [x for x in (back(e, 1), back(e, 2)) if x >= FIRST and (now.date() - _d(x)).days <= 200]
+    say = []
+    for x in cur:
+        need = [x] + [y for y in (back(x, 1), back(x, 2), back(x, 4), back(x, 5), back(x, 6)) if not meta(con, f"cn:{y}")]
+        at_, cnt = (meta(con, f"cn:{x}").split("|") + ["", ""])[:2]
+        if at_ and now - datetime.fromisoformat(at_) < (timedelta(days=7) if int(cnt or 0) >= len(uni) * .97 else timedelta(hours=20)):
+            say.append(f"{label(x)} 최근에 받음({cnt}곳)")
+            continue
+        for y in need:
+            rows, seen, note = [], set(), {}
+            for rep, cols in CN:
+                pg, last = 1, 1
+                while pg <= last:
+                    d = get(rep, y, pg)
+                    last = int(d.get("pages") or 0)
+                    for r in d.get("data") or []:
+                        c = str(r["SECURITY_CODE"])
+                        t = f"{c}.{'SS' if c[:1] in '69' else 'SZ'}"
+                        if t not in uni:
+                            continue
+                        seen.add(t)
+                        note[t] = max(note.get(t, ""), str(r.get("NOTICE_DATE") or "")[:10])
+                        for k, f in cols.items():
+                            if isinstance(r.get(f), (int, float)):
+                                rows.append((f"CN:{t}", k, "" if k == "inv" else f"{y[:4]}-01-01", y, float(r[f])))
+                    pg += 1
+                    time.sleep(.2 if get is _em else 0)
+            con.executemany("INSERT OR REPLACE INTO val VALUES(?,?,?,?,?)", rows)
+            if y == x:
+                for t in seen:
+                    nm, ind, cap, d = uni[t]
+                    con.execute("INSERT INTO co VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, ind=excluded.ind, cap=CASE WHEN excluded.e>co.e THEN excluded.cap ELSE co.cap END, "
+                                "cap_d=CASE WHEN excluded.e>co.e THEN excluded.cap_d ELSE co.cap_d END, e=MAX(co.e, excluded.e), filed=excluded.filed, at=excluded.at", (
+                                    f"CN:{t}", "CN", t, nm, ind, "", cap, d, y, note[t], f"https://data.eastmoney.com/bbsj/{t[:6]}.html", "CNY", now.isoformat(timespec="minutes"), "", 0))
+                say.append(f"{label(y)} {len(seen):,}곳")
+            meta(con, f"cn:{y}", f"{now.isoformat(timespec='minutes')}|{len(seen)}")
+    con.commit()
+    return " · ".join(say) or "받을 분기가 아직 없습니다"
+
+
+# ── 일본·대만·홍콩·유럽: 야후 ────────────────────────────────────────────
+YH = {"rev": ("i", "Total Revenue"), "op": ("i", "Operating Income"), "ni": ("i", "Net Income Common Stockholders"), "ocf": ("c", "Operating Cash Flow"), "ppe": ("c", "Purchase Of PPE", "Capital Expenditure"),
+      "inv": ("b", "Inventory"), "fin": ("b", "Finished Goods"), "wip": ("b", "Work In Process"), "raw": ("b", "Raw Materials")}
+TOP = {"JP": 450, "TW": 300, "HK": 230, "EU": 600}
+
+
+def _yahoo(tk: str) -> tuple[dict, str]:
+    import yfinance as yf
+    t = yf.Ticker(tk)
+    d = {"i": t.quarterly_income_stmt, "c": t.quarterly_cashflow, "b": t.quarterly_balance_sheet}
+    try:
+        cur = str((t.info or {}).get("financialCurrency") or "")
+    except Exception:                                                # noqa: BLE001 — 통화 이름을 못 받아도 비율은 맞다
+        cur = ""
+    return d, cur
+
+
+def of_yahoo(d: dict) -> dict[tuple[str, str, str], float]:
+    """야후 표 셋 → {(항목, 시작, 끝): 값}. 시작은 회사가 석 달마다 내는지 여섯 달마다 내는지로 정한다."""
+    es = sorted({c.date() for c in (d["i"].columns if d["i"] is not None and len(d["i"]) else [])})
+    gap = min(((b - a).days for a, b in zip(es, es[1:])), default=0)
+    n = 91 if 80 <= gap <= 100 else 182 if 170 <= gap <= 195 else 0
+    out = {}
+    if not n:
+        return out
+    for k, (w, *names) in YH.items():
+        df = d[w]
+        nm = next((x for x in names if df is not None and x in df.index), None)
+        if not nm:
+            continue
+        for c, v in df.loc[nm].items():
+            if v == v and v is not None:
+                e = c.date()
+                out[(k, "" if w == "b" else (e - timedelta(days=n - 1)).isoformat(), e.isoformat())] = abs(float(v)) if k == "ppe" else float(v)
+    return out
+
+
+def sync_yahoo(con, *, now: datetime | None = None, get=_yahoo, unis=None, paused=None, cap: int = YAHOO_RUN, sleep=time.sleep, out=print) -> str:
+    """새 분기가 나왔을 만한 회사부터(마지막 분기 말에서 석 달 열흘 뒤). 아직이면 닷새 뒤 다시 묻는다."""
+    from bot.finviz_client import is_rate_limit_error
+    if paused is None:
+        from bot.finviz_client import yf_paused as paused
+    if paused():
+        return "야후 일시정지"
+    now = now or datetime.now(KST)
+    todo = []
+    for mk in ("JP", "TW", "HK", "EU"):
+        u = (unis or {}).get(mk) if unis is not None else universe(mk)
+        big = sorted(((t, x) for t, x in (u or {}).items() if x[2] is None or x[2] >= FLOOR.get(mk, 0)), key=lambda x: -(x[1][2] or 0))[:TOP[mk]]
+        for i, (t, x) in enumerate(big):
+            r = con.execute("SELECT e, at, why FROM co WHERE id=?", (f"{mk}:{t}",)).fetchone()
+            e, a, w = r or ("", "", "")
+            n = step({"rev": dict(((s, z), v) for s, z, v in con.execute("SELECT s, e, v FROM val WHERE id=? AND item='rev'", (f"{mk}:{t}",)))}) if e else 3
+            if a and (now - datetime.fromisoformat(a) < timedelta(days=30 if w else 5) or e and (now.date() - _d(e)).days < n * 30 + 15):
+                continue
+            todo.append((bool(a), i, mk, t, x))
+    todo.sort(key=lambda x: x[:2])
+    ok = bad = 0
+    why = ""
+    for i, (_a, _i, mk, t, (nm, ind, mc, d)) in enumerate(todo[:cap]):
+        if i:
+            sleep(1.2)
+        cid, err, vals, cur = f"{mk}:{t}", "", {}, ""
+        try:
+            raw, cur = get(t)
+            vals = of_yahoo(raw)
+            err = "" if vals else "야후에 이어지는 분기 자료가 없습니다"
+        except Exception as exc:                                     # noqa: BLE001
+            if is_rate_limit_error(exc):
+                why = "야후가 요청을 제한해 다음 실행이 잇습니다"
+                break
+            err = f"받지 못했습니다({type(exc).__name__})"
+            if (bad := bad + 1) >= 12 and not ok:
+                why = "야후가 내리 실패해 멈췄습니다"
+                break
+        e = max((x for k, s, x in vals if s and k in ("rev", "ni")), default="")
+        ok += bool(e)
+        con.executemany("INSERT OR REPLACE INTO val VALUES(?,?,?,?,?)", [(cid, k, s, x, v) for (k, s, x), v in vals.items()])
+        con.execute("INSERT INTO co VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, ind=excluded.ind, cap=excluded.cap, cap_d=excluded.cap_d, e=MAX(co.e, excluded.e), "
+                    "cur=excluded.cur, at=excluded.at, why=excluded.why", (cid, mk, t, nm, ind, "", mc, d, e, "", f"https://finance.yahoo.com/quote/{t}/financials", cur, now.isoformat(timespec="minutes"), err, 0))
+        con.commit()
+    left = max(len(todo) - ok - bad, 0)
+    return f"{ok:,}곳 받음 · 실패 {bad}" + (f" · {why}" if why else f" · 남은 {left:,}곳" if left else "")
+
+
+# ── 화면이 읽는 자료 ────────────────────────────────────────────────────
+KEYS = ("tk", "name", "seg", "ind", "cap", "capd", "e", "filed", "url", "cur", "n", "es", "rev", "op", "ni", "fcf", "inv", "fin", "wip", "raw", "etc", "emp", "util", "sig", "new", "top", "why")
+
+
+def _slim(v):
+    """숫자를 다섯 자리로 줄인다 — 화면은 억·조로 적고 비율은 한 자리까지다."""
+    if isinstance(v, list):
+        return [_slim(x) for x in v]
+    if isinstance(v, float):
+        return int(v) if abs(v) < 1e5 and v == int(v) else float(f"{v:.6g}")
+    return v
+
+
+def rows(con, mk: str) -> list[dict]:
+    vals: dict[str, Vals] = defaultdict(lambda: defaultdict(dict))
+    for i, k, s, e, v in con.execute("SELECT id, item, s, e, v FROM val WHERE id>=? AND id<?", (f"{mk}:", f"{mk};")):
+        vals[i][k][(s, e)] = v
+    news: dict[str, list] = defaultdict(list)
+    for i, e, tag, sec, t in con.execute("SELECT id, e, tag, sec, t FROM news WHERE id>=? AND id<? ORDER BY id, e, n", (f"{mk}:", f"{mk};")):
+        news[f"{i}|{e}"].append((tag, sec, t))
+    ind = _ko(mk)
+    out = []
+    for i, tk, name, d, seg, cap, capd, e, filed, url, cur, why in con.execute("SELECT id, tk, name, ind, seg, cap, cap_d, e, filed, url, cur, why FROM co WHERE mk=? ORDER BY cap DESC", (mk,)):
+        if not e or label(e) < label(FIRST):
+            continue
+        x = row(vals[i], e)
+        if all(x[k][0] is None for k in ("rev", "op", "ni")) and not news.get(f"{i}|{e}") and mk != "KR":
+            continue
+        ns = news.get(f"{i}|{e}") or []
+        sig = signals(x)
+        if any(t[0] in ("신사업", "신제품·개발") for t in ns):
+            sig.append("new")
+        x.update(tk=tk, name=name, seg=seg, ind=ind.get(d, d), cap=cap, capd=capd, e=e, filed=filed, url=url, cur=cur, why=why or "", sig=sig, new=len(ns), top=list(ns[0][::2]) if ns else [])
+        out.append({k: _slim(x.get(k)) for k in KEYS})
+    return out
+
+
+def _ko(mk: str) -> dict[str, str]:
+    """업종 영문 → 한국어. 나라별 전 종목 표가 같이 실어 온 이름을 쓴다."""
+    if mk in ("KR", "EU", "HK"):
+        return {}
+    try:
+        from bot import world_sectors as ws
+        key = {"CN": "CN_A"}.get(mk, mk)
+        lab = (ws.load_snapshot(key, max(ws.stored_dates(key))) or {}).get("labels") or {}
+        return {**(lab.get("sec") or {}), **(lab.get("ind") or {})}
+    except Exception as exc:                                         # noqa: BLE001 — 이름을 못 옮기면 영어 그대로
+        log.warning("quarter_report: 업종 이름을 못 읽었습니다: %s", exc)
+        return {}
+
+
+def out_path(mk: str) -> Path:
+    return db_path().with_name(f"quarter_report_{mk}.json")
+
+
+def build(con, mks=MKS) -> dict[str, int]:
+    """나라마다 한 파일 — 화면이 요청할 때 다시 계산하지 않게 미리 구워 둔다."""
+    n = {}
+    for mk in mks:
+        rs = rows(con, mk)
+        p = out_path(mk)
+        tmp = p.with_name(p.name + f".{os.getpid()}")
+        tmp.write_text(json.dumps({"k": KEYS, "r": [[x[k] for k in KEYS] for x in rs]}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, p)
+        n[mk] = len(rs)
+    return n
+
+
+def api(q: dict) -> dict:
+    """화면의 요청 — m=나라 전체, id=회사 하나의 새 문장과 가동률 품목."""
+    if (mk := q.get("m")) in MKS:
+        try:
+            return {"ok": True, **json.loads(out_path(mk).read_text(encoding="utf-8"))}
+        except FileNotFoundError:
+            return {"ok": False, "why": "아직 첫 수집 전입니다."}
+    cid = str(q.get("id") or "")
+    if not re.fullmatch(r"[A-Z]{2}:[\w.\-]{1,14}", cid) or not db_path().exists():
+        return {"ok": False, "why": "회사를 찾지 못했습니다."}
+    with closing(sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True, timeout=10)) as con:
+        r = con.execute("SELECT e FROM co WHERE id=?", (cid,)).fetchone()
+        if not r:
+            return {"ok": False, "why": "회사를 찾지 못했습니다."}
+        e = r[0]
+        seen = con.execute("SELECT n FROM seen WHERE id=? AND e=?", (cid, e)).fetchone()
+        old = dict(con.execute("SELECT name, v FROM rate WHERE id=? AND e=?", (cid, back(e, 1)))) if cid[:2] == "KR" else {}
+        return {"ok": True, "news": con.execute("SELECT tag, sec, t FROM news WHERE id=? AND e=? ORDER BY n", (cid, e)).fetchall(), "seen": seen[0] if seen else None,
+                "rate": [[n, v, old.get(n)] for n, v in con.execute("SELECT name, v FROM rate WHERE id=? AND e=?", (cid, e))]}
+
+
+# ── 실행 ──────────────────────────────────────────────────────────────
+def sync(now: datetime | None = None, out=print, only: tuple = ()) -> int:
+    now = now or datetime.now(KST)
+    with closing(connect()) as con:
+        for name, fn, mks in (("미국", sync_us, ("US",)), ("중국", sync_cn, ("CN",)), ("한국", sync_kr, ("KR",)), ("일본·대만·홍콩·유럽", sync_yahoo, ("JP", "TW", "HK", "EU"))):
+            if only and name not in only:
+                continue
+            try:
+                s = fn(con, now=now)
+            except Exception as exc:                                 # noqa: BLE001 — 한 나라가 나머지를 막지 않는다
+                log.exception("quarter_report: %s 실패", name)
+                s = f"실패({type(exc).__name__}: {str(exc)[:80]})"
+            con.commit()
+            meta(con, f"run:{name}", f"{datetime.now(KST).isoformat(timespec='minutes')}|{s}")
+            out(f"{name}: {s} → 화면 " + " · ".join(f"{LAND[k]} {n:,}곳" for k, n in build(con, mks).items()))
+        meta(con, "at", datetime.now(KST).isoformat(timespec="minutes"))
+    from bot.quarter_report_page import regenerate
+    regenerate()
+    return 0
+
+
+def check(out=print) -> int:
+    if not db_path().exists():
+        out("❌ 저장분이 없습니다 — 첫 수집 전입니다")
+        return 1
+    with closing(sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True)) as con:
+        out(f"마지막 수집 {meta(con, 'at') or '아직 끝난 적 없음'}")
+        for k, v in con.execute("SELECT k, v FROM kv WHERE k LIKE 'run:%'"):
+            out(f"  {k[4:]}: {v.replace('|', ' ')}")
+        for mk in MKS:
+            rs = rows(con, mk)
+            if not rs:
+                out(f"⏳ {LAND[mk]}: 0곳")
+                continue
+            f = lambda k: sum(x[k][0] is not None for x in rs)       # noqa: E731
+            out(f"✅ {LAND[mk]} {len(rs):,}곳 — 매출 {f('rev'):,} · 영업이익 {f('op'):,} · 순이익 {f('ni'):,} · FCF {f('fcf'):,} · 재고 {f('inv'):,}(종류 {f('fin'):,}) · 가동률 {f('util'):,} · 직원 {f('emp'):,} · 새 문장 {sum(x['new'] > 0 for x in rs):,}")
+        bad = con.execute("SELECT why, count(*) FROM co WHERE why<>'' GROUP BY why ORDER BY 2 DESC LIMIT 6").fetchall()
+        for w, n in bad:
+            out(f"  ⚠️ {n:,}곳: {w}")
+    return 0
+
+
+def why(code: str, out=print) -> int:
+    """한 회사를 지금 받아 단계마다 찍는다. DART 를 일고여덟 번 부르고, 저장하지 않는다."""
+    from bot.env_keys import env_key
+    dart = Dart(env_key("DART_API_KEY") or "")
+    if not dart.key:
+        out("❌ DART 키가 없습니다")
+        return 1
+    code, today = code.split(".")[0].zfill(6), datetime.now(KST).date()
+    fl: dict = {}
+    for a, b in ((264, 177), (176, 89), (88, 0)):
+        fl.update(filings(dart, today - timedelta(days=a), today - timedelta(days=b)))
+    es = sorted(e for c, e in fl if c == code)
+    if not es:
+        out(f"❌ {code}: 최근 아홉 달 안에 낸 정기보고서가 없습니다(12월 결산이 아닌 회사는 다루지 않습니다)")
+        return 1
+    e = es[-1]
+    f = fl[(code, e)]
+    out(f"{f['name']} {label(e)} 보고서 {f['rcept']} · {f['filed']} 제출")
+    res = kr_one(dart, code, f, e, fl.get((code, back(e, 1))), None, out)
+    vs: Vals = defaultdict(dict)
+    for (k, s, t), v in res["vals"].items():
+        vs[k][(s, t)] = v
+    x = row(vs, e)
+    for k in ("rev", "op", "ni", "fcf", "inv", "fin", "wip", "raw", "etc", "emp", "util"):
+        out(f"  {k:5} 이번 {x[k][0]} · 직전 {x[k][1]} · 1년 전 {x[k][2]}")
+    out("  신호 " + (", ".join(SIGNS[s][0] for s in signals(x)) or "없음"))
+    for tag, sec, t in res["news"]:
+        out(f"  [{tag}] {sec}: {t[:160]}")
+    for w in res["why"]:
+        out(f"  ⚠️ {w}")
+    out(f"DART {dart.n}번")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description="분기실적분석")
+    g = ap.add_mutually_exclusive_group(required=True)
+    g.add_argument("--sync", action="store_true")
+    g.add_argument("--check", action="store_true")
+    g.add_argument("--why", metavar="종목코드")
+    a = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except AttributeError:
+        pass
+    return why(a.why) if a.why else check() if a.check else sync()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -2278,6 +2278,7 @@ def _render_index(records: list[dict]) -> tuple[str, dict[str, str]]:
         ' · <a href="screener.html">📊 Screener</a>'
         ' · <a href="paper.html">🔔 워치리스트</a>'
         ' · <a href="dart_feed.html">📋 DART</a>'
+        ' · <a href="quarter_report.html">📑 분기실적분석</a>'
         ' · <a href="valuechain.html">🔗 밸류체인</a>'
         f' · <a href="trade/">🌏 수출입</a>'
         ' · <a href="tw_revenue.html">💹 대만 월매출</a>'
@@ -20029,6 +20030,7 @@ def _render_market_page(data: dict) -> str:
     &middot; <a href="ask.html">💬 자료 질문</a>
     &middot; <a href="screener.html">📊 Screener</a>
     &middot; <a href="dart_feed.html">📋 DART</a>
+    &middot; <a href="quarter_report.html">📑 분기실적분석</a>
     &middot; <a href="valuechain.html">🔗 밸류체인</a>
     &middot; <a href="ppi.html">🏭 PPI</a>
     &middot; <a href="cpi.html">🛒 CPI</a>

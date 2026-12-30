@@ -52,6 +52,7 @@ def connect() -> sqlite3.Connection:
 CREATE TABLE IF NOT EXISTS rep(m TEXT, tk TEXT, d TEXT, fk TEXT, firm TEXT, name TEXT, t REAL, t0 REAL, grade TEXT, g0 TEXT, title TEXT, url TEXT, PRIMARY KEY(m, tk, d, fk));
 CREATE TABLE IF NOT EXISTS px(m TEXT, tk TEXT, d TEXT, c REAL, PRIMARY KEY(m, tk));
 CREATE TABLE IF NOT EXISTS seen(m TEXT, tk TEXT, at REAL, n INT, PRIMARY KEY(m, tk));
+CREATE TABLE IF NOT EXISTS cons(m TEXT, tk TEXT, d TEXT, name TEXT, avg REAL, hi REAL, lo REAL, n INT, PRIMARY KEY(m, tk, d));
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);""")
     return con
 
@@ -196,6 +197,127 @@ def sync_own(con, tks: list[str] | None = None, *, table=_yahoo_table, sleep=tim
     return ok, bad, ""
 
 
+# ── 다른 나라 ──────────────────────────────────────────────────────────
+# 홍콩은 증권사별 줄이 있고(동방재부 집계), 중국 본토는 회사마다 최고·최저와 증권사 수만, 일본·대만·유럽은 야후가 낸 평균만 있다.
+RATE_KO = {"买入": "매수", "强烈推荐": "적극 매수", "推荐": "추천", "增持": "비중확대", "持有": "보유", "中性": "중립", "减持": "비중축소", "卖出": "매도", "沽出": "매도",
+           "跑赢行业": "업종 상회", "跑赢大市": "시장 상회", "优于大市": "시장 상회", "审慎增持": "비중확대", "谨慎增持": "비중확대", "收集": "매집", "与大市同步": "시장 수준", "跑输大市": "시장 하회"}
+AVG_RUN, AVG_DAYS = 120, 3           # 한 번에 야후에 묻는 회사 · 같은 회사를 다시 묻는 간격(일)
+AVG_TOP = {"JP": 300, "TW": 200, "EU": 600}
+
+
+def _em(report: str, page: int, **kw) -> dict:
+    import httpx
+    r = httpx.get("https://datacenter.eastmoney.com/securities/api/data/v1/get", timeout=40, params={"reportName": report, "columns": "ALL", "pageSize": 500, "pageNumber": page, **kw})
+    r.raise_for_status()
+    return (r.json() or {}).get("result") or {}
+
+
+def _pages(get, report: str, **kw) -> list[dict]:
+    out, page, last = [], 1, 1
+    while page <= min(last, 40):
+        d = get(report, page, **kw)
+        last, page = int(d.get("pages") or 0), page + 1
+        out += d.get("data") or []
+    return out
+
+
+def _uni(mk: str) -> dict:
+    from bot.quarter_report import universe
+    return universe(mk)
+
+
+def sync_hk(con, today: date, *, get=_em, uni=None) -> int:
+    """홍콩 — 증권사별 의견과 목표가. 처음엔 여섯 달치, 다음부터는 지난번 것에서 열흘 겹쳐 묻는다."""
+    last = meta(con, "hk_to")
+    lo = (date.fromisoformat(last) - timedelta(days=10) if last else today - timedelta(days=SPAN)).isoformat()
+    name = {k: v[0] for k, v in (_uni("HK") if uni is None else uni).items()}
+    n = 0
+    for x in _pages(get, "RPT_HKF10_INFO_ORGRATING", filter=f"(PUBLISH_DATE>='{lo}')", sortColumns="PUBLISH_DATE,SECURITY_CODE,ORG_CODE", sortTypes="-1,1,1"):
+        c = str(x.get("SECURITY_CODE") or "")
+        if not re.fullmatch(r"0\d{4}", c):                       # 8xxxx 는 같은 회사의 위안화 거래 번호다
+            continue
+        tk, g = f"{int(c):04d}.HK", str(x.get("RATING_NAME") or "").split("(")[0].strip()
+        n += put(con, "hk", tk, {"d": str(x.get("PUBLISH_DATE") or "")[:10], "firm": re.sub(r"(股份)?有限(责任)?公司$|\(香港\)", "", str(x.get("ORG_NAME") or "")), "t": num(x.get("TARGET_PRICE")),
+                                 "grade": RATE_KO.get(g, g), "name": name.get(tk) or x.get("SECURITY_NAME_ABBR") or ""})
+    con.execute("INSERT OR REPLACE INTO kv VALUES('hk_to', ?)", (today.isoformat(),))
+    con.commit()
+    return n
+
+
+def sync_cn(con, today: date, *, get=_em, uni=None) -> int:
+    """중국 본토 — 회사마다 증권사 수와 최고·최저 목표가(하루 한 번). 평균은 원천에 없어 최고와 최저의 가운데를 쓴다. 현재가는 저장된 전 종목 표."""
+    if con.execute("SELECT 1 FROM cons WHERE m='cn' AND d=?", (today.isoformat(),)).fetchone():
+        return 0
+    uni = _uni("CN") if uni is None else uni
+    n = 0
+    for x in _pages(get, "RPT_WEB_RESPREDICT", sortColumns="SECURITY_CODE", sortTypes=1):
+        c, hi, lo = str(x.get("SECURITY_CODE") or ""), num(x.get("DEC_AIMPRICEMAX")), num(x.get("DEC_AIMPRICEMIN"))
+        if not hi or not lo or not re.fullmatch(r"\d{6}", c) or (x.get("RATING_ORG_NUM") or 0) < 2:
+            continue
+        tk = f"{c}.{'SS' if c[0] in '69' else 'SZ'}"
+        con.execute("INSERT OR REPLACE INTO cons VALUES('cn',?,?,?,?,?,?,?)", (tk, today.isoformat(), (uni.get(tk) or (x.get("SECURITY_NAME_ABBR"),))[0], (hi + lo) / 2, hi, lo, x["RATING_ORG_NUM"]))
+        n += 1
+    con.commit()
+    return n
+
+
+def _avg(tk: str) -> dict:
+    import yfinance as yf
+    js = yf.Ticker(tk)._analysis._fetch(["financialData"])
+    return (((js or {}).get("quoteSummary") or {}).get("result") or [{}])[0].get("financialData") or {}
+
+
+def sync_avg(con, today: date, *, get=_avg, unis=None, paused=None, sleep=time.sleep, cap: int = AVG_RUN) -> tuple[int, int, str]:
+    """일본·대만·유럽 — 야후가 모은 평균 목표가. 큰 회사부터 사흘에 한 번씩 돌아간다. (받음, 실패, 멈춘 사유)"""
+    from bot.finviz_client import is_rate_limit_error
+    if paused is None:
+        from bot.finviz_client import yf_paused as paused
+    if paused():
+        return 0, 0, "야후 일시정지"
+    at = {(m, t): a for m, t, a in con.execute("SELECT m, tk, max(at) FROM seen GROUP BY m, tk")}
+    todo = []
+    for mk, m in (("JP", "jp"), ("TW", "tw"), ("EU", "etc")):
+        u = (unis or {}).get(mk, {}) if unis is not None else _uni(mk)
+        for i, (t, x) in enumerate(sorted(u.items(), key=lambda kv: -(kv[1][2] or 0))[:AVG_TOP[mk]]):
+            a = at.get((m, t), 0)
+            if time.time() - a > AVG_DAYS * 86400:
+                todo.append((a, i, m, t, x[0]))
+    ok = bad = 0
+    for i, (_a, _i, m, t, nm) in enumerate(sorted(todo)[:cap]):
+        if i:
+            sleep(1)
+        try:
+            d = get(t)
+        except Exception as exc:                                 # noqa: BLE001
+            if is_rate_limit_error(exc):
+                return ok, bad, f"{LIMITED} — 다음 실행에서 잇습니다"
+            if (bad := bad + 1) >= 10 and not ok:
+                return ok, bad, "야후가 내리 실패해 멈췄습니다"
+            continue
+        a, c = num(d.get("targetMeanPrice")), num(d.get("currentPrice"))
+        con.execute("INSERT OR REPLACE INTO seen VALUES(?,?,?,?)", (m, t, time.time(), 0))
+        if a:
+            con.execute("INSERT OR REPLACE INTO cons VALUES(?,?,?,?,?,?,?,?)", (m, t, today.isoformat(), nm, a, num(d.get("targetHighPrice")) or a, num(d.get("targetLowPrice")) or a, int(d.get("numberOfAnalystOpinions") or 0)))
+            ok += 1
+        if c:
+            con.execute("INSERT OR REPLACE INTO px VALUES(?,?,?,?)", (m, t, today.isoformat(), c))
+        con.commit()
+    return ok, bad, ""
+
+
+def crowd(con, today: date) -> dict[tuple[str, str], dict]:
+    """평균만 있는 회사의 요약 — 가장 최근 값과, 25일에서 60일 앞의 값에 견준 변화."""
+    lo, a, b = ((today - timedelta(days=k)).isoformat() for k in (14, 60, 25))
+    px = {(r["m"], r["tk"]): r["c"] for r in con.execute("SELECT m, tk, c FROM px WHERE d>=?", ((today - timedelta(days=12)).isoformat(),))}
+    old = {(r["m"], r["tk"]): r["avg"] for r in con.execute("SELECT m, tk, avg, d FROM cons WHERE d>=? AND d<=? ORDER BY d", (a, b))}
+    out = {}
+    for r in con.execute("SELECT * FROM cons WHERE d>=? ORDER BY d", (lo,)):
+        k = (r["m"], r["tk"])
+        v, x = move(r["avg"], old.get(k))
+        out[k] = {"avg": r["avg"], "hi": r["hi"], "lo": r["lo"], "n": r["n"], "x30": x, "n30": 0, "up": None, "dn": None, "u": upside(r["avg"], px.get(k)), "c": px.get(k), "last": r["d"], "name": r["name"] or ""}
+    return out
+
+
 # ── 현재가 ────────────────────────────────────────────────────────────
 def _nasdaq() -> dict[str, float]:
     import httpx
@@ -259,7 +381,7 @@ def sync_px(con, today: date, *, now: datetime | None = None, kr=None, us=None, 
         log.warning("targets: 미국 현재가 — 나스닥 %s, 야후 일봉 %d/%d종목", err.get("미국") or "빈 응답", len(got), len(need))
         if need and not got:
             why.append(f"미국(나스닥 {err.get('미국') or '빈 응답'})")
-    rest = [(r["m"], r["tk"]) for r in con.execute("SELECT DISTINCT m, tk FROM rep WHERE m NOT IN ('kr','us') AND t IS NOT NULL AND d>=?", (lo,))][:80]
+    rest = [(r["m"], r["tk"]) for r in con.execute("SELECT DISTINCT m, tk FROM rep WHERE m NOT IN ('kr','us') AND t IS NOT NULL AND d>=?", (lo,))][:300]
     if rest:
         got = run("아시아", lambda: asia([t for _m, t in rest])) or {}
         for m, tk in rest:
@@ -267,6 +389,14 @@ def sync_px(con, today: date, *, now: datetime | None = None, kr=None, us=None, 
                 con.execute("INSERT OR REPLACE INTO px VALUES(?,?,?,?)", (m, tk, max(b), b[max(b)]))
         if not got:
             why.append("아시아")
+    if con.execute("SELECT 1 FROM cons WHERE m='cn' LIMIT 1").fetchone():
+        def cn():
+            from bot import world_sectors as ws
+            ds = ws.stored_dates("CN_A")
+            rs = (ws.load_snapshot("CN_A", max(ds)) or {}).get("rows") if ds else []
+            i, j = ws.ROW.index("sym"), ws.ROW.index("close")
+            return [("cn", f"{c}.{'SS' if c[:1] in '69' else 'SZ'}", max(ds), r[j]) for r in rs or [] if r[j] and (c := str(r[i]).split(":")[-1])]
+        con.executemany("INSERT OR REPLACE INTO px VALUES(?,?,?,?)", run("중국", cn) or [])
     con.commit()
     return "·".join(why)
 
@@ -365,7 +495,11 @@ def card(tk: str) -> dict:
     with closing(connect()) as con:
         rs = chain([dict(r) for r in con.execute("SELECT * FROM rep WHERE m=? AND tk=? ORDER BY d", (m, k))])
         p = con.execute("SELECT d, c FROM px WHERE m=? AND tk=?", (m, k)).fetchone()
-    if not rs:
+        many = con.execute("SELECT d, avg, hi, lo, n FROM cons WHERE m=? AND tk=? ORDER BY d", (m, k)).fetchall() if not any(r["t"] for r in rs) else []
+        if many:                                                 # 증권사별 줄이 없는 나라 — 평균과 그 흐름만
+            out["s"], out["pd"] = crowd(con, datetime.now(KST).date()).get((m, k)) or {}, p["d"] if p else ""
+            out["cons"] = [list(r) for r in many]
+    if not rs or out["s"]:
         return out
     today = datetime.now(KST).date()
     price = p["c"] if p and p["d"] >= (today - timedelta(days=12)).isoformat() else None
@@ -400,7 +534,7 @@ def sync(now: datetime | None = None, out=print) -> int:
     now = now or datetime.now(KST)
     today, notes, bad = now.astimezone(KST).date(), {}, 0
     with closing(connect()) as con:
-        for name, f in (("kr", lambda: sync_kr(con)), ("us", lambda: sync_own(con)), ("px", lambda: sync_px(con, today, now=now))):
+        for name, f in (("kr", lambda: sync_kr(con)), ("us", lambda: sync_own(con)), ("hk", lambda: sync_hk(con, today)), ("cn", lambda: sync_cn(con, today)), ("avg", lambda: sync_avg(con, today)), ("px", lambda: sync_px(con, today, now=now))):
             try:
                 got = f()
             except Exception as exc:                             # noqa: BLE001
@@ -413,11 +547,17 @@ def sync(now: datetime | None = None, out=print) -> int:
             elif name == "us":
                 out(f"🌏 관심·보유 해외 {got[0]}종목 받음 · 실패 {got[1]}{' — ' + got[2] if got[2] else ''}")
                 notes["us"] = got[2]
+            elif name in ("hk", "cn"):
+                out(f"{'🇭🇰 홍콩 리포트 새로' if name == 'hk' else '🇨🇳 중국 회사'} {got:,}")
+            elif name == "avg":
+                out(f"🌏 일본·대만·유럽 평균 {got[0]}종목 받음 · 실패 {got[1]}{' — ' + got[2] if got[2] else ''}")
+                notes["avg"] = "" if got[0] else got[2]
             else:
                 out(f"💰 현재가 {'다 받음' if not got else got + ' 못 받음'}")
                 notes["px"] = f"{got} 현재가를 못 받아 이전 값으로 견줍니다" if got else ""
         lo = (today - timedelta(days=KEEP)).isoformat()
         con.execute("DELETE FROM rep WHERE d<?", (lo,))
+        con.execute("DELETE FROM cons WHERE d<?", (lo,))
         con.execute("DELETE FROM rep WHERE m='us' AND tk GLOB '*-[A-Z][A-Z]'")      # 유럽 종목을 미국 표기로 넣었던 첫날의 줄
         con.execute("INSERT OR REPLACE INTO kv VALUES('notes', ?)", (json.dumps(notes, ensure_ascii=False),))
         con.execute("INSERT OR REPLACE INTO kv VALUES('at', ?)", (now.isoformat(timespec="seconds"),))
@@ -439,6 +579,8 @@ def check(out=print) -> int:
             n, t, tk, lo, hi = con.execute("SELECT count(*), count(t), count(DISTINCT tk), min(d), max(d) FROM rep WHERE m=?", (m,)).fetchone()
             if n:
                 out(f"  {nm} {n:,}건 · 목표가 있는 것 {t:,}({t / n:.0%}) · {tk:,}종목 · {lo} ~ {hi} · 현재가 {con.execute('SELECT count(*) FROM px WHERE m=?', (m,)).fetchone()[0]:,}종목")
+        for m, tk, hi, a in con.execute("SELECT m, count(DISTINCT tk), max(d), min(d) FROM cons GROUP BY m"):
+            out(f"  평균 목표가 {m} {tk:,}종목 · {a} ~ {hi}")
         if (r := con.execute("SELECT count(*), count(t) FROM rep WHERE m='us'").fetchone())[0] and not r[1]:
             out("  ⚠️ 미국: 야후가 목표가 칸을 주지 않습니다 — 의견 변화만 나옵니다")
         nm = names(con)

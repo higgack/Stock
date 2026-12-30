@@ -2,6 +2,7 @@
 
 원천(무료 · AI 0): 미국 SEC EDGAR — 회사 전체는 companyconcept, 부문은 10-Q·10-K 의 XBRL 원본(`*_htm.xml`). 한국 DART — 정기보고서의
 재무제표 원본(`fnlttXbrl.xml`, ZIP). 해석은 `bot.xbrl_segments` 하나가 한다. 한국은 주석까지 XBRL 로 내는 회사만 부문이 나온다.
+그 밖의 나라는 회사 전체 매출만 — 대만 FinMind(거래소 공시), 유럽·일본·중국·홍콩은 야후(`sync_world`, 회사마다 엿새에 한 번).
 성장률은 **같은 보고서가 적은 1년 전 값**과 견준다. 4분기는 연간에서 앞 세 분기를 빼서 만들고 그렇게 표시한다.
 """
 from __future__ import annotations
@@ -98,6 +99,7 @@ CREATE TABLE IF NOT EXISTS q(co TEXT, axis TEXT, member TEXT, ym TEXT, s TEXT, e
 CREATE TABLE IF NOT EXISTS doc(co TEXT, acc TEXT, form TEXT, filed TEXT, ok INTEGER, n INTEGER, why TEXT, at TEXT, PRIMARY KEY(co, acc)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS lab(co TEXT, member TEXT, name TEXT, PRIMARY KEY(co, member)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS cur(co TEXT PRIMARY KEY, c TEXT);
 """
 
 
@@ -313,6 +315,82 @@ def sync(*, out=print, src: dict | None = None, now: datetime | None = None, bud
         con.close()
 
 
+# ── 한국·미국 밖 ─────────────────────────────────────────────────────
+WORLD_SEC, WORLD_DAYS = 900, 6        # 하루에 쓰는 시간 · 한 회사를 다시 묻는 간격(실패한 회사는 이튿날)
+
+
+def world() -> list[tuple[str, str, str, str]]:
+    """(나라, 야후 티커, 이름, 갈래) — 트렌드에 적힌 한국·미국 밖의 회사."""
+    from bot.trend_catalog import TRENDS, land
+    out = {}
+    for t in TRENDS:
+        for n, tk, _d in t.cos:
+            if (m := land(tk)) not in ("KR", "US"):
+                out.setdefault(tk, (m, tk, n, t.group))
+    return list(out.values())
+
+
+def pull(tk: str) -> tuple[str, list[tuple[str, float]]]:
+    """(통화, [(끝난 날, 매출)]). 못 받으면 LookupError."""
+    if tk.endswith((".TW", ".TWO")):
+        from bot.longfin import recent
+        rs = recent(tk)
+        return rs[-1][5], [(r[0], float(r[2])) for r in rs]
+    import yfinance as yf
+    t = yf.Ticker(tk)
+    df = t.quarterly_income_stmt
+    if df is None or df.empty or "Total Revenue" not in df.index:
+        raise LookupError("야후에 분기 매출이 없습니다")
+    rs = [(d.date().isoformat(), float(v)) for d, v in df.loc["Total Revenue"].items() if v == v]
+    return str((t.info or {}).get("financialCurrency") or ""), rs
+
+
+def periods(rs: list[tuple[str, float]]) -> list[tuple[str, str, float, float | None]]:
+    """[(시작, 끝, 매출, 1년 전)] — 끝난 날의 간격으로 분기인지 반기인지 가른다(유럽·홍콩은 반기만 내는 회사가 많다)."""
+    d = sorted((datetime.fromisoformat(e).date(), v) for e, v in dict(rs).items() if v > 0)
+    gap = min(((b[0] - a[0]).days for a, b in zip(d, d[1:])), default=0)
+    n = 3 if 80 <= gap <= 100 else 6 if 170 <= gap <= 195 else 0
+    if not n:
+        return []
+    return [(back(xs.ym(e), n - 1) + "-01", e.isoformat(), v, next((w for p, w in d if 350 <= (e - p).days <= 380), None)) for e, v in d]
+
+
+def sync_world(*, out=print, now: datetime | None = None, get=pull, budget_sec: float = WORLD_SEC) -> dict:
+    """받은 지 오래된 회사부터. 한 회사의 실패가 나머지를 막지 않고, 첫 여덟이 내리 실패하면 원천이 막힌 것으로 보고 멈춘다."""
+    now, t0, con = now or datetime.now(KST), time.time(), connect()
+    at, res = now.isoformat(timespec="minutes"), {"ok": 0, "bad": 0, "left": 0}
+    try:
+        seen = {c: (a, w) for c, a, w in con.execute("SELECT id, at, why FROM co")}
+
+        def due(x):
+            a, w = seen.get(f"{x[0]}:{x[1]}") or ("", "")
+            return not a or now - datetime.fromisoformat(a) > (timedelta(hours=20) if w else timedelta(days=WORLD_DAYS))
+        todo = sorted(filter(due, world()), key=lambda x: (seen.get(f"{x[0]}:{x[1]}") or ("",))[0])
+        for i, (mk, tk, name, cat) in enumerate(todo):
+            if time.time() - t0 > budget_sec or (res["bad"] >= 8 and not res["ok"]):
+                res["left"] = len(todo) - i
+                break
+            cid, why = f"{mk}:{tk}", ""
+            try:
+                cur, rs = get(tk)
+                ps = periods(rs)
+                why = "" if ps else "분기나 반기로 이어지는 매출이 없습니다"
+                if ps:
+                    with con:
+                        con.executemany("INSERT OR REPLACE INTO q VALUES(?,'all','',?,?,?,?,?,'','world')", [(cid, xs.ym(datetime.fromisoformat(e).date()), s, e, v, py) for s, e, v, py in ps])
+                        con.execute("INSERT OR REPLACE INTO cur VALUES(?,?)", (cid, cur))
+            except Exception as exc:                             # noqa: BLE001 — 한 회사의 오류가 나머지를 막지 않게
+                why = str(exc)[:80] if isinstance(exc, LookupError) else f"받지 못했습니다({type(exc).__name__})"
+                log.info("consumer_growth: %s — %s", cid, why)
+            res["bad" if why else "ok"] += 1
+            with con:
+                con.execute("INSERT OR REPLACE INTO co VALUES(?,?,?,?,?,?,?)", (cid, mk, tk, name, cat, why, at))
+        out(f"해외 회사 {res['ok']}곳 받음 · 실패 {res['bad']}곳 · 남은 {res['left']}곳 · {time.time() - t0:.0f}초")
+        return res
+    finally:
+        con.close()
+
+
 # ── 읽기 ─────────────────────────────────────────────────────────────
 SKIP = ("합계", "조정", "내부", "총계", "Eliminat", "Intersegment", "Reconcil", "Total")
 FLOOR = {"US": 20e6, "KR": 5e9}       # 이보다 작은 분기 매출은 순위에 올리지 않는다(표에는 있다)
@@ -322,6 +400,7 @@ def rows(con: sqlite3.Connection) -> list[dict]:
     """항목마다 최신 분기·전년비·변화 폭. 회사 전체 한 줄 + 부문들."""
     cos = {r[0]: r[1:] for r in con.execute("SELECT id, mk, tk, name, cat FROM co")}
     lab = {(c, m): n for c, m, n in con.execute("SELECT co, member, name FROM lab")}
+    cur = dict(con.execute("SELECT co, c FROM cur"))
     by: dict[tuple, dict] = {}
     for co, axis, m, ym, v, py, how, s, e in con.execute("SELECT co, axis, member, ym, v, py, how, s, e FROM q ORDER BY ym"):
         by.setdefault((co, axis, m), {})[ym] = (v, py, how, s, e)
@@ -342,12 +421,12 @@ def rows(con: sqlite3.Connection) -> list[dict]:
         if axis != "all" and tot and v >= tot[0] * .98:
             continue                                             # 회사 전체를 부문 이름으로 한 번 더 적은 줄
         y = pct(v, py)
-        prev = next((d[k] for k in (back(last, i) for i in (3, 2, 4)) if k in d), None)
+        prev = next((d[k] for k in (back(last, i) for i in ((3, 2, 4) if mk in FLOOR else (3, 6))) if k in d), None)
         yp = pct(prev[0], prev[1]) if prev else None
         ser = [[k, d[k][0], pct(d[k][0], d[k][1]) if d[k][1] is not None else None, d[k][2]] for k in sorted(d)[-14:]]
         out.append({"co": co, "mk": mk, "tk": tk, "c": KO.get(name, name) if mk == "US" else name, "cat": cat, "axis": axis, "n": nm, "ym": last, "s": s, "e": e, "v": v, "y": y, "yp": yp,
                     "turn": round(y - yp, 1) if None not in (y, yp) else None, "ty": pct(tot[0], tot[1]) if tot else None, "how": how, "ser": ser,
-                    "old": last < new[co], "rank": axis != "all" and v >= FLOOR[mk] and (py or 0) >= FLOOR[mk] / 4 and last == new[co]})
+                    "old": last < new[co], "cur": cur.get(co, ""), "rank": axis != "all" and mk in FLOOR and v >= FLOOR[mk] and (py or 0) >= FLOOR[mk] / 4 and last == new[co]})
     return out
 
 
@@ -375,6 +454,14 @@ def check(out=print) -> int:
             lack = sorted(have - seg)
             if lack:
                 out(f"   ℹ️ 부문이 없는 회사 {len(lack)}곳: {', '.join(lack[:25])}")
+        want, have = world(), {r["co"] for r in rs if r["axis"] == "all"}
+        tried = {c for c, in con.execute("SELECT id FROM co WHERE mk NOT IN ('US','KR')")}
+        ids = [f"{m}:{tk}" for m, tk, _n, _c in want]
+        n, t = sum(i in have for i in ids), sum(i in tried for i in ids)
+        bad += t == len(ids) and n < len(ids) * .6
+        out(f"{'❓' if not t else '❌' if n < t * .6 else '✅'} 한국·미국 밖 {len(ids)}곳 · 확인 {t}곳 · 매출과 전년비 {n}곳" + ("" if t == len(ids) else " · 하루에 나눠 받는 중"))
+        for w, k, ex in con.execute("SELECT why, COUNT(*), group_concat(name, ', ') FROM co WHERE mk NOT IN ('US','KR') AND why<>'' GROUP BY why ORDER BY 2 DESC LIMIT 4"):
+            out(f"   ⚠️ {w} — {k}곳: {ex[:160]}")
         # 대조군 — 한 축의 합이 회사 전체와 맞는가
         tot, sums = {r["co"]: r for r in rs if r["axis"] == "all"}, {}
         for r in rs:
@@ -411,6 +498,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="소비재 부문별 성장")
     ap.add_argument("--sync", action="store_true")
     ap.add_argument("--check", action="store_true", help="읽기 전용 점검")
+    ap.add_argument("--world", action="store_true", help="한국·미국 밖 회사만 지금 받는다(무료)")
     ap.add_argument("--why", metavar="티커·회사명")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
@@ -418,6 +506,11 @@ def main(argv: list[str] | None = None) -> int:
         from bot.env_keys import env_key
         env_key("DART_API_KEY")
         return why(a.why)
+    if a.world:
+        from bot.consumer_growth_page import regenerate
+        sync_world(out=lambda s: print(s, flush=True), budget_sec=3000)
+        regenerate()
+        return check()
     if a.check or not a.sync:
         return check()
     from bot.consumer_growth_page import regenerate
@@ -426,6 +519,8 @@ def main(argv: list[str] | None = None) -> int:
     consumer_trends.sync(out=lambda s: print("트렌드:", s, flush=True), find=False)      # 새 후보는 consumer-find.timer(금)
     regenerate()
     sync(out=lambda s: print(s, flush=True))
+    regenerate()
+    sync_world(out=lambda s: print(s, flush=True))
     print("화면:", "다시 그렸습니다" if regenerate() else "바뀐 것이 없습니다", flush=True)
     return 0
 

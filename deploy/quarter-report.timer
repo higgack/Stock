@@ -1,0 +1,10 @@
+[Unit]
+Description=분기실적분석 — 매일 20:40 KST
+
+[Timer]
+OnCalendar=*-*-* 20:40:00 Asia/Seoul
+Persistent=true
+Unit=quarter-report.service
+
+[Install]
+WantedBy=timers.target

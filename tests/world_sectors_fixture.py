@@ -24,8 +24,8 @@ IND_KO = {"Semiconductors": "세미컨덕터", "Telecommunications Equipment": "
           "Food: Specialty/Candy": "식품: 특산품/과자", "Household/Personal Care": "가정/개인 위생용품",
           "Packaged Software": "패키지 소프트웨어",
           "Information Technology Services": "정보 기술 서비스"}
-PFX = {"KR": "KRX", "US": "NASDAQ", "JP": "TSE", "TW": "TWSE", "CN_A": "SSE"}
-CUR = {"KR": "KRW", "US": "USD", "JP": "JPY", "TW": "TWD", "CN_A": "CNY"}
+PFX = {"KR": "KRX", "US": "NASDAQ", "JP": "TSE", "TW": "TWSE", "CN_A": "SSE", "EU": "EU"}
+CUR = {"KR": "KRW", "US": "USD", "JP": "JPY", "TW": "TWD", "CN_A": "CNY", "EU": "EUR"}
 N_STOCKS = 320
 
 
@@ -89,6 +89,17 @@ class FakeScanner:
         return {"rows": fake_rows(market, d), "total": N_STOCKS, "dropped": [], "pages": 1}
 
 
+def eu_scan(fake):
+    """`eu_sectors.scan` 대역 — 오늘 것만 주고 지난 날 채우기(`px` 를 넘긴 호출)는 거절한다(채우기는 따로 잰다)."""
+    def go(day, *, px=None, sh=None, rate=None):
+        from bot import tv_scanner as tv
+        if px is not None:
+            raise tv.ScanError("지난 날 없음", "stale")
+        got = fake("EU")
+        return {**got, "px": {}, "sh": {}, "rate": None}
+    return go
+
+
 @contextlib.contextmanager
 def patched(root, mp=None):
     """모듈 상태를 `root` 아래로 옮기고 원천을 가짜로 — 끝나면 전부 되돌린다(테스트 밖 쓰기 0).
@@ -98,12 +109,13 @@ def patched(root, mp=None):
     fixture 가 monkeypatch 를 먼저 만든 탓에 그 테스트의 되돌리기가 **우리 복원 뒤에** 돌아
     가짜 원천이 다음 테스트로 샌다(2026-10-12 실측: 뒤 테스트의 진짜 `scan` 이 가짜 행을 받았다)."""
     from bot import etf_holdings as eh
+    from bot import eu_sectors
     from bot import tv_scanner as tv
     from bot import world_sectors as ws
     fake = FakeScanner(ws)
     d = root / "ws"
     new = {(ws, "_DIR"): d, (ws, "_SNAP"): d / "snap", (ws, "_REC_DIR"): d / "records",
-           (ws, "_STATE"): d / "state.json", (eh, "_DIR"): d / "holdings", (tv, "scan"): fake,
+           (ws, "_STATE"): d / "state.json", (eh, "_DIR"): d / "holdings", (tv, "scan"): fake, (eu_sectors, "scan"): eu_scan(fake),
            (eh, "fetch_us"): lambda t, session=None: (
                [{"code": f"T{i * 4}", "name": f"US{i}", "weight": 10 - i * 0.3} for i in range(15)],
                "As of Oct 12 2026"),
