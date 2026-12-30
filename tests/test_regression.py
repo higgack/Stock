@@ -14883,20 +14883,20 @@ class TestEarningsChangeGate:
                 "category": "실적", "detail": det}
 
     def test_or_gate(self):
-        # +(증가)만 발화 (2026-06-12 3차) — 감소는 폭과 무관하게 미발화
+        # 문턱을 넘은 증가·흑자전환은 호재. 감소·적자전환은 2026-12-30 부터 악재로 본다(그 전에는 미발화)
+        from bot.dart_feed import SIG_BAD, significance_info
         from bot.dart_feed import significance as S
         assert S(self._mk(["매출액: 1,234억원 (전기 987억원 · +25.3%)"])
                  ) == "매출액 +25.3%"
         assert S(self._mk(["매출액: 800억원 (전기 987억원 · -19.0%)",
                            "영업이익: 70억원 (전기 98억원 · -29.0%)"])) is None
-        assert S(self._mk(["매출액: 950억원 (전기 987억원 · -3.7%)",
-                           "영업이익: 64억원 (전기 98억원 · -35.0%)"])) is None
+        assert significance_info(self._mk(["매출액: 950억원 (전기 987억원 · -3.7%)",
+                                           "영업이익: 64억원 (전기 98억원 · -35.0%)"])) == ("영업이익 -35.0%", SIG_BAD)
         assert S(self._mk(["영업이익: 130억원 (전기 98억원 · +32.7%)"])
                  ) == "영업이익 +32.7%"
-        # 흑자전환만 발화 (2026-06-12 2차 — 적자전환 제외)
         assert S(self._mk(["영업이익: 12억원 (전기 -98억원 · 흑자전환)"])
                  ) == "영업이익 흑자전환"
-        assert S(self._mk(["영업이익: -12억원 (전기 98억원 · 적자전환)"])) is None
+        assert significance_info(self._mk(["영업이익: -12억원 (전기 98억원 · 적자전환)"])) == ("영업이익 적자전환", SIG_BAD)
 
     def test_unparsed_and_correction_no_fire(self):
         from bot.dart_feed import significance as S
@@ -15721,12 +15721,13 @@ class TestLegendOrderMatchesChips:
         지킨다 — 옛 판은 dashboard.py 의 한 줄 리터럴을 읽었다(#222)."""
         from bot.dart_feed import SIG_BAD, SIG_CRITERIA, SIG_GOOD
         good = SIG_CRITERIA[SIG_GOOD]
-        order = ["손익", "계약", "시설 자기자본15%", "소각/자사주",
+        order = ["손익", "계약", "소각/자사주",
                  "대량보유", "배당"]
         pos = [good.index(k) for k in order]
         assert pos == sorted(pos), good
         bad = SIG_CRITERIA[SIG_BAD]
         assert bad.index("유상증자") < bad.index("상장폐지"), bad
+        assert SIG_CRITERIA["watch"].startswith("시설 자기자본15%")        # 2026-12-30 — 투자는 돈을 어떻게 대느냐에 달려 판단으로
 
 
 class TestTangibleAssetCategory:
@@ -63313,14 +63314,14 @@ setTimeout(function(){ console.log(JSON.stringify(ALERTS)); }, 20);
         put("bot/zz_brand_new_module.py", 2000)
         assert cf.newest_source_mtime(tmp_path) == 2000, "목록 밖 새 파일을 놓쳤다"
         # 재시작 조건 안의 다른 디렉터리 — 옛 판은 여기를 하나도 못 봤다
-        for i, rel in enumerate(("bot/scripts/s.py", "trade/k.py",
+        for i, rel in enumerate(("bot/scripts/s.py", "trade/k.py", "trade/scripts/x.py",
                                  "TradingAgents/tradingagents/x/y/z.py"), 1):
             put(rel, 2000 + 1000 * i)
             assert cf.newest_source_mtime(tmp_path) == 2000 + 1000 * i, rel
         top = cf.newest_source_mtime(tmp_path)
         # 조건 밖 — 세면 남의 변경이 '옛 코드' 가 된다(#45 모집단)
         for rel in ("trade/data/hs.py", "bot/screener_themes/promoted.py",
-                    "trade/scripts/x.py", "bot/tests/test_x.py",
+                    "bot/tests/test_x.py",
                     "docs/x.py", "tests/test_y.py", "TradingAgents/other/w.py",
                     "bot/a.txt", "TradingAgents/tradingagents/__pycache__/c.py"):
             put(rel, top + 10_000)

@@ -327,7 +327,7 @@ def alerts(now):
     if not dd.chat():
         return now, "받을 채팅 없음", ["알림 받을 채팅이 없습니다 — 텔레그램에서 /dart_alert on"]
     off = ", ".join(st.get("off") or [])
-    return now, "자동 요약 기준점 " + ", ".join(k for k in ("tw", "stage", "ex", "mc", "hm", "ai") if st.get(k)) + (f" · 꺼 둔 것 {off}" if off else ""), []
+    return now, "자동 요약 기준점 " + ", ".join(k for k in dd.KINDS if st.get(k)) + (f" · 꺼 둔 것 {off}" if off else ""), []
 
 
 BOARDS = (

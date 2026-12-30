@@ -16,7 +16,8 @@ from pathlib import Path
 log = logging.getLogger("bot.data_digest")
 KST = timezone(timedelta(hours=9))
 STATE = Path.home() / ".tradingagents" / "data_digest.json"
-KINDS = {"tw": "대만 월매출 발표", "stage": "대만 공급망 변화", "ex": "한국 수출 확정치", "hm": "휴머노이드 공급망 새 소식", "ai": "AI 5단 새 소식", "ag": "에이전트 새 연결", "mc": "메모리 사이클 국면 변화", "ind": "산업분석 새 소식"}
+KINDS = {"tw": "대만 월매출 발표", "stage": "대만 공급망 변화", "ex": "한국 수출 확정치", "hm": "휴머노이드 공급망 새 소식", "ai": "AI 5단 새 소식", "ag": "에이전트 새 연결", "mc": "메모리 사이클 국면 변화", "ind": "산업분석 새 소식",
+         "er": "내 종목 실적 발표", "tg": "목표가가 크게 바뀐 종목", "cx": "빅테크 설비투자 새 분기", "cl": "정책 시행일 임박", "ct": "소비 트렌드 새 후보"}
 # 늘 알릴 대만 회사 — AI 공급망의 길목. 관심종목·보유종목·직접 건 조건의 대만 회사는 저절로 더해진다.
 CORE = ("2330", "2317", "3711", "2454", "2303", "2382", "3231", "6669", "2308", "3037", "2408", "3131", "3443", "3661")
 TURN_PP = 15.0                    # 단계 전년비가 한 달 새 이만큼 움직이면 '변화'
@@ -259,5 +260,16 @@ def run(*, now: datetime | None = None, push=None, watches: list[dict] | None = 
     step("tw", tr.db_path(), lambda c: tw_news(c, tw_codes(own, watches), old, now), lambda s, m: s.__setitem__("tw", {**(s.get("tw") or {}), **m}))
     step("stage", tr.db_path(), lambda c: tw_stages(c, st.get("stage", "")), lambda s, m: s.__setitem__("stage", m))
     step("ex", ef.db_path(), lambda c: exports(c, st.get("ex", ""), own), lambda s, m: s.__setitem__("ex", m))
+    if not 7 <= now.hour < 23:                                  # 30분마다 도는 검사라 밤에는 쉬었다가 아침에 보낸다
+        return sent
+    try:
+        from bot import data_digest_more as more
+        for kind, path, make in more.steps(st, now):
+            step(kind, path, make, lambda s, m, kind=kind: s.__setitem__(kind, m))
+        from bot.supply_chain_tracker import STORE, load_store
+        if STORE.exists():
+            step("cl", STORE, lambda _c: more.cliffs(load_store(), st.get("cl", ""), now.date()), lambda s, m: s.__setitem__("cl", m))
+    except Exception:                                           # noqa: BLE001 — 새 요약이 막혀도 앞의 요약은 이미 나갔다
+        log.exception("data_digest: 추가 요약 실패")
     log.info("data_digest: 보냄 %s", ", ".join(sent) or "없음")
     return sent

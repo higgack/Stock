@@ -274,8 +274,9 @@ fi
 # 덮는다(trade 대시보드와 같은 정책). 같은 체크아웃의 DAJU 리스너(상시)도 이 조건으로
 # 재시작한다(옛 판은 배포가 그 프로세스를 한 번도 재시작하지 않았다). 두 프로세스의
 # import 폐포가 이 정규식에 걸리는지 `tests/test_restart_closure_20260928.py` 가 잰다.
+# `trade/scripts/` 는 자동 요약(`data_digest_more`)이 소비재 화면을 거쳐 부르는 `probe_dart_revenue` 때문이다(2026-12-30).
 CODE_CHANGED=0
-if grep -qE '^bot/[^/]+\.py$|^bot/(scripts|screener_themes)/[^/]+\.py$|^trade/[^/]+\.py$|^trade/data/|^TradingAgents/tradingagents/.+\.py$' <<<"$PULLED_FILES"; then
+if grep -qE '^bot/[^/]+\.py$|^bot/(scripts|screener_themes)/[^/]+\.py$|^trade/[^/]+\.py$|^trade/scripts/[^/]+\.py$|^trade/data/|^TradingAgents/tradingagents/.+\.py$' <<<"$PULLED_FILES"; then
     CODE_CHANGED=1
 fi
 

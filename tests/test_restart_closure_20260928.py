@@ -291,11 +291,13 @@ _BROAD: dict[str, dict[str, str]] = {
         r"^deploy/trade-bot-dashboard[^/]*\.(service|timer)$": "자기 유닛 파일(과 refresh 타이머) — 옛 규칙 그대로",
     },
     "stock-bot-dashboard": {
+        r"^trade/scripts/[^/]+\.py$": "자동 요약이 소비재 화면을 거쳐 `probe_dart_revenue` 를 부른다 — 이름 대신 디렉터리째(2026-12-30)",
         r"^bot/(scripts|screener_themes)/[^/]+\.py$":
             "`bot/screener_themes/` 는 레지스트리가 `pkgutil` 로 전부 로드한다(정적 폐포 밖) · `bot/scripts/` 는 "
             "대시보드가 부르는 진단 헬퍼(`probe_progress`)가 사는 곳 — 이름 대신 디렉터리째",
     },
     "daju-listener": {
+        r"^trade/scripts/[^/]+\.py$": "자동 요약이 소비재 화면을 거쳐 `probe_dart_revenue` 를 부른다 — 이름 대신 디렉터리째(2026-12-30)",
         r"^bot/[^/]+\.py$": "폐포 안 동적 import(`highlow_render` 의 `importlib.import_module` 셋 · `audit_sweep`·"
                             "`daily_kr_flow` 의 `__import__`)가 정적 폐포로는 못 재는 bot 모듈을 부른다",
         r"^bot/(scripts|screener_themes)/[^/]+\.py$": "폐포 안 `bot/screener_themes/__init__.py` 레지스트리가 "
@@ -305,6 +307,7 @@ _BROAD: dict[str, dict[str, str]] = {
             "사이 온 알림은 놓칠 수 있다 — auto-update.sh `restart_daju_listener` 주석이 그 저울질을 적는다)",
     },
     "tg-poll-listener": {
+        r"^trade/scripts/[^/]+\.py$": "자동 요약이 소비재 화면을 거쳐 `probe_dart_revenue` 를 부른다 — 이름 대신 디렉터리째(2026-12-30)",
         r"^bot/[^/]+\.py$": "폐포 안 동적 import(`highlow_render` 의 `importlib.import_module` 셋 · `audit_sweep`·"
                             "`daily_kr_flow` 의 `__import__`)가 정적 폐포로는 못 재는 bot 모듈을 부른다",
         r"^bot/(scripts|screener_themes)/[^/]+\.py$": "폐포 안 `bot/screener_themes/__init__.py` 레지스트리가 "

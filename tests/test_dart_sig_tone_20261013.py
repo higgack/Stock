@@ -119,10 +119,25 @@ class TestProvisionalEarnings:
         assert significance(_it(self.RN, [
             "영업이익: -12억원 (전년동기 -30억원 · 전년동기대비 +60.0%)"], "실적")) is None
 
-    def test_annual_rule_stays_increase_only(self):
-        # 연간 손익구조(규칙 1)는 사용자 2026-06-12 결정대로 증가만
-        assert significance(_it("매출액또는손익구조30%(대규모법인15%)이상변경", [
-            "영업이익: 10억원 (전기 50억원 · -80.0%)"], "실적")) is None
+    def test_annual_rule_reads_both_directions(self):
+        # 연간 손익구조(규칙 1) — 2026-06-12 엔 증가만, 2026-12-30 부터 감소·적자전환도(사용자가 추천안을 받아 바꿈)
+        S = lambda *ls: significance_info(_it("매출액또는손익구조30%(대규모법인15%)이상변경", list(ls), "실적"))      # noqa: E731
+        assert S("영업이익: 10억원 (전기 50억원 · -80.0%)") == ("영업이익 -80.0%", SIG_BAD)
+        assert S("매출액: 70억원 (전기 100억원 · -30.0%)") == ("매출액 -30.0%", SIG_BAD)
+        assert S("매출액: 85억원 (전기 100억원 · -15.0%)", "영업이익: 40억원 (전기 50억원 · -20.0%)") is None
+        # 매출은 크게 늘고 이익은 크게 줄면 한쪽으로 말하지 않는다
+        assert S("매출액: 150억원 (전기 100억원 · +50.0%)", "영업이익: 10억원 (전기 50억원 · -80.0%)") == ("매출액 +50.0% · 영업이익 -80.0%", SIG_WATCH)
+        # 부호가 바뀐 해는 증감률이 아니라 전환으로 읽는다
+        assert S("영업이익: -10억원 (전기 5억원 · -300.0% 적자전환)") == ("영업이익 적자전환", SIG_BAD)
+
+    def test_investment_is_judgement_and_cancelled_contract_is_bad(self):
+        f = lambda rn, ls: significance_info(_it(rn, ls, "계약"))      # noqa: E731
+        assert f("신규시설투자등", ["투자금액: 500억원 (자기자본 대비 20%)"])[1] == SIG_WATCH
+        assert f("단일판매ㆍ공급계약체결", ["계약금액: 1억원 (매출액 대비 12%)"])[1] == SIG_GOOD
+        assert f("단일판매ㆍ공급계약해지", ["해지금액: 1억원 (매출액 대비 12%)"]) == ("매출대비 12% 계약 해지", SIG_BAD)
+        assert f("단일판매ㆍ공급계약해지", ["해지금액: 1억원 (매출액 대비 3%)"]) is None
+        assert f("단일판매ㆍ공급계약해지", [])[1] == SIG_BAD                    # 비율을 못 읽어도 해지는 알린다
+        assert f("유동성공급계약의해지", ["해지금액: 1억원 (매출액 대비 12%)"]) is None
 
 
 class TestMezzanine:
