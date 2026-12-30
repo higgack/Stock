@@ -4851,7 +4851,7 @@ async def _on_startup(application) -> None:
         except Exception as exc:
             log.warning("startup: notes.html regen failed: %s", exc)
         # 하루 한 번 그리는 화면 — 여기 없으면 배포한 표시가 다음 정기 실행까지 안 보인다(소비 트렌드 그래프 숫자, 2026-12-30)
-        for mod in ("consumer_growth_page", "tw_revenue_page", "expert_view_page"):
+        for mod in ("consumer_growth_page", "tw_revenue_page", "expert_view_page", "quarter_report_page"):
             try:
                 importlib.import_module("bot." + mod).regenerate()
             except Exception as exc:                             # noqa: BLE001 — 한 화면의 오류가 다음 화면을 막지 않게

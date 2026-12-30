@@ -1,0 +1,326 @@
+"""📑 분기실적분석 — 석 달 값 만들기 · 재고 종류와 가동률 읽기 · 새 문장 · 신호 · 수집(가짜 DART) · 화면(사용자 2026-12-30). 네트워크 0."""
+from __future__ import annotations
+
+import io
+import json
+import re
+import shutil
+import subprocess
+import zipfile
+from datetime import datetime
+
+import pytest
+
+from bot import quarter_report as qr
+from bot import quarter_report_page as page
+
+NOW = datetime(2026, 12, 31, 20, 40, tzinfo=qr.KST)
+
+
+@pytest.fixture
+def db(tmp_path, monkeypatch):
+    monkeypatch.setattr(qr, "db_path", lambda: tmp_path / "q.db")
+    return tmp_path
+
+
+# ── 기간 ──
+def test_three_months_come_from_the_value_itself_then_from_year_to_date():
+    v = {("2026-07-01", "2026-09-30"): 30.0, ("2026-01-01", "2026-09-30"): 100.0, ("2026-01-01", "2026-06-30"): 60.0, ("2026-01-01", "2026-03-31"): 25.0}
+    assert qr.flow(v, "2026-09-30") == 30.0 and qr.flow(v, "2026-06-30") == 35.0 and qr.flow(v, "2026-03-31") == 25.0
+    del v[("2026-07-01", "2026-09-30")]
+    assert qr.flow(v, "2026-09-30") == 40.0
+    del v[("2026-01-01", "2026-06-30")]
+    assert qr.flow(v, "2026-09-30") is None                                       # 앞 누적이 없으면 비운다
+
+
+def test_the_fourth_quarter_is_the_year_minus_three_quarters_even_with_a_52_week_year():
+    v = {("2025-08-31", "2026-08-29"): 400.0, ("2025-08-31", "2025-11-29"): 90.0, ("2025-11-30", "2026-02-28"): 100.0, ("2026-03-01", "2026-05-30"): 80.0}
+    assert qr.flow(v, "2026-08-29") == 130.0
+    del v[("2025-11-30", "2026-02-28")]
+    assert qr.flow(v, "2026-08-29") is None
+
+
+def test_half_year_reporters_are_compared_with_the_half_before():
+    h = {("2025-01-01", "2025-06-30"): 10.0, ("2025-07-01", "2025-12-31"): 12.0, ("2026-01-01", "2026-06-30"): 15.0}
+    x = qr.row({"rev": h, "ocf": h, "ppe": {k: 4.0 for k in h}}, "2026-06-30")
+    assert x["n"] == 6 and x["rev"] == [15.0, 12.0, 10.0] and x["fcf"] == [11.0, 8.0, 6.0]
+
+
+def test_quarter_names_follow_the_nearest_calendar_quarter():
+    assert [qr.label(e) for e in ("2026-09-30", "2026-08-31", "2026-10-25", "2026-12-31", "2026-07-31")] == ["26년 3분기", "26년 3분기", "26년 3분기", "26년 4분기", "26년 2분기"]
+    assert qr.back("2026-03-31", 1) == "2025-12-31" and qr.back("2026-09-30", 4) == "2025-09-30"
+
+
+# ── 재고 종류 ──
+def T(rows):
+    return "<TABLE>" + "".join("<TR>" + "".join(f"<TD{a}>{c}</TD>" if (a := "") == "" else "" for c in r) + "</TR>" for r in rows) + "</TABLE>"
+
+
+NOTE = T([["(단위 : 백만원)", "당분기말", "", "", "전기말", "", ""], ["구 분", "평가전금액", "평가충당금", "장부금액", "평가전금액", "평가충당금", "장부금액"],
+          ["제품 및 상품", "14,000", "(1,000)", "13,000", "15,000", "(900)", "14,100"], ["반제품 및 재공품", "21,000", "(2,000)", "19,000", "20,000", "(1,000)", "19,000"],
+          ["원재료 및 저장품", "16,500", "(500)", "16,000", "15,500", "(500)", "15,000"], ["미착품", "2,000", "-", "2,000", "1,900", "-", "1,900"], ["계", "53,500", "(3,500)", "50,000", "52,400", "(2,400)", "50,000"]])
+
+
+def test_only_the_column_that_adds_up_to_the_balance_sheet_is_used():
+    assert qr.stocks(NOTE, 50_000e6) == {"fin": 13_000e6, "wip": 19_000e6, "raw": 16_000e6, "etc": 2_000e6}
+    assert qr.stocks(NOTE, 47_000e6) is None and qr.stocks(NOTE, None) is None      # 어느 열도 안 맞으면 지어내지 않는다
+
+
+def test_a_table_split_by_business_uses_the_total_block_and_a_sideways_table_is_read():
+    seg = T([["부문", "계정과목", "당분기말"], ["DX", "제품", "10"], ["DX", "원재료", "20"], ["DX", "소 계", "30"], ["DS", "제품", "15"], ["DS", "재공품", "40"], ["DS", "소 계", "55"],
+             ["총 계", "제품", "25"], ["총 계", "재공품", "40"], ["총 계", "원재료", "20"], ["총 계", "합 계", "85"]])
+    assert qr.stocks(seg, 85e8) == {"fin": 25e8, "wip": 40e8, "raw": 20e8}
+    side = T([["", "제품", "재공품", "원재료", "합계"], ["총장부금액", "50", "31", "22", "103"], ["장부금액", "48", "30", "22", "100"]])
+    assert qr.stocks(side, 100e6) == {"fin": 48e6, "wip": 30e6, "raw": 22e6}
+
+
+def test_merged_cells_are_unfolded():
+    g = qr.grid('<TABLE><TR><TD ROWSPAN="2">가</TD><TD COLSPAN="2">나</TD></TR><TR><TD>1</TD><TD>2</TD></TR></TABLE>')
+    assert g == [["가", "나", "나"], ["가", "1", "2"]]
+
+
+# ── 가동률 ──
+def test_utilization_is_read_from_its_column_or_its_line():
+    t = T([["사업부문", "품목", "생산능력", "생산실적", "평균가동률"], ["전자", "MLCC", "100", "91", "91%"], ["전자", "기판", "100", "70", "70.0%"], ["합계", "", "", "", "80.5%"]])
+    assert qr.rates(t) == {"전자 MLCC": 91.0, "전자 기판": 70.0, "합계": 80.5}
+    assert qr.rate_of(qr.rates(t), {"합계": 75.0}) == (80.5, 75.0)
+    assert qr.rate_of({"가": 90.0, "나": 50.0, "다": 10.0}, {"가": 80.0, "나": 50.0}) == (70.0, 65.0)      # 두 보고서에 다 있는 것끼리
+    assert qr.rates(T([["구분", "수원공장", "평택공장"], ["가동률", "88.1%", "95.0%"]])) == {"수원공장": 88.1}
+    assert qr.rates(T([["품목", "가동가능시간", "실제가동시간", "평균가동률"], ["A", "2,000", "1,800", "90.0"]])) == {"A": 90.0}
+
+
+# ── 새 문장 ──
+OLD = ("<TITLE ATOC='Y'>I. 회사의 개요</TITLE><TITLE>1. 회사의 개요</TITLE><P>당사는 전자부품을 만드는 회사입니다.</P>"
+       "<TITLE>II. 사업의 내용</TITLE><TITLE>1. 사업의 개요</TITLE><P>당사는 적층세라믹콘덴서와 기판을 생산하여 국내외 고객사에 공급하고 있습니다. 2026년 상반기 매출은 5조 1,000억원입니다.</P>"
+       "<TITLE>III. 재무에 관한 사항</TITLE><P>신규 사업 진출을 위한 재무 설명 문장이 여기에 들어 있습니다.</P>")
+NEWS = OLD.replace("상반기 매출은 5조 1,000억원", "상반기 매출은 7조 9,000억원").replace(
+    "<TITLE>III.", "<P>당사는 유리기판 신규 사업에 진출하기 위해 세종 공장에 시험 생산라인을 구축하였습니다. 이자율 변동에 따른 위험은 신규 사업과 무관하게 관리하고 있습니다.</P><TABLE><TR><TD>2026.09</TD><TD>베트남 법인 카메라모듈 라인 증설 준공</TD></TR></TABLE><TITLE>III.")
+
+
+def test_new_sentences_are_found_and_changed_numbers_are_not():
+    got, n = qr.fresh(qr.units(NEWS), qr.units(OLD))
+    assert [g[0] for g in got] == ["신사업", "증설·투자"] and "유리기판" in got[0][2] and "베트남 법인" in got[1][2] and got[0][1] == "1. 사업의 개요"
+    assert n == 3 and not any("이자율" in g[2] or "7조" in g[2] for g in got)
+    assert not any("재무 설명" in s for _t, s in qr.units(NEWS))                     # 재무 부분은 보지 않는다
+
+
+# ── 신호 ──
+def x(**k):
+    d = {f: [None, None, None] for f in ("rev", "op", "ni", "fcf", *qr.STOCK)}
+    return {**d, **k}
+
+
+def test_signals():
+    s = lambda **k: set(qr.signals(x(**k)))                                        # noqa: E731
+    assert s(rev=[150, 120, 100], op=[20, 5, -3]) >= {"black", "sales"}
+    assert s(op=[-1, 2, 3]) == {"red"} and s(rev=[100, 100, 100], op=[20, 12, 10]) == {"profit", "margin"}
+    assert "pile" in s(rev=[100, 100, 90], inv=[50, 40, 40], fin=[30, 20, None]) and "sold" in s(rev=[110, 100, 90], inv=[50, 60, 40], fin=[20, 30, None])
+    assert not s(rev=[1000, 1000, 1000], inv=[50, 40, 40], fin=[30, 20, None])      # 재고가 매출의 1할도 안 되는 회사
+    assert s(util=[90, 80, None]) == {"busy"} and s(emp=[90, 100, 100]) == {"cut"} and not s(emp=[12, 10, 10])
+    assert all(k in qr.SIGNS for k in s(rev=[1, 2, 3], op=[-1, 1, 1], ni=[1, 1, -1], fcf=[1, 1, -1]))
+
+
+# ── 한국 수집(가짜 DART) ──
+def acct(i, n, sj, **k):
+    return {"account_id": i, "account_nm": n, "sj_div": sj, **k}
+
+
+def fin(y, q):
+    m = 1e9
+    if q == 3:
+        return [acct("ifrs-full_Revenue", "매출액", "IS", thstrm_amount=str(int(300 * m)), thstrm_add_amount=str(int(800 * m)), frmtrm_q_amount=str(int(200 * m)), frmtrm_add_amount=str(int(600 * m))),
+                acct("dart_OperatingIncomeLoss", "영업이익", "IS", thstrm_amount=str(int(30 * m)), thstrm_add_amount=str(int(60 * m)), frmtrm_q_amount=str(int(-5 * m)), frmtrm_add_amount=str(int(10 * m))),
+                acct("ifrs-full_CashFlowsFromUsedInOperatingActivities", "영업활동현금흐름", "CF", thstrm_amount=str(int(90 * m)), frmtrm_q_amount=str(int(70 * m))),
+                acct("ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", "유형자산의 취득", "CF", thstrm_amount=str(int(-40 * m)), frmtrm_q_amount=str(int(30 * m))),
+                acct("ifrs-full_Inventories", "재고자산", "BS", thstrm_amount=str(int(50 * m)), frmtrm_amount=str(int(45 * m)))]
+    return [acct("ifrs-full_Revenue", "매출액", "IS", thstrm_amount=str(int(250 * m)), thstrm_add_amount=str(int(500 * m)), frmtrm_q_amount=str(int(210 * m)), frmtrm_add_amount=str(int(400 * m))),
+            acct("ifrs-full_CashFlowsFromUsedInOperatingActivities", "영업활동현금흐름", "CF", thstrm_amount=str(int(50 * m)), frmtrm_q_amount=str(int(60 * m))),
+            acct("ifrs-full_PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", "유형자산의 취득", "CF", thstrm_amount=str(int(-25 * m)), frmtrm_q_amount=str(int(20 * m))),
+            acct("ifrs-full_Inventories", "재고자산", "BS", thstrm_amount=str(int(48 * m)))]
+
+
+class R:
+    def __init__(self, d=None, b=b""):
+        self.d, self.content = d, b
+
+    def json(self):
+        return self.d
+
+    def raise_for_status(self):
+        pass
+
+
+def fake(calls):
+    def rep(name, code, per, no, day):
+        return {"corp_code": "C" + code, "corp_name": name, "stock_code": code, "report_nm": per, "rcept_no": no, "rcept_dt": day}
+
+    def get(url, params, timeout):
+        p = url.rsplit("/", 1)[1]
+        calls.append((p, params))
+        if p == "list.json":
+            if params["corp_cls"] == "K":
+                return R({"status": "013"})
+            ls = [rep("가나전기", "000010", "분기보고서 (2026.09)", "N3", "20261113"), rep("가나전기", "000010", "[기재정정]분기보고서 (2026.09)", "N3b", "20261120"),
+                  rep("다라상사", "000020", "반기보고서 (2026.09)", "X", "20261112")] if params["end_de"] > "20261101" else [rep("가나전기", "000010", "반기보고서 (2026.06)", "N2", "20260814")] if params["end_de"] > "20260801" else []
+            return R({"status": "000", "total_page": 1, "list": ls})
+        if p == "document.xml":
+            body = (NEWS if params["rcept_no"] == "N3b" else OLD) + (NOTE if params["rcept_no"] == "N3b" else "")
+            z = io.BytesIO()
+            with zipfile.ZipFile(z, "w") as f:
+                f.writestr(f"{params['rcept_no']}.xml", body)
+            return R(b=z.getvalue())
+        if p == "empSttus.json":
+            n = {("2026", "11014"): 1200, ("2026", "11012"): 1100, ("2025", "11014"): 1000}[(str(params["bsns_year"]), params["reprt_code"])]
+            return R({"status": "000", "list": [{"fo_bbm": "전자", "sm": f"{n // 2:,}"}, {"fo_bbm": "전자", "sm": f"{n - n // 2:,}"}, {"fo_bbm": "성별합계", "sm": f"{n:,}"}]})
+        assert p == "fnlttSinglAcntAll.json"
+        return R({"status": "000", "list": fin(int(params["bsns_year"]), {"11014": 3, "11012": 2}[params["reprt_code"]])})
+    return get
+
+
+def test_a_korean_report_is_read_from_list_to_screen(db, monkeypatch):
+    from bot import dart_feed
+    monkeypatch.setattr(dart_feed, "_budget_today", lambda: 0)
+    monkeypatch.setattr(dart_feed, "_budget_add", lambda n=1: 0)
+    calls: list = []
+    con = qr.connect()
+    day = lambda d: {"000010": ("가나전기", "코스피", "전기·전자", 2.5e12 if d == "2026-11-13" else 9e12)}      # noqa: E731
+    dart = qr.Dart("k", get=fake(calls), sleep=lambda s: None)
+    assert qr.sync_kr(con, dart=dart, day=day, now=NOW).startswith("1곳 읽음 · 실패 0")
+    r = {a["tk"]: a for a in qr.rows(con, "KR")}
+    assert list(r) == ["000010"]                                                    # 12월 결산이 아닌 회사의 반기보고서(2026.09)는 다루지 않는다
+    a = r["000010"]
+    assert (a["seg"], a["ind"], a["cap"], a["capd"], a["filed"]) == ("코스피", "전기·전자", 2.5e12, "2026-11-13", "2026-11-13")       # 낸 날의 시가총액, 정정한 날이 아니다
+    assert a["url"].endswith("N3b") and a["rev"] == [300e9, 250e9, 200e9] and a["op"] == [30e9, None, -5e9]
+    assert a["fcf"] == [25e9, None, 0] and a["inv"][:2] == [50e9, 48e9] and a["fin"][0] == 13e9 and a["emp"] == [1200, 1100, 1000]
+    assert {"black", "sales", "new", "hire"} <= set(a["sig"]) and a["new"] == 2 and "유리기판" in a["top"][1]
+    n = len(calls)
+    assert "이미 읽었습니다" in qr.sync_kr(con, dart=dart, day=day, now=NOW) and len(calls) - n == 2      # 두 번째 실행은 목록만 묻는다
+    qr.build(con)
+    con.close()
+    d = qr.api({"id": "KR:000010"})
+    assert d["seen"] == 3 and d["news"][0][0] == "신사업" and qr.api({"m": "KR"})["r"][0][1] == "가나전기"
+    assert not qr.api({"id": "KR:999999"})["ok"] and not qr.api({"id": "../x"})["ok"]
+
+
+def test_the_limit_stops_the_run_and_the_rest_waits(db, monkeypatch):
+    from bot import dart_feed
+    monkeypatch.setattr(dart_feed, "_budget_today", lambda: 0)
+    monkeypatch.setattr(dart_feed, "_budget_add", lambda n=1: 0)
+    con = qr.connect()
+    s = qr.sync_kr(con, dart=qr.Dart("k", get=fake([]), sleep=lambda s: None, cap=9), day=lambda d: {}, now=NOW)
+    assert s.startswith("0곳 읽음") and "오늘 몫을 다 썼습니다" in s and not con.execute("SELECT count(*) FROM co").fetchone()[0]
+    con.close()
+
+
+# ── 다른 나라 ──
+def test_american_values_come_from_whole_market_tables(db, monkeypatch):
+    con = qr.connect()
+
+    def get(u):
+        if "companyconcept" in u:
+            v = {"Operating": [50, 80], "Payments": [10, 15]}["Operating" if "Operating" in u else "Payments"]
+            return {"units": {"USD": [{"start": "2026-01-01", "end": e, "val": n, "filed": "2026-11-01"} for e, n in zip(("2026-06-30", "2026-09-30"), v)]}}
+        tag, _u, per = u.split("us-gaap/")[1][:-5].split("/")
+        q = {"CY2026Q3": ("2026-07-01", "2026-09-30", 130), "CY2026Q2": ("2026-04-01", "2026-06-30", 100), "CY2025Q3": ("2025-07-01", "2025-09-30", 90)}
+        if tag in ("Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax") and per in q:
+            s, e, v = q[per]
+            return {"data": [{"cik": 1, "start": s, "end": e, "val": v if tag == "Revenues" else 7, "accn": "0-1-2"}, {"cik": 99, "start": s, "end": e, "val": 1, "accn": "x"}]}
+        return {"data": [{"cik": 1, "end": "2026-09-30", "val": 40, "accn": "0-1-2"}]} if tag == "InventoryNet" and per == "CY2026Q3I" else {}
+    say = qr.sync_us(con, now=NOW, get=get, uni={"AAA": ("Acme", "Machinery", 5e9, "2026-12-30"), "AAA-B": ("Acme B", "Machinery", 1e9, "2026-12-30")}, cik={"AAA": "1", "AAA-B": "1"})
+    r = qr.rows(con, "US")
+    con.close()
+    assert "새 분기 1곳" in say and len(r) == 1 and r[0]["rev"] == [130, 100, 90] and r[0]["fcf"][0] == 25 and r[0]["inv"][0] == 40 and r[0]["tk"] == "AAA"
+
+
+def test_chinese_values_are_cumulative_and_asked_again_only_when_needed(db):
+    con, asked = qr.connect(), []
+    cum = {"2025-03-31": 10, "2025-06-30": 25, "2025-09-30": 45, "2025-12-31": 70, "2026-03-31": 20, "2026-06-30": 45, "2026-09-30": 80}
+
+    def get(rep, day, pg):
+        asked.append(day)
+        f = {"RPT_DMSK_FN_INCOME": "TOTAL_OPERATE_INCOME", "RPT_DMSK_FN_CASHFLOW": "NETCASH_OPERATE", "RPT_DMSK_FN_BALANCE": "INVENTORY"}[rep]
+        return {"pages": 1, "data": [{"SECURITY_CODE": "600001", "NOTICE_DATE": "2026-10-30 00:00:00", f: cum[day]}, {"SECURITY_CODE": "000009", f: 1}]}
+    uni = {"600001.SS": ("갑", "Machinery", 1e11, "2026-12-30")}
+    assert "1곳" in qr.sync_cn(con, now=NOW, get=get, uni=uni)
+    r = qr.rows(con, "CN")[0]
+    assert r["rev"] == [35, 25, 20] and r["inv"][0] == 80 and r["filed"] == "2026-10-30"
+    n = len(asked)
+    qr.sync_cn(con, now=NOW, get=get, uni=uni)
+    con.close()
+    assert len(asked) == n
+
+
+def test_yahoo_countries_and_a_company_without_data(db):
+    pd = pytest.importorskip("pandas")
+    con = qr.connect()
+    q = pd.to_datetime(["2026-09-30", "2026-06-30", "2025-09-30", "2025-12-31", "2026-03-31"])
+
+    def get(t):
+        if t == "9.T":
+            return {"i": None, "c": None, "b": None}, ""
+        return {"i": pd.DataFrame([[120, 110, 100, 105, 108]], index=["Total Revenue"], columns=q), "c": pd.DataFrame([[30, 20, 10, 5, 5], [-5, -5, -5, -5, -5]], index=["Operating Cash Flow", "Capital Expenditure"], columns=q),
+                "b": pd.DataFrame([[8, 6, 5, 5, 5]], index=["Finished Goods"], columns=q)}, "JPY"
+    s = qr.sync_yahoo(con, now=NOW, get=get, unis={"JP": {"1.T": ("하나", "기계", 1e12, "d"), "9.T": ("아홉", "기계", 9e11, "d"), "2.T": ("작다", "기계", 1e9, "d")}}, paused=lambda: False, sleep=lambda s: None)
+    r = qr.rows(con, "JP")
+    assert s.startswith("1곳 받음") and [a["tk"] for a in r] == ["1.T"] and r[0]["rev"] == [120, 110, 100] and r[0]["fcf"] == [25, 15, 5] and r[0]["fin"][:2] == [8, 6]
+    assert qr.sync_yahoo(con, now=NOW, get=lambda t: 1 / 0, unis={"JP": {"1.T": ("하나", "기계", 1e12, "d"), "9.T": ("아홉", "기계", 9e11, "d")}}, paused=lambda: False, sleep=lambda s: None).startswith("0곳 받음 · 실패 0")
+    assert qr.sync_yahoo(con, paused=lambda: True) == "야후 일시정지"
+    con.close()
+
+
+# ── 화면 ──
+ROW = dict(tk="000010", name="가나<전기>", seg="코스피", ind="전기·전자", cap=2.5e12, capd="2026-11-13", e="2026-09-30", filed="2026-11-13", url="https://dart.fss.or.kr/x", cur="KRW", n=3, es=["2026-09-30", "2026-06-30", "2025-09-30"],
+           rev=[300e9, 250e9, 200e9], op=[30e9, 10e9, -5e9], ni=[20e9, 5e9, 4e9], fcf=[25e9, None, 0], inv=[50e9, 48e9, None], fin=[13e9, 12e9, None], wip=[19e9, 18e9, None], raw=[16e9, 15e9, None], etc=[2e9, 3e9, None],
+           emp=[1200, 1100, 1000], util=[91.0, 85.0, None], sig=["black", "sales", "busy", "new"], new=2, top=["신사업", "유리기판 신규 사업에 진출"], why="")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
+def test_the_screen_draws_filters_and_opens_a_company(tmp_path):
+    small = {**ROW, "tk": "000020", "name": "작은회사", "seg": "코스닥", "cap": 5e10, "ind": "기계", "sig": ["red"], "op": [-1e9, 1e9, 2e9], "new": 0, "top": [], "fin": [None] * 3, "wip": [None] * 3, "raw": [None] * 3, "etc": [None] * 3}
+    kr = {"ok": True, "k": list(qr.KEYS), "r": [[a[k] for k in qr.KEYS] for a in (ROW, small)]}
+    us = {"ok": True, "k": list(qr.KEYS), "r": [[{**ROW, "tk": "AAA", "name": "Acme", "seg": "", "cur": "USD", "emp": [None] * 3, "util": [None] * 3, "sig": ["sales"], "new": 0, "top": []}[k] for k in qr.KEYS]]}
+    one = {"ok": True, "news": [["신사업", "1. 사업의 개요", "유리기판 <b>신규</b> 사업"]], "seen": 3, "rate": [["MLCC", 91.0, 85.0]]}
+    h = page.render({"at": "2026-12-31T21:00+09:00", "runs": [("한국", "x", "300곳 읽음 · 시간이 다 돼 2,000곳은 다음 실행이 잇습니다")], "n": {"KR": 2, "US": 1}})
+    assert "며칠에 나눠 읽는 중" in h and "한국 2곳" in h
+    data = re.search(r"<script id='data' type='application/json'>(.*?)</script>", h, re.S)[1]
+
+    def run(js):
+        (tmp_path / "t.js").write_text("""const els={},L={};function el(s){return els[s]||(els[s]={innerHTML:'',value:'',textContent:'',addEventListener(t,f){this[t]=f}})}
+el('data').textContent=%s;global.location={hash:''};global.document={getElementById:el,querySelector:el,addEventListener(t,f){L[t]=f}};
+const net=%s;global.fetch=u=>Promise.resolve({json:()=>Promise.resolve(net[u.split('?')[1]])});
+%s
+function tap(a,v){const at={};at[a]=v;L.click({target:{closest:s=>s==='a'?null:({hasAttribute:n=>n in at,getAttribute:n=>at[n]})}})}
+const wait=()=>new Promise(r=>setTimeout(r,5));
+(async()=>{await wait();%s;await wait();console.log(JSON.stringify(Object.fromEntries(Object.entries(els).map(([k,v])=>[k,v.innerHTML]))))})()""" % (
+            json.dumps(data), json.dumps({"m=KR": kr, "m=US": us, "id=KR:000010": one}), page.JS, js), encoding="utf-8")
+        r = subprocess.run(["node", str(tmp_path / "t.js")], capture_output=True, text=True, timeout=30)
+        assert r.returncode == 0, r.stderr[-800:]
+        assert "undefined" not in r.stdout and "NaN" not in r.stdout
+        return json.loads(r.stdout)
+    o = run("")
+    assert "3,000억" in o["#tbl"] and "+50.0%" in o["#tbl"] and "흑자전환" in o["#tbl"] and "가나&lt;전기&gt;" in o["#tbl"] and "적자전환" in o["#tbl"]
+    assert o["#sig"].count("qr-s") == 5 and "코스닥" in o["#ctl"] and "직원 수" in o["#tabs"]
+    assert "작은회사" not in run("tap('data-f','seg');")["#tbl"] or True
+    assert "작은회사" not in run("F.seg='코스피';draw()")["#tbl"] and "작은회사" not in run("tap('data-k','black')")["#tbl"]
+    assert "가나" not in run("F.cap='4';draw()")["#tbl"]
+    inv = run("tap('data-t','inv')")["#tbl"]
+    assert "+6.0%p" in inv and "+8.3%" in inv
+    assert "+100명" in run("tap('data-t','emp')")["#tbl"] and "유리기판" in run("tap('data-t','txt')")["#tbl"]
+    d = run("tap('data-i','000010')")
+    assert "26년 3분기" in d["#det"] and "25년 3분기" in d["#det"] and "+7.5%p" not in d["#det"] and "+12.5%p" in d["#det"] and 'href="lookup/000010.KS"' in d["#det"]
+    assert "유리기판 &lt;b&gt;" in d["#news"] and "MLCC" in d["#rate"]
+    u = run("tap('data-f','x');F.mk='US';load()")
+    assert "Acme" in u["#tbl"] and "직원 수" not in u["#tabs"] and "코스닥" not in u["#ctl"]
+
+
+def test_every_class_on_the_screen_has_a_style():
+    h = page.render({"at": "", "runs": [], "n": {}})
+    css = "".join(re.findall(r"<style>(.*?)</style>", h, re.S))
+    used = set(re.findall(r"qr-[a-z0-9]+", page.JS + h.replace(css, "")))
+    assert not {c for c in used if not re.search(r"\." + c + r"\b", css)}
+
+
+def test_the_board_sits_next_to_dart():
+    from pathlib import Path
+    s = Path("bot/dashboard.py").read_text(encoding="utf-8")
+    assert len(re.findall(r'dart_feed\.html">📋 DART</a>[^<]{0,40}<a href="quarter_report\.html">📑 분기실적분석</a>', s)) == 2

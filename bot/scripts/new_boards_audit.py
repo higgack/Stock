@@ -279,6 +279,26 @@ def results(now):
     return _when(at), " · ".join(f"{t} {len(n[m])}건(예상 {sum(bool(x['v']) for x in n[m])} · 반응 {sum(x['x'] is not None for x in n[m])})" for m, t in (("kr", "한국"), ("us", "미국"))) + f" · 예정 한국 {due['kr']:,} 미국 {due['us']:,}", bad
 
 
+def quarters(now):
+    from bot import quarter_report as qr
+    con = _ro(qr.db_path())
+    try:
+        at, runs = qr.meta(con, "at"), dict((k[4:], v.partition("|")[2]) for k, v in con.execute("SELECT k, v FROM kv WHERE k LIKE 'run:%'"))
+        n = dict(con.execute("SELECT mk, count(*) FROM co WHERE e>=? GROUP BY mk", ("2026-08-16",)))
+        kr, blank = con.execute("SELECT count(*), sum(NOT EXISTS(SELECT 1 FROM val v WHERE v.id=co.id AND v.item IN ('rev','op') AND v.e=co.e)) FROM co WHERE mk='KR'").fetchone()
+        kinds = con.execute("SELECT count(DISTINCT v.id) FROM val v JOIN co ON co.id=v.id AND co.e=v.e WHERE co.mk='KR' AND v.item IN ('fin','raw','wip')").fetchone()[0]
+    finally:
+        con.close()
+    if not at:
+        raise FileNotFoundError
+    bad = [f"{k}: {v}" for k, v in runs.items() if v.startswith("실패") or "못 읽었습니다" in v or "키가 없습니다" in v or "거절" in v]
+    if kr >= 100 and (blank or 0) > kr * .3:
+        bad.append(f"한국 {kr:,}곳 중 {blank:,}곳의 매출·영업이익이 비었습니다(재무제표 응답 모양 확인)")
+    if kr >= 100 and kinds < kr * .15:
+        bad.append(f"한국 {kr:,}곳 중 재고 종류를 읽은 곳이 {kinds:,}곳뿐입니다(보고서 표 모양 확인)")
+    return datetime.fromisoformat(at), " · ".join(f"{qr.LAND[k]} {n[k]:,}곳" for k in qr.MKS if n.get(k)) + f" · 재고 종류 {kinds:,}곳", bad
+
+
 def targets(now):
     from bot import targets as tg
     con = _ro(tg.db_path())
@@ -353,6 +373,7 @@ BOARDS = (
     Board("🏭 산업분석", "industry", "industry.html", 26, industry),
     Board("🎙 컨콜", "calls", "calls.html", 50, calls),
     Board("📊 실적 발표 결과", "earn-results", "earnings_results.html", 26, results),
+    Board("📑 분기실적분석", "quarter-report", "quarter_report.html", 30, quarters),
     Board("🎯 증권사 목표가", "targets", "targets.html", 26, targets),
     Board("🇪🇺 유럽 급등락·신고저", "highlow-scan", "", 110, europe),
     Board("🧪 실험실", "", "lab.html", 1e9, static),
