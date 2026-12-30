@@ -4244,12 +4244,13 @@ async def _periodic_research_archive() -> None:
 
 
 async def _periodic_alpha_mentions(application=None) -> None:
-    """Alpha-lab '언급 급증' 캠페인(bot.alpha_mentions) + 이벤트 스터디 ①~⑨(bot.alpha_events) — 하루 한 번
-    (KST 07:00 이후 첫 깨어남).
+    """Alpha-lab '언급 급증' 캠페인(bot.alpha_mentions) + 이벤트 스터디 ①~⑨(bot.alpha_events) —
+    2027-01-04(월)부터 **이틀에 한 번 13:00 KST**(사용자 2026-12-30, 그 전엔 매일 07시 이후).
+    날짜·시각은 alpha_events.RUN_ANCHOR · RUN_EVERY_DAYS · RUN_HOUR 한 곳에.
 
     thesis 봇의 ~/Thesis/data/alpha/*.csv 를 읽기만 하고 결과는 ~/alpha_mentions 에 쓴다(사용자
     2026-12-15). 입력이 아직 없으면 워크스페이스 설계·별칭표만 준비하고 끝난다 — 파일이 생기면
-    다음 날 아침 실행이 자동으로 검증까지 돈다. 1시간마다 깨어 '오늘 돌았나'만 본다.
+    다음 실행이 자동으로 검증까지 돈다. 1시간마다(13:00 엔 정각에) 깨어 '오늘 돌 날인가·돌았나'만 본다.
 
     두 갈래는 **서로 따로** 돈다(2026-12-23) — 옛 판은 언급 캠페인이 던지면 바깥 except 로 빠져 이벤트 스터디가
     그날 통째로 안 돌았다(주석은 반대 방향만 막는다고 적었다). ⭐ 묶음이 생기거나 사라지면 DART 공시알림
@@ -4259,9 +4260,9 @@ async def _periodic_alpha_mentions(application=None) -> None:
     from bot import alpha_events as _ae
     while True:
         try:
-            await asyncio.sleep(3600)
+            await asyncio.sleep(_ae.secs_to_wake(datetime.now(_KST)))
             now = datetime.now(_KST)
-            if now.hour < 7:
+            if now.hour < _ae.RUN_HOUR or not _ae.is_run_day(now.date()):
                 continue
             today = now.date().isoformat()
             st = _ae.load_run_state()
