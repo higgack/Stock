@@ -94,6 +94,9 @@ def test_generate_end_to_end(monkeypatch, tmp_path):
     assert (tmp_path / "supply_chain.html").exists() and "새 기록 2건" in text
     rec = json.loads(next((tmp_path / "arch").rglob("*_supply_chain.json")).read_text())
     assert rec["kind"] == "supply_chain" and rec["new"] == 2
+    st = sc.load_store()                                       # 빈 묶음이 남아 있으면 그 묶음만 30일 창(2026-12-30)
+    st["events"] += [{"date": "2026-12-22", "bucket": b, "title": b} for b in sc.empty_buckets(st)]
+    sc.save_store(st)
     sc.generate()
     assert "2026-12-15 ~ 2026-12-23" in seen["p"] and "BIS Entity List" in seen["p"]
     assert seen["tb"] == sc.THINKING_BUDGET                     # 사고 토큰 상한(비용 절감)   # 다음부턴 3일 + 중복 목록

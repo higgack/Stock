@@ -1640,6 +1640,24 @@ def save_run_state(state: dict) -> None:
         log.warning("alpha_events: 실행 기록 저장 실패 — %s (재시작 시 같은 날 다시 돌 수 있음)", exc)
 
 
+RUN_ANCHOR = date(2027, 1, 4)     # 월요일 — 여기서부터 이틀에 한 번(사용자 2026-12-30, 그 전엔 매일 07시 이후)
+RUN_EVERY_DAYS = 2
+RUN_HOUR = 13                     # KST
+
+
+def is_run_day(d: date) -> bool:
+    """정기 실행 날인가 — 월요일(RUN_ANCHOR)부터 이틀 간격. 그 전 날짜는 쉰다. 순수."""
+    n = (d - RUN_ANCHOR).days
+    return n >= 0 and n % RUN_EVERY_DAYS == 0
+
+
+def secs_to_wake(now: datetime) -> float:
+    """다음에 깨어날 때까지(초) — 한 시간, 그 안에 13:00 이 있으면 13:00 까지. 순수."""
+    at = now.replace(hour=RUN_HOUR, minute=0, second=0, microsecond=0)
+    left = (at - now).total_seconds()
+    return min(3600.0, left + 1) if left > 0 else 3600.0
+
+
 def should_run_today(state: dict, today: str, version: str = VERSION,
                      max_attempts: int = RUN_MAX_ATTEMPTS) -> tuple[bool, str]:
     """오늘 정기 실행을 (다시) 시작할까 — (할지, 사유). 순수.

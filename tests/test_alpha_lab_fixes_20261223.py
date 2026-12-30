@@ -614,6 +614,17 @@ def test_should_run_today_branches():
     assert ae.should_run_today({"date": T, "status": "done", "version": "old", "attempts": 3}, T)[0] is False
 
 
+def test_runs_every_other_day_from_monday_at_13():
+    from datetime import date, datetime, timedelta
+    assert ae.RUN_ANCHOR.weekday() == 0 and ae.RUN_HOUR == 13
+    assert not ae.is_run_day(date(2027, 1, 2)) and not ae.is_run_day(date(2027, 1, 3))
+    got = [ae.is_run_day(date(2027, 1, 4) + timedelta(days=i)) for i in range(6)]
+    assert got == [True, False, True, False, True, False]
+    assert ae.secs_to_wake(datetime(2027, 1, 4, 12, 30, tzinfo=ae.KST)) == 1801      # 13:00 정각에 깬다
+    assert ae.secs_to_wake(datetime(2027, 1, 4, 8, 0, tzinfo=ae.KST)) == 3600
+    assert ae.secs_to_wake(datetime(2027, 1, 4, 13, 0, tzinfo=ae.KST)) == 3600
+
+
 def test_run_state_survives_restart_and_bad_files(tmp_path, monkeypatch):
     monkeypatch.setattr(ae, "root", lambda: tmp_path)
     assert ae.load_run_state() == {}
@@ -640,7 +651,7 @@ def test_scheduler_runs_once_across_restarts(tmp_path, monkeypatch):
         @staticmethod
         def now(tz=None):
             import datetime as _d
-            return _d.datetime(2026, 12, 23, 8, 0, tzinfo=tz)
+            return _d.datetime(2027, 1, 4, 13, 0, tzinfo=tz)
     monkeypatch.setattr(tb, "datetime", _DT)
 
     def drive(wakes):
