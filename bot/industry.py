@@ -1,6 +1,6 @@
 """🏭 산업분석 — 산업마다 '누가 무엇을 만들고, 마진이 넓은가, 설비가 늘고 주는가' 를 같은 틀(`bot.chain_map`)로 본다.
 
-목록은 `bot.industry_catalog`(등록부)와 산업별 파일(`bot.industry_petro` …)에 있다. 날마다 07:45 에 화면을 다시 그리고(외부 호출 0),
+목록은 `bot.industry_catalog`(등록부)와 산업별 파일(`bot.industry_petro` …)에 있다. 날마다 07:30 에 화면을 다시 그리고(외부 호출 0),
 산업마다 일주일에 한 번(수요일 또는 토요일)만 원문 대조·공시·회사 실적·새 소식 찾기(Claude 구독, 산업마다 한 번)를 한다. 단가는 `trade.unit_price` 가 관세청에서 받아 둔 것을 읽는다.
 
   cd ~/stock && .venv/bin/python -m bot.industry --check
@@ -21,8 +21,11 @@ from bot.industry_catalog import Industry, Margin, Price, industries, side
 from bot.period import mostly, span
 
 log = logging.getLogger("bot.industry")
-SCAN_DAYS = (2, 3, 1, 4)          # 화~금으로 나눈다(사용자 2026-12-26 — 월요일은 AI 5단·전문가뷰). 24개라 하루 6개씩이다. 개수가 나뉘지 않으면 앞의 요일부터 하나씩 더 맡으니 공급망 트래커가 있는 화·금을 뒤에 둔다
-MAX_RUN = 6                       # 한 실행에 조사할 산업 수 — 하나가 길어야 25분이고 매출 채우기 25분을 더해도 서비스 시간 상한(3시간 30분) 안에 끝난다
+SCAN_DAYS = (1, 2, 3, 4, 5, 6)    # 화~일 — 월요일은 AI 5단·휴머노이드·전문가뷰(사용자 2026-12-30 "6일로 나눠서 화~일로 순서대로, 매일 아침 07:30")
+# 조사 차례 — 앞에서부터 넷씩 화·수·목·금·토·일. 여기 없는 새 산업은 맨 뒤에 붙는다.
+ORDER = ("semi", "chip", "cell", "power",  "def", "auto", "ship", "bio",  "parts", "net", "energy", "med",
+         "fin", "build", "petro", "metal",  "cos", "food", "shop", "play",  "wear", "logi", "env", "agri")
+MAX_RUN = 6                       # 하루 몫은 넷이고 둘은 밀린 것을 따라잡는 자리. 한 실행에 조사할 산업 수 — 하나가 길어야 25분이고 매출 채우기 25분을 더해도 서비스 시간 상한(3시간 30분) 안에 끝난다
 FIRST = "2015-01"
 MIN_KG = 500_000                  # 한 달 수출이 이보다 적으면 단가가 몇 건에 흔들려 값으로 쓰지 않는다
 MIN_N = 5
@@ -311,8 +314,9 @@ def news(d: dict, n: int = 4) -> list[dict]:
 
 # ── 실행 ─────────────────────────────────────────────────────────────
 def scan_day(c: Chain) -> int:
-    ks = list(ALL)
-    return SCAN_DAYS[(ks.index(c.Y.key) if c.Y.key in ks else 0) % len(SCAN_DAYS)]
+    ks = sorted(ALL, key=lambda k: ORDER.index(k) if k in ORDER else len(ORDER))
+    per = -(-len(ks) // len(SCAN_DAYS))                          # 하루 몫(24개면 넷)
+    return SCAN_DAYS[(ks.index(c.Y.key) if c.Y.key in ks else 0) // per]
 
 
 def due(c: Chain, now: datetime) -> bool:
@@ -344,7 +348,7 @@ def _seen(c: Chain) -> str:
 def sync(*, out=print, now: datetime | None = None, redraw=lambda: None, ask=None, get=None, num=None, items=None) -> int:
     """오늘 조사할 산업만. 돌린 산업 수."""
     now, n = now or datetime.now(KST), 0
-    todo = sorted((c for c in ALL.values() if due(c, now)), key=_last)[:MAX_RUN]      # 오래 안 한 것부터 — 남은 것은 다음 날 이어서 한다
+    todo = sorted((c for c in ALL.values() if due(c, now)), key=lambda c: (scan_day(c) != now.weekday(), _last(c)))[:MAX_RUN]      # 오늘 차례 먼저, 그다음 오래 밀린 것 — 남은 것은 다음 날 이어서 한다
     if todo and items is None:                                   # 공시 보관함은 한 번만 읽는다
         from bot.dart_feed import load_all_archives
         try:

@@ -117,7 +117,7 @@ def _kick(market: str) -> None:
 def fetch_intl_movers(market: str) -> dict:
     if market not in _CFG:
         return {"up": [], "down": [], "ts": "", "source": "", "building": False}
-    from bot.finviz_client import (_CACHE_DIR, _HL_INTRA_TTL, _MOVERS_INTRA_TTL, _cached, _session_fresh)
+    from bot.finviz_client import (_CACHE_DIR, _HL_US_INTRA_TTL, _MOVERS_INTRA_TTL, _cached, _session_fresh)
     cache = _CFG[market][0]
     stale = _cached(cache, ttl=86400)
     if stale is not None:
@@ -125,7 +125,7 @@ def fetch_intl_movers(market: str) -> dict:
             mt = (_CACHE_DIR / cache).stat().st_mtime
         except OSError:
             mt = 0.0
-        if _session_fresh(market, mt, _HL_INTRA_TTL if market == "EU" else _MOVERS_INTRA_TTL):
+        if _session_fresh(market, mt, _HL_US_INTRA_TTL if market == "EU" else _MOVERS_INTRA_TTL):
             return stale
     st = intl_movers_status(market)
     age = time.time() - (st.get("ts") or 0)

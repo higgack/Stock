@@ -216,10 +216,11 @@ def test_financials_are_compared_by_net_income(tmp_path, monkeypatch):
     assert "<small>순이익</small>" in hub
 
 
-def test_the_industries_are_split_over_tuesday_to_friday(tmp_path, monkeypatch):
+def test_the_industries_are_split_over_tuesday_to_sunday(tmp_path, monkeypatch):
     days = [ind.scan_day(c) for c in ind.ALL.values()]
-    assert set(days) == {1, 2, 3, 4} and days.count(1) == days.count(4) == min(days.count(x) for x in (1, 2, 3, 4))       # 화~금, 공급망 트래커가 있는 화·금은 적은 쪽
-    assert set(days) == set(ind.SCAN_DAYS) and max(days.count(x) for x in ind.SCAN_DAYS) <= ind.MAX_RUN
+    assert sorted(days) == [d for d in range(1, 7) for _ in range(4)] and set(ind.ORDER) == set(ind.ALL)      # 화~일 넷씩, 월요일은 비운다
+    assert [k for k in ind.ORDER if ind.scan_day(ind.ALL[k]) == 1] == ["semi", "chip", "cell", "power"] and ind.scan_day(ind.ALL["agri"]) == 6
+    assert max(days.count(x) for x in ind.SCAN_DAYS) <= ind.MAX_RUN
     ran = []
     for k, c in ind.ALL.items():
         monkeypatch.setattr(c, "db_path", lambda k=k: tmp_path / f"{k}.db")
@@ -234,21 +235,22 @@ def test_the_industries_are_split_over_tuesday_to_friday(tmp_path, monkeypatch):
     kw = {"out": lambda s: None, "items": []}
     sun = SAT + timedelta(days=1)
     assert ind.sync(now=sun, **kw) == ind.MAX_RUN < len(ind.ALL)                      # 처음엔 모두 밀려 있어도 상한까지만
-    for i in (1, 2):
+    assert set(ran[:4]) == {"wear", "logi", "env", "agri"}      # 일요일 몫이 먼저, 밀린 것은 그다음
+    for i in range(1, 8):
         ind.sync(now=sun + timedelta(days=i), **kw)
-    ind.sync(now=sun + timedelta(days=3), **kw)
-    n = 3 * ind.MAX_RUN
-    assert len(set(ran[:n])) == n and set(ran) == set(ind.ALL)                      # 남은 것은 다음 날들에 — 안 한 산업이 먼저다
+    assert set(ran) == set(ind.ALL)                                                 # 한 주 안에 다 돈다
     ran.clear()
     ind.sync(now=WED, **kw)
     assert set(ran) == {k for k, c in ind.ALL.items() if ind.scan_day(c) == 2}
     from pathlib import Path
-    assert "OnCalendar=Tue..Fri *-*-* 13:30:00" in Path("deploy/industry.timer").read_text(encoding="utf-8")
+    assert "OnCalendar=*-*-* 07:30:00" in Path("deploy/industry.timer").read_text(encoding="utf-8")
+    assert "OnCalendar=Tue..Sun *-*-* 13:30:00" in Path("deploy/industry.timer").read_text(encoding="utf-8")
     assert ind.MAX_RUN * 1500 + ind.FILL_SEC < int(re.search(r"TimeoutStartSec=(\d+)", Path("deploy/industry.service").read_text(encoding="utf-8"))[1])
 
 
-def test_it_researches_on_wednesday_or_when_overdue(petro, monkeypatch):
-    now, DAY = {"n": 0}, WED
+def test_it_researches_on_its_day_or_when_overdue(petro, monkeypatch):
+    now, DAY = {"n": 0}, SAT + timedelta(days=4)
+    monkeypatch.setattr(ind, "scan_day", lambda c: DAY.weekday())
 
     def ask(prompt, **k):
         now["n"] += 1
@@ -257,7 +259,7 @@ def test_it_researches_on_wednesday_or_when_overdue(petro, monkeypatch):
     kw = {"out": lambda s: None, "ask": ask, "get": lambda u: PAD, "items": [], "num": lambda t: ("26.3Q", 1.0, "KRW", 1.0, "DART")}
     assert ind.sync(now=SAT, **kw) == 1 and now["n"] == 1                             # 처음은 바로
     assert ind.sync(now=SAT + timedelta(days=1), **kw) == 0 and now["n"] == 1         # 다음 날은 화면만
-    assert ind.sync(now=DAY, **kw) == 1 and now["n"] == 2                             # 수요일
+    assert ind.sync(now=DAY, **kw) == 1 and now["n"] == 2                             # 그 산업의 요일
     assert ind.sync(now=DAY + timedelta(hours=6), **kw) == 1 and now["n"] == 2        # 같은 날 두 번째는 AI 를 다시 부르지 않는다
     assert ind.sync(now=DAY + timedelta(days=9), **kw) == 1                           # 여드레 넘게 못 했으면 다른 요일에도
     ind.sync(now=DAY + timedelta(days=14), **{**kw, "ask": lambda p, **k: ("", "한도", "")})

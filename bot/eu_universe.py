@@ -245,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
     for nm, f, k in (("52주 신고저", HL_CACHE, ("high", "low")), ("급등·급락", MV_CACHE, ("up", "down"))):
         d = _cached(f, ttl=30 * 86400)
         if not d:
-            print(f"❓ {nm}: 아직 저장된 결과가 없습니다 — 유럽 장이 열리는 시간(한국 16~17시부터)에 화면을 열거나 매시 45분 수집을 기다리면 채워집니다")
+            print(f"❓ {nm}: 아직 저장된 결과가 없습니다 — 유럽 장이 열리는 시간(한국 16~17시부터)에 화면을 열거나 매시 15·45분 수집을 기다리면 채워집니다")
             rc = 2
             continue
         print(f"✅ {nm}: {d.get('ts')} · {d.get('source')} · {len(d[k[0]])}/{len(d[k[1]])}종목")

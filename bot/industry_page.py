@@ -29,7 +29,7 @@ PAGE_GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</su
 {margin}<li><b>단계</b>는 근거가 말하는 만큼만 적습니다. {steps}</li>
 {num}
 <li><b>원문 확인</b>은 서버가 기사·공시를 받아 회사 이름과 {word} 이야기, 숫자가 있는지 대조한 결과입니다. 내용 해석까지 보증하지는 않습니다. 원문과 어긋난 근거는 화면에서 빠집니다.</li>
-<li><b>매주 {day} 07:45</b>에 새 소식·공시·회사 실적을 갱신합니다. 새 소식 찾기는 Claude 구독 한도를 쓰고, 오후까지 막히면 Gemini가 대신합니다(이때만 요금).</li></ul></details>"""
+<li><b>매주 {day} 07:30</b>에 새 소식·공시·회사 실적을 갱신합니다. 새 소식 찾기는 Claude 구독 한도를 쓰고, 오후까지 막히면 Gemini가 대신합니다(이때만 요금).</li></ul></details>"""
 NUM_GUIDE = "<li><b>매출 전년비와 영업이익률은 회사 전체 숫자</b>입니다. 원가 산업은 값이 오르기만 해도 매출이 늘어, 이익률을 함께 봐야 합니다. 한국은 DART, 미국은 SEC, 대만은 최근 석 달 월매출(이익률 없음), 나머지는 Yahoo 분기입니다.</li>"
 NET_GUIDE = "<li><b>순이익 전년비로 견줍니다</b>. 은행·보험·증권은 매출에 외환·파생 거래액이 섞여 늘고 주는 것이 뜻이 없습니다. 1년 전이 적자였으면 비워 둡니다. 한국은 DART, 나머지는 Yahoo 분기입니다.</li>"
 MARGIN_GUIDE = """<li><b>마진</b>은 우리나라 세관 자료로 계산합니다: 제품 1톤 수출단가 − {note}. 달마다 15일쯤 확정치가 나오면 갱신합니다.</li>
@@ -78,7 +78,7 @@ def render_hub(xs: list[tuple]) -> str:
         nw = "".join(f"<div class='nw'><span class='vd {x['s']}'>{e(c.LABELS[x['s']])}</span> <a class='link' href='{y.page}#c={e(x['t'])}'>{e(x['n'])}</a> <small>{x['ym'][2:4]}년 {int(x['ym'][5:])}월</small><p>{e(x['x'])} <a class='link' target='_blank' rel='noopener noreferrer' href='{e(x['u'])}'>원문</a></p></div>" for x in ind.news(d, 2))
         cards += (f"<div class='card'><div class='hd'><h2>{c.T.emoji} {e(c.T.title)}</h2><a class='link' href='{y.page}'>자세히 →</a></div><p class='lead'>{e(y.lead)}</p>{say}" + nw + "</div>")
     soon = "".join(f"<span>{e(s)}</span>" for s in SOON)
-    return cp.shell("🏭 산업분석", f"<h1>🏭 산업분석</h1><p class='sub'>산업마다 돈이 어디서 남고 판이 어떻게 바뀌나 · {e(note('industry') if last('industry') else '첫 자동 갱신은 07:45')}</p>{nav(PAGE)}{GUIDE}<div class='card'><div class='hd'><h2>한눈에 비교</h2><small class='flat'>회사들을 줄 세운 가운데값 · 회사별 최근 분기를 1년 전 같은 분기와 비교</small></div><div class='scroll'><table><thead><tr><th>산업</th><th>매출 전년비<small>1년 전 같은 분기 대비</small></th><th>영업이익률<small>최근 분기</small></th><th>1년 전보다<small>같은 분기 대비</small></th><th>적자 회사</th></tr></thead><tbody>{rows}</tbody></table></div></div><div class='ig'>{cards}</div>"
+    return cp.shell("🏭 산업분석", f"<h1>🏭 산업분석</h1><p class='sub'>산업마다 돈이 어디서 남고 판이 어떻게 바뀌나 · {e(note('industry') if last('industry') else '첫 자동 갱신은 07:30')}</p>{nav(PAGE)}{GUIDE}<div class='card'><div class='hd'><h2>한눈에 비교</h2><small class='flat'>회사들을 줄 세운 가운데값 · 회사별 최근 분기를 1년 전 같은 분기와 비교</small></div><div class='scroll'><table><thead><tr><th>산업</th><th>매출 전년비<small>1년 전 같은 분기 대비</small></th><th>영업이익률<small>최근 분기</small></th><th>1년 전보다<small>같은 분기 대비</small></th><th>적자 회사</th></tr></thead><tbody>{rows}</tbody></table></div></div><div class='ig'>{cards}</div>"
                     + (f"<h2>준비 중</h2><div class='soon'>{soon}</div>" if soon else ""), CSS)
 
 

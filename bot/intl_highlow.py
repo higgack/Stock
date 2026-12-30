@@ -513,13 +513,13 @@ def fetch_intl_highlow(market: str) -> dict:
             _lv = None
         if _lv and (_lv.get("high") or _lv.get("low")):
             return _lv
-    from bot.finviz_client import (_CACHE_DIR, _HL_INTRA_TTL, _MOVERS_INTRA_TTL,
+    from bot.finviz_client import (_CACHE_DIR, _HL_INTRA_TTL, _HL_US_INTRA_TTL, _MOVERS_INTRA_TTL,
                                    _cached, _session_fresh)
     cache = _CFG[market][1]
     # 시장-인지 신선도: KR=네이버(fetch_kr_highlow 1콜씩, 야후 무관) → **장중 30초**
     # (사용자 2026-06-15 '한국 신고저 네이버니 실시간'). JP/CN/HK=yfinance 유니버스
     # 스캔(heavy·수 분) → 장중 1h 유지. 장 밖 마지막 마감 이후 재스캔 0(전 시장 공통).
-    _intra = _MOVERS_INTRA_TTL if market == "KR" else _HL_INTRA_TTL
+    _intra = _MOVERS_INTRA_TTL if market == "KR" else _HL_US_INTRA_TTL if market == "EU" else _HL_INTRA_TTL      # 유럽은 미국과 같은 30분
     stale = _cached(cache, ttl=86400)
     stale_empty = stale is not None and not (stale.get("high") or stale.get("low"))
     if stale is not None:
