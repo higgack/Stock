@@ -623,10 +623,11 @@ class Chain:
             con.close()
         return out
 
-    def pull_numbers(self, con: sqlite3.Connection, own: sqlite3.Connection, *, now: datetime, get=revenue, until: float) -> int:
-        lo, n = (now - GAP).isoformat(), 0
+    def pull_numbers(self, con: sqlite3.Connection, own: sqlite3.Connection, *, now: datetime, get=revenue, until: float, gap: timedelta = GAP) -> int:
+        lo, n = (now - gap).isoformat(), 0
         have = dict(con.execute("SELECT tk, at FROM num"))
-        for co in {c.tk: c for _c, _q, _a, c in self.claims(own)} | self.BY_TK:
+        want = [*self.BY_TK, *(c.tk for _c, _q, _a, c in self.claims(own)), *(x["tk"] for x in self.contracts(own))]      # 공급계약 공시로 들어온 회사도 화면에 나온다
+        for co in dict.fromkeys(want):
             if co.endswith((".TW", ".TWO")) and co in self.BY_TK or have.get(co, "") > lo:
                 continue
             if time.time() > until:
@@ -641,6 +642,15 @@ class Chain:
                 con.execute("INSERT OR REPLACE INTO num VALUES(?,?,?,?,?,?,?,?)", (co, *row, now.isoformat(timespec="minutes")))
             n += 1
         return n
+
+    def fill_numbers(self, *, now: datetime, num=None, until: float) -> int:
+        """조사하는 날이 아니어도 매출이 비었거나 낡은 회사를 채운다(AI 0)."""
+        con, nc = self.connect(), self.num_connect()
+        try:
+            return self.pull_numbers(nc, con, now=now, get=num or revenue, until=until, gap=timedelta(days=6))
+        finally:
+            nc.close()
+            con.close()
 
     def sync(self, *, out=print, now: datetime | None = None, get=fetch, num=revenue, ask=None, items=None, budget_sec: float = 1500) -> None:
         now, t0, con = now or datetime.now(KST), time.time(), self.connect()

@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import sqlite3
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import NamedTuple
@@ -42,6 +43,8 @@ OLD = {
 }
 # 번호는 그대로인데 2022년에 담는 물건이 바뀐 품목 — 그 전과 바로 견주면 잘못 읽는다.
 MOVED = {
+    "8806": "22년 1월에 새로 생긴 번호입니다. 그 전에는 비행기 번호에 섞여 있어 잇지 않았습니다.",
+    "240411": "22년 1월에 새로 생긴 번호입니다. 그 전에는 다른 담배 제품과 섞여 있어 잇지 않았습니다.",
     "852990": "22년 1월부터 화면 모듈이 새 번호(8524)로 옮겨 가, 그 전보다 적게 잡힙니다.",
     "851779": "22년 1월에 새로 생긴 번호입니다. 옛 번호(8517.70)에는 휴대폰 화면과 부품이 섞여 있어 잇지 않았습니다.",
     "300215": "22년 1월부터 진단키트가 진단 시약(3822)으로 옮겨 가, 그 전보다 적게 잡힙니다.",
@@ -149,7 +152,7 @@ def memo(codes: list[tuple[str, str]], got: dict, *, path: Path | None = None) -
     return out
 
 
-def sync(codes: list[tuple[str, str]], *, path: Path | None = None, out=print) -> int:
+def sync(codes: list[tuple[str, str]], *, path: Path | None = None, out=print, budget_sec: float = 1500) -> int:
     """모자란 것만. 한 품목이 막혀도 나머지는 받는다. 못 받은 수를 돌려준다."""
     con = connect(path)
     try:
@@ -160,8 +163,11 @@ def sync(codes: list[tuple[str, str]], *, path: Path | None = None, out=print) -
         todo = [(s, h) for s, h in codes if not ef.fresh(con, "price_" + s, h, ym)]
     finally:
         con.close()
-    bad = 0
-    for s, h in todo:
+    bad, end = 0, time.time() + budget_sec
+    for i, (s, h) in enumerate(todo):
+        if time.time() > end:                                    # 유닛의 시간 상한 안에서 끝낸다 — 나머지는 다음 실행(하루 세 번)이 잇는다
+            out(f"단가: 시간 예산을 다 써 {len(todo) - i}개는 다음 실행이 이어서 받습니다")
+            break
         try:
             pull(s, h, ym, path=path)
         except ef.QuotaError as exc:

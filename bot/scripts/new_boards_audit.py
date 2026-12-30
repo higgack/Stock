@@ -12,10 +12,12 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections import deque
+from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable, NamedTuple
+
+from bot.claude_sub import limited
 
 KST = timezone(timedelta(hours=9))
 VER = 4
@@ -95,7 +97,9 @@ def exports(now):
         r = con.execute("SELECT v FROM meta WHERE k='checked'").fetchone()
         pre = list(dict.fromkeys(h for i in ef.ITEMS for h in i.hs))
         six = list(dict.fromkeys(h for i in ef.ITEMS for h in ef.region_hs6(con, i.hs)[0]))
-        got = {k: sum(ef.fresh(con, k, h, ym) for h in hs) / max(len(hs), 1) for k, hs in (("item", pre), ("country", pre), ("region", six))}
+        had = {(k, h) for k, h in con.execute("SELECT kind, hs FROM pull")}
+        new = sum(("item", h) not in had for h in pre)               # 목록에 새로 넣어 아직 첫 수집 전 — 멈춘 것과 가른다
+        got = {k: sum(ef.fresh(con, k, h, ym) for h in hs) / max(sum((k, h) in had for h in hs), 1) for k, hs in (("item", pre), ("country", pre), ("region", six))}
     finally:
         con.close()
     names = {"item": "품목", "country": "나라", "region": "지역"}
@@ -103,6 +107,16 @@ def exports(now):
     want = _back(now, 1 if now.day >= 18 else 2)                 # 확정치는 다음 달 15일
     if ym < want:
         bad.append(f"확정치가 {ym}에서 멈췄습니다({want}까지 나와 있을 때입니다)")
+    from trade import factory_sites as fs
+    sites, cos = fs.load(), fs.companies()
+    left = [n for n in cos if n not in sites]
+    if cos and len(left) > len(cos) * .3:
+        bad.append(f"공장 위치를 한 번도 못 읽은 회사가 {len(left)}/{len(cos)}곳입니다({', '.join(left[:3])} 등)")
+    if new:
+        bad += [f"품목 {new}/{len(pre)}개가 아직 첫 수집 전입니다"] if new > len(pre) * .5 else []
+        ym += f"(첫 수집 전 품목 {new}개)"
+    got["공장 위치"] = 1 - len(left) / len(cos) if cos else 0
+    names["공장 위치"] = "공장 위치"
     return _when(r[0]) if r else None, f"{ym} 확정치 · " + " · ".join(f"{names[k]} {v:.0%}" for k, v in got.items()), bad
 
 
@@ -145,6 +159,9 @@ def memory(now):
     return _when((page.get("d") or {}).get("at", "")) if page else None, f"판정 {d['verdict'] or '보류'} · 신호 {d['n']}/{d['of']}", bad
 
 
+NATION = {"KR": "한국", "US": "미국", "JP": "일본", "TW": "대만", "CN": "중국·홍콩", "EU": "유럽"}
+
+
 def _chain(feed: str, maps: Callable):
     def f(now):
         from bot import chain_map as cm
@@ -159,11 +176,14 @@ def _chain(feed: str, maps: Callable):
             finally:
                 con.close()
             d = c.payload(now)
-            n = sum(bool(x["num"] and x["num"][3] is not None) for x in d["cos"])
-            seen.append(f"{name}{n}/{len(d['cos'])}곳")
-            if n < len(d["cos"]) * .7:
-                bad.append(f"{name}회사 매출 전년비가 {n}/{len(d['cos'])}곳뿐입니다")
-            if "못했습니다" in scan:
+            own = [x for x in d["cos"] if x["t"] in c.BY_TK]           # 판정은 우리 목록의 회사로만 — 공시·소식으로 저절로 들어온 회사는 세기만 한다
+            ok = lambda xs: sum(bool(x["num"] and x["num"][3] is not None) for x in xs)      # noqa: E731
+            n = ok(own)
+            seen.append(f"{name}{n}/{len(own)}곳" + (f"(더해진 회사 {ok(d['cos']) - n}/{len(d['cos']) - len(own)}곳)" if len(d["cos"]) > len(own) else ""))
+            if n < len(own) * .7:
+                miss = Counter(x["m"] for x in own if not x["num"] or x["num"][3] is None)
+                bad.append(f"{name}회사 매출 전년비가 {n}/{len(own)}곳뿐입니다(없는 곳: {' · '.join(f'{NATION.get(k, k)} {v}' for k, v in miss.most_common())})")
+            if "못했습니다" in scan and not limited(scan):               # 한도는 날짜가 되면 풀리고 자동으로 다시 한다 — 아래 'Claude 구독' 줄이 한 번 말한다
                 bad.append(f"{name}{scan}")
         return _when(last(feed).replace(" ", "T")), "매출 전년비 " + " · ".join(seen), bad
     return f
@@ -195,7 +215,11 @@ def industry(now):
             if items:
                 n = sum(r[k] is not None for r in d["rows"]) if d else 0
                 info += f" {what.split()[-1]} {n}/{len(items)}개({d['ym'] if d else '없음'})"
-                if n < len(items) * .7 or d["ym"] < want:
+                wait = len([r for r in d["rows"] if not r.get("u")]) if d and k == "now" else 0       # 목록에 새로 넣어 아직 첫 수집 전인 품목
+                info += f" · 첫 수집 전 {wait}개" if wait else ""
+                if d is None and c.Y.margin and k == "now":
+                    continue                                       # 단가는 있는데 금액 품목은 아직 하나도 안 받음
+                if n < (len(items) - wait) * .7 or not d or d["ym"] < want:
                     bad.append(f"{c.T.title} {what}이 {n}개·{d['ym'] if d else '없음'}까지뿐입니다({want}까지 나와 있을 때입니다)")
     return at, info, bad
 
@@ -363,8 +387,19 @@ def timer(unit: str, facts=None) -> tuple[str, str]:
     if (f.get("t_LastTriggerUSec") or "n/a") in ("n/a", "0"):
         return "new", f"첫 실행 전(다음 {nxt})"
     if service_failed(f):
-        return "bad", f"마지막 실행이 실패로 끝났습니다({f.get('s_Result')}·종료 {f.get('s_ExecMainStatus')}) — journalctl -u {unit} -n 60 --no-pager"
+        return "bad", f"마지막 실행이 실패로 끝났습니다({f.get('s_Result')}·종료 {f.get('s_ExecMainStatus')}) — {last_error(unit)}journalctl -u {unit} -n 60 --no-pager"
     return "ok", f"다음 실행 {nxt}"
+
+
+def last_error(unit: str) -> str:
+    """저널에서 읽은 실패 사유 한 줄(비밀값은 가린다). 못 읽으면 빈 글."""
+    from bot.daily_kr_flow import error_lines, journal_tail
+    try:
+        lines, _why, _kind = journal_tail(f"{unit}.service", 80)
+        own = [x for x in lines if "systemd[" not in x]
+        return f"저널: {error_lines(own, 2)[-1].split(': ', 1)[-1][:220]} · " if own else ""
+    except Exception:                                            # noqa: BLE001 — 사유를 못 읽어도 실패는 말한다
+        return ""
 
 
 def judge(b: Board, now: datetime, *, facts=None, page=None) -> tuple[str, str]:
@@ -413,6 +448,9 @@ def claude_line(now_ts: float | None = None) -> tuple[str, str]:
     ok = sum(bool(r.get("ok")) for r in rows)
     if not rows:
         return "❓", "Claude 구독 — 연결돼 있습니다 · 최근 이틀 호출 없음"
+    till = next((t for r in reversed(rows) if (t := cs.limited(r.get("why") or ""))), "")
+    if till and not rows[-1].get("ok"):
+        return "❌", f"Claude 구독 — 주간 한도가 찼습니다(풀리는 때 {till}). 그때까지 요약·질문은 Gemini(유료)가 대신하고, 산업분석의 새 소식 찾기는 쉬었다가 저절로 다시 합니다 · 최근 이틀 {len(rows)}번 가운데 {ok}번 성공 · 많이 쓴 작업: " + " / ".join(x.split(" · 입력")[0] for x in cs.usage_lines(7)[:3])
     return ("✅" if ok * 2 >= len(rows) else "❌"), f"Claude 구독 — 최근 이틀 {len(rows)}번 가운데 {ok}번 성공" + ("" if ok * 2 >= len(rows) else " (나머지는 Gemini 가 대신했습니다 — 유료)")
 
 

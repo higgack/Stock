@@ -232,7 +232,7 @@ def sync(out=print, *, budget_sec: float = 900, get=fetch) -> int:
     if not codes:
         out("공장 위치: KRX 상장 목록이 없어 건너뜁니다")
         return 0
-    todo = [n for n in codes if _due(have.get(n), now)]
+    todo = sorted((n for n in codes if _due(have.get(n), now)), key=lambda n: n in have)      # 한 번도 안 읽은 회사부터
     out(f"공장 위치: 회사 {len(codes)}곳 중 받을 것 {len(todo)}곳")
     n = 0
     for name in todo:

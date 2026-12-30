@@ -80,7 +80,7 @@ GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary
 <li>처음 여는 회사는 공시 원본을 받느라 5~30초 걸립니다. 12시간 동안은 바로 나옵니다.</li></ul></details>"""
 
 JS = r"""
-(function(){var MAX=/*MAX*/,SETS=/*SETS*/,ROWS=/*ROWS*/,LINES=/*LINES*/,$=function(i){return document.getElementById(i)},C=[],P={},F={r:'1y',k:'q',m:'rev100'},R={'1y':'1년','3y':'3년','5y':'5년'},DAY=864e5,HV={},gen=0,FAV=null;
+(function(){var MAX=/*MAX*/,SETS=/*SETS*/,ROWS=/*ROWS*/,LINES=/*LINES*/,$=function(i){return document.getElementById(i)},C=[],P={},F={r:'1y',k:'q',m:'rev100'},R={'3mo':'3개월','6mo':'6개월','1y':'1년','3y':'3년','5y':'5년'},DAY=864e5,HV={},gen=0,FAV=null;
  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
  function col(c){return 'var(--c'+c.i+')'}
  function sg(v,d){if(v==null)return '—';var x=+v.toFixed(d==null?1:d);return '<span class="'+(x>0?'up':x<0?'down':'')+'">'+(x>0?'+':'')+(x||0).toLocaleString('en-US',{minimumFractionDigits:d==null?1:d,maximumFractionDigits:d==null?1:d})+'%</span>'}
@@ -96,7 +96,7 @@ JS = r"""
  function add(t,quiet){t=t.toUpperCase();if(C.some(function(c){return c.t===t})){msg('이미 들어 있습니다: '+t);return}if(C.length>=MAX){msg(MAX+'곳까지 견줄 수 있습니다. 하나를 빼고 넣어 주십시오.');return}
   var c={t:t,i:slot(),d:null,err:''};C.push(c);if(!quiet)msg('');load(c);save();draw()}
  function load(c){c.err='';fetch('api/compare?ticker='+encodeURIComponent(c.t),{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(j.ok)c.d=j;else c.err=j.error||(j.note||[]).join(' · ')||'자료를 받지 못했습니다';if(C.indexOf(c)>=0)draw()}).catch(function(){c.err='서버가 답하지 않았습니다';if(C.indexOf(c)>=0)draw()});px(c)}
- function px(c){var k=c.t+F.r,r=F.r;if(P[k])return;P[k]={w:1};fetch('api/chart?ticker='+encodeURIComponent(c.t)+'&interval='+(r==='1y'?'1d':'1wk')+'&range='+r+'&lite=1').then(function(x){return x.json()}).then(function(j){var a=j.ok&&j.chart&&j.chart.close?j.chart.close.map(function(v,i){return [Date.parse(j.chart.times[i]),v]}).filter(function(p){return p[1]!=null&&p[0]===p[0]}):[];P[k]={a:a};price()}).catch(function(){P[k]={a:[]};price()})}
+ function px(c){var k=c.t+F.r,r=F.r;if(P[k])return;P[k]={w:1};fetch('api/chart?ticker='+encodeURIComponent(c.t)+'&interval='+(r==='3y'||r==='5y'?'1wk':'1d')+'&range='+r+'&lite=1').then(function(x){return x.json()}).then(function(j){var a=j.ok&&j.chart&&j.chart.close?j.chart.close.map(function(v,i){return [Date.parse(j.chart.times[i]),v]}).filter(function(p){return p[1]!=null&&p[0]===p[0]}):[];P[k]={a:a};price()}).catch(function(){P[k]={a:[]};price()})}
  function msg(s){$('msg').textContent=s}
  function nm(c){return c.d?c.d.name.replace(/,?\s+(Inc|Corp|Corporation|Company|Co|Ltd|Limited|plc|N\.V|Incorporated|Holdings?)\b\.?.*$/i,''):c.t}
  function chips(){$('cos').innerHTML=C.map(function(c){return '<span class="co"><i class="dot" style="background:'+col(c)+'"></i><b>'+esc(nm(c))+'</b><small>'+esc(c.t)+'</small><button type="button" data-x="'+esc(c.t)+'" aria-label="'+esc(nm(c))+' 빼기">×</button></span>'}).join('')}
@@ -136,7 +136,7 @@ JS = r"""
  function price(){var S=C.map(function(c){return {n:nm(c),t:c.t,c:col(c),a:(P[c.t+F.r]||{}).a}}),wait=C.some(function(c){return !(P[c.t+F.r]||{}).a}),ok=S.filter(function(s){return s.a&&s.a.length>5});
   var from=Math.max.apply(null,ok.map(function(s){return s.a[0][0]})),late=ok.filter(function(s){return s.a[0][0]===from})[0],first=Math.min.apply(null,ok.map(function(s){return s.a[0][0]}));
   ok.forEach(function(s){var a=s.a.filter(function(p){return p[0]>=from}),z=a[0]&&a[0][1];s.p=z?a.map(function(p){return [p[0],p[1]/z*100]}):[]});
-  $('pxs').innerHTML=seg('r',['1y','3y','5y'].map(function(k){return [k,R[k]]}));lines('px',ok,'n',C.length?(wait?'주가를 받는 중…':'주가를 받지 못했습니다.'):'');
+  $('pxs').innerHTML=seg('r',['3mo','6mo','1y','3y','5y'].map(function(k){return [k,R[k]]}));lines('px',ok,'n',C.length?(wait?'주가를 받는 중…':'주가를 받지 못했습니다.'):'');
   var miss=S.filter(function(s){return s.a&&s.a.length<=5}).map(function(s){return s.n});$('pxn').textContent=(ok.length?'처음보다 몇 % 올랐나 · 세로 간격은 비율(두 배가 되면 어디서나 같은 높이)':'')+(ok.length>1&&from-first>40*DAY?' · '+late.n+' 자료가 시작된 '+new Date(from).toISOString().slice(0,7)+'부터':'')+(miss.length?' · 주가를 못 받은 곳: '+miss.join(', '):'')}
  function hist(d){var A=d[F.k==='q'?'q':'a'],m=F.m,k=d.krw;function pv(i,x){for(var j=i-1;j>=0;j--){var g=(Date.parse(x.end)-Date.parse(A[j].end))/DAY;if(g>=350&&g<=380)return A[j]}return null}
   var o=A.map(function(x,i){var v=x.v,r=v.rev,y=null;if(m==='rev'||m==='op'||m==='fcf')y=v[m]==null||!k?null:v[m]*k;else if(m==='rev100')y=r;else if(m==='g'){var p=pv(i,x);y=r!=null&&p&&p.v.rev>0?(r/p.v.rev-1)*100:null}

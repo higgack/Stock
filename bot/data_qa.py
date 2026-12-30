@@ -635,7 +635,15 @@ def answer(qid: str, q: str) -> dict:
     return patch
 
 
-def row_html(r: dict, first: bool) -> str:
+def fee(r: dict) -> str:
+    """제목 줄에 적는 요금 — 끝난 질문만. Claude 구독으로 답했으면 0원."""
+    if r["status"] == "running" or "cost_usd" not in r:
+        return ""
+    usd = r["cost_usd"] or 0
+    return f" · 약 {usd * 1450:,.0f}원" if usd else " · 0원(구독)" if r["status"] == "done" else ""
+
+
+def row_html(r: dict) -> str:
     e = html.escape
     at = f"{r['at'][5:16].replace('T', ' ')}"
     rm = f"<button type='button' class='del' data-del='{e(r['id'])}' aria-label='이 질문 지우기'>지우기</button>"
@@ -659,9 +667,9 @@ def row_html(r: dict, first: bool) -> str:
         usd = r.get("cost_usd") or 0
         took = f" · 자료 찾기 {r['find_sec']:.0f}초" if r.get("find_sec") else ""
         body += f"<p class='note'>{e(r.get('engine') or '')}{f' · 요금 약 {usd * 1450:,.0f}원' if usd else ''}{took}{' · 못 쓴 자료: ' + e(', '.join(r['bad'])) if r.get('bad') else ''}</p>"
-    return f"<details class='qa' data-id='{e(r['id'])}'{' open' if first else ''}><summary>{e(r['q'])}<small>{at}{' · ' + tag if tag else ''}</small></summary>{body}{rm}</details>"
+    return f"<details class='qa' data-id='{e(r['id'])}'><summary>{e(r['q'])}<small>{at}{' · ' + tag if tag else ''}{fee(r)}</small></summary>{body}{rm}</details>"
 
 
 def api_list() -> dict:
     rows = load()
-    return {"ok": True, "running": sum(r.get("status") == "running" and not stale(r) for r in rows), "html": "".join(row_html(r, i == 0) for i, r in enumerate(rows)), "n": len(rows)}
+    return {"ok": True, "running": sum(r.get("status") == "running" and not stale(r) for r in rows), "html": "".join(row_html(r) for r in rows), "n": len(rows)}

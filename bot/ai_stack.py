@@ -16,7 +16,7 @@ import statistics
 import time
 from datetime import datetime, timedelta
 
-from bot.ai_layers import BY_NO, CAPEX, LAYERS
+from bot.ai_layers import BY_NO, CAPEX, CAPEX_ABROAD, LAYERS
 from bot.chain_map import GAP, KST, RANK, STAGES, Chain, _meta, digest_all          # noqa: F401 — STAGES 는 화면이 쓴다
 from bot.period import mostly
 
@@ -35,14 +35,38 @@ def capex_of(tk: str) -> list[list]:
     return s
 
 
-def pull_capex(con: sqlite3.Connection, *, now: datetime, get=capex_of) -> int:
+def capex_abroad(tk: str) -> dict:
+    """{"k": "q"|"a", "s": [[끝난 날, 설비투자]], "cur": 통화, "fx": 1달러당 그 통화} — 분기를 공개하지 않으면 한 해 값으로."""
+    from bot.compare import krw_per
+    from bot.longfin import get
+    t = get(tk)
+    k, s = next(((k, s) for k in ("q", "a") if len(s := [[x["end"], x["v"]["capex"]] for x in t[k] if x["v"].get("capex")]) and _ago(s)), ("", []))
+    if not s:
+        k, s = next(((k, s) for k in ("q", "a") if (s := [[x["end"], x["v"]["capex"]] for x in t[k] if x["v"].get("capex")])), ("", []))
+    if not s:
+        raise LookupError("설비투자 없음")
+    usd, own = krw_per("USD"), krw_per(t["cur"])
+    if not usd or not own:
+        raise LookupError(f"환율 없음({t['cur']})")
+    return {"k": k, "s": s, "cur": t["cur"], "fx": usd / own}
+
+
+def _ago(s: list[list]) -> float | None:
+    """마지막 값의 한 해 전 같은 기간 값."""
+    from datetime import date
+    e = date.fromisoformat(s[-1][0])
+    return next((x for d, x in s if 350 <= (e - date.fromisoformat(d)).days <= 380), None)
+
+
+def pull_capex(con: sqlite3.Connection, *, now: datetime, get=capex_of, abroad=None) -> int:
     n = 0
-    for tk, _name in CAPEX:
+    far = {tk for _g, xs in CAPEX_ABROAD for tk, _n in xs} if abroad else set()
+    for tk in (*(t for t, _n in CAPEX), *far):
         r = con.execute("SELECT at FROM capex WHERE tk=?", (tk,)).fetchone()
         if r and r[0] > (now - GAP).isoformat():
             continue
         try:
-            js = json.dumps(get(tk))
+            js = json.dumps((abroad if tk in far else get)(tk))
         except Exception as exc:                                 # noqa: BLE001 — 한 회사가 나머지를 막지 않게
             log.info("ai_stack: %s 설비투자 못 받음 — %s", tk, exc)
             continue
@@ -67,7 +91,23 @@ def capex(con: sqlite3.Connection) -> dict:
         rows.append({"t": tk, "n": name, "e": e[:7], "v": v, "y": pct(v, old)})
         if old:
             a, b = a + v, b + old
-    return {"rows": rows, "sum": a or None, "y": pct(a, b) if b else None, "n": sum(r["y"] is not None for r in rows)}
+    return {"rows": rows, "sum": a or None, "y": pct(a, b) if b else None, "n": sum(r["y"] is not None for r in rows), "abroad": [_abroad(g, xs, have) for g, xs in CAPEX_ABROAD]}
+
+
+def _abroad(group: str, xs, have: dict[str, str]) -> dict:
+    """나라 묶음 하나 — 금액은 오늘 환율의 달러, 전년비는 그 나라 돈. 분기 값이 있는 회사끼리만 더한다."""
+    from bot.consumer_growth import pct
+    rows, miss, a, b = [], [], 0.0, 0.0
+    for tk, name in xs:
+        d = json.loads(have.get(tk) or "{}")
+        if not d:
+            miss.append(name)
+            continue
+        (e, v), old = d["s"][-1], _ago(d["s"])
+        rows.append({"t": tk, "n": name, "e": e[:7], "v": v / d["fx"], "y": pct(v, old), "k": d["k"]})
+        if old and d["k"] == "q":
+            a, b = a + v / d["fx"], b + old / d["fx"]
+    return {"g": group, "rows": rows, "miss": miss, "sum": a or None, "y": pct(a, b) if b else None, "n": sum(r["y"] is not None and r["k"] == "q" for r in rows)}
 
 
 # ── 층 비교 ──────────────────────────────────────────────────────────
@@ -139,7 +179,7 @@ def sync(*, out=print, now: datetime | None = None, redraw=lambda: None, ask=Non
         redraw()
     con = CHAINS[1].num_connect()
     try:
-        out(f"설비투자 {pull_capex(con, now=now, get=cap)}곳 · 전체 {time.time() - t0:.0f}초")
+        out(f"설비투자 {pull_capex(con, now=now, get=cap, abroad=capex_abroad if cap is capex_of else None)}곳 · 전체 {time.time() - t0:.0f}초")
     finally:
         con.close()
 

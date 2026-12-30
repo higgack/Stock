@@ -43,6 +43,8 @@ def _note(label: str, model: str, d: dict, sec: float) -> None:
         n = {k: int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens")}
         row = {"ts": round(time.time()), "label": label or "기타", "model": model, "in": n["input_tokens"] + n["cache_creation_input_tokens"],
                "cached": n["cache_read_input_tokens"], "out": n["output_tokens"], "sec": round(sec), "ok": not d.get("is_error"), "known": bool(u)}
+        if d.get("is_error"):
+            row["why"] = str(d.get("result") or "")[:160]
         p = _ledger()
         p.parent.mkdir(parents=True, exist_ok=True)
         with p.open("a", encoding="utf-8") as f:
@@ -70,6 +72,14 @@ def usage_lines(days: float = 7, prefix: str = "") -> list[str]:
             continue
     return [f"{lb} · {m.capitalize()} {n}번 · 입력 {i:,} · 출력 {o:,} · 다시 읽은 입력 {c:,} 토큰" + (f" ({u}번은 토큰을 알 수 없음)" if u else "")
             for (lb, m), (n, i, c, o, u) in sorted(tot.items(), key=lambda kv: -(kv[1][1] + 5 * kv[1][3]))]
+
+
+def limited(why: str) -> str:
+    """구독 한도가 찬 답이면 언제 풀리는지("Dec 30, 5pm (Asia/Seoul)"), 아니면 빈 문자열. 시각을 안 적은 답은 '알 수 없음'."""
+    if not re.search(r"hit your .{0,20}limit|usage limit reached", why or "", re.I):
+        return ""
+    m = re.search(r"resets?\s+(?:at\s+)?([^·(]{2,40}?(?:\s*\([\w/ ]+\))?)\s*(?:$|[·(])", why, re.I)
+    return m[1].strip() if m else "알 수 없음"
 
 
 def binary() -> str | None:

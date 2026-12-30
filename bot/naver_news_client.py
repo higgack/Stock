@@ -4,8 +4,11 @@ Why this exists: Alpha Vantage and yfinance's news fields cover US
 listings well but barely touch KR. Without a Korean news source the
 news + sentiment analysts hit empty-data and either silent-degrade
 to "data not found" sentences or fall through to the fail-fast
-guard. Naver fills the gap — 25,000 free calls/day is far beyond
-what a single-user bot needs.
+guard. Naver fills the gap.
+
+⚠️ 2027-01-25 16:00 KST 부터 네이버가 검색 API 를 줄인다(2026-12-24 공지): 하루 5,000회 · 초당 20회 ·
+한 번에 20건(display) · 시작 위치 181까지(start) · **최신순(sort=date) 없음**. 그 뒤로는 정확도순으로
+세 쪽(60건)을 받아 날짜로 거르고 우리가 최신순으로 줄 세운다. 그 전에 400(SE04)이 와도 같은 길로 간다.
 
 Auth: two env vars NAVER_CLIENT_ID + NAVER_CLIENT_SECRET set in
 ~/stock/.env. Missing keys ⇒ the module silently returns None and
@@ -23,7 +26,7 @@ import logging
 import os
 import re
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -35,6 +38,9 @@ _CACHE_DIR = Path.home() / ".tradingagents" / "cache" / "naver_news"
 _CACHE_TTL_HOURS = 4
 _API_URL = "https://openapi.naver.com/v1/search/news.json"
 _TIMEOUT = 10
+_KST = timezone(timedelta(hours=9))
+SIM_FROM = datetime(2027, 1, 25, 16, 0, tzinfo=_KST)      # 이때부터 최신순이 없다
+PAGE, PAGES = 20, 3
 
 # Naver returns titles / descriptions with <b>...</b> highlight tags
 # around query matches plus HTML entities — strip both before the LLM
@@ -117,6 +123,48 @@ def _source_label(link: str) -> str:
     return netloc
 
 
+def by_date(now: datetime | None = None) -> bool:
+    """네이버가 최신순으로 주는 때인가."""
+    return (now or datetime.now(_KST)) < SIM_FROM
+
+
+def search(query: str, n: int, *, client_id: str, client_secret: str, now: datetime | None = None) -> list[dict]:
+    """검색 결과 원문. 최신순이 되면 `n` 건 한 번, 안 되면 정확도순 세 쪽. 첫 쪽 실패는 예외, 뒤 쪽 실패는 받은 데까지."""
+    def ask(**kw):
+        r = requests.get(_API_URL, params={"query": query, **kw}, timeout=_TIMEOUT,
+                         headers={"X-Naver-Client-Id": client_id, "X-Naver-Client-Secret": client_secret})
+        if getattr(r, "status_code", 200) == 400 and kw["sort"] == "date":
+            return None
+        r.raise_for_status()
+        return r.json().get("items") or []
+    if by_date(now):
+        got = ask(display=min(n, 100), start=1, sort="date")
+        if got is not None:
+            return got
+        log.warning("naver: 최신순 요청이 거절돼 정확도순으로 받습니다")
+    out: list[dict] = []
+    for i in range(PAGES):
+        try:
+            got = ask(display=PAGE, start=1 + i * PAGE, sort="sim")
+        except Exception as exc:                               # noqa: BLE001
+            if not i:
+                raise
+            log.warning("naver: %r %d쪽을 못 받아 앞쪽만 씁니다: %s", query, i + 1, type(exc).__name__)
+            break
+        out += got
+        if len(got) < PAGE:
+            break
+        time.sleep(0.06)                                       # 초당 20회 상한
+    return out
+
+
+def _when(it: dict) -> float:
+    try:
+        return datetime.strptime(it["pubDate"], "%a, %d %b %Y %H:%M:%S %z").timestamp()
+    except (KeyError, TypeError, ValueError):
+        return 0.0
+
+
 def fetch_news(query: str, days_back: int = 28, max_items: int = 10) -> Optional[list[dict]]:
     """Naver News search for `query`, sorted newest-first.
 
@@ -159,27 +207,12 @@ def fetch_news(query: str, days_back: int = 28, max_items: int = 10) -> Optional
             log.warning("naver: cache read failed: %s", exc)
 
     try:
-        resp = requests.get(
-            _API_URL,
-            params={
-                "query": query,
-                "display": min(max_items * 2, 100),  # over-fetch to allow date filter
-                "start": 1,
-                "sort": "date",
-            },
-            headers={
-                "X-Naver-Client-Id": client_id,
-                "X-Naver-Client-Secret": client_secret,
-            },
-            timeout=_TIMEOUT,
-        )
-        resp.raise_for_status()
-        payload = resp.json()
+        # over-fetch to allow date filter
+        items = sorted(search(query, max_items * 2, client_id=client_id, client_secret=client_secret), key=_when, reverse=True)
     except Exception as exc:
         log.warning("naver: fetch failed for %r: %s", query, exc)
         return None
 
-    items = payload.get("items") or []
     cutoff = datetime.now() - timedelta(days=days_back)
     out: list[dict] = []
     for it in items:

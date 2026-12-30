@@ -54,7 +54,7 @@ def test_every_industry_list_is_complete():
         assert {p.tk for p in y.plants if p.tk} <= set(cos) and set(y.says) == {"sales", "order", "test"} and set(y.labels) == {"sales", "order", "test", "plan", ""}
         if y.margin:
             assert {p.part for p in y.margin.items} <= parts and len({p.key for p in y.margin.items}) == len(y.margin.items)
-        assert {p.part for p in y.exports} <= parts and len({p.key for p in y.exports}) == len(y.exports) and (bool(y.margin) + bool(y.exports) + bool(y.no_export)) == 1 and (not y.net or bool(y.no_export))
+        assert {p.part for p in y.exports} <= parts and len({p.key for p in y.exports}) == len(y.exports) and bool(y.margin or y.exports) != bool(y.no_export) and not {p.key for p in y.exports} & {p.key for p in (y.margin.items if y.margin else ())} and (not y.net or bool(y.no_export))
         assert all(len({c.startswith('<') for c in p.codes}) == 1 for p in y.exports)              # 한 줄에 수출과 수입을 섞지 않는다
         assert t.emoji + ' ' + t.title not in SOON
 
@@ -439,7 +439,7 @@ def test_the_export_page_draws_and_switches(auto):
     assert "<h2>내연기관차</h2>" in a and "품목별 수출</button>" in a and "제품 마진" not in a and a.count('class="pxs"') == 60 and 'class="pxl" d="M' in a and "NaN" not in a and a.count("data-x=") == len(AU.exports)
     assert "전기차 수입" in imp and "월 수입액" in imp and "수입 <b>" in imp and whole.count('class="pxs"') == 143 and "15년 1월" in move
     assert "새로 짓거나 바꾸는 공장" in cap and "만대/년" in cap and "+20" in cap and "국내 설비" not in cap
-    assert "이 분야 품목의 수출" in bat and bat.count("data-x=") == 2
+    assert "이 분야 품목의 수출" in bat and bat.count("data-x=") == sum(p.part == "bat" for p in AU.exports)
     for h in (a, bat):                                            # 언제 숫자인지(사용자 2026-12-27) — 전체 표와 분야 안 표 둘 다
         assert "26년 9~11월 합계를 25년 9~11월과 비교" in h and "전년비<small>25년 9~11월 대비" in h and "금액(백만$)<small>26년 9~11월 합계" in h
     assert "물량</b>(무게)" in html and "나프타" not in html.split("<script>")[0]

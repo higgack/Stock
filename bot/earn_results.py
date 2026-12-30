@@ -292,6 +292,63 @@ def sync_due(con, today: date, *, month=None, kr=_kr_soon) -> tuple[int, int]:
 
 
 # ── 일본·홍콩·대만·중국 ───────────────────────────────────────────────
+def asia_names() -> dict[str, str]:
+    """일본·대만·중국·홍콩 회사의 한글 이름 — 우리 산업·AI·휴머노이드 목록에서."""
+    from bot.ai_layers import LAYERS
+    from bot.humanoid_catalog import COS
+    from bot.industry_catalog import industries
+    return {co.tk: co.name for cos in (COS, *(y.topic.cos for y in (*LAYERS, *industries()))) for co in cos if co.tk.rpartition(".")[2] in ("T", "TW", "TWO", "SS", "SZ", "HK")}
+
+
+def asia_label(rs: list[dict]) -> None:
+    """이름 칸이 종목코드 그대로인 아시아 행에 이름을 붙인다 — 우리 목록의 한글, 다른 보드가 저장해 둔 한글, 영문 순. 외부 호출 없음."""
+    left = [r for r in rs if r["m"] in ASIA.values() and (not r["name"] or r["name"] == r["tk"])]
+    if not left:
+        return
+    try:
+        from bot.chart_translate import translate_names_kr
+        from bot.finviz_client import _fetch_display_names
+        own, tks = asia_names(), [r["tk"] for r in left]
+        en = _fetch_display_names(tks, allow_slow=False)
+        ko = translate_names_kr([(t, en.get(t) or t) for t in tks], cache_only=True) or {}
+        for r in left:
+            r["name"] = own.get(r["tk"]) or ko.get(r["tk"]) or en.get(r["tk"]) or r["tk"]
+    except Exception as exc:                                     # noqa: BLE001 — 이름을 못 붙여도 결과는 보인다
+        log.warning("earn_results: 아시아 이름을 못 붙임 — %s", exc)
+
+
+def sync_asia_back(con, today: date, *, universe=None, table=None, paused=None, names=None, now: float | None = None) -> tuple[int, int]:
+    """이미 지나간 발표 채우기 — 달력은 앞으로의 날만 줘서 처음 켠 때 비어 있다. 회사마다 한 달에 한 번 실적표를 본다. (담은 수, 아직 안 본 회사)."""
+    now, table = now or time.time(), table or _asia_table
+    if paused is None:
+        from bot.finviz_client import yf_paused as paused
+    if universe is None:
+        from bot.market_overview import _intl_earnings_universe as uni
+        universe = {t: m for mk, m in ASIA.items() for t, _n in uni(mk)}
+        universe |= {t: {"T": "jp", "HK": "hk", "TW": "tw", "TWO": "tw"}.get(t.rpartition(".")[2], "cn") for t in asia_names()}
+    seen = {r["tk"]: r["at"] for r in con.execute("SELECT tk, at FROM asked WHERE d='back'")}
+    todo, n = [t for t in universe if now - seen.get(t, 0) > 30 * 86400], 0
+    lo, got = (today - timedelta(days=BACK)).isoformat(), []
+    for t in [] if paused() else todo[:ASIA_MAX]:
+        try:
+            xs = table(t)
+        except Exception as exc:                                 # noqa: BLE001 — 한 종목이 나머지를 막지 않게
+            log.info("earn_results: %s 야후 실적표 실패(%s)", t, type(exc).__name__)
+            continue
+        con.execute("INSERT OR REPLACE INTO asked VALUES(?,?,?,?)", (t, "back", now, len(xs)))
+        for x in xs:
+            if x["a"] is not None and lo <= x["d"] <= today.isoformat():
+                put(con, {"m": universe[t], "tk": t, "d": x["d"], "name": "", "hour": "", "per": "", "eps_e": x["e"], "eps_a": x["a"], "src": "야후"})
+                got.append(t)
+                n += 1
+    con.commit()
+    if got:
+        if names is None:
+            from bot.finviz_client import _fetch_display_names as names
+        names(sorted(set(got)))                                  # 영문 이름을 저장해 둔다(화면은 저장분만 읽는다)
+    return n, max(0, len(todo) - ASIA_MAX)
+
+
 def _asia_table(tk: str) -> list[dict]:
     import yfinance as yf
     ed = yf.Ticker(tk).earnings_dates
@@ -477,6 +534,7 @@ def rows(con, since: str) -> list[dict]:
     for r in con.execute("SELECT * FROM rep WHERE d>=? ORDER BY d DESC, coalesce(rev_e, 0) DESC, tk", (since,)):
         v, g = judge(r)
         out.append({**{k: r[k] for k in r.keys() if k != "tries"}, "v": v, "g": g, "x": react(r)})
+    asia_label(out)
     return out
 
 
@@ -518,6 +576,7 @@ def card(tk: str, d: str = "", *, fin=None) -> dict:
             for r in con.execute("SELECT * FROM rep WHERE m=? AND tk IN (?,?) ORDER BY d DESC LIMIT 8", (m, *keys)):
                 v, g = judge(r)
                 hist.append({**{k: r[k] for k in r.keys() if k != "tries"}, "v": v, "g": g, "x": react(r)})
+    asia_label(hist)
     top = next((h for h in hist if h["d"] == d), hist[0] if hist else None)
     out = {"ok": True, "m": m, "tk": tk, "r": top, "hist": [h for h in hist if h is not top], "q": [], "cur": "", "why": ""}
     full = tk
@@ -547,7 +606,7 @@ def sync(now: datetime | None = None, out=print) -> int:
     now = now or datetime.now(KST)
     today, notes, bad = now.astimezone(KST).date(), {}, 0
     with closing(connect()) as con:
-        for name, f in (("us", lambda: sync_us(con, today)), ("due", lambda: sync_due(con, today)), ("kr", lambda: sync_kr(con, today)), ("asia", lambda: sync_asia(con, today)), ("px", lambda: sync_px(con, now))):
+        for name, f in (("us", lambda: sync_us(con, today)), ("due", lambda: sync_due(con, today)), ("kr", lambda: sync_kr(con, today)), ("asia", lambda: sync_asia(con, today)), ("back", lambda: sync_asia_back(con, today)), ("px", lambda: sync_px(con, now))):
             try:
                 got = f()
             except Exception as exc:                             # noqa: BLE001 — 한 시장의 고장이 나머지를 막지 않게
@@ -567,6 +626,9 @@ def sync(now: datetime | None = None, out=print) -> int:
                 notes["kr"] = f"공시 {got[2]:,}건은 다음 실행에서 받습니다" if got[2] else ""
             elif name == "asia":
                 out(f"🌏 아시아 {got[0]}건 · 결과를 기다리는 것 {got[1]}건")
+            elif name == "back":
+                out(f"🌏 아시아 지난 발표 {got[0]}건 채움 · 아직 안 본 회사 {got[1]}곳")
+                notes["asia"] = f"지난 발표를 처음 모으는 중입니다 — 아직 안 본 회사 {got[1]}곳" if got[1] else ""
             else:
                 out(f"📈 주가 반응 {got[0]:,}건 채움 · 남은 것 {got[1]:,}건{' — ' + got[2] if got[2] else ''}")
                 notes["px"] = got[2]

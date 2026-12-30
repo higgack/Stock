@@ -321,7 +321,8 @@ def test_the_tab_finds_the_day_behind_and_keeps_it(con, monkeypatch):
 
 
 def test_a_missing_day_is_asked_again_only_when_it_may_change():
-    now = datetime(2026, 12, 26, tzinfo=c.KST).timestamp()
+    now = datetime(2027, 1, 5, tzinfo=c.KST).timestamp()
     h = {"day": "", "retry": 0, "at": now - 86400}
+    assert c.day_due(h | {"at": c.RULE_AT - 86400}, "2025-09-30", now)      # 옛 규칙으로 못 찾은 것은 새 규칙으로 한 번 더
     assert c.day_due({}, "2020-03-31", now) and c.day_due(h, "2026-09-30", now) and not c.day_due(h, "2025-09-30", now)
     assert c.day_due(h | {"retry": 1}, "2025-09-30", now) and not c.day_due(h | {"at": now}, "2026-09-30", now) and not c.day_due(h | {"day": "x"}, "2026-09-30", now)

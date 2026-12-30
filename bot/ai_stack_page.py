@@ -61,6 +61,24 @@ def _verdict(rows: list[dict]) -> str:
     return s
 
 
+def _far(groups: list[dict]) -> str:
+    """미국 밖의 설비투자 — 통화와 공시 주기가 달라 위 합계에 섞지 않는다."""
+    body = ""
+    for g in groups:
+        s = f"분기 전년비를 낼 수 있는 {g['n']}곳 합계 {g['sum'] / 1e8:,.0f}억 달러, {_p(g['y'])}" if g["n"] > 1 else ""
+        body += f"<tr><td class='l' colspan='3'><b>{e(g['g'])}</b>{'<small>' + s + '</small>' if s else ''}{'<small>아직 받지 못한 곳: ' + e(' · '.join(g['miss'])) + '</small>' if g['miss'] else ''}</td></tr>"
+        for x in g["rows"]:
+            yr = x["k"] == "a"
+            when, was = (f"{_ym(x['e'])} 끝난 한 해", "그 앞 한 해 대비") if yr else (span(x["e"]), f"{span(x['e'], 1)} 대비")
+            body += f"<tr><td class='nm'><b>{e(x['n'])}</b><small>{e(x['t'])}</small></td><td>{x['v'] / 1e8:,.0f}억 달러<small>{when}</small></td><td>{_p(x['y'])}<small>{was}</small></td></tr>"
+    return (f"<div class='card'><div class='hd'><h2>미국 밖 설비투자</h2><small class='flat'>중국 · 한국 · 유럽</small></div><div class='scroll'><table><thead><tr><th>회사</th><th>최근 분기</th><th>전년비</th></tr></thead><tbody>{body}</tbody></table></div>"
+            "<p class='note'>금액은 오늘 환율로 바꾼 달러, 전년비는 그 나라 돈 기준입니다. 분기 현금흐름을 공개하지 않는 회사는 한 해 값을 적습니다. 바이트댄스는 비상장이라 공시가 없습니다.</p></div>") if body else ""
+
+
+def _ym(m: str) -> str:
+    return f"{m[2:4]}년 {int(m[5:])}월"
+
+
 def render(d: dict) -> str:
     rows = sorted(d["rows"], key=lambda r: -r["no"])             # 5층이 위
     top = max((r["all"]["med"] or 0 for r in rows), default=0)
@@ -75,6 +93,7 @@ def render(d: dict) -> str:
     cap = "".join(f"<tr><td class='nm'><b>{e(x['n'])}</b><small>{e(x['t'])}</small></td><td>{x['v'] / 1e8:,.0f}억 달러<small>{span(x['e'])}</small></td><td>{_p(x['y'])}<small>{span(x['e'], 1)} 대비</small></td></tr>" for x in c["rows"])
     cap = (f"<div class='card'><div class='hd'><h2>빅테크 설비투자</h2><small class='flat'>1~3층 매출의 원천</small></div>" + (f"<p class='lead'>전년비를 낼 수 있는 {c['n']}곳 합계 {c['sum'] / 1e8:,.0f}억 달러, {_p(c['y'])}</p>" if c["y"] is not None else "")
            + (f"<div class='scroll'><table><thead><tr><th>회사</th><th>최근 분기</th><th>전년비</th></tr></thead><tbody>{cap}</tbody></table></div>" if cap else "<p class='empty'>아직 받지 못했습니다.</p>") + "</div>")
+    cap += _far(c.get("abroad") or [])
     news = "".join(f"<div class='card'><div class='hd'><h2>{r['emoji']} {r['no']}층 {e(r['name'])}</h2><a class='link' href='ai_layer{r['no']}.html'>자세히 →</a></div>"
                    + "".join(f"<div class='nw'><span class='vd {x['s']}'>{e(st.STAGES[x['s']])}</span> <a class='link' href='ai_layer{r['no']}.html#c={e(x['t'])}'>{e(x['n'])}</a> <small>{x['ym'][2:4]}년 {int(x['ym'][5:])}월</small><p>{e(x['x'])} <a class='link' target='_blank' rel='noopener noreferrer' href='{e(x['u'])}'>원문</a></p></div>" for x in r["news"])
                    + "</div>" for r in rows)

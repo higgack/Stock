@@ -12,6 +12,7 @@ import logging
 import re
 import sqlite3
 import statistics
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -25,6 +26,7 @@ MAX_RUN = 5                       # 한 실행에 조사할 산업 수 — 하�
 FIRST = "2015-01"
 MIN_KG = 500_000                  # 한 달 수출이 이보다 적으면 단가가 몇 건에 흔들려 값으로 쓰지 않는다
 MIN_N = 5
+FILL_SEC = 1500                   # 하루에 매출 채우기에 쓰는 시간(초)
 
 
 class IndustryChain(Chain):
@@ -359,7 +361,22 @@ def sync(*, out=print, now: datetime | None = None, redraw=lambda: None, ask=Non
             out(f"{c.T.title} — 실패(로그 참고)")
         redraw()
     if not todo:
-        out("오늘은 조사하는 날이 아닙니다 — 화면만 다시 그립니다")
+        out("오늘은 조사하는 날이 아닙니다 — 매출만 채우고 화면을 다시 그립니다")
+    fill(out=out, now=now, num=num)
+    return n
+
+
+def fill(*, out=print, now: datetime, num=None, budget_sec: float = FILL_SEC) -> int:
+    """매출이 비었거나 엿새 넘은 회사를 날마다 이어서 채운다 — 조사하는 날엔 AI 조사가 시간을 다 써서 뒤쪽 회사가 못 받았다(감사 2026-12-28 82/152곳)."""
+    end, n = time.time() + budget_sec, 0
+    for c in ALL.values():
+        if time.time() > end:
+            break
+        try:
+            n += c.fill_numbers(now=now, num=num or c.numbers, until=end)
+        except Exception:                                        # noqa: BLE001 — 한 산업의 오류가 다른 산업을 막지 않게
+            log.exception("industry: %s 매출 채우기 실패", c.T.title)
+    out(f"회사 매출 {n}곳 채움")
     return n
 
 

@@ -31,6 +31,7 @@ FIRMS = (("000660.KS", "SK하이닉스", ""), ("005930.KS", "삼성전자", "휴
          ("2408.TW", "난야테크", "범용 D램"), ("2344.TW", "윈본드", "특수 D램·노어"))
 VOTES = 8                                 # 판정에 쓰는 신호 — D램·낸드 단가, D램·낸드·SSD 수출액, 대만 메모리, SK하이닉스·마이크론
 TW_FIRMS = ("2408", "2344", "2337", "8299", "3260")
+TSMC = "TSMC 월매출"                       # 비메모리(파운드리) — 판정에는 넣지 않고 메모리와 견주는 데만 쓴다
 
 
 def db_path() -> Path:
@@ -201,6 +202,7 @@ def taiwan() -> dict[str, dict]:
         out[name] = {m: v for m, v, _y in ser}
     for c in TW_FIRMS:
         out[KO.get(c, c)] = dict(rev.get(c) or {})
+    out[TSMC] = dict(rev.get("2330") or {})
     return out
 
 

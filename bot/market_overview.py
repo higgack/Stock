@@ -2236,6 +2236,7 @@ def fetch_all_market_data() -> dict[str, Any]:
         tw_sector_fut = pool.submit(_fetch_tw_sector_safe)   # TWSE 類股 우선
         cn_sector_fut = pool.submit(_fetch_etf_sector_safe, "CN_A")
         hk_sector_fut = pool.submit(_fetch_etf_sector_safe, "HK")
+        eu_sector_fut = pool.submit(_fetch_eu_sector_safe)
         deposit_fut = pool.submit(_fetch_deposit_safe)
 
         # 실적 병합 — 한국(yfinance) 먼저, 미국(Finnhub) 다음, JP/TW/CN/HK.
@@ -2281,6 +2282,7 @@ def fetch_all_market_data() -> dict[str, Any]:
             "tw_sector_movers": tw_sector_fut.result(),
             "cn_sector_movers": cn_sector_fut.result(),
             "hk_sector_movers": hk_sector_fut.result(),
+            "eu_sector_movers": eu_sector_fut.result(),
             "deposit": deposit_fut.result(),
             # futures resolve 후 → refetch 분 mtime 반영된 '실제 적용' 시각
             "widget_ts": _widget_data_ts(),
@@ -2362,6 +2364,20 @@ def _fetch_etf_sector_safe(market: str) -> dict:
     except Exception as exc:
         log.warning("etf sector movers fetch error (%s): %s", market, exc)
         return {"up": [], "down": [], "ts": "", "source": ""}
+
+
+def _fetch_eu_sector_safe() -> dict:
+    """유럽 전체(스톡스 유럽 600) 업종 등락. 못 받으면 사유를 남긴다 — 위젯이 말없이 사라지지 않게(#335)."""
+    try:
+        from bot.finviz_client import yf_paused
+        if yf_paused():
+            return {"up": [], "down": [], "reason": "야후 시세 요청을 잠시 멈춘 상태입니다"}
+        from bot.etf_sector_client import fetch_sector_movers_etf
+        r = fetch_sector_movers_etf("EU", top_n=10)
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("eu sector movers error: %s", exc)
+        return {"up": [], "down": [], "reason": f"야후 시세를 받지 못했습니다({type(exc).__name__})"}
+    return r if r.get("n") else dict(r, reason="야후가 유럽 업종 ETF 시세를 주지 않았습니다")
 
 
 def _fetch_tw_sector_safe() -> dict:

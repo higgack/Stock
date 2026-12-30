@@ -562,6 +562,14 @@ def fetch_stock_news(stock: dict) -> tuple[list[dict], str, str]:
         items, why = _fetch_naver(q)
         if items is not None:
             items, used, why = items, "naver", ""
+            # 최신순이 없어진 뒤(2027-01-25)엔 정확도순 60건에 어제오늘 기사가 하나도 없을 수 있다 — 그때만 구글 뉴스로 채운다.
+            from bot.naver_news_client import by_date
+            if not by_date() and not any(t and datetime.now(timezone.utc) - t < timedelta(days=2) for t in map(_item_ts, items)):
+                g, gwhy = _fetch_google(q, "KR")
+                if g:
+                    items, used = g + items, "google"
+                elif g is None:
+                    log.warning("holdings_news: %s 네이버에 최근 기사가 없고 구글도 실패: %s", stock.get("key"), gwhy)
         else:
             g, gwhy = _fetch_google(q, "KR")
             if g is None:

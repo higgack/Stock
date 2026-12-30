@@ -126,6 +126,23 @@ CE|spec|회사 전체|sales|2026-11|3분기 매출 26억 달러로 1년 전보�
 BAS.DE|add|중국 고객|sales|2026-10|중국 잔장 단지의 가동을 늘려 석유화학 물량이 늘었다.|https://www.marketscreener.com/news/basf-strength-across-all-core-businesses-drives-basf-groupa-s-considerable-growth-in-ebitda-befor-ce785cd2d888f124
 """)
 
+EXPORTS = _prices("""
+xgas|정유|휘발유 등 경질유|271012|feed
+xdie|정유|경유·항공유 등|271019|feed
+xbz|기초유분·중간원료|벤젠|290220|aro
+xpx|기초유분·중간원료|파라자일렌(PX)|290243|aro
+xsm|기초유분·중간원료|스티렌(SM)|290250|aro
+xmeg|기초유분·중간원료|에틸렌글리콜(MEG)|290531|fib
+xpta|기초유분·중간원료|테레프탈산(PTA)|291736|fib
+xnao|기초유분·중간원료|가성소다|281512|pvc
+xpe|합성수지·고무|폴리에틸렌 등|3901|pe
+xpp|합성수지·고무|폴리프로필렌 등|3902|pp
+xpvc|합성수지·고무|PVC|390410|pvc
+xabs|합성수지·고무|ABS|390330|abs
+xpc|합성수지·고무|폴리카보네이트(PC)|390740|abs
+xepx|합성수지·고무|에폭시수지|390730|spec
+xrub|합성수지·고무|합성고무|4002|rub
+""")
 MARGIN = Margin("나프타", ("imp", "2710124000"), "나프타 1톤 수입단가", _prices("""
 c2|기초유분|에틸렌|2901210000|ole
 c3|기초유분|프로필렌|2901220000|ole
@@ -181,4 +198,4 @@ PETRO = Industry(
           "test": r"협의|검토|시운전|논의|준공|시험|commission|start-?up|evaluat|negotiat|検討"},
     labels={"sales": "시행·실적", "order": "확정", "test": "협의·시운전", "plan": "계획", "": "근거 없음"},
     steps="sales=이미 했거나 분기 실적으로 나왔다(멈춤·가동·매각 완료), order=이사회 의결·계약·정부 승인으로 확정됐다, test=협의·검토·시운전, plan=계획·전망",
-    margin=MARGIN, plants=PLANTS, plant_note="연 에틸렌 생산능력(만톤). 2026-12-26에 보도로 확인한 것이고, 그 뒤 소식은 '최근 소식'에 쌓입니다.")
+    margin=MARGIN, exports=EXPORTS, export_note="정유 제품은 유가가 오르면 물량이 그대로여도 금액이 늡니다. 물량과 단가를 갈라 보십시오.", plants=PLANTS, plant_note="연 에틸렌 생산능력(만톤). 2026-12-26에 보도로 확인한 것이고, 그 뒤 소식은 '최근 소식'에 쌓입니다.")
