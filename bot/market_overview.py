@@ -1475,7 +1475,7 @@ def fetch_earnings_calendar_intl(market: str, days_ahead: int = 90,
     cache_file = cache_dir / f"earnings_{market}_{today.isoformat()}_{_CODE_SALT}.json"
     if cache_file.exists():
         try:
-            if cache_only or (time.time() - cache_file.stat().st_mtime) / 3600 < (24 if market == "EU" else 6):   # 유럽은 350곳이라 하루 한 번
+            if cache_only or (time.time() - cache_file.stat().st_mtime) / 3600 < 6:
                 return json.loads(cache_file.read_text())
         except Exception:
             pass

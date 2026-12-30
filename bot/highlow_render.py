@@ -94,7 +94,7 @@ def movers_freshness(market: str) -> str:
     now = datetime.now(timezone.utc)
     is_open = (bool(s) and now.weekday() < 5
                and (s[0], s[1]) <= (now.hour, now.minute) < (s[2], s[3]))
-    return ("장중 1시간마다 갱신" if market == "EU" else "장중 30초 갱신") if is_open else "장 마감 · 마지막 거래일 종가 기준"
+    return ("장중 30분마다 갱신" if market == "EU" else "장중 30초 갱신") if is_open else "장 마감 · 마지막 거래일 종가 기준"
 
 
 # 다중선택 드롭다운 공유 컨트롤 (필터 — 사용자 2026-06-17 '검색 말고 선택, 중복선택').

@@ -20,7 +20,7 @@ LIVE_REFRESH_JS = """<script>
   // 신고저(52주)=1h, 美 장전·장후=5분(서버 30분 TTL), 그 외 라이브 페이지=30s
   // /twhighlow(대만 급등락)은 서버 STOCK_DAY_ALL 캐시가 1h 라 30초 폴링은 ~120배
   // over-poll(동일 바이트 재서빙) → SLOW(1h)로 정렬(사용자 2026-06-16 TW T2).
-  var SLOW={'/kr52':1,'/jp52':1,'/hk52':1,'/tw52':1,'/eu52':1,'/eumovers':1,'/ushighlow':1,'/twhighlow':1};
+  var SLOW={'/kr52':1,'/jp52':1,'/hk52':1,'/tw52':1,'/ushighlow':1,'/twhighlow':1};
   // 美 장전·장후: 서버 _PREPOST_TTL=30분이라 30초 폴링은 60배 over-poll(동일
   // 데이터 재서빙·라이브 착시) → 5분으로(사용자 2026-06-16 C 그룹).
   // /krvolume: 서버 캐시 60s · 사용자 지정 2분 주기(2026-09-16) — 30초 폴링이면
@@ -29,7 +29,7 @@ LIVE_REFRESH_JS = """<script>
   // 실제 재집계 간격은 서버 _KR_PREPOST_TTL=120초이고 폴링은 그 결과를 30초
   // 안에 화면에 올리는 역할이다 — 폴링을 120초로 두면 TTL 과 같아져 재집계가
   // 2~4분으로 흔들린다(#36).
-  var MED={'/usprepost':300000,'/krvolume':120000};
+  var MED={'/usprepost':300000,'/eu52':300000,'/eumovers':300000,'/krvolume':120000};
   var MKT={'/nxt':'KR','/theme':'KR','/highlow':'KR','/kr52':'KR','/krprepost':'KR','/krvolume':'KR',
     '/usmovers':'US','/ushighlow':'US','/usindustry':'US','/usprepost':'US',
     '/jpmovers':'JP','/jp52':'JP','/hkmovers':'HK','/hk52':'HK','/eumovers':'EU','/eu52':'EU',

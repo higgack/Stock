@@ -115,7 +115,7 @@ def _render_intl_highlow52(market: str) -> str:
     elif market in ("HK", "JP", "CN_A"):
         _ind_lbl = "거래량·거래대금·시총·종목명=네이버 · 업종=네이버+yfinance · "
     elif market == "EU":
-        _ind_lbl, _fresh_lbl = "현재가는 그 나라 통화(표시 없으면 유로) · ", "장중 1시간마다"
+        _ind_lbl, _fresh_lbl = "현재가는 그 나라 통화(표시 없으면 유로) · ", "장중 30분마다"
     else:
         _ind_lbl = "업종=yfinance · "
     _hrs = market_hours_label(market)

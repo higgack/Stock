@@ -16741,7 +16741,7 @@ class TestIntlFullMarket:
         src = open("bot/intl_highlow.py", encoding="utf-8").read()
         assert 'market in ("JP", "HK")' in src
         assert "from bot.intl_universe import full_universe" in src
-        assert '_MOVERS_INTRA_TTL if market == "KR" else _HL_INTRA_TTL' in src
+        assert '_MOVERS_INTRA_TTL if market == "KR" else _HL_US_INTRA_TTL if market == "EU" else _HL_INTRA_TTL' in src   # 유럽은 미국과 같은 30분(2026-12-30)
         assert "_session_fresh(market, mt, _intra)" in src   # KR 30초·JP/HK 1h
 
     def test_intl_52w_volume_value_when_yfinance_populates(self, monkeypatch):
@@ -19856,9 +19856,9 @@ class TestHighlowSlotScan:
     def test_scan_module_slots(self):
         from bot.highlow_scan import _HL_SCAN_SLOTS
         assert _HL_SCAN_SLOTS[0] == ("US", "JP")
-        assert _HL_SCAN_SLOTS[15] == ("HK",)
+        assert _HL_SCAN_SLOTS[15] == ("HK", "EU")
         assert _HL_SCAN_SLOTS[30] == ("CN_A", "US")
-        assert _HL_SCAN_SLOTS[45] == ("TW", "TWMV", "EU")      # 유럽은 대만과 장 시간이 안 겹친다
+        assert _HL_SCAN_SLOTS[45] == ("TW", "TWMV", "EU")      # 유럽은 미국처럼 30분마다(15·45분)
         assert sorted(_HL_SCAN_SLOTS) == [0, 15, 30, 45]
         # 무거운 Asia 52주 4종이 서로 다른 슬롯(동시 yfinance 부하 회피, 겹침 0)
         heavy = {m: s for s, toks in _HL_SCAN_SLOTS.items()

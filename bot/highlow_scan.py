@@ -20,13 +20,13 @@ from datetime import datetime, timezone
 log = logging.getLogger("bot.highlow_scan")
 
 # 슬롯(분) → 그 슬롯에 산출할 시장 토큰. (telegram_bot 에서 이관, 단일 소스)
-#   :00 — US 52주(전량) + JP 52주        :15 — HK 52주
-#   :30 — CN_A 52주 + US 52주(전량 갱신)  :45 — TW 52주 + TW 무버 + 유럽(급등락·52주 한 번에, 대만과 장 시간이 안 겹친다)
+#   :00 — US 52주(전량) + JP 52주        :15 — HK 52주 + 유럽
+#   :30 — CN_A 52주 + US 52주(전량 갱신)  :45 — TW 52주 + TW 무버 + 유럽(급등락·52주 한 번에, 미국처럼 30분마다)
 # US 는 새벽(KST)이라 장중 :00·:30 force 로 전량 재산출(저부하). 타 시장은 자기
 # 장중에만 force, 장 밖이면 게이트(EOD 1회 후 freeze). (사용자 2026-06-19)
 _HL_SCAN_SLOTS = {
     0:  ("US", "JP"),
-    15: ("HK",),
+    15: ("HK", "EU"),
     30: ("CN_A", "US"),
     45: ("TW", "TWMV", "EU"),
 }
