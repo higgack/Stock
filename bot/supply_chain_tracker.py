@@ -1,11 +1,11 @@
 """전략 공급망·정책 통제 트래커 — Daily Byte 의 한 갈래(화·금 08:30 KST, 사용자 2026-12-26).
 
-사용자가 첨부한 「전략 공급망·정책 통제 트래커」 형식: 5개 버킷(핵심광물·영구자석 / 반도체 소재·장비 통제 /
-방산·조선·드론 / 에너지·전력 / 의약품·바이오시큐어) · 다가오는 정책 절벽(D-N) · 버킷별 주별 추이 · 일별·주별
+사용자가 첨부한 「전략 공급망·정책 통제 트래커」 형식: 8개 버킷(핵심광물·영구자석 / 반도체 소재·장비 통제 /
+방산·조선·드론 / 에너지·전력 / 의약품·바이오시큐어 + 2026-12-30 배터리·전기차 / 관세·통상 / 해운·물류) · 다가오는 정책 절벽(D-N) · 버킷별 주별 추이 · 일별·주별
 신규 이벤트 · 버킷·신호 유형 분포 · 모니터링 키워드 사전 · 누적 기록 목록.
 
 흐름: Claude(구독)가 — 못 쓰면 Gemini Pro + Google 검색이 —  버킷별 키워드로 **최근 며칠의 실제 보도·공시·정부 발표**를 찾아 JSON 으로
-돌려주면 → 이미 있는 기록과 겹치는 것(원문 주소·제목)을 빼고 누적 저장 → 페이지(`supply_chain.html`)를 다시 그리고
+돌려주면 → 관련 종목 코드를 거래소·DART 이름과 대조하고 원문 주소가 열리는지 본 뒤 → 이미 있는 기록과 겹치는 것(원문 주소·제목)을 빼고 누적 저장 → 페이지(`supply_chain.html`)를 다시 그리고
 → 텔레그램 채널에 그날 새 기록과 가까운 절벽을 보낸다. 기록·절벽은 **AI 가 웹 검색으로 찾은 것**이라 화면이
 그렇게 밝힌다(원문 링크로 확인 — 재지 않은 것을 단정하지 않는다, #165). 미래 날짜 기록은 버리고, 지난 절벽은
 '다가오는' 칸에서 뺀다.
@@ -82,7 +82,33 @@ BUCKETS: list[dict] = [
      "codes": ["BIOSECURE Act (FY2026 NDAA §851)", "OMB BCC 명단", "Section 232 의약품 관세", "대외투자 규칙·COINS Act",
                "중국 기술수출 목록 개정"],
      "watch": ["OMB·HHS·FDA·상무부·USTR", "중국 상무부·과기부", "우시앱텍·우시바이오로직스", "삼성바이오로직스·셀트리온"]},
+    {"key": "battery", "name": "배터리·전기차", "color": "#3f8f9b",
+     "ko": ["리튬", "니켈", "코발트", "양극재", "음극재", "분리막", "전해액", "전구체", "LFP", "전고체 배터리", "ESS",
+            "배터리 여권", "폐배터리 재활용", "배터리 기술 수출통제", "전기차 보조금"],
+     "en": ["lithium", "nickel", "cobalt", "cathode active material", "precursor", "separator", "LFP", "solid-state battery",
+            "energy storage system", "prohibited foreign entity", "battery passport", "black mass", "battery export control"],
+     "codes": ["45X 첨단제조 생산세액공제·금지외국기관(PFE) 규정", "EU 배터리 규정 (EU) 2023/1542", "EU 핵심원자재법(CRMA)",
+               "중국 상무부 리튬배터리·흑연 음극재 수출통제 공고"],
+     "watch": ["미 재무부·IRS·DOE", "EU 집행위", "중국 상무부", "LG에너지솔루션·삼성SDI·SK온", "에코프로비엠·포스코퓨처엠·엘앤에프", "CATL·BYD"]},
+    {"key": "trade", "name": "관세·통상", "color": "#b0486b",
+     "ko": ["상호관세", "품목관세", "무역확장법 232조", "무역법 301조", "무역법 122조", "철강·알루미늄 관세", "자동차 관세", "반도체 관세",
+            "관세 환급", "반덤핑", "상계관세", "세이프가드", "원산지", "탄소국경조정제도(CBAM)", "강제노동 수입금지", "한미 통상 합의"],
+     "en": ["Section 232", "Section 301", "Section 122", "reciprocal tariff", "tariff exclusion", "antidumping", "countervailing duty",
+            "safeguard", "rules of origin", "CBAM", "UFLPA", "USMCA review", "trade deal", "tariff refund"],
+     "codes": ["Trade Expansion Act §232", "Trade Act §301·§122·§201", "USTR 301 제외 품목 공고", "EU CBAM 규정 (EU) 2023/956",
+               "USMCA 공동검토", "UFLPA"],
+     "watch": ["USTR·미 상무부·CBP·백악관", "미 연방대법원·국제무역법원(CIT)", "EU 집행위", "산업통상부·무역위원회", "현대차·기아·포스코·현대제철"]},
+    {"key": "shipping", "name": "해운·물류 요충지", "color": "#7a6a52",
+     "ko": ["호르무즈 해협", "홍해·바브엘만데브", "수에즈 운하", "파나마 운하", "말라카 해협", "대만 해협", "입항 수수료", "항만 파업",
+            "컨테이너 운임", "유조선", "LNG 운반선", "해저 케이블", "항공 화물", "제재 선박", "IMO 탄소 규제"],
+     "en": ["Strait of Hormuz", "Red Sea", "Bab el-Mandeb", "Suez Canal", "Panama Canal", "Taiwan Strait", "USTR port fees",
+            "port strike", "container freight rate", "tanker", "LNG carrier", "subsea cable", "shadow fleet", "air cargo"],
+     "codes": ["USTR 301 중국 선박 입항 수수료", "OFAC 선박 제재", "IMO 넷제로 프레임워크", "EU ETS 해운 부문"],
+     "watch": ["USTR·OFAC·미 해안경비대", "IMO·EU 집행위", "해양수산부·HMM·팬오션", "머스크·MSC·COSCO"]},
 ]
+NB = len(BUCKETS)
+EFFECTS = ("수혜", "부담", "엇갈림")      # 관련 종목에 붙는 AI 의견 — 매매 판단이 아니라 영향의 방향
+IMPACTS = ("상", "중", "하")
 _BKEYS = {b["key"] for b in BUCKETS}
 _BNAME = {b["key"]: b["name"] for b in BUCKETS}
 _BCOLOR = {b["key"]: b["color"] for b in BUCKETS}
@@ -149,6 +175,19 @@ def _txt(v, n: int) -> str:
     return s[:n]
 
 
+def _stocks(v) -> list[dict]:
+    """관련 상장사 최대 5곳 — {name, code, effect}. 코드는 모양만 본다(맞는지는 `check_stocks`)."""
+    out: list[dict] = []
+    for x in v if isinstance(v, list) else []:
+        if not isinstance(x, dict) or not (nm := _txt(x.get("name"), 40)) or any(o["name"] == nm for o in out):
+            continue
+        code = re.sub(r"\.K[SQ]$", "", str(x.get("code") or "").strip().upper())
+        ef = str(x.get("effect") or "").strip()
+        out.append({"name": nm, "code": code if re.fullmatch(r"\d{5}[0-9A-Z]|[A-Z]{1,5}([.-][A-Z])?|[0-9A-Z]{1,6}\.[A-Z]{1,3}", code) else "",
+                    "effect": ef if ef in EFFECTS else ""})
+    return out[:5]
+
+
 def parse_ai(raw: str, today: _date, *, oldest: _date) -> dict | None:
     """AI 답(JSON) → {events, cliffs, watching}. 못 읽으면 None.
 
@@ -180,6 +219,8 @@ def parse_ai(raw: str, today: _date, *, oldest: _date) -> dict | None:
             "date": d, "bucket": b, "type": t if t in TYPES else "뉴스·보도", "title": title,
             "source": _txt(e.get("source"), 80), "region": _txt(e.get("region"), 20),
             "summary": _txt(e.get("summary"), 600),
+            "impact": str(e.get("impact") or "").strip() if str(e.get("impact") or "").strip() in IMPACTS else "",
+            "so_what": _txt(e.get("so_what"), 200), "stocks": _stocks(e.get("stocks")),
             "tags": [_txt(x, 30) for x in (e.get("tags") or []) if str(x or "").strip()][:8],
             "url": url if url.startswith(("http://", "https://")) else ""})
     cliffs = []
@@ -224,20 +265,113 @@ def merge(store: dict, got: dict, today: _date) -> list[dict]:
     return added
 
 
+# ── 받은 것 대조 ────────────────────────────────────────────────────────────────
+def check_stocks(events: list[dict], kr_name=None, us_names: dict | None = None) -> int:
+    """AI 가 적은 종목코드를 DART·거래소 회사명과 대조한다 — 다르거나 확인 못 하면 코드를 지우고 이름만 남긴다. 지운 수를 돌려준다.
+    한국·미국만 대조할 표가 있어 그 밖(7203.T 등)은 코드를 남기지 않는다."""
+    from bot.chain_map import same_co
+    bad = 0
+    for e in events:
+        for x in e.get("stocks") or []:
+            c = x["code"]
+            if not c:
+                continue
+            if re.fullmatch(r"\d{5}[0-9A-Z]", c):
+                real = kr_name(c) if kr_name else None
+                ok = bool(real) and same_co(x["name"], real)
+            else:
+                # 한글로 적은 미국 회사명은 견줄 수 없다 — 영문 이름의 첫 낱말이 같을 때만 믿는다
+                real = (us_names or {}).get(c.replace("-", ".")) or ""
+                w = lambda t: (re.findall(r"[a-z0-9]+", t.lower()) or [""])[0]      # noqa: E731
+                ok = bool(real) and w(real) == w(x["name"])
+            if not ok:
+                x["code"] = ""
+                bad += 1
+    return bad
+
+
+def _verify_stocks(events: list[dict]) -> None:
+    try:
+        kr = us = None
+        codes = [x["code"] for e in events for x in e.get("stocks") or [] if x["code"]]
+        if any(c[0].isdigit() for c in codes):
+            from bot.dart_client import get_dart
+            dart = get_dart()
+            kr = dart.stock_code_to_name if dart else None
+        if any(c[0].isalpha() for c in codes):
+            from bot.us_symbol_names import us_symbol_names
+            us = us_symbol_names()
+        n = check_stocks(events, kr, us)
+        log.info("supply_chain: 관련 종목 코드 %d개 중 %d개는 이름이 안 맞거나 확인 못 해 지움", len(codes), n)
+    except Exception as exc:                                    # noqa: BLE001 — 대조를 못 하면 코드를 믿지 않는다
+        log.warning("supply_chain: 종목코드 대조 실패(%s) — 코드 없이 이름만 남깁니다", exc)
+        for e in events:
+            for x in e.get("stocks") or []:
+                x["code"] = ""
+
+
+def link_state(url: str) -> str:
+    """원문 주소가 열리나 — 'ok' · 'dead'(404·410·없는 도메인) · ''(막힘·시간초과라 모름). 바깥 https 주소만 부른다."""
+    from urllib.parse import urljoin
+    import requests
+    from bot.chain_map import Unreadable, _public
+    try:
+        for _hop in range(5):
+            _public(url)
+            with requests.get(url, headers={"User-Agent": "Mozilla/5.0 (compatible; source-checker)"}, timeout=10,
+                              allow_redirects=False, stream=True) as r:
+                if r.is_redirect:
+                    url = urljoin(url, r.headers.get("location") or "")
+                    continue
+                return "ok" if r.status_code == 200 else "dead" if r.status_code in (404, 410) else ""
+    except Unreadable as exc:
+        return "dead" if "찾지 못" in str(exc) else ""
+    except requests.RequestException:
+        pass
+    return ""
+
+
+def check_links(rows: list[dict]) -> None:
+    """새로 받은 기록·절벽에만 `link` 를 적는다(한 번에 6개씩, 하나에 10초 상한)."""
+    from concurrent.futures import ThreadPoolExecutor
+    rows = [r for r in rows if r.get("url")]
+    try:
+        with ThreadPoolExecutor(6) as ex:
+            for r, st in zip(rows, ex.map(lambda x: link_state(x["url"]), rows), strict=True):
+                r["link"] = st
+    except Exception as exc:                                    # noqa: BLE001 — 확인을 못 해도 기록은 남긴다
+        log.warning("supply_chain: 원문 주소 확인 실패: %s", exc)
+
+
 # ── 프롬프트 ────────────────────────────────────────────────────────────────────
+def empty_buckets(store: dict) -> list[str]:
+    """아직 기록이 하나도 없는 버킷 — 나중에 더한 묶음도 처음엔 30일치를 찾는다."""
+    have = {e.get("bucket") for e in store["events"]}
+    return [b["key"] for b in BUCKETS if b["key"] not in have]
+
+
+def in_window(events: list[dict], fresh: list[str], today: _date) -> list[dict]:
+    """빈 버킷만 30일 창, 나머지는 8일 창 — 새 묶음 때문에 옛 기사가 다른 묶음에 섞이지 않게."""
+    cut = (today - timedelta(days=RUN_DAYS)).isoformat()
+    return [e for e in events if e["bucket"] in fresh or e["date"] >= cut]
+
+
 def build_prompt(store: dict, today: _date) -> tuple[str, _date]:
-    first = not store["events"]
-    days = SEED_DAYS if first else RUN_DAYS
+    fresh = empty_buckets(store)
+    days = SEED_DAYS if fresh else RUN_DAYS
     oldest = today - timedelta(days=days)
     near = (today - timedelta(days=days + KNOWN_DAYS)).isoformat()
     known = "\n".join([f"- {e['date']} {e['title']}" for e in store["events"]
                        if e.get("date", "") >= near][:80]) or "(없음)"
+    part = "" if not fresh or len(fresh) == NB else (
+        f"\n단, 이 넓은 기간은 기록이 아직 없는 버킷({', '.join(fresh)})에만 씁니다. 나머지 버킷은 "
+        f"{(today - timedelta(days=RUN_DAYS)).isoformat()} 이후 것만 찾으세요.")
     buckets = "\n".join(
         f"[{b['key']}] {b['name']}\n  국문: {', '.join(b['ko'])}\n  영문: {', '.join(b['en'])}\n"
         f"  법안·규정: {', '.join(b['codes'])}\n  감시 기관·기업: {', '.join(b['watch'])}" for b in BUCKETS)
     prompt = f"""당신은 전략 공급망·수출통제 정책 리서처입니다. 오늘은 {today.isoformat()}(KST) 입니다.
-아래 5개 버킷의 키워드로 **웹 검색**을 해서 {oldest.isoformat()} ~ {today.isoformat()} 사이에 나온 **실제** 보도·기업 공시·
-정부 발표를 찾으세요(미국·중국·일본·EU·한국 포함). 각 버킷에서 중요한 것을 고르고, 이미 수록된 기록은 빼세요.
+아래 {NB}개 버킷의 키워드로 **웹 검색**을 해서 {oldest.isoformat()} ~ {today.isoformat()} 사이에 나온 **실제** 보도·기업 공시·
+정부 발표를 찾으세요(미국·중국·일본·EU·한국 포함). 각 버킷에서 중요한 것을 고르고, 이미 수록된 기록은 빼세요.{part}
 또한 오늘 이후 시행·만료·마감되는 정책 일정(정책 절벽)을 찾으세요.
 
 {buckets}
@@ -246,15 +380,19 @@ def build_prompt(store: dict, today: _date) -> tuple[str, _date]:
 {known}
 
 출력: **JSON 하나만**(설명·코드펜스 금지).
-{{"events": [{{"date": "YYYY-MM-DD(보도·발표일)", "bucket": "minerals|semis|defense|energy|bio",
+{{"events": [{{"date": "YYYY-MM-DD(보도·발표일)", "bucket": "{'|'.join(b['key'] for b in BUCKETS)}",
    "type": "뉴스·보도|사업·투자|정책·규제", "title": "한국어 제목(70자 이내)", "source": "매체·기관명",
    "region": "한국|미국|중국|일본|유럽|글로벌", "summary": "2~3문장 한국어 요약(수치·조항·기관 명시)",
-   "tags": ["키워드", "..."], "url": "원문 주소"}}],
+   "impact": "상|중|하(산업·시장에 미치는 크기)", "so_what": "그래서 무엇이 달라지나 한 문장(80자 이내)",
+   "stocks": [{{"name": "직접 영향을 받는 상장사 이름(한국 회사는 한국어, 미국 회사는 영문 정식 이름)", "code": "한국 6자리 코드 또는 미국 티커",
+     "effect": "수혜|부담|엇갈림"}}], "tags": ["키워드", "..."], "url": "원문 주소"}}],
  "cliffs": [{{"date": "YYYY-MM-DD(시행·만료일)", "title": "한국어 제목", "body": "1~2문장 무엇이 바뀌는지",
    "source": "매체·기관명", "url": "원문 주소"}}],
  "watching": "아직 날짜가 확정되지 않은 지켜보는 사안 한두 문장"}}
 규칙: 1) 웹 검색으로 확인한 것만 — 확인 못 한 사건·수치·주소를 지어내지 말 것. 2) 기록 날짜는 {today.isoformat()} 이하,
-절벽 날짜는 {today.isoformat()} 이상. 3) events 는 최대 {MAX_NEW}건(버킷마다 고르게, 중요도 순). 4) 투자 권유 표현 금지."""
+절벽 날짜는 {today.isoformat()} 이상. 3) events 는 최대 {MAX_NEW}건(버킷마다 고르게, 중요도 순). 4) 투자 권유 표현 금지.
+5) stocks 는 기사 내용으로 영향이 설명되는 상장사만 최대 5곳(한국 회사 우선), 없으면 빈 배열. 코드를 모르면 빈 문자열.
+6) 한 사건이 여러 버킷에 걸치면 가장 가까운 버킷 하나에만 넣을 것(관세 자체가 주제면 trade, 뱃길·항만이 주제면 shipping)."""
     return prompt, oldest
 
 
@@ -272,8 +410,8 @@ def telegram_text(store: dict, added: list[dict], today: _date) -> str:
     if added:
         lines.append(" · ".join(f"{_BNAME[k]} {by[k]}" for k in _BKEYS_ORDER if by.get(k)))
         lines.append("")
-        for a in added[:15]:
-            lines.append(f"• [{e(_BNAME[a['bucket']])}] <b>{e(a['title'])}</b> — {e(a['source'])}")
+        for a in sorted(added, key=lambda x: x.get("impact") != "상")[:15]:
+            lines.append(f"• {'🔺 ' if a.get('impact') == '상' else ''}[{e(_BNAME[a['bucket']])}] <b>{e(a['title'])}</b> — {e(a['source'])}")
         if len(added) > 15:
             lines.append(f"… 외 {len(added) - 15}건")
     else:
@@ -297,7 +435,7 @@ CSS = """<style>
 .sc-head{display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
 .sc-total{font-size:40px;font-weight:700;text-align:right;line-height:1}
 .sc-total small{display:block;font-size:12px;color:var(--muted);font-weight:400}
-.sc-pills{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:14px 0}
+.sc-pills{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:14px 0}
 .sc-pill{background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:12px;padding:10px 12px;font:inherit;text-align:left;cursor:pointer}
 .sc-pill:hover{border-color:var(--text)}
 .sc-pill b{display:block;font-size:22px;margin-top:4px}
@@ -320,6 +458,7 @@ CSS = """<style>
 .sc-fill{height:100%}
 .sc-chips{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
 .sc-chip{background:var(--surface-tint);border-radius:999px;padding:3px 10px;font-size:12px}
+.sc-chip a{color:var(--text)}
 .sc-chip-en{font-family:ui-monospace,monospace}
 .sc-code{background:var(--surface-tint);border-radius:8px;padding:7px 10px;margin:5px 0;font-size:13px}
 .sc-ev{padding:12px 0;border-bottom:1px solid var(--border)}
@@ -330,15 +469,31 @@ CSS = """<style>
 .sc-svg{width:100%;height:auto}
 .sc-legend{font-size:12px;color:var(--muted);margin-top:6px}
 .sc-foot{font-size:11.5px;color:var(--muted);line-height:1.7;margin-top:22px;border-top:1px solid var(--border);padding-top:10px}
+.sc-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.sc-tools input[type=search]{flex:1 1 220px;min-width:0}
+.sc-tools input[type=search],.sc-tools select{background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:7px 10px;font:inherit;font-size:13px}
+.sc-tools label{font-size:13px;display:inline-flex;gap:5px;align-items:center}
+.sc-tag{display:inline-block;margin-left:6px;padding:0 6px;border-radius:5px;border:1px solid var(--border);font-size:11px}
+.sc-hi{color:var(--neg);font-weight:700}
+.sc-what{font-size:13.5px;margin-top:4px}
+.sc-mine{border:1px solid var(--accent)}
+.sc-kw{display:block}
+.sc-kw>summary{cursor:pointer;font-size:17px;font-weight:700}
 @media (max-width:760px){.sc-pills{grid-template-columns:repeat(2,1fr)}}
 </style>"""
 
 JS = r"""
-(function(){var L=document.getElementById('sc-list'),N=document.getElementById('sc-n');
- function pick(k,go){var n=0;L.querySelectorAll('.sc-ev').forEach(function(x){var on=!k||x.getAttribute('data-b')===k;x.hidden=!on;if(on)n++});
+(function(){var L=document.getElementById('sc-list'),N=document.getElementById('sc-n'),Q=document.getElementById('sc-q'),k='';
+ function el(i){return document.getElementById(i)}
+ function run(go){var n=0,q=Q.value.trim().toLowerCase().split(/\s+/).filter(Boolean),t=el('sc-type').value,g=el('sc-reg').value,hi=el('sc-hi').checked,me=el('sc-me')&&el('sc-me').checked;
+  L.querySelectorAll('.sc-ev').forEach(function(x){var s=q.length?x.textContent.toLowerCase():'';
+   var on=(!k||x.getAttribute('data-b')===k)&&(!t||x.getAttribute('data-t')===t)&&(!g||x.getAttribute('data-r')===g)&&(!hi||x.getAttribute('data-i')==='상')&&(!me||x.hasAttribute('data-m'))&&q.every(function(w){return s.indexOf(w)>=0});
+   x.hidden=!on;if(on)n++});
   var name='';document.querySelectorAll('[data-scb]').forEach(function(b){var on=b.getAttribute('data-scb')===k;b.classList.toggle('sc-pill-on',on);b.setAttribute('aria-pressed',on);if(on&&k)name=b.childNodes[1].textContent+' '});
-  N.textContent=name+n+'건';if(go)L.scrollIntoView({block:'start',behavior:'smooth'})}
- document.addEventListener('click',function(e){var b=e.target.closest('[data-scb]');if(b)pick(b.getAttribute('data-scb'),true)});
+  N.textContent=name+n+'건';el('sc-none').hidden=n>0;if(go)L.scrollIntoView({block:'start',behavior:'smooth'})}
+ document.addEventListener('click',function(e){var b=e.target.closest('[data-scb]');if(b){k=b.getAttribute('data-scb');run(true)}});
+ Q.addEventListener('input',function(){run()});
+ ['sc-type','sc-reg','sc-hi','sc-me'].forEach(function(i){var x=el(i);if(x)x.addEventListener('change',function(){run()})});
 })();
 """
 
@@ -349,6 +504,10 @@ def _e(s) -> str:
 
 def _week_start(d: _date) -> _date:
     return d - timedelta(days=d.weekday())
+
+
+def _pick(i: str, all_: str, xs) -> str:
+    return f'<select id="{i}" aria-label="{all_}"><option value="">{all_}</option>' + "".join(f'<option>{_e(x)}</option>' for x in xs) + '</select>'
 
 
 def _svg_lines(weeks: list[_date], series: dict[str, list[int]]) -> str:
@@ -421,10 +580,52 @@ def _load_runs() -> list[dict]:
         return []
 
 
+def _src(r: dict, label: str) -> str:
+    """원문 링크 — 열리지 않는 주소는 그렇다고 적는다(AI 가 적은 주소라 틀릴 수 있다)."""
+    if not r.get("url"):
+        return _e(r.get("source") or "")
+    return (f'<a href="{_e(r["url"])}" rel="noopener" target="_blank">{label} ↗</a>'
+            + (' <span class="sc-hi">⚠ 주소가 열리지 않음 — 제목으로 다시 찾아보십시오</span>' if r.get("link") == "dead" else ""))
+
+
+def _stock_chips(e: dict, mine: set[str]) -> str:
+    out = []
+    for x in e.get("stocks") or []:
+        c, own = x.get("code") or "", x.get("code") in mine
+        nm = f'<a href="lookup/{_e(c)}">{_e(x["name"])}</a>' if c else _e(x["name"])
+        out.append(f'<span class="sc-chip{" sc-mine" if own else ""}">{"⭐ " if own else ""}{nm}'
+                   + (f' · {_e(x["effect"])}' if x.get("effect") else "") + '</span>')
+    return f'<div class="sc-chips"><span class="sc-src">관련 종목(AI 의견)</span>{"".join(out)}</div>' if out else ""
+
+
+def stock_counts(evs: list[dict], today: _date, days: int = 30) -> list[tuple[str, str, int, Counter]]:
+    """최근 `days` 일 기록에 자주 나온 상장사 — (이름, 코드, 기록 수, 방향별 수). 코드가 있으면 코드로, 없으면 이름으로 묶는다."""
+    cut = (today - timedelta(days=days)).isoformat()
+    got: dict[str, list] = {}
+    for e in evs:
+        if e.get("date", "") < cut:
+            continue
+        for x in e.get("stocks") or []:
+            r = got.setdefault(x.get("code") or _norm(x["name"]), [x["name"], x.get("code") or "", 0, Counter()])
+            r[2] += 1
+            r[3][x.get("effect") or "방향 없음"] += 1
+    return [tuple(r) for r in sorted(got.values(), key=lambda r: (-r[2], r[0]))]
+
+
+def _mine() -> set[str]:
+    try:
+        from bot.earn_results import mine
+        return mine()
+    except Exception as exc:                                    # noqa: BLE001
+        log.warning("supply_chain: 관심·보유 종목을 못 읽음: %s", exc)
+        return set()
+
+
 def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
-                runs: list[dict] | None = None) -> str:
+                runs: list[dict] | None = None, mine: set[str] | None = None) -> str:
     from bot.dashboard import _SCREENER_CSS
     evs = store.get("events") or []
+    mine = mine or set()
     # NEW = 오늘 수록된 기록(저장된 `added` 에서) — 호출부가 넘기지 않아도(자정·목록 재생성) 같은 표시가 나온다(독립 리뷰).
     new_keys = set(new_keys or ()) | {event_key(e) for e in evs if e.get("added") == today.isoformat()}
     by_b = Counter(e["bucket"] for e in evs)
@@ -432,7 +633,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
     total = len(evs)
     span = f"{min(e['date'] for e in evs)} ~ {max(e['date'] for e in evs)}" if evs else "—"
     P = ['<div class="sc-head"><div><h1 style="margin:0">전략 공급망·정책 통제 트래커</h1>'
-         f'<div class="sc-sub">기준 {today.isoformat()}(KST) · 수록 기간 {_e(span)} · 5개 버킷</div>'
+         f'<div class="sc-sub">기준 {today.isoformat()}(KST) · 수록 기간 {_e(span)} · {NB}개 버킷</div>'
          '<div class="sc-sub">AI가 웹 검색으로 찾은 실제 보도·공시·정부 발표를 화·금 08:30 에 누적합니다 — '
          '사실 여부는 각 기록의 원문 링크로 확인하십시오.</div></div>'
          f'<div class="sc-total">{total}건<small>누적</small></div></div>']
@@ -461,8 +662,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
     rows = []
     for c in up:
         dd = (_date.fromisoformat(c["date"]) - today).days
-        src = (f'<a href="{_e(c["url"])}" rel="noopener" target="_blank">{_e(c.get("source") or "원문")} ↗</a>'
-               if c.get("url") else _e(c.get("source") or ""))
+        src = _src(c, _e(c.get("source") or "원문"))
         rows.append(f'<div class="sc-cliff"><span class="sc-cliff-d">{_e(c["date"].replace("-", "."))}</span>'
                     f'<span class="sc-dday{" sc-dday-near" if dd <= 14 else ""}">D-{dd}</span>'
                     f'<div class="sc-cliff-t">{_e(c["title"])}</div><div class="sc-body">{_e(c.get("body"))}</div>'
@@ -472,6 +672,15 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
     P.append('<div class="sc-card"><h2>다가오는 정책 절벽</h2>'
              f'<div class="sc-sub">시행일까지 남은 날짜는 {today.isoformat()}(KST) 기준입니다.</div>'
              + ("".join(rows) or '<div class="sc-sub">확인된 다가오는 일정이 없습니다.</div>') + watch + '</div>')
+    # 자주 나온 종목
+    top_s = stock_counts(evs, today)
+    if top_s:
+        P.append('<div class="sc-card"><h2>자주 나온 종목 <span class="sc-src">최근 30일</span></h2>'
+                 '<div class="sc-sub">기록에 AI 가 붙인 관련 상장사입니다. 방향(수혜·부담)은 AI 의견이고 매매 의견이 아닙니다. ⭐ = 내 관심·보유 종목</div>'
+                 '<div class="sc-chips">' + "".join(
+                     f'<span class="sc-chip{" sc-mine" if c in mine else ""}">{"⭐ " if c in mine else ""}'
+                     + (f'<a href="lookup/{_e(c)}">{_e(nm)}</a>' if c else _e(nm)) + f' <b>{n}건</b> '
+                     + _e(" · ".join(f"{k} {v}" for k, v in ef.most_common())) + '</span>' for nm, c, n, ef in top_s[:24]) + '</div></div>')
     # 차트
     if evs:
         first = _week_start(min(_date.fromisoformat(e["date"]) for e in evs))
@@ -511,8 +720,11 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
                   [(b["name"], by_b.get(b["key"], 0), b["color"]) for b in BUCKETS]))
     P.append(dist("신호 유형별", "뉴스·보도 / 사업·투자 / 정책·규제 비중",
                   [(t, by_t.get(t, 0), c) for t, c in zip(TYPES, ("#3c6e8f", "#2e7d4f", "#6b4fa0"), strict=True)]))
+    by_r = Counter(e.get("region") or "표시 없음" for e in evs)
+    P.append(dist("나라별", "어느 나라에서 나온 소식인가",
+                  [(k, n, "#2a7380") for k, n in by_r.most_common(8)]))
     # 키워드 사전
-    kw = ['<div class="sc-card"><h2>모니터링 키워드</h2><div class="sc-sub">버킷별 검색 키워드·법안·감시 기관 — 정기 수집은 이 사전으로 돕니다.</div>']
+    kw = ['<details class="sc-card sc-kw"><summary>모니터링 키워드</summary><div class="sc-sub">버킷별 검색 키워드·법안·감시 기관 — 정기 수집은 이 사전으로 돕니다.</div>']
     for b in BUCKETS:
         kw.append(f'<h3 style="margin:14px 0 4px"><span class="sc-dot" style="background:{b["color"]}"></span>{_e(b["name"])}'
                   f' <span class="sc-src">수록 {by_b.get(b["key"], 0)}건</span></h3>')
@@ -520,23 +732,31 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
         kw.append('<div class="sc-sub">영문</div><div class="sc-chips">' + "".join(f'<span class="sc-chip sc-chip-en">{_e(x)}</span>' for x in b["en"]) + '</div>')
         kw.append('<div class="sc-sub">주요 법안·규정</div>' + "".join(f'<div class="sc-code">{_e(x)}</div>' for x in b["codes"]))
         kw.append('<div class="sc-sub">감시 기관·기업</div><div class="sc-chips">' + "".join(f'<span class="sc-chip">{_e(x)}</span>' for x in b["watch"]) + '</div>')
-    P.append("".join(kw) + '</div>')
+    P.append("".join(kw) + '</details>')
     # 기록 목록
     items = []
     for e in evs[:400]:
         k = event_key(e)
-        src = (f'<a href="{_e(e["url"])}" rel="noopener" target="_blank">원문 보기 · {_e(e.get("source") or "")} ↗</a>'
-               if e.get("url") else _e(e.get("source") or ""))
+        src = _src(e, f'원문 보기 · {_e(e.get("source") or "")}')
+        own = any(x.get("code") in mine for x in e.get("stocks") or [])
         items.append(
-            f'<div class="sc-ev" data-b="{_e(e["bucket"])}"><div class="sc-ev-meta">{_e(e["date"].replace("-", "."))} · {_e(e.get("type"))} · '
+            f'<div class="sc-ev" data-b="{_e(e["bucket"])}" data-t="{_e(e.get("type"))}" data-r="{_e(e.get("region"))}" data-i="{_e(e.get("impact"))}"{" data-m" if own else ""}><div class="sc-ev-meta">{_e(e["date"].replace("-", "."))} · {_e(e.get("type"))} · '
             f'<span class="sc-dot" style="background:{_BCOLOR.get(e["bucket"], "#888")}"></span>{_e(_BNAME.get(e["bucket"], ""))}'
+            + (f'<span class="sc-tag{" sc-hi" if e["impact"] == "상" else ""}">영향 {_e(e["impact"])}</span>' if e.get("impact") else "")
             + ('<span class="sc-new">NEW</span>' if k in new_keys else "") + '</div>'
             f'<div class="sc-ev-t">{_e(e["title"])}</div>'
             f'<div class="sc-src">{_e(e.get("source"))}{" · " + _e(e["region"]) if e.get("region") else ""}</div>'
             f'<div class="sc-body">{_e(e.get("summary"))}</div>'
+            + (f'<div class="sc-what"><b>그래서</b> · {_e(e["so_what"])}</div>' if e.get("so_what") else "") + _stock_chips(e, mine) +
             '<div class="sc-chips">' + "".join(f'<span class="sc-chip">{_e(t)}</span>' for t in e.get("tags") or []) + '</div>'
             f'<div class="sc-src">{src}</div></div>')
     P.append(f'<div class="sc-card" id="sc-list"><h2>기록 목록 <span id="sc-n">{total}건</span></h2>'
+             + '<div class="sc-tools"><input type="search" id="sc-q" placeholder="제목·요약·종목·키워드 찾기" aria-label="기록 찾기">'
+             + _pick("sc-type", "모든 유형", TYPES) + _pick("sc-reg", "모든 나라", sorted(r for r in by_r if r != "표시 없음"))
+             + '<label><input type="checkbox" id="sc-hi">영향 큰 것만</label>'
+             + ('<label><input type="checkbox" id="sc-me">⭐ 내 종목만</label>' if mine else "") + '</div>'
+             + '<div class="sc-sub">영향 크기·「그래서」·관련 종목은 AI 의견이며 2026-12-30 이후 수집분부터 붙습니다.</div>'
+             + '<div class="sc-sub" id="sc-none" hidden>조건에 맞는 기록이 없습니다.</div>'
              + ("".join(items) or '<div class="sc-sub">아직 기록이 없습니다 — 화·금 08:30 KST 에 수집합니다.</div>') + '</div>')
     P.append('<div class="sc-foot">수집: Claude(구독) 또는 Gemini 2.5 Pro 의 웹 검색. 날짜는 각국 관보·보도 기준이며 연장·유예 여부는 '
              '수시로 바뀔 수 있습니다. 투자 권유가 아닙니다.</div>')
@@ -552,7 +772,7 @@ def regenerate_page(store: dict | None = None, *, new_keys: set[str] | None = No
     store = store if store is not None else load_store()
     ARCHIVE_ROOT.mkdir(parents=True, exist_ok=True)
     return _write_text_if_changed(ARCHIVE_ROOT / PAGE, _inject_update_banner(render_page(
-        store, today_kst(), new_keys=new_keys, runs=_load_runs())))
+        store, today_kst(), new_keys=new_keys, runs=_load_runs(), mine=_mine())))
 
 
 # ── 실행 ────────────────────────────────────────────────────────────────────────
@@ -569,6 +789,7 @@ def generate(*, archive: bool = True) -> tuple[str, float] | None:
     store = load_store()
     if store.get("_read_failed"):
         return None
+    fresh = empty_buckets(store)
     prompt, oldest = build_prompt(store, today)
     from bot import brief_ai
     from bot.screener import _USD_TO_KRW
@@ -586,6 +807,9 @@ def generate(*, archive: bool = True) -> tuple[str, float] | None:
     if got is None:
         log.warning("supply_chain: AI 답을 JSON 으로 읽지 못했습니다 — 기록 없이 끝냅니다(머리 200자: %r)", (raw or "")[:200])
         return None
+    got["events"] = in_window(got["events"], fresh, today)
+    _verify_stocks(got["events"])
+    check_links(got["events"] + got["cliffs"])
     added = merge(store, got, today)
     if archive:
         save_store(store)
