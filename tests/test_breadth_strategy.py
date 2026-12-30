@@ -363,6 +363,12 @@ class BuildAllTests(unittest.TestCase):
         bs._series = fake_series
         self.addCleanup(lambda: setattr(bs, "_series", self._os))
 
+        # 한국·미국 밖은 원천이 달라 tests/test_breadth_world_20261231.py 가 따로 잰다
+        from bot import breadth_sectors as bsec
+        om = bsec.MARKETS
+        bsec.MARKETS = ("KR", "US")
+        self.addCleanup(lambda: setattr(bsec, "MARKETS", om))
+
         from bot import fear_greed_client as fg
         self._ofg = fg.fetch_fear_greed
         fg.fetch_fear_greed = lambda: {"score": 29.19, "rating_kr": "공포"}
@@ -500,8 +506,8 @@ class RenderTests(unittest.TestCase):
                                  "RECOVERY", 0.5, 0.5),
                 "US": self._snap("US", 73.08, "TREND_RS_TOP3", "TREND", 1.0, 0.0)}
         html = bs.render_page(data)
-        self.assertIn("🧭 KR", html)
-        self.assertIn("🧭 US", html)
+        self.assertIn("🧭 🇰🇷 한국", html)
+        self.assertIn("🧭 🇺🇸 미국", html)
         self.assertEqual(html.count("class='on'"), 2, "시장마다 현재 구간 1개 강조")
         self.assertIn("38.46%", html)
         # 4구간 설명이 전부 보여야(전략을 화면만 보고 이해할 수 있게)

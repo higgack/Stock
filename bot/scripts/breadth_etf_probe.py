@@ -15,7 +15,7 @@
   4. 중앙 거래량 — 사실상 거래정지된 ETF 는 가격이 안 움직여 SMA 를 왜곡
 마지막에 **전체 목록**을 붙여넣기용으로 출력한다(실패분은 사유와 함께 주석).
 
-⚠️ 후보 목록을 여기 복제하지 않는다 — `market_timing._BREADTH_SECTORS` 를
+⚠️ 후보 목록을 여기 복제하지 않는다 — `breadth_sectors.sectors` 를
 그대로 읽는다(두 곳으로 갈라지면 그게 곧 드리프트 표면).
 
 조회 전용 — yfinance GET 만 한다. 파일·DB 를 쓰지 않는다.
@@ -35,7 +35,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from bot.market_timing import _BREADTH_SECTORS, fetch_index_history
+from bot.breadth_sectors import MARKETS, sectors as sectors_of
+from bot.market_timing import fetch_index_history
 
 _MIN_ROWS = 200        # 200일 SMA 계산 최소치
 _MIN_VOL = 1_000       # 중앙 거래량 하한(이하면 사실상 거래정지 의심)
@@ -95,12 +96,12 @@ def main() -> int:
     ap = argparse.ArgumentParser(
         description="섹터 breadth ETF 티커 실측 검증(조회 전용)")
     ap.add_argument("--market", default="KR",
-                    help=f"검증할 시장 ({'/'.join(_BREADTH_SECTORS)}) — 기본 KR")
+                    help=f"검증할 시장 ({'/'.join(MARKETS)}) — 기본 KR")
     args = ap.parse_args()
     mkt = args.market.upper()
-    sectors = _BREADTH_SECTORS.get(mkt)
+    sectors = {t: n for t, n in sectors_of(mkt).items() if ":" not in t}      # 대만 업종지수·홍콩 묶음은 티커가 아니다
     if not sectors:
-        print(f"미등록 시장: {mkt} (가능: {', '.join(_BREADTH_SECTORS)})")
+        print(f"미등록 시장: {mkt} (가능: {', '.join(MARKETS)})")
         return 2
 
     print(f"── {mkt} 섹터 breadth ETF 검증 ({len(sectors)}개) ──\n")
