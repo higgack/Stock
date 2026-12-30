@@ -390,7 +390,7 @@ def normalize(row: dict) -> list | None:
     sym = str(row.get("symbol") or "")
     if not sym:
         return None
-    if re.fullmatch(r"HKEX:8\d{4}", sym):          # 홍콩의 위안 창구(80700 = 텐센트) — 같은 회사를 두 번 세지 않는다
+    if re.fullmatch(r"HKEX:(8\d{4}|433\d)", sym):  # 홍콩의 위안 창구(80700 = 텐센트)와 시범 거래 미국 주식(4338 = 마이크로소프트) — 홍콩 시장으로 세지 않는다
         return None
     chg, val = _num(row.get("change")), _num(row.get("Value.Traded"))
     cap, close = _num(row.get("market_cap_basic")), _num(row.get("close"))
@@ -1454,6 +1454,11 @@ def probe(market: str | None = None) -> int:
         if empty:
             print(f"   절반 넘게 비어 온 열: {', '.join(empty)}")
         han = sum(1 for r in norm if re.search("[가-힣]", r[1]))
+        try:
+            if m != "EU" and (lo := tv.left_out(m)):
+                print("   주 상장이 다른 거래소라 뺀 큰 종목: " + " · ".join(lo))
+        except Exception as exc:                               # noqa: BLE001 — 덤으로 보는 것이라 못 받아도 본 결과는 그대로다
+            print(f"   뺀 종목은 확인하지 못함({type(exc).__name__})")
         print(f"   종목 이름: 한글 {han:,}/{len(norm):,} · 예: {', '.join(r[1] for r in norm[:3])}")
         print(f"   표본: {json.dumps(rows[0], ensure_ascii=False)[:400]}")
     return rc

@@ -37,6 +37,8 @@ MARKETS: dict[str, tuple[str, str, str]] = {
 # 그 밖의 시장은 TradingView market 자체가 정규 거래소만 담는다(거래소 필터 불요).
 EXCHANGES: dict[str, list[str]] = {"US": ["NYSE", "NASDAQ", "AMEX"]}
 
+ALL_LISTED = ("HK",)
+
 # 판정에 꼭 필요한 열 — 하나라도 원천이 모르면 그 시장 수집은 실패로 말한다.
 CORE = ("name", "description", "sector", "industry", "close", "change",
         "Value.Traded", "market_cap_basic")
@@ -66,10 +68,11 @@ class ScanError(Exception):
 
 
 def build_query(market: str, columns: list[str], start: int, size: int) -> dict:
-    """한 쪽의 요청 본문(순수). 주 상장(`is_primary`)의 보통주·DR — 우선주는 같은 회사를 두 번
+    """한 쪽의 요청 본문(순수). 주 상장(`is_primary`)의 보통주·DR(홍콩만 상장된 것 전부) — 우선주는 같은 회사를 두 번
     세고, ETF·펀드는 업종이 아니라서 뺀다."""
     tv = MARKETS[market][0]
-    filt = [{"left": "is_primary", "operation": "equal", "right": True}]
+    # 홍콩은 알리바바·건설은행·HSBC 처럼 큰 회사 여럿의 '주 상장'이 다른 거래소라, 이 조건을 걸면 통째로 빠진다(2026-12-30 실측)
+    filt = [] if market in ALL_LISTED else [{"left": "is_primary", "operation": "equal", "right": True}]
     if market in EXCHANGES:
         filt.append({"left": "exchange", "operation": "in_range",
                      "right": EXCHANGES[market]})
@@ -134,6 +137,17 @@ def _post(market: str, body: dict, session=None):
     s = session or requests
     return s.post(URL.format(market=MARKETS[market][0]), json=body,
                   headers=_HEADERS, timeout=_TIMEOUT)
+
+
+def left_out(market: str, n: int = 8, *, session=None) -> list[str]:
+    """'주 상장'이 다른 거래소라 뺀 종목 가운데 시가총액이 큰 것의 이름(점검용, 요청 한 번)."""
+    body = build_query(market, ["name", "description"], 0, n)
+    f = [x for x in body["filter"] if x["left"] != "is_primary"]
+    if len(f) == len(body["filter"]):
+        return []
+    body["filter"] = [*f, {"left": "is_primary", "operation": "equal", "right": False}]
+    r = _post(market, body, session)
+    return [f"{x['d'][0]} {x['d'][1]}" for x in r.json().get("data") or []] if r.status_code == 200 else []
 
 
 def scan(market: str, *, session=None, sleep=time.sleep) -> dict:

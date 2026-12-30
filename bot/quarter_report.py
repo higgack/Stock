@@ -114,7 +114,7 @@ def label(e: str) -> str:
 Vals = dict[str, dict[tuple[str, str], float]]
 
 
-def flow(vs: dict[tuple[str, str], float], e: str, lo: int = 75, hi: int = 105) -> float | None:
+def flow(vs: dict[tuple[str, str], float], e: str, lo: int = 75, hi: int = 119) -> float | None:
     """e 에 끝나는 한 기간(기본 석 달)의 값. 그대로 있으면 그것, 없으면 같은 날 시작한 누적 둘의 차, 그것도 없으면 연간 − 앞의 세 분기."""
     longs = []
     for (s, x), v in vs.items():
@@ -158,13 +158,13 @@ def at(vs: dict[tuple[str, str], float], e: str) -> float | None:
 def near(ends: list[str], e: str, months: int) -> str | None:
     want = _d(e) - timedelta(days=round(months * 30.44))
     got = min(ends, key=lambda x: abs((_d(x) - want).days), default=None)
-    return got if got and abs((_d(got) - want).days) <= 20 else None
+    return got if got and abs((_d(got) - want).days) <= 25 else None      # 16주짜리 분기를 쓰는 회사(코스트코)는 3주 넘게 어긋난다
 
 
 def row(vs: Vals, e: str) -> dict:
     """한 회사의 이번 · 직전 · 1년 전. {항목: [이번, 직전, 1년 전]}"""
     n = step(vs)
-    lo, hi = (75, 105) if n == 3 else (165, 200)
+    lo, hi = (75, 119) if n == 3 else (165, 200)
     ends = sorted({x for d in vs.values() for (_s, x) in d})
     three = [e, near(ends, e, n), near(ends, e, 12)]
     out: dict = {"n": n, "es": three}
@@ -649,8 +649,6 @@ def kr_one(dart: Dart, code: str, f: dict, e: str, prev: dict | None, con=None, 
             fin(*yq(p))
     if part == "num":
         return {"vals": vals, "rates": {}, "docs": {}, "news": [], "seen": None, "why": why}
-    if q == 4 and back(e, 4) and not have & {back(e, 5)}:             # 1년 전 넷째 분기를 만들려면 그해 셋째 분기 누적이 있어야 한다 — 올해 3분기 보고서가 실어 온다
-        pass
     for yy, qq in {yq(e), yq(p), yq(back(e, 4))}:
         t = qend(yy, qq)
         if con and con.execute("SELECT 1 FROM val WHERE id=? AND item='emp' AND e=?", (cid, t)).fetchone():
@@ -987,11 +985,12 @@ def live(out=print) -> int:
 
 
 # ── 미국: SEC ──────────────────────────────────────────────────────────
-US_FLOW = {"rev": ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax", "RevenuesNetOfInterestExpense"],
+US_FLOW = {"rev": ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax", "RevenuesNetOfInterestExpense", "RegulatedAndUnregulatedOperatingRevenue"],
            "op": ["OperatingIncomeLoss"], "ni": ["NetIncomeLoss", "ProfitLoss"]}
 US_AT = {"inv": ["InventoryNet"], "fin": ["InventoryFinishedGoodsNetOfReserves"], "wip": ["InventoryWorkInProcessNetOfReserves"],
          "raw": ["InventoryRawMaterialsNetOfReserves", "InventoryRawMaterialsAndSuppliesNetOfReserves"]}
-US_CASH = {"ocf": ["NetCashProvidedByUsedInOperatingActivities"], "ppe": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"]}
+US_CASH = {"ocf": ["NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
+           "ppe": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets", "PaymentsToAcquireOtherPropertyPlantAndEquipment", "PaymentsToAcquireOtherProductiveAssets"]}
 
 
 def _sec(url: str):
@@ -1053,14 +1052,14 @@ def sync_us(con, *, now: datetime | None = None, get=_sec, uni=None, cik=None, o
         if t in cik:
             who.setdefault(int(cik[t]), t)
     lastq = yq((now.date() - timedelta(days=20)).isoformat())
-    qs = [back(qend(*lastq), i) for i in range(1, 9)]
+    qs = [back(qend(*lastq), i) for i in range(9)]              # 이번 달력 분기부터 — 11월에 분기를 닫는 회사(코스트코·마이크론)는 벌써 냈다
     old = meta(con, "us_from")
     got: dict[tuple[str, str, str, str], float] = {}
     filed: dict[str, tuple[str, str]] = {}
     acc: dict[str, dict[str, str]] = defaultdict(dict)
-    plan = [(k, t, f"CY{yq(e)[0]}Q{yq(e)[1]}") for i, e in enumerate(qs) if not old or i < 3 for k, ts in US_FLOW.items() for t in ts]
-    plan += [(k, t, f"CY{yq(e)[0]}Q{yq(e)[1]}I") for i, e in enumerate(qs) if not old or i < 3 for k, ts in US_AT.items() for t in ts]
-    plan += [(k, t, f"CY{y}") for y in {yq(qs[0])[0], yq(qs[0])[0] - 1} for k, ts in US_FLOW.items() for t in ts]
+    plan = [(k, t, f"CY{yq(e)[0]}Q{yq(e)[1]}") for i, e in enumerate(qs) if not old or i < 4 for k, ts in US_FLOW.items() for t in ts]
+    plan += [(k, t, f"CY{yq(e)[0]}Q{yq(e)[1]}I") for i, e in enumerate(qs) if not old or i < 4 for k, ts in US_AT.items() for t in ts]
+    plan += [(k, t, f"CY{y}") for y in {yq(qs[1])[0], yq(qs[1])[0] - 1} for k, ts in US_FLOW.items() for t in ts]
     n = 0
     for k, t, per in plan:
         for x in frame(t, per, get):
@@ -1088,29 +1087,64 @@ def sync_us(con, *, now: datetime | None = None, get=_sec, uni=None, cik=None, o
     meta(con, "us_from", qs[-1])
     con.commit()
     c = cash_us(con, {f"US:{t}": k for k, t in who.items()}, get=get)
-    return f"표 {n}장 · {len(acc):,}곳 · 새 분기 {new:,}곳 · 현금흐름 {c}"
+    return f"표 {n}장 · {len(acc):,}곳 · 새 분기 {new:,}곳 · 현금흐름 {c} · 빈 분기 채움 {fill_us(con, {f'US:{t}': k for k, t in who.items()}, get=get)}"
+
+
+def _concept(cik: int, tag: str, get) -> list[dict]:
+    fs = ((get(f"https://data.sec.gov/api/xbrl/companyconcept/CIK{cik:010d}/us-gaap/{tag}.json") or {}).get("units") or {}).get("USD") or []
+    return sorted((f for f in fs if f.get("start") and f["end"] >= "2024-08-01"), key=lambda f: f["filed"])
+
+
+def fill_us(con, cik: dict[str, int], *, get=_sec, cap: int = 400, budget: float = 900) -> str:
+    """묶음표는 달력 분기마다 회사당 한 줄이라, 분기가 달력과 어긋나는 회사(코스트코)는 한 분기가 빠진다. 매출·순이익에 빈칸이 있는 회사만 회사별 이력으로 채운다(분기마다 한 번)."""
+    n, t0 = 0, time.time()
+    for cid, e in con.execute("SELECT id, e FROM co WHERE mk='US' ORDER BY cap DESC").fetchall():
+        if n >= cap or time.time() - t0 > budget:
+            break
+        if cid not in cik or meta(con, f"fill:{cid}") == e:
+            continue
+        vs: Vals = defaultdict(dict)
+        for k, s, x, v in con.execute("SELECT item, s, e, v FROM val WHERE id=? AND item IN ('rev','op','ni')", (cid,)):
+            vs[k][(s, x)] = v
+        r = row(vs, e)
+        if None not in r["rev"] and None not in r["ni"] and (None not in r["op"] or r["op"] == [None] * 3):
+            continue
+        try:
+            for k, tags in US_FLOW.items():
+                for tag in tags:
+                    for f in _concept(cik[cid], tag, get):
+                        key = (f["start"], f["end"])
+                        if key not in vs[k] or k == "rev" and f["val"] > vs[k][key]:
+                            vs[k][key] = float(f["val"])
+                            con.execute("INSERT OR REPLACE INTO val VALUES(?,?,?,?,?)", (cid, k, *key, float(f["val"])))
+        except Exception as exc:                                     # noqa: BLE001
+            log.warning("quarter_report: %s 빈 분기를 못 채움: %s", cid, type(exc).__name__)
+            continue
+        n += 1
+        meta(con, f"fill:{cid}", e)
+    con.commit()
+    return f"{n:,}곳"
 
 
 def cash_us(con, cik: dict[str, int], *, get=_sec, cap: int = CASH_RUN, budget: float = 1200) -> str:
     """현금흐름표는 누적으로만 내는 회사가 많아 회사별로 받는다 — 아직 이번 분기 현금흐름이 없는 회사, 큰 곳부터."""
-    todo = [r[0] for r in con.execute("""SELECT id FROM co WHERE mk='US' AND NOT EXISTS(SELECT 1 FROM val v WHERE v.id=co.id AND v.item='ocf' AND v.e=co.e)
+    todo = [r[0] for r in con.execute("""SELECT id FROM co WHERE mk='US' AND (SELECT count(DISTINCT v.item) FROM val v WHERE v.id=co.id AND v.item IN ('ocf','ppe') AND v.e=co.e)<2
         AND COALESCE((SELECT v FROM kv WHERE k='cash:'||co.id), '')<>co.e||':3' ORDER BY cap DESC""")]
     n, t0, left = 0, time.time(), len(todo)
     for cid in todo[:cap]:
         if time.time() - t0 > budget or cid not in cik:
             continue
+        e = con.execute("SELECT e FROM co WHERE id=?", (cid,)).fetchone()[0]
         try:
             for k, tags in US_CASH.items():
                 for tag in tags:
-                    fs = ((get(f"https://data.sec.gov/api/xbrl/companyconcept/CIK{cik[cid]:010d}/us-gaap/{tag}.json") or {}).get("units") or {}).get("USD") or []
-                    fs = [f for f in fs if f.get("start") and f["end"] >= "2025-01-01"]
-                    if fs:
-                        con.executemany("INSERT OR REPLACE INTO val VALUES(?,?,?,?,?)", [(cid, k, f["start"], f["end"], float(f["val"])) for f in sorted(fs, key=lambda f: f["filed"])])
+                    fs = _concept(cik[cid], tag, get)
+                    con.executemany("INSERT OR REPLACE INTO val VALUES(?,?,?,?,?)", [(cid, k, f["start"], f["end"], float(f["val"])) for f in fs])
+                    if fs and max(f["end"] for f in fs) >= e:         # 항목 이름을 바꾼 회사는 옛 이름에 옛 값만 남아 있다
                         break
             n, left = n + 1, left - 1
         except Exception as exc:                                     # noqa: BLE001
             log.warning("quarter_report: %s 현금흐름 실패: %s", cid, exc)
-        e = con.execute("SELECT e FROM co WHERE id=?", (cid,)).fetchone()[0]
         p, _, k = meta(con, f"cash:{cid}").partition(":")
         meta(con, f"cash:{cid}", f"{e}:{min(int(k or 0) + 1, 3) if p == e else 1}")
     con.commit()
