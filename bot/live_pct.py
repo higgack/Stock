@@ -43,16 +43,17 @@ def market_of(t: str) -> str:
     국내를 접미 없이 싣는다, #399)."""
     if re.fullmatch(r"\d[0-9A-Z]{5}", t):        # 국내 6자리(영숫자 신규 코드 `0009K0` 포함)
         return "KR"
+    from bot.eu_universe import is_eu
     from bot.market import detect_market
-    return detect_market(t)
+    return "EU" if is_eu(t) else detect_market(t)      # `detect_market` 은 유럽 접미(.DE 등)를 미국으로 본다
 
 
 def fetch_one(t: str) -> dict | None:
     """한 티커의 실시간 {pct, ts, src}. 못 받거나 등락률이 없으면 None."""
     m = market_of(t)
-    from bot.eu_universe import is_eu, quote as eu_quote
-    if is_eu(t):                 # 유럽은 30분마다 받아 둔 야후 값
-        f, src, m = eu_quote, "야후", "EU"
+    if m == "EU":                 # 유럽은 30분마다 받아 둔 야후 값
+        from bot.eu_universe import quote as f
+        src = "야후"
     elif m == "TW":
         from bot.tw_quote import fetch_tw_quote as f
         src = "TWSE"

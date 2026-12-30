@@ -53,7 +53,7 @@ def test_query_is_common_or_dr_on_primary_listing_in_korean():
     kr = tv.build_query("KR", ["name"], 0, 10)
     assert kr["markets"] == ["korea"]
     assert not any(f.get("left") == "exchange" for f in kr["filter"])
-    assert [tv.MARKETS[m][0] for m in ws.MARKETS] == ["korea", "america", "japan", "taiwan", "china", ""]   # 유럽은 이 원천에서 받지 않는다
+    assert [tv.MARKETS[m][0] for m in ws.MARKETS] == ["korea", "america", "japan", "taiwan", "china", "hongkong", ""]   # 유럽은 이 원천에서 받지 않는다
 
 
 def test_unknown_field_detection_needs_the_quoted_token():
@@ -2046,13 +2046,13 @@ def test_why_says_all_received_only_when_every_market_and_holding_is_ok(store, c
     ws._refresh_holdings(now)
     assert ws.why(now) == 0
     last = capsys.readouterr().out.strip().splitlines()[-1]
-    assert last == "판정: ✅ 여섯 곳 다 받음 · 보유 목록 이상 없음", last
+    assert last == "판정: ✅ 일곱 곳 다 받음 · 보유 목록 이상 없음", last
 
 
 @pytest.mark.parametrize("kinds, bad, want", [
     ({"ok": list(ws.MARKETS), "h_ok": ["KR", "US"]}, 0, "✅"),
     ({"ok": list(ws.MARKETS), "h_none": ["KR", "US"]}, 0, "⏳"),
-    ({"ok": ["KR"], "wait": ["US", "JP", "TW", "CN_A", "EU"], "h_ok": ["KR", "US"]}, 0, "⏳"),
+    ({"ok": ["KR"], "wait": ["US", "JP", "TW", "CN_A", "HK", "EU"], "h_ok": ["KR", "US"]}, 0, "⏳"),
     ({"ok": [m for m in ws.MARKETS if m != "CN_A"], "holiday": ["CN_A"], "h_ok": ["KR", "US"]}, 0, "⚠️"),
     ({"fail": ["KR"]}, 1, "❌"),
     ({"ok": ["KR", "US"], "h_ok": ["KR", "US"]}, 0, "⚠️"),     # 두 나라만 판정됨 → '판정 없음' 을 이름으로
@@ -2075,7 +2075,7 @@ def test_why_summary_never_says_no_failure_next_to_a_failure():
     line = ws.why_summary({"ok": list(ws.MARKETS), "h_ok": ["KR"], "h_stale": ["US"]}, 0)
     assert line.startswith("⚠️ 확인할 것 — ") and "보유 목록 오늘 갱신 실패" in line
     assert "실패는 없음" not in line
-    line = ws.why_summary({"ok": ["KR", "JP", "TW", "CN_A", "EU"], "wait": ["US"], "h_none": ["KR", "US"]}, 0)
+    line = ws.why_summary({"ok": ["KR", "JP", "TW", "CN_A", "HK", "EU"], "wait": ["US"], "h_none": ["KR", "US"]}, 0)
     assert line == "⏳ 아직 다 받지 않음 — 수집 대기 US · 보유 목록 아직 안 물음 KR·US"
     line = ws.why_summary({"ok": list(ws.MARKETS), "h_ok": ["KR"]}, 0)
     assert line == "⚠️ 확인할 것 — 판정 없음 보유 US", "빈 꼬리로 끝내지 않는다"

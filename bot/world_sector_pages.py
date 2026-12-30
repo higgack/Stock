@@ -24,7 +24,7 @@ log = logging.getLogger("bot.world_sector_pages")
 
 _WD = "월화수목금토일"
 _GEN = "\x00GEN\x00"     # 생성 시각 자리 — 내용 비교에서 빼려고 마지막에 채운다
-CURRENCY = {"KR": "원", "US": "달러", "JP": "엔", "TW": "대만달러", "CN_A": "위안", "EU": "유로"}
+CURRENCY = {"KR": "원", "US": "달러", "JP": "엔", "TW": "대만달러", "CN_A": "위안", "HK": "홍콩달러", "EU": "유로"}
 MIX_WEEKS = 2             # 섹터혼합 화면 — 이번 주 · 지난주(섹터종목·심리지도와 같은 창)
 RENDER_DAYS = 12          # 섹터혼합 — 읽어 올 기준일 상한(2주 창 = 최대 10평일 + 여유). 화면은 `MIX_WEEKS` 로 자른다
 STOCK_MARKETS = ws.MARKETS   # 섹터종목 — 섹터 ETF 가 있는 한·미(`ws.HOLD_MARKETS`)는 보유 종목, 나머지는 섹터별 시가총액 상위(사용자 2026-12-30)
@@ -55,7 +55,7 @@ def market_name(m: str) -> str:
     return f"{flag} {label}"
 
 
-_SUFFIX = {"TSE": ".T", "TWSE": ".TW", "TPEX": ".TWO", "SSE": ".SS", "SZSE": ".SZ", "BSE": ".BJ"}
+_SUFFIX = {"TSE": ".T", "TWSE": ".TW", "TPEX": ".TWO", "SSE": ".SS", "SZSE": ".SZ", "BSE": ".BJ", "HKEX": ".HK"}
 _US_EX = ("NYSE", "NASDAQ", "AMEX")      # `tv_scanner.EXCHANGES["US"]` 와 같은 셋
 
 
@@ -69,6 +69,8 @@ def lookup_ticker(sym: str) -> str:
     ex = ex.upper()
     if ex == "KRX":
         return code
+    if ex == "HKEX":                           # 700 → 0700.HK
+        return (code.zfill(4) + ".HK") if code.isdigit() else ""
     if ex in _SUFFIX:
         return code + _SUFFIX[ex]
     if ex == "EU":                             # 유럽은 우리가 붙인 접두라 뒤가 곧 야후 표기다
@@ -519,14 +521,14 @@ def mix_window(records: list[dict]) -> list[dict]:
 
 
 def render_mix(records: list[dict], state: dict, now: datetime, *, gen: str | None = None) -> str:
-    """sector_mix.html — 기준일마다 업종 × 여섯 곳(최근 2주 · 최신일만 펼침)."""
+    """sector_mix.html — 기준일마다 업종 × 일곱 곳(최근 2주 · 최신일만 펼침)."""
     body = "".join(_mix_day(r, open_=(i == 0), idx=i) for i, r in enumerate(mix_window(records))) or (
         "<div class='ws-status'>아직 기록이 없습니다 — 나라마다 장 마감 3시간 뒤 자동으로 받습니다.</div>")
     gen_s = now.strftime("%Y-%m-%d %H:%M KST") if gen is None else gen
     st = "<br>".join(_h.escape(x) for x in status_lines(state, now))
     return f"""{_head('국가별 섹터혼합')}
 {_NAV}
-<h1>🌐 <em>국가별 섹터혼합</em> — 한국·미국·일본·대만·중국·유럽 업종 강약</h1>
+<h1>🌐 <em>국가별 섹터혼합</em> — 한국·미국·일본·대만·중국·홍콩·유럽 업종 강약</h1>
 <div class="sub">TradingView 업종 분류(FactSet) · 업종 등락 − 그 나라 시장 등락(%p) · 두 나라 이상에 있는 업종만 ·
 매일 갱신 · 내용이 바뀐 시각 {_h.escape(gen_s)}</div>
 <div class="ws-status">{st}</div>
@@ -542,7 +544,7 @@ def render_mix(records: list[dict], state: dict, now: datetime, *, gen: str | No
 같이 있으면 '엇갈림'입니다. 기준 안쪽인 나라는 세지 않습니다(예: 미국 −0.86%p 는 약세로 안 셉니다).
 판정이 없는 업종은 '신호 약한 업종 더 보기'로 펼칩니다.<br>
 <b>업종이 '있다'</b> — 그 주에 받은 마지막 날 그 나라에 그 업종 종목이 {ws.MIN_N}개 이상일 때입니다(한
-종목짜리 업종은 그 종목의 등락일 뿐이라 뺍니다). 업종은 다섯 나라에 같은 이름으로 있는 TradingView 분류로
+종목짜리 업종은 그 종목의 등락일 뿐이라 뺍니다). 업종은 여섯 나라에 같은 이름으로 있는 TradingView 분류로
 맞춥니다. 유럽만 우리가 붙인 업종을 그 이름에 맞춰 옮긴 것입니다.<br>
 {EU_NOTE}
 <b>하루·주간</b> — 하루 = 기준일 하루(처음 열리는 탭) · 주간 = 기준일을 끝으로 한 7일(달력) 안의 그 나라
@@ -708,7 +710,7 @@ def render_map(payloads: dict[str, dict], state: dict, now: datetime, *,
     return f"""{_head('국가별 심리지도')}
 {_NAV}
 <h1>🗺️ <em>국가별 심리지도</em> — 업종 × 요일, 거래대금과 등락으로 본 그날의 심리</h1>
-<div class="sub">한국·미국·일본·대만·중국·유럽 각각 · TradingView 섹터·업종(FactSet), 유럽은 야후 · 매일 갱신 ·
+<div class="sub">한국·미국·일본·대만·중국·홍콩·유럽 각각 · TradingView 섹터·업종(FactSet), 유럽은 야후 · 매일 갱신 ·
 내용이 바뀐 시각 {_h.escape(gen_s)}</div>
 <div class="ws-status">{st}</div>
 {_legend()}
@@ -786,7 +788,7 @@ def render_stocks(payloads: dict[str, dict], state: dict, now: datetime, *,
 <details class="guide"><summary>ℹ️ 이 보드 읽는 법</summary>
 <b>종목</b> — 운용사가 공개한 ETF 보유 종목(🇺🇸 State Street 일일 보유 엑셀 · 🇰🇷 KRX ETF 구성종목) 중 비중
 상위 15개입니다. 보유 목록은 하루 한 번 받고, 받지 못한 날은 마지막으로 받은 목록을 그 기준일과 함께 씁니다.
-일본·대만·중국·유럽은 이런 ETF 묶음이 없어 <b>섹터마다 시가총액이 큰 15곳</b>을 고르고, 비중 칸에는 그 섹터 전체 시가총액에서 차지하는 몫을 적습니다.<br>
+일본·대만·중국·홍콩·유럽은 이런 ETF 묶음이 없어 <b>섹터마다 시가총액이 큰 15곳</b>을 고르고, 비중 칸에는 그 섹터 전체 시가총액에서 차지하는 몫을 적습니다.<br>
 한국·미국은 지난주 탭도 <b>오늘의 보유 목록</b>으로 그립니다(지난주 보유 목록은 따로 받지 않습니다).<br>
 <b>열</b> — 요일별 등락(%) · 주간(그 주 누적 %) · <b>상승일 거래</b>(그 종목의 그 주 거래대금 중 오른 날의
 몫) · <b>거래 몫</b>(그 종목 주간 거래대금 ÷ 그 나라 시장 전체 주간 거래대금) · 시총 · 시총 증감(그 주
@@ -808,7 +810,7 @@ def _week_stocks(memo: dict | None, m: str, monday: _date) -> dict:
     쓰는데, 하루치 원본 캐시(`_CACHE_MAX['snap']`)는 그 사이 다른 날로 밀려 다시 푼다(L9)."""
     if memo is None or m not in ws.HOLD_MARKETS:
         # 섹터종목이 다시 읽지 않는 나라는 붙들지 않는다 — 미국 한 주가 메모리에서 수십 MB 라
-        # 다섯 나라를 다 들고 있으면 재생성 정점이 그만큼 오른다
+        # 모든 나라를 다 들고 있으면 재생성 정점이 그만큼 오른다
         return ws.week_stocks(m, monday)
     key = (m, monday.isoformat())
     if key not in memo:

@@ -51,6 +51,9 @@ def fetch_world_quote(ticker: str) -> dict | None:
     t = (ticker or "").strip().upper()
     if not t:
         return None
+    from bot.eu_universe import is_eu
+    if is_eu(t):                 # 네이버 해외엔 유럽이 없다 — 남의 종목이 오지 않게 묻지 않는다(호출부는 야후 값을 쓴다)
+        return None
     now = time.time()
     hit = _cache.get(t)
     if hit and (now - hit[0]) < _TTL:

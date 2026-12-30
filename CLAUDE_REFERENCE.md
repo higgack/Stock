@@ -1504,12 +1504,19 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 - 목표가 해외: 홍콩 = Eastmoney 증권사별 목표가, 중국 = Eastmoney 예측 최고·최저 평균, 일본·대만·유럽 = 야후 평균 목표가(3일마다, 표 `cons`). 증권사별 줄이 없는 나라는 상향·하향 수가 없다(`up`/`dn` = None).
 
 ## 🧭 Breadth 전략 — 일곱 나라 (2026-12-31)
-- 나라·지수·섹터 표본은 `bot/breadth_sectors.py` 한 곳. 한국·미국 표본은 `market_timing._BREADTH_SECTORS`(시장타이밍 카드와 공유), 시장타이밍 카드는 그대로 한국·미국만.
+- 나라·지수·섹터 표본은 `bot/breadth_sectors.py` 한 곳. 한국·미국 표본은 `market_timing._BREADTH_SECTORS`(시장타이밍 카드와 공유), 시장타이밍 카드도 일곱 나라(한·미 밖은 같은 저장분).
 - 일본 NEXT FUNDS TOPIX-17(1617~1633) · 유럽 iShares 스톡스 유럽 600 섹터(EXV1~9·EXH1~9·EXI5, Xetra) · 중국 업종 ETF 16 — 야후. 종목명 대조는 VM 에서 `python -m bot.scripts.breadth_etf_probe --market JP|EU|CN_A`.
 - 대만 = 거래소 업종지수 27(FinMind `TaiwanStockPrice`, 합친 지수 셋은 뺌). 무료 한도(402)에 걸리면 받은 것은 두고 못 받은 것만 다음에 묻는다.
 - 홍콩 = 대표 종목 묶음 16섹터 동일비중 지수(`basket`) — 섹터 ETF 도 무료 업종지수 이력도 찾지 못했다. 회사는 항셍지수 구성 목록과 레포 목록에 있는 것만.
 - 한국·미국 밖은 끝난 거래일까지만 쓰고 `~/.tradingagents/breadth_strategy/series_{나라}.json` 에 두어 하루 한 번만 받는다. 섹터를 1/4 넘게 못 받은 날은 월말 신호를 굳히지 않는다.
 - 심리 지표는 한국 VKOSPI · 미국 F&G 만. 다른 나라 카드엔 싣지 않는다.
+
+## 🌏 빠진 나라 채우기 (2026-12-31)
+- 국가별 3보드에 홍콩: TradingView `hongkong`(기호 `HKEX:700` → `0700.HK`). 위안 창구(8로 시작하는 다섯 자리)는 뺀다. 재무를 위안으로 적는 본토 회사는 등락 가중에 **넣는다**(빼면 큰 은행이 다 빠진다).
+- `market.detect_market` 은 유럽 접미(.DE 등)를 여전히 'US' 로 본다(분석 엔진 계약). 화면 쪽은 `eu_universe.is_eu` 로 가른다: `live_pct.market_of`='EU', `world_quote` 는 유럽을 네이버에 묻지 않음, 야후 .info 가 막히면 `eu_universe.quote`(대형주만).
+- 분기실적 탭은 유럽에서 원래 동작했다(야후 손익, 미국 갈래).
+- 새 보드·목록의 나라 누락은 `tests/test_all_lands_20261231.py::test_every_board_list_has_all_seven` 이 잡는다.
+- 보유종목 News 의 하루치 표(`_PREV_MK`)엔 홍콩·유럽을 넣지 않았다 — 그 두 곳은 야후 일봉 경로가 이미 채운다.
 
 ## 🧪 실험실 — 3D 모형 (2026-12-26)
 - 메인 메뉴 산업분석 오른쪽(사용자 2026-12-26 "단순히 AI 나 휴머로이드만 보는게 아니라 다른 산업까지 모두 포함"). `bot/lab.py`(AI·반도체 모형 다섯 + 회사 잇기) · `bot/lab_models.py`(산업 모형 19) · `bot/lab_more.py`(둘째 묶음 18 — 낸드·EUV·광모듈·데이터센터·OLED·하이브리드차·전투기·방공·위성·잠수함·변압기·풍력·ESS·연료전지·굴착기·수술로봇·임플란트·혈당기) · `lab_shape.py`(물체·색) · `lab_page.py`(`lab.html`). 비용 0: 새 원천·AI 호출이 없고 그리기는 보는 사람의 브라우저가 한다. 회사 매출은 산업분석이 돈 뒤 매일 다시 그린다.

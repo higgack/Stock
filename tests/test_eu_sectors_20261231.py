@@ -102,7 +102,7 @@ def test_top_by_cap_and_the_labels(tmp_path, monkeypatch):
         now = datetime(2026, 10, 13, 9, 30, tzinfo=K)
         p = wp.stocks_payloads(now)
         assert set(p) == set(ws.MARKETS)
-        for m in ("JP", "TW", "CN_A", "EU"):
+        for m in ("JP", "TW", "CN_A", "HK", "EU"):
             assert len(p[m]["etfs"]) >= 3 and len(p[m]["weeks"]) == 2 and "ETF 보유 목록이 아닙니다" in p[m]["head"]
             for e in p[m]["etfs"]:
                 rows = e["tables"][0]["rows"]

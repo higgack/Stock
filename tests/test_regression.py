@@ -23853,8 +23853,8 @@ class TestMarketTimingBreadthVol20260726:
                    "source_label": "KODEX 섹터 ETF"},
         }}
         html = mt.render_market_timing_page(data)
-        i_kr = html.index("시장 폭 (섹터 breadth, KR)")
-        i_us = html.index("시장 폭 (섹터 breadth, US)")
+        i_kr = html.index("시장 폭 (섹터 breadth, 🇰🇷 한국)")
+        i_us = html.index("시장 폭 (섹터 breadth, 🇺🇸 미국)")
         assert i_kr < i_us, "KR 카드가 US 아래에 있음(사용자 지시 위반)"
         # 표본 라벨이 시장별로 달라야(SPDR 을 KR 카드에 쓰면 거짓 표기)
         assert "KODEX 섹터 ETF 12개" in html and "SPDR 섹터 ETF 11개" in html
@@ -23873,10 +23873,10 @@ class TestMarketTimingBreadthVol20260726:
                    "source_label": "KODEX 섹터 ETF"},   # market 키 없음
         }}
         html = mt.render_market_timing_page(data)
-        assert "breadth, KR)" in html, "market 키 부재 시 US 로 오표기"
-        assert "breadth, US)" not in html.split("breadth, KR)")[0]
+        assert "breadth, 🇰🇷 한국)" in html, "market 키 부재 시 US 로 오표기"
+        assert "breadth, 🇺🇸 미국)" not in html.split("breadth, 🇰🇷 한국)")[0]
         # 설명도 KR 것이어야(US 의 XLK/GICS 문구가 새면 안 됨)
-        kr_note = html.split("breadth, KR)")[1][:1200]
+        kr_note = html.split("breadth, 🇰🇷 한국)")[1][:1200]
         assert "XLK" not in kr_note and "KRX 업종" in kr_note
 
     def test_render_breadth_shows_missing_sectors(self):
@@ -23903,14 +23903,14 @@ class TestMarketTimingBreadthVol20260726:
             "pct_above_200dma": 30.0, "n_sectors": 12, "market": "KR",
             "source_label": "KODEX 섹터 ETF"}}}
         html = mt.render_market_timing_page(kr_only)
-        assert "breadth, KR)" in html
+        assert "breadth, 🇰🇷 한국)" in html
         # ⚠️ US 는 **사라지지 않고** '데이터 없음' 으로 남아야 한다 — 카드가
         # 그냥 없어지면 안내문("US=SPDR 11개")과 화면이 어긋나고, 수집 실패를
         # 알 방법이 없다(2026-08-16 독립 리뷰).
-        assert "breadth, US)" in html and "데이터 없음" in html
-        # breadth 가 통째로 비어도 죽지 않고, 두 시장 다 '데이터 없음'
+        assert "breadth, 🇺🇸 미국)" in html and "데이터 없음" in html
+        # breadth 가 통째로 비어도 죽지 않고, 일곱 시장 다 '데이터 없음'(2026-12-31 다섯 나라 추가)
         empty = mt.render_market_timing_page({**base, "breadth": {}})
-        assert empty.count("데이터 없음") == 2
+        assert empty.count("데이터 없음") == 7
 
     def test_render_breadth_none_200dma_no_crash(self):
         from bot import market_timing as mt
@@ -25822,7 +25822,7 @@ class TestBreadthCountsAndCards20260816:
              "n_sectors": 13, "market": "KR", "source_label": "KODEX 섹터 ETF",
              "sectors_ok": [], "sectors_missing": []}
         html = mt.render_market_timing_page({"breadth": {"KR": b}})
-        seg = html[html.index("시장 폭 (섹터 breadth, KR)"):]
+        seg = html[html.index("시장 폭 (섹터 breadth, 🇰🇷 한국)"):]
         seg = seg[:seg.index("</div></div>", seg.index("표본"))]
         fracs = re.findall(r"<small>\((\d+)/(\d+)[^)]*\)</small>", seg)
         assert fracs[:3] == [("13", "13"), ("9", "13"), ("7", "13")], fracs

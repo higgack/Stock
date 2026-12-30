@@ -72,7 +72,7 @@ def _kr_arbiter(ticker: str) -> dict | None:
 # 국내 · TW=대만거래소 · US/JP/HK/CN_A=네이버 해외. 그 밖의 접미사(.DE 등)는 `detect_market`
 # 이 'US' 로 보지만 네이버 해외에 물으면 남의 종목이 올 수 있어 **묻지 않는다**(#46).
 _LIVE_SRC = {"KR": "네이버 시세", "TW": "대만거래소 시세", "US": "네이버 해외 시세",
-             "JP": "네이버 해외 시세", "HK": "네이버 해외 시세", "CN_A": "네이버 해외 시세"}
+             "JP": "네이버 해외 시세", "HK": "네이버 해외 시세", "CN_A": "네이버 해외 시세", "EU": "야후 저장 시세"}
 _CCY = {"KR": "KRW", "TW": "TWD", "US": "USD", "JP": "JPY", "HK": "HKD", "CN_A": "CNY"}
 _KNOWN_SFX = (".KS", ".KQ", ".T", ".TW", ".TWO", ".SS", ".SZ", ".HK")
 _LIVE_MAX_AGE_SEC = 300
@@ -81,6 +81,9 @@ _LIVE_MAX_AGE_SEC = 300
 def _live_market(ticker: str) -> str:
     """실시간 시세를 물을 수 있는 시장이면 그 코드, 아니면 ""(순수)."""
     t = (ticker or "").strip().upper()
+    from bot.eu_universe import is_eu
+    if is_eu(t):
+        return "EU"               # 대형주는 30분마다 받아 둔 야후 일봉이 있다(목록 밖이면 못 받은 것으로 끝난다)
     if "." in t and not t.endswith(_KNOWN_SFX):
         return ""
     if t.endswith(".BJ"):
@@ -100,6 +103,9 @@ def live_quote(ticker: str) -> dict | None:
         elif mkt == "TW":
             from bot.tw_quote import fetch_tw_quote
             q = fetch_tw_quote(ticker)
+        elif mkt == "EU":
+            from bot.eu_universe import quote
+            q = quote(ticker)
         else:
             from bot.world_quote import fetch_world_quote
             q = fetch_world_quote(ticker)
@@ -119,6 +125,11 @@ def live_quote(ticker: str) -> dict | None:
     return dict(q, src=_LIVE_SRC[mkt], market=mkt)
 
 
+def _eu_cur(ticker: str) -> str:
+    from bot.eu_universe import cur_of
+    return cur_of(ticker)
+
+
 def naver_info_fallback(ticker: str) -> dict | None:
     """야후 .info 가 비거나 실패한 종목의 대체 info — 시장별 실시간 시세(+KR 상장주식수).
 
@@ -130,7 +141,7 @@ def naver_info_fallback(ticker: str) -> dict | None:
     if not q:
         return None
     mkt = q["market"]
-    info: dict = {"quoteType": "", "currency": _CCY.get(mkt, ""),
+    info: dict = {"quoteType": "", "currency": _eu_cur(ticker) if mkt == "EU" else _CCY.get(mkt, ""),
                   "currentPrice": float(q["price"]), "_live_src": q["src"]}
     if q.get("name"):
         info["longName"] = q["name"]

@@ -39,9 +39,9 @@ PAGE = "alpha_lab.html"
 _BUY = ("buy", "overweight")
 _SELL = ("sell", "underweight")
 _DIRS = (("buy", "매수·비중확대"), ("sell", "매도·비중축소"), ("hold", "보유"))
-_MARKETS = ("US", "KR", "JP", "TW", "CN_A", "HK")
+_MARKETS = ("US", "KR", "JP", "TW", "CN_A", "HK", "EU")
 _MKT_KR = {"US": "미국", "KR": "한국", "JP": "일본", "TW": "대만", "CN_A": "중국 A주",
-           "HK": "홍콩", "ALL": "전 시장"}
+           "HK": "홍콩", "EU": "유럽", "ALL": "전 시장"}
 
 
 def _direction(rating: str | None) -> str | None:

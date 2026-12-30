@@ -43,7 +43,7 @@ KST = timezone(timedelta(hours=9))
 SERIES_DIR = Path.home() / ".tradingagents" / "bollinger"
 # 시장 대표 지수 — 레포가 이미 쓰는 티커(breadth_strategy._BENCH · market_timing).
 INDEX = {"KR": "^KS11", "US": "^GSPC", "JP": "^N225", "TW": "^TWII",
-         "HK": "^HSI", "CN_A": "000300.SS"}
+         "HK": "^HSI", "CN_A": "000300.SS", "EU": "^STOXX"}
 HORIZONS = (5, 20)
 PCT_WINDOW, PCT_MIN = 250, 60
 HI, LO = 0.8, 0.2

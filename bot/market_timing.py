@@ -820,9 +820,7 @@ def fetch_crypto_snapshot() -> dict:
 # 에너지화학과, 바이오(244580)는 헬스케어와, 게임(300950)은 미디어엔터와
 # 종목이 겹쳐 breadth 에서 이중계산이 된다.
 #
-# JP/TW/CN_A/HK 는 아직 미등록 — JP 는 NEXT FUNDS TOPIX-17 시리즈가 위 파일에
-# 이미 있어 확장 가능하고(후속), TW/CN_A/HK 는 동급 섹터 ETF 시리즈 확인이
-# 안 된 상태다. 어느 쪽도 market gate 가 아니라 데이터소스 미연결이다.
+# 일본·대만·중국·홍콩·유럽 표본은 `breadth_sectors` 가 들고 있고 Breadth 전략과 같은 저장분을 쓴다.
 _BREADTH_SECTORS: dict[str, dict[str, str]] = {
     "US": {
         "XLK": "기술", "XLF": "금융", "XLE": "에너지", "XLV": "헬스케어",
@@ -894,8 +892,22 @@ def breadth_from_closes(sector_closes: dict) -> dict:
     }
 
 
+def _world_breadth(market: str) -> dict:
+    """한국·미국 밖 — Breadth 전략이 하루 한 번 받아 두는 일봉으로 같은 비율을 낸다."""
+    from bot import breadth_sectors as bsec
+    from bot.breadth_strategy import _series
+    if market not in bsec.EXTRA:
+        return {}
+    _bench, rows, missing = bsec.fetch(market, _series)
+    if not rows:
+        return {}
+    return {**breadth_from_closes({k: [r["close"] for r in v] for k, v in rows.items()}),
+            "as_of": max(str(v[-1]["date"])[:10] for v in rows.values()), "market": market,
+            "source_label": bsec.source_label(market), "sectors_ok": sorted(rows), "sectors_missing": missing}
+
+
 def fetch_market_breadth(market: str = "US") -> dict:
-    """`_BREADTH_SECTORS` 에 등록된 시장(US·KR)만 지원 — 미등록은 {}.
+    """등록된 시장만 지원(한·미 = `_BREADTH_SECTORS`, 그 밖 = `breadth_sectors`) — 미등록은 {}.
     각 섹터 ETF 280일 히스토리(200일 SMA 계산 여유분 포함) → breadth_from_
     closes. 실패한 섹터는 개별 스킵(전체 실패 아님).
 
@@ -904,7 +916,7 @@ def fetch_market_breadth(market: str = "US") -> dict:
     비율만 멀쩡히 뜬다(수집 실패가 보이지 않는 실패모드)."""
     sectors = _BREADTH_SECTORS.get(market.upper())
     if not sectors:
-        return {}
+        return _world_breadth(market.upper())
     sector_closes: dict = {}
     missing: list[str] = []
     _last_bar = ""
@@ -1760,7 +1772,8 @@ def _load_market_timing() -> dict:
     # 시장 폭(2026-07-26 사용자 추천, 2026-08-16 KR 추가) — 시장별로 분리해
     # 한쪽이 죽어도 다른 쪽은 살린다(기존 graceful 관례).
     breadth: dict = {}
-    for _mkt in _BREADTH_SECTORS:
+    from bot.breadth_sectors import MARKETS as _B_MARKETS
+    for _mkt in _B_MARKETS:
         try:
             _b = fetch_market_breadth(_mkt)
             if _b:
@@ -1983,20 +1996,24 @@ SPY-TLT(주식÷장기국채) · XLY-XLP(경기소비재÷필수소비재) · 10
         "KR": "KRX 업종 기준(GICS 강제 매핑이 아니라 한국 시장의 실제 업종 구조). "
               "삼성전자·하이닉스 비중이 큰 시장이라 '소수 대형주만 지수를 방어 중인지' "
               "판별에 특히 유용.",
+        "HK": "섹터 ETF 가 없어 큰 회사를 섹터로 묶어 하루 등락을 같은 비중으로 평균한 지수를 우리가 만들어 씁니다.",
+        "TW": "섹터 ETF 묶음이 없어 거래소가 매일 내는 업종지수를 씁니다.",
     }
 
     def _breadth_card(mkt: str, b: dict) -> str:
         """mkt 는 **호출부가 명시**한다 — payload 에서 꺼내 기본값 'US' 를 쓰면
         market 키가 없는 KR payload 가 US 제목·US 설명으로 렌더된다(독립 리뷰)."""
-        sectors = _BREADTH_SECTORS.get(mkt) or {}
+        from bot import breadth_sectors as bsec
+        sectors = bsec.sectors(mkt)
+        land = bsec.NAME.get(mkt, mkt)
         if not b:
             # 등록된 시장인데 데이터가 통째로 없으면 **그 사실을 보여준다**.
             # 카드가 그냥 사라지면 안내문("KR=KODEX 13개")과 화면이 어긋난다.
             if not sectors:
                 return ""
             return (f'<div class="panel"><div class="panel-title">📊 시장 폭 '
-                    f'(섹터 breadth, {_h.escape(mkt)})</div>'
-                    f'<div class="sub">데이터 없음 — 섹터 ETF 히스토리를 하나도 '
+                    f'(섹터 breadth, {_h.escape(land)})</div>'
+                    f'<div class="sub">데이터 없음 — {_h.escape(bsec.source_label(mkt))} 일봉을 하나도 '
                     f'받지 못했습니다(티커·네트워크 확인 필요).</div></div>')
         if b.get("pct_above_50dma") is None:
             return ""
@@ -2022,8 +2039,14 @@ SPY-TLT(주식÷장기국채) · XLY-XLP(경기소비재÷필수소비재) · 10
                       f'{_h.escape("·".join(_miss))} (데이터 없음 — 티커 확인 필요)</div>'
                       if _miss else "")
         _names = "·".join(sectors.values())
+        note = (f"""{_h.escape(str(b.get("source_label","섹터 ETF")))} {len(sectors)}개({_h.escape(_names)})
+중 자신의 20/50/200일 이평선 위에 있는 비율 — {_BREADTH_WHY.get(mkt, "")}
+20일=단기 모멘텀·50일=중기·200일=장기 추세. 낮으면 소수 대형주만 지수를 방어 중일 가능성,
+높으면 전반적 참여. <b>⚠️ 시장 간 %를 직접 비교하지 말 것</b> — 표본(SPDR/GICS vs KODEX/KRX
+업종)과 섹터 수가 달라 같은 값이 같은 의미가 아니다. 같은 시장의 시계열 변화를 볼 것.""" if mkt in _BREADTH_SECTORS else
+                f"{_h.escape(bsec.source_label(mkt))} {len(sectors)}개: {_h.escape(_names)}. {_BREADTH_WHY.get(mkt, '')} 마지막으로 끝난 거래일까지만 셉니다. 읽는 법은 위 한국·미국 카드와 같습니다.")
         return f"""
-<div class="panel"><div class="panel-title">📊 시장 폭 (섹터 breadth, {_h.escape(mkt)})</div>
+<div class="panel"><div class="panel-title">📊 시장 폭 (섹터 breadth, {_h.escape(land)})</div>
 <div class="stat-grid">
 <div class="stat"><div class="k">20일선 상회 섹터</div><div class="v">{_pct("20dma")}</div></div>
 <div class="stat"><div class="k">50일선 상회 섹터</div><div class="v">{_pct("50dma")}</div></div>
@@ -2031,16 +2054,12 @@ SPY-TLT(주식÷장기국채) · XLY-XLP(경기소비재÷필수소비재) · 10
 <div class="stat"><div class="k">표본</div><div class="v" style="font-size:14px">{_h.escape(str(b.get("source_label","섹터 ETF")))} {b.get("n_sectors",0)}개</div></div>
 <div class="stat"><div class="k">기준일</div><div class="v" style="font-size:14px">{_h.escape(str(b.get("as_of") or "—"))}{_idx_stale(mkt, b.get("as_of"))}</div></div>
 </div>{_miss_html}
-<div class="note">{_h.escape(str(b.get("source_label","섹터 ETF")))} {len(sectors)}개({_h.escape(_names)})
-중 자신의 20/50/200일 이평선 위에 있는 비율 — {_BREADTH_WHY.get(mkt, "")}
-20일=단기 모멘텀·50일=중기·200일=장기 추세. 낮으면 소수 대형주만 지수를 방어 중일 가능성,
-높으면 전반적 참여. <b>⚠️ 시장 간 %를 직접 비교하지 말 것</b> — 표본(SPDR/GICS vs KODEX/KRX
-업종)과 섹터 수가 달라 같은 값이 같은 의미가 아니다. 같은 시장의 시계열 변화를 볼 것.</div></div>"""
+<div class="note">{note}</div></div>"""
 
     breadth = data.get("breadth") or {}
-    # KR 을 US 위에(사용자 지시). 없는 시장은 빈 문자열이라 자동 생략.
-    breadth_card = _breadth_card("KR", breadth.get("KR") or {}) + _breadth_card(
-        "US", breadth.get("US") or {})
+    # KR 을 US 위에(사용자 지시), 그 아래 다섯 나라(사용자 2026-12-30 "모든 나라들 다").
+    from bot.breadth_sectors import MARKETS as _B_MARKETS
+    breadth_card = "".join(_breadth_card(m, breadth.get(m) or {}) for m in _B_MARKETS)
 
     vol = data.get("volatility", {})
     vol_card = ""

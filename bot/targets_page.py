@@ -11,7 +11,7 @@ from bot import chain_page as cp
 from bot import targets as tg
 
 PAGE = "targets.html"
-FLAG = {"kr": "🇰🇷", "us": "🇺🇸", "jp": "🇯🇵", "hk": "🇭🇰", "tw": "🇹🇼", "cn": "🇨🇳", "etc": "🌍"}
+FLAG = {"kr": "🇰🇷", "us": "🇺🇸", "jp": "🇯🇵", "hk": "🇭🇰", "tw": "🇹🇼", "cn": "🇨🇳", "eu": "🇪🇺", "etc": "🌍"}
 
 CARD_CSS = """
 .tg-card{--tg-up:#c4161c;--tg-dn:#0a58d8;font-size:13.5px;line-height:1.5}

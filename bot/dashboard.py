@@ -9080,10 +9080,11 @@ def _render_stock_info_html(rec: dict) -> str:
 
     # ── 공시 pane (all markets — DART/EDINET/MOPS/AKShare/EDGAR) ──
     disclosures_pane = ""
+    from bot.eu_universe import is_eu as _is_eu_tk
     disc_source_map = {"kr": "DART", "jp": "EDINET", "tw": "MOPS",
                        "cn": "AKShare", "us": "SEC"}
     disc_source = disc_source_map.get("kr" if is_kr else "jp" if is_jp else
-                                      "tw" if is_tw else "cn" if is_cn else "us", "")
+                                      "tw" if is_tw else "cn" if is_cn else "" if _is_eu_tk(ticker) else "us", "")
     all_disclosures = mkt.get("disclosures", [])
     if all_disclosures:
         d_rows = ""
