@@ -70,6 +70,10 @@ ADM|ADM|ADM|ing|곡물
 MNST|몬스터|Monster|dai|에너지음료
 MCD|맥도날드|McDonald|eat|외식
 NESN.SW|네슬레|Nestle;Nestlé|hmr dai|세계 최대 식품
+HEIA.AS|하이네켄|Heineken|alc|네덜란드 맥주
+RI.PA|페르노리카|Pernod Ricard|alc|프랑스 양주
+LISN.SW|린트|Lindt|snk|스위스 초콜릿
+BATS.L|브리티시아메리칸토바코|British American Tobacco|tob|영국 담배
 BN.PA|다논|Danone|dai|유제품
 ABI.BR|AB인베브|Anheuser-Busch|alc|맥주 1위
 DGE.L|디아지오|Diageo|alc|위스키

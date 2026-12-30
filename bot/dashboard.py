@@ -2043,6 +2043,8 @@ def _ticker_market(ticker: str) -> str:
     if t.endswith((".TW", ".TWO")): return "TW"
     if t.endswith((".SS", ".SZ", ".BJ")): return "CN"
     if t.endswith(".HK"): return "HK"
+    from bot.eu_universe import is_eu
+    if is_eu(t): return "EU"
     # Bare 6-digit numeric (no suffix) = Korean KOSPI/KOSDAQ code
     # (e.g. '039030' 이오테크닉스, '014680' 한솔케미칼). JP/TW codes are
     # 4-digit + suffix, CN 6-digit carry .SS/.SZ — so an UNsuffixed 6-digit
@@ -2295,7 +2297,7 @@ def _render_index(records: list[dict]) -> tuple[str, dict[str, str]]:
     )
 
     # Market filter buttons (show only if >1 market present)
-    _MKT_ORDER = ["US", "KR", "JP", "TW", "CN", "HK"]
+    _MKT_ORDER = ["US", "KR", "JP", "TW", "CN", "HK", "EU"]
     _mf_btns = [
         f'<button class="mf-btn active" data-mf="ALL">전체'
         f' <span class="mf-count">{len(records)}</span></button>'
@@ -10875,8 +10877,8 @@ def _render_screen_manual() -> str:
             '<h4>사용법 (텔레그램 /screen = 대시보드 실행 버튼 동일)</h4>'
             '<div class="mrow"><code>PER&lt;15 PBR&lt;1 배당수익률&gt;3</code> — KR (KOSPI+KOSDAQ 전 종목)</div>'
             '<div class="mrow"><code>us PER&lt;15 DIV&gt;2</code> — 앞에 <code>us</code> = US S&amp;P 500</div>'
-            '<div class="mrow"><code>jp minervini</code> · <code>hk</code> · <code>cn</code> · <code>tw</code>'
-            ' — 닛케이격/홍콩/본토/대만 (해외=시총·거래대금 상위 ~225)</div>'
+            '<div class="mrow"><code>jp minervini</code> · <code>hk</code> · <code>cn</code> · <code>tw</code> · <code>eu</code>'
+            ' — 닛케이격/홍콩/본토/대만/유럽 (해외=시총·거래대금 상위 ~225, 유럽=대형주 ~350)</div>'
             '<div class="mrow"><code>매출QoQ&gt;10 영업이익QoQ&gt;5</code> — 전분기 대비 성장 필터</div>'
             '<div class="mrow"><code>valueup</code> — 프리셋 이름만 입력</div>'
             '<h4>Phase 1 지표 (pykrx 벌크 — KR 전 종목 즉시)</h4>'
@@ -10900,7 +10902,7 @@ def _render_screen_manual() -> str:
             '<h4>연산자 · 시장 · 비용</h4>'
             '<div class="mrow">연산자: <code>&gt; &lt; &gt;= &lt;= =</code> · '
             '시장: KR 기본 · <code>us</code>=S&amp;P500 · <code>jp</code>=닛케이격 · '
-            '<code>hk</code>=홍콩 · <code>cn</code>=본토 · <code>tw</code>=대만 '
+            '<code>hk</code>=홍콩 · <code>cn</code>=본토 · <code>tw</code>=대만 · <code>eu</code>=유럽 '
             '(해외=개별 조회 ~1-2분) · 비용 ₩0 (LLM 미사용) · 24h 캐시</div>'
             '</div></details>'
         )
@@ -11345,7 +11347,7 @@ def _render_screener_page(runs: list[dict], outcomes: dict, screen_archives: lis
                         f"(0종목 / {_scr_total:,}종목 스캔).{_note_html}</p>"
                     )
                 _scr_mbadge = {"US": " 🇺🇸", "JP": " 🇯🇵", "HK": " 🇭🇰",
-                               "CN_A": " 🇨🇳", "TW": " 🇹🇼"}.get(_scr_market, "")
+                               "CN_A": " 🇨🇳", "TW": " 🇹🇼", "EU": " 🇪🇺"}.get(_scr_market, "")
                 parts.append(
                     f"<details class='scr-det js-cs-card' data-date=\"{_shtml.escape(_scr_date)}\""
                     f" data-file=\"{_shtml.escape(_scr_file)}\""
@@ -16007,7 +16009,7 @@ def _render_portfolio_page(model, noah=None) -> str:
     for h in _holds_sorted:
         _mk = _holding_market(h)
         _hmkt_counts[_mk] = _hmkt_counts.get(_mk, 0) + 1
-    _mkt_order = ["KR", "US", "JP", "TW", "CN", "HK"]
+    _mkt_order = ["KR", "US", "JP", "TW", "CN", "HK", "EU"]
     _mkt_btns = '<button class="mf-btn active" data-mf="ALL">전체</button>'
     for _mk in _mkt_order:
         if _mk in _hmkt_counts:
@@ -19454,7 +19456,9 @@ def _render_eu_sector_movers(movers: dict) -> str:
     head = "🇪🇺 유럽 업종 등락 TOP 10"
     if m.get("up") or m.get("down"):
         when = f"{m['day']} 장 · 값 수집 {m.get('ts', '')}" if m.get("day") else m.get("ts", "")
-        return (_render_etf_sector_movers(dict(m, ts=when, source="스톡스 유럽 600 업종 ETF"), head, market="EU")
+        return (_render_etf_sector_movers(dict(m, ts=when, source="스톡스 유럽 600 업종 ETF"), head,
+                                          "".join(f'<a href="{h}" style="color:var(--accent);font-size:13px;text-decoration:none;margin-left:10px">{t}</a>'
+                                                  for h, t in (("eu52", "📈 신고가·신저가"), ("eumovers", "🚀 급등·급락"))), market="EU")
                 + '<div class="sm-note">유럽 17개국 대표 600개 회사를 업종 19개로 나눈 ETF의 하루 등락입니다(유로 기준).'
                 + (f" 오늘 시세가 없는 {m['of'] - m['n']}개는 뺐습니다." if m.get("of", 0) > m.get("n", 0) else "") + "</div>")
     if m.get("n"):
@@ -20112,8 +20116,10 @@ def _render_market_page(data: dict) -> str:
                 if str(e.get("symbol", "")).endswith((".SS", ".SZ"))]
     _earn_hk = [e for e in earnings
                 if str(e.get("symbol", "")).endswith(".HK")]
+    from bot.eu_universe import is_eu as _is_eu
+    _earn_eu = [e for e in earnings if _is_eu(e.get("symbol"))]
     _earn_us = [e for e in earnings
-                if not str(e.get("symbol", "")).endswith(
+                if not _is_eu(e.get("symbol")) and not str(e.get("symbol", "")).endswith(
                     (".KS", ".KQ", ".T", ".TW", ".TWO", ".SS", ".SZ", ".HK"))]
     # 업커밍 = 가까운 날 먼저(날짜 오름차순) — 종목 알파벳순(소스 기본)이 아니라
     # 금일 기준 가장 임박한 실적이 위로(사용자 2026-06-16 '금일기준 최신이 위로,
@@ -20127,6 +20133,7 @@ def _render_market_page(data: dict) -> str:
     _earn_tw = _earn_by_date(_earn_tw)
     _earn_cn = _earn_by_date(_earn_cn)
     _earn_hk = _earn_by_date(_earn_hk)
+    _earn_eu = _earn_by_date(_earn_eu)
     # 미국 종목 한글명 ( ) — 신고저 대시보드와 동일 소스(Naver koreanCodeName,
     # 7d 캐시). 실적·리서치 US 행에 주입 → '티커 (한글명)' 표시(사용자 2026-06-15
     # '미국도 다른나라처럼 한글명'). 미매핑(소형주)은 티커만. 1회 fetch·graceful.
@@ -20161,7 +20168,7 @@ def _render_market_page(data: dict) -> str:
     _etab_defs = [(k, lbl, rows) for k, lbl, rows in (
         ("kr", "한국", _earn_kr), ("us", "미국", _earn_us),
         ("jp", "일본", _earn_jp), ("hk", "홍콩", _earn_hk),
-        ("cn", "중국", _earn_cn), ("tw", "대만", _earn_tw))
+        ("cn", "중국", _earn_cn), ("tw", "대만", _earn_tw), ("eu", "유럽", _earn_eu))
         if rows or (k == "kr" and _kr_why)]
 
     def _etab_body(k: str, rows: list) -> str:
@@ -20496,11 +20503,11 @@ def _render_market_page(data: dict) -> str:
     var favState = {{ sortK: null, sortDir: 1, country: 'ALL', earnFrom: '', earnTo: '', page: 0, showAll: false, starOnly: false }};
     var FAV_PAGE_SIZE = 10;   /* 한 화면 10개, 그 이상은 페이지 번호로 (사용자 2026-06-16) */
 
-    var FLAG = {{'US':'🇺🇸','KR':'🇰🇷','JP':'🇯🇵','TW':'🇹🇼','CN':'🇨🇳','HK':'🇭🇰','UK':'🇬🇧','DE':'🇩🇪','FR':'🇫🇷'}};
+    var FLAG = {{'US':'🇺🇸','KR':'🇰🇷','JP':'🇯🇵','TW':'🇹🇼','CN':'🇨🇳','HK':'🇭🇰','UK':'🇬🇧','DE':'🇩🇪','FR':'🇫🇷','NL':'🇳🇱','CH':'🇨🇭','IT':'🇮🇹','ES':'🇪🇸','SE':'🇸🇪','DK':'🇩🇰','NO':'🇳🇴','FI':'🇫🇮','BE':'🇧🇪','PT':'🇵🇹','AT':'🇦🇹','IE':'🇮🇪','PL':'🇵🇱'}};
     /* 정렬 전용 USD 환산율 (사용자 2026-06-13 '통화기호 달라도 통합
        시총순') — 표시는 원통화 그대로, data-* 정렬키만 ÷FX. 정적 근사
        (usage_tracker 1380 기준) — 순서 판정 목적이라 충분. */
-    var FX = {{'KRW':1380,'USD':1,'JPY':155,'TWD':32,'HKD':7.8,'EUR':0.92,'GBP':0.79,'CNY':7.2}};
+    var FX = {{'KRW':1380,'USD':1,'JPY':155,'TWD':32,'HKD':7.8,'EUR':0.92,'GBP':0.79,'CNY':7.2,'CHF':0.85,'SEK':10,'DKK':6.9,'NOK':10.5,'PLN':3.9}};
 
     function fmtPrice(v, sym) {{
       if (v == null) return '—';

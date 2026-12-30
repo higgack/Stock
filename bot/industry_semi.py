@@ -104,6 +104,10 @@ BESI.AS|베시|Besi;BE Semiconductor|hyb bond|하이브리드 본더 1위
 ASM.AS|ASM인터내셔널|ASM International|dep|원자층 증착 1위
 SMHN.DE|쥐스마이크로텍|SUSS|hyb bond|임시 본딩·노광
 WAF.DE|실트로닉|Siltronic|waf|웨이퍼
+SOI.PA|소이텍|Soitec|waf|프랑스, SOI 웨이퍼 1위
+AIXA.DE|엑시트론|Aixtron|dep|독일, 화합물반도체 증착 장비
+VACN.SW|VAT그룹|VAT Group|prt|스위스, 진공 밸브 1위
+COTN.SW|코멧|Comet|ins prt|스위스, X선 검사·플라즈마 전원
 8035.T|도쿄일렉트론|Tokyo Electron;東京エレクトロン|dep cln hyb|도포·식각·본딩
 6857.T|어드반테스트|Advantest;アドバンテスト|tst|칩 검사기 1위
 6146.T|디스코|Disco;ディスコ|bond|자르고 가는 장비 1위

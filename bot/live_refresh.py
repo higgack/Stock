@@ -20,7 +20,7 @@ LIVE_REFRESH_JS = """<script>
   // 신고저(52주)=1h, 美 장전·장후=5분(서버 30분 TTL), 그 외 라이브 페이지=30s
   // /twhighlow(대만 급등락)은 서버 STOCK_DAY_ALL 캐시가 1h 라 30초 폴링은 ~120배
   // over-poll(동일 바이트 재서빙) → SLOW(1h)로 정렬(사용자 2026-06-16 TW T2).
-  var SLOW={'/kr52':1,'/jp52':1,'/hk52':1,'/tw52':1,'/ushighlow':1,'/twhighlow':1};
+  var SLOW={'/kr52':1,'/jp52':1,'/hk52':1,'/tw52':1,'/eu52':1,'/eumovers':1,'/ushighlow':1,'/twhighlow':1};
   // 美 장전·장후: 서버 _PREPOST_TTL=30분이라 30초 폴링은 60배 over-poll(동일
   // 데이터 재서빙·라이브 착시) → 5분으로(사용자 2026-06-16 C 그룹).
   // /krvolume: 서버 캐시 60s · 사용자 지정 2분 주기(2026-09-16) — 30초 폴링이면
@@ -32,7 +32,7 @@ LIVE_REFRESH_JS = """<script>
   var MED={'/usprepost':300000,'/krvolume':120000};
   var MKT={'/nxt':'KR','/theme':'KR','/highlow':'KR','/kr52':'KR','/krprepost':'KR','/krvolume':'KR',
     '/usmovers':'US','/ushighlow':'US','/usindustry':'US','/usprepost':'US',
-    '/jpmovers':'JP','/jp52':'JP','/hkmovers':'HK','/hk52':'HK',
+    '/jpmovers':'JP','/jp52':'JP','/hkmovers':'HK','/hk52':'HK','/eumovers':'EU','/eu52':'EU',
     '/cnmovers':'CN','/twhighlow':'TW','/tw52':'TW'};
   var market=MKT[page];
   if(!market) return;                          // 라이브 페이지 아님 → 폴링 0
@@ -53,6 +53,7 @@ LIVE_REFRESH_JS = """<script>
       if(d>=2&&d<=6&&hm<=5*60+10) return true;     // 화~토 새벽(美 전일)
       return false;
     }
+    if(market==='EU') return (d>=1&&d<=5&&hm>=16*60)||(d>=2&&d<=6&&hm<=2*60);   // 유럽 정규장(서머타임·겨울 모두)
     if(d===0||d===6) return false;               // 아시아장 주말 skip
     // KR 08:00–20:00 = NXT(넥스트레이드) 프리마켓(08:00)~애프터마켓(20:00) 포함
     // (정규 KRX 09:00–15:30 + NXT 연장거래, 사용자 2026-06-15 'NXT 도 고려').

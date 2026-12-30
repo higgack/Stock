@@ -90,6 +90,8 @@ COO|쿠퍼|CooperCompanies;CooperVision|eye|콘택트렌즈
 SHL.DE|지멘스헬시니어스|Siemens Healthineers|img ivd|영상진단·진단
 PHG|필립스|Philips|img mon|영상진단·환자감시
 STMN.SW|스트라우만|Straumann|den|임플란트 1위
+SN.L|스미스앤드네퓨|Smith & Nephew;Smith+Nephew|ort|영국, 정형외과·상처 치료
+EL.PA|에실로룩소티카|EssilorLuxottica|eye|프랑스, 안경·렌즈 1위
 7733.T|올림푸스|Olympus;オリンパス|sur|내시경
 4543.T|테루모|Terumo;テルモ|car|카테터
 6869.T|시스멕스|Sysmex;シスメックス|ivd|혈액 검사

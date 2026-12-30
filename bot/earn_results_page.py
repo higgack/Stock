@@ -10,7 +10,7 @@ from bot import earn_results as er
 
 PAGE = "earnings_results.html"
 TABS = (("earnings", "📅 월 달력"), ("earnings_week", "🗓️ 주간(미국)"), (PAGE, "📊 발표 결과"), ("calls.html", "🎙️ 컨콜 찾기"), ("targets.html", "🎯 증권사 목표가"), ("compare.html", "⚖️ 종목 비교"), ("notes.html", "🗒️ 내 노트"))
-FLAG = {"kr": "🇰🇷", "us": "🇺🇸", "jp": "🇯🇵", "hk": "🇭🇰", "tw": "🇹🇼", "cn": "🇨🇳"}
+FLAG = {"kr": "🇰🇷", "us": "🇺🇸", "jp": "🇯🇵", "hk": "🇭🇰", "tw": "🇹🇼", "cn": "🇨🇳", "eu": "🇪🇺"}
 
 
 def bar(page: str) -> str:
@@ -128,10 +128,10 @@ JS = r"""
  function $(i){return document.getElementById(i)}
  function med(a){if(!a.length)return null;a=a.slice().sort(function(x,y){return x-y});var h=a.length>>1;return a.length%2?a[h]:(a[h-1]+a[h])/2}
  function pool(){var lo=S.n?new Date(Date.parse(D.today)-S.n*864e5).toISOString().slice(0,10):'',q=S.q.trim().toLowerCase();
-  return R.filter(function(r){return (S.m==='all'||(S.m==='asia'?r.m!=='kr'&&r.m!=='us':r.m===S.m))&&(!S.d||r.d===S.d)&&(!lo||r.d>lo)&&(!S.own||r.own)&&(!q||(r.name+' '+r.tk).toLowerCase().indexOf(q)>=0)})}
+  return R.filter(function(r){return (S.m==='all'||(S.m==='asia'?r.m!=='kr'&&r.m!=='us'&&r.m!=='eu':r.m===S.m))&&(!S.d||r.d===S.d)&&(!lo||r.d>lo)&&(!S.own||r.own)&&(!q||(r.name+' '+r.tk).toLowerCase().indexOf(q)>=0)})}
  function seg(id,xs){return '<span class="seg">'+xs.map(function(x){return '<button type="button" data-set="'+id+'" data-val="'+x[0]+'" aria-pressed="'+(String(S[id])===String(x[0]))+'"'+(String(S[id])===String(x[0])?' class="on"':'')+'>'+x[1]+'</button>'}).join('')+'</span>'}
  function ctl(){
-  $('seg').innerHTML=seg('m',[['kr','🇰🇷 한국'],['us','🇺🇸 미국'],['jp','🇯🇵 일본'],['tw','🇹🇼 대만'],['cn','🇨🇳 중국'],['hk','🇭🇰 홍콩'],['all','전체']])+seg('v',[['all','전체'],['상회','상회'],['하회','하회'],['부합','부합'],['','예상 없음']])
+  $('seg').innerHTML=seg('m',[['kr','🇰🇷 한국'],['us','🇺🇸 미국'],['jp','🇯🇵 일본'],['tw','🇹🇼 대만'],['cn','🇨🇳 중국'],['hk','🇭🇰 홍콩'],['eu','🇪🇺 유럽'],['all','전체']])+seg('v',[['all','전체'],['상회','상회'],['하회','하회'],['부합','부합'],['','예상 없음']])
    +(S.d?'<button type="button" class="link" data-set="d" data-val="">'+S.d+' 하루만 보는 중 ✕</button>':seg('n',[[7,'7일'],[14,'14일'],[30,'30일'],[60,'60일']]))}
  function stat(P){var j=P.filter(function(r){return r.v}),c=function(v){return j.filter(function(r){return r.v===v})},x=function(v){return c(v).filter(function(r){return r.x!=null}).map(function(r){return r.x})},u=x('상회'),d=x('하회');
   function one(t,a){return '<div>'+(a.length?(pc(med(a))||'0.0%'):'—')+'<small>'+t+' 주가 중간값 · '+a.length+'건</small></div>'}

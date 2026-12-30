@@ -1101,7 +1101,7 @@ _HELP_TEXT = """🧠 <b>주식분석 봇</b>
 /help /usage /portfolio /screener_list /sites /blog /valuechain — 비용: /screener_cost·/daily_byte_cost·/cheongyak_cost·/realestate_cost
 /티커 — 단일 분석 (예: /NVDA · /005930.KS · 한국은 종목명 /삼성전자)
 /compare NVDA AMD — 두 종목 비교
-/screen [us|jp|hk|cn|tw] [조건 | 프리셋] [fresh] — 조건부 스크리너 (KR 포함, ₩0) · 프리셋 minervini/valueup · fresh=캐시무시 · /screen list
+/screen [us|jp|hk|cn|tw|eu] [조건 | 프리셋] [fresh] — 조건부 스크리너(KR 포함·₩0) · 프리셋 minervini/valueup · fresh=캐시무시 · /screen list
 /screener [도메인 | 자유어] — Bottleneck (67도메인+L4세분+자유어) · 전체 /screener_list
 /watch D램 수출 증가율 100% 아래 · NVDA rsi&lt;30 — 🔔조건 알림(주가·이익률·수출·대만매출·환율) · /watchlist · /unwatch
 /dart_alert on|off — 관심종목(KR) 새 DART 공시 알림
@@ -2364,10 +2364,10 @@ async def _handle_screen(args: list[str], send) -> None:
         format_result_message, save_screen_archive,
     )
 
-    # 시장 접두 — us/jp/hk/cn/tw (cn→내부코드 CN_A). 해외는 yfinance 개별 조회.
-    _PFX = {"us": "US", "jp": "JP", "hk": "HK", "cn": "CN_A", "tw": "TW"}
+    # 시장 접두 — us/jp/hk/cn/tw/eu (cn→내부코드 CN_A). 해외는 yfinance 개별 조회.
+    _PFX = {"us": "US", "jp": "JP", "hk": "HK", "cn": "CN_A", "tw": "TW", "eu": "EU"}
     _LBL = {"US": "🇺🇸 S&amp;P 500", "JP": "🇯🇵 닛케이225격", "HK": "🇭🇰 홍콩",
-            "CN_A": "🇨🇳 본토", "TW": "🇹🇼 대만"}
+            "CN_A": "🇨🇳 본토", "TW": "🇹🇼 대만", "EU": "🇪🇺 유럽"}
     market = "KR"
     tokens = raw.split(None, 1)
     if tokens and tokens[0].lower() in _PFX:

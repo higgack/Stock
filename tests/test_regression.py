@@ -15889,7 +15889,7 @@ class TestEarningsCalendarIntl:
 
     def test_universe_per_market(self):
         from bot.market_overview import _intl_earnings_universe, _INTL_EARN_PEERS
-        assert set(_INTL_EARN_PEERS) == {"JP", "TW", "CN_A", "HK"}
+        assert set(_INTL_EARN_PEERS) == {"JP", "TW", "CN_A", "HK", "EU"}
         for mk in ("JP", "TW", "CN_A", "HK"):
             u = _intl_earnings_universe(mk)
             assert len(u) > 30, (mk, len(u))
@@ -16922,7 +16922,7 @@ class TestHkMovers:
     def test_jp_cn_markets_wired(self):
         # JP/CN_A/HK 셋 다 _CFG 등록 (사용자 '중국·홍콩·일본은 미국따라')
         import bot.intl_movers as im
-        assert set(im._CFG) == {"HK", "JP", "CN_A"}
+        assert set(im._CFG) == {"HK", "JP", "CN_A", "EU"}
         assert im._CFG["JP"][0] == "jp_movers_v1.json"
         assert im._CFG["CN_A"][0] == "cn_movers_v1.json"
 
@@ -19858,7 +19858,7 @@ class TestHighlowSlotScan:
         assert _HL_SCAN_SLOTS[0] == ("US", "JP")
         assert _HL_SCAN_SLOTS[15] == ("HK",)
         assert _HL_SCAN_SLOTS[30] == ("CN_A", "US")
-        assert _HL_SCAN_SLOTS[45] == ("TW", "TWMV")
+        assert _HL_SCAN_SLOTS[45] == ("TW", "TWMV", "EU")      # 유럽은 대만과 장 시간이 안 겹친다
         assert sorted(_HL_SCAN_SLOTS) == [0, 15, 30, 45]
         # 무거운 Asia 52주 4종이 서로 다른 슬롯(동시 yfinance 부하 회피, 겹침 0)
         heavy = {m: s for s, toks in _HL_SCAN_SLOTS.items()
@@ -22375,7 +22375,8 @@ class TestMarketTiming20260726:
         assert mt.MARKET_INDICES["CN_A"][0][0] == "510300.SS"
         assert mt.MARKET_INDICES["HK"][0][0] == "2800.HK"
         src = open("bot/market_timing.py", encoding="utf-8").read()
-        assert 'for mkt in ("US", "KR", "JP", "TW", "CN_A", "HK")' in src
+        assert 'for mkt in ("US", "KR", "JP", "TW", "CN_A", "HK", "EU")' in src
+        assert mt.MARKET_INDICES["EU"][0][0] == "EXSA.DE" and mt._market_of("EXSA.DE") == "EU"
 
     def test_render_market_timing_page_smoke(self):
         from bot import market_timing as mt

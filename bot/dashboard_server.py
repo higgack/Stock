@@ -1037,8 +1037,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                                   "/usindustry", "/ushighlow", "/usmovers",
                                   "/usprepost",
                                   "/twhighlow", "/tw52",
-                                  "/jp52", "/hk52", "/kr52", "/cn52",
-                                  "/hkmovers", "/jpmovers", "/cnmovers",
+                                  "/jp52", "/hk52", "/kr52", "/cn52", "/eu52",
+                                  "/hkmovers", "/jpmovers", "/cnmovers", "/eumovers",
                                   "/jphighlow", "/nxt", "/krprepost",
                                   "/krvolume")
                 or path_lower.startswith("/lookup/")
@@ -1165,13 +1165,13 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_tw_page(raw)
         # /jp52 /hk52 /kr52 /cn52 — JP/HK/KR/CN 52주 신고가/신저가
         # (CN 재도입 2026-06-17 '중국도 같은 방식으로', peer-only·슬롯 :30)
-        if raw in ("/jp52", "/hk52", "/kr52", "/cn52"):
+        if raw in ("/jp52", "/hk52", "/kr52", "/cn52", "/eu52"):
             return self._handle_intl_page(raw)
         # /hkmovers /jpmovers /cnmovers — JP/CN/HK 급등·급락 (네이버 worldstock +
         # yfinance 업종, 미국 미러, 사용자 2026-06-13 '중국·홍콩·일본은 미국따라')
-        if raw in ("/hkmovers", "/jpmovers", "/cnmovers"):
+        if raw in ("/hkmovers", "/jpmovers", "/cnmovers", "/eumovers"):
             return self._handle_intl_movers(
-                {"/hkmovers": "HK", "/jpmovers": "JP", "/cnmovers": "CN_A"}[raw])
+                {"/hkmovers": "HK", "/jpmovers": "JP", "/cnmovers": "CN_A", "/eumovers": "EU"}[raw])
         # /nxt — KR NXT 장전·장후 외국인·기관 수급 (네이버 trendForeignOrg, 2026-06-14)
         if raw == "/nxt":
             return self._handle_simple_page(
@@ -2125,7 +2125,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                 today = _dtk.now(_tzk(_tdk(hours=9))).date()
                 year, month = today.year, today.month
             market = (qs.get("market", [""])[0] or "kr").strip().lower()
-            if market not in ("kr", "us", "jp", "tw", "cn", "hk"):  # +intl(2026-06-13)
+            if market not in ("kr", "us", "jp", "tw", "cn", "hk", "eu"):  # +intl(2026-06-13)
                 market = "kr"
             from bot.earnings_calendar import render_page
             html = render_page(year, month, market)
@@ -2342,7 +2342,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         try:
             from bot.intl_pages import render_intl_highlow52_page
             market = {"/jp52": "JP", "/hk52": "HK", "/kr52": "KR",
-                      "/cn52": "CN_A"}[raw]
+                      "/cn52": "CN_A", "/eu52": "EU"}[raw]
             encoded = render_intl_highlow52_page(market).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")

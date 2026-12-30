@@ -68,6 +68,10 @@ WMB|윌리엄스|Williams Companies|pip|가스관
 SHEL|셸|Shell|up lng ref|LNG 거래 1위권
 BP|BP|BP p.l.c.|up ref|영국 석유회사
 TTE|토탈에너지|TotalEnergies|up lng|프랑스 석유회사
+ENI.MI|에니|Eni S.p.A.;Eni SpA|up ref lng|이탈리아 종합 석유
+EQNR.OL|에퀴노르|Equinor|up lng|노르웨이, 유럽 가스 공급 1위
+REP.MC|렙솔|Repsol|ref up|스페인 정유
+TEN.MI|테나리스|Tenaris|svc|유정용 강관 1위
 5020.T|에네오스|ENEOS;エネオス|ref|일본 정유 1위
 5019.T|이데미쓰코산|Idemitsu;出光興産|ref|일본 정유
 5021.T|코스모에너지|Cosmo Energy;コスモエネルギー|ref|일본 정유

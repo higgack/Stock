@@ -18,6 +18,7 @@ _CFG = {
     "HK": ("hk_movers_v1.json", "hk_movers_status.json", "홍콩 주요종목"),
     "JP": ("jp_movers_v1.json", "jp_movers_status.json", "일본(TSE)"),
     "CN_A": ("cn_movers_v1.json", "cn_movers_status.json", "중국 A주"),
+    "EU": ("eu_movers_v1.json", "eu_movers_status.json", "유럽 주요종목"),
 }
 _running: dict[str, bool] = {}
 _lock = threading.Lock()
@@ -41,6 +42,12 @@ def intl_movers_status(market: str) -> dict:
 
 def _compute(market: str) -> None:
     try:
+        if market == "EU":          # 52주 신고저와 한 번에 받는다(야후 일봉)
+            from bot import eu_universe
+            _status_write(market, "running", total=len(eu_universe.ALL))
+            eu_universe.compute()
+            _status_write(market, "done", src="yahoo")
+            return
         # 네이버 worldstock 우선 → 성공 시 yfinance 업종 enrich.
         try:
             from bot.naver_ranking_client import fetch_intl_movers_naver
@@ -110,7 +117,7 @@ def _kick(market: str) -> None:
 def fetch_intl_movers(market: str) -> dict:
     if market not in _CFG:
         return {"up": [], "down": [], "ts": "", "source": "", "building": False}
-    from bot.finviz_client import (_CACHE_DIR, _MOVERS_INTRA_TTL, _cached, _session_fresh)
+    from bot.finviz_client import (_CACHE_DIR, _HL_INTRA_TTL, _MOVERS_INTRA_TTL, _cached, _session_fresh)
     cache = _CFG[market][0]
     stale = _cached(cache, ttl=86400)
     if stale is not None:
@@ -118,7 +125,7 @@ def fetch_intl_movers(market: str) -> dict:
             mt = (_CACHE_DIR / cache).stat().st_mtime
         except OSError:
             mt = 0.0
-        if _session_fresh(market, mt, _MOVERS_INTRA_TTL):
+        if _session_fresh(market, mt, _HL_INTRA_TTL if market == "EU" else _MOVERS_INTRA_TTL):
             return stale
     st = intl_movers_status(market)
     age = time.time() - (st.get("ts") or 0)

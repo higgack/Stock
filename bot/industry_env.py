@@ -57,6 +57,9 @@ BMI|배저미터|Badger Meter|pip|수도 계량기
 MWA|뮬러워터|Mueller Water|pip|밸브·소화전
 ERII|에너지리커버리|Energy Recovery|eqp|바닷물 담수화 부품
 VIE.PA|베올리아|Veolia|wat lan haz upw|프랑스, 세계 1위
+SVT.L|세번트렌트|Severn Trent|wat|영국 상하수도
+UU.L|유나이티드유틸리티스|United Utilities|wat|영국 상하수도
+TOM.OL|톰라|Tomra|rec|노르웨이, 재활용 선별기 1위
 6370.T|구리타공업|Kurita Water;栗田工業|upw eqp|초순수
 6368.T|오르가노|Organo;オルガノ|upw|초순수, TSMC 공급
 6254.T|노무라마이크로|Nomura Micro Science;野村マイクロ|upw|초순수

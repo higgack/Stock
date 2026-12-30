@@ -64,6 +64,9 @@ MRVL|마벨|Marvell|asic con|주문형 칩·광통신
 QCOM|퀄컴|Qualcomm|cpu|스마트폰 칩
 INTC|인텔|Intel|cpu fdy|프로세서·파운드리
 ARM|ARM|Arm Holdings|ip|프로세서 설계자산
+AMS.SW|ams오스람|ams-OSRAM;ams OSRAM|ana mcu|오스트리아, 광센서·LED
+NOD.OL|노르딕세미컨덕터|Nordic Semiconductor|con mcu|노르웨이, 블루투스 칩
+MELE.BR|멜렉시스|Melexis|mcu ana|벨기에, 차량용 센서
 SNPS|시놉시스|Synopsys|ip|설계 프로그램 1위
 CDNS|케이던스|Cadence|ip|설계 프로그램
 RMBS|램버스|Rambus|con ip|메모리 연결 칩

@@ -419,8 +419,9 @@ def _market_of(ticker: str) -> str | None:
     if spec:
         return spec[0]
     try:
+        from bot.eu_universe import is_eu
         from bot.market import detect_market
-        return detect_market(ticker)
+        return "EU" if is_eu(ticker) else detect_market(ticker)
     except Exception:                                          # noqa: BLE001
         return None
 
@@ -430,8 +431,7 @@ def _quote_tail_supported(ticker: str) -> bool:
     if str(ticker).upper() in _NAVER_INDEX_FOR:
         return True
     try:
-        from bot.market import detect_market
-        return detect_market(ticker) in ("TW", "US", "JP", "HK", "CN_A")
+        return _market_of(ticker) in ("TW", "US", "JP", "HK", "CN_A")
     except Exception:                                          # noqa: BLE001
         return False
 
@@ -448,8 +448,7 @@ def _market_quote(ticker: str) -> dict | None:
     if spec:
         return _naver_index_quote(ticker)
     try:
-        from bot.market import detect_market
-        mkt = detect_market(ticker)
+        mkt = _market_of(ticker)
         if mkt == "TW":
             from bot.tw_quote import fetch_tw_quote
             q = fetch_tw_quote(ticker)
@@ -761,6 +760,7 @@ MARKET_INDICES = {
     "TW": [("0050.TW", "TAIEX 50 (0050)")],
     "CN_A": [("510300.SS", "CSI 300 (510300)")],
     "HK": [("2800.HK", "Hang Seng (2800.HK)")],
+    "EU": [("EXSA.DE", "스톡스 유럽 600 (EXSA.DE)")],
 }
 
 
@@ -1432,7 +1432,7 @@ def _idx_stale(market: str, latest: str | None) -> str:
 # 그 문자열의 타임존 약어를 IANA 로 옮기기만 한다(DST 는 zoneinfo 가 처리).
 _MARKET_TZ = {"US": "America/New_York", "KR": "Asia/Seoul", "JP": "Asia/Tokyo",
               "CN_A": "Asia/Shanghai", "HK": "Asia/Hong_Kong",
-              "TW": "Asia/Taipei"}
+              "TW": "Asia/Taipei", "EU": "Europe/Berlin"}
 _SESSION_CLOSE_GRACE_MIN = 20   # 마감 직후 원천 수록 여유
 
 
@@ -1654,7 +1654,7 @@ def fetch_volatility_snapshot() -> dict:
 
 # ── 데이터 수집(전체 스냅샷) + 렌더 ──────────────────────────────────────────
 def _load_market_timing() -> dict:
-    """전체 스냅샷 — 시장별(US/KR/JP/TW/CN_A/HK) DD/FTD + 매크로 크로스에셋 레짐 +
+    """전체 스냅샷 — 시장별(US/KR/JP/TW/CN_A/HK/EU) DD/FTD + 매크로 크로스에셋 레짐 +
     크립토. 조각별 실패는 그 필드만 비고(graceful), 전체 재생성은 항상 성공."""
     markets: dict[str, dict] = {}
     for mkt, indices in MARKET_INDICES.items():
@@ -1895,7 +1895,7 @@ def render_market_timing_page(data: dict, now=None) -> str:
     ts = now.strftime("%Y-%m-%d %H:%M KST")
 
     cards = ""
-    for mkt in ("US", "KR", "JP", "TW", "CN_A", "HK"):
+    for mkt in ("US", "KR", "JP", "TW", "CN_A", "HK", "EU"):
         m = data.get("markets", {}).get(mkt, {})
         if m.get("error"):
             cards += (f'<div class="panel"><div class="panel-title">{mkt}</div>'

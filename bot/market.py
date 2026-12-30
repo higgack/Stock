@@ -94,6 +94,15 @@ MARKET_CONFIG: dict[str, MarketConfig] = {
         "currency_symbol": "NT$",
         "trading_hours": "09:00-13:30 CST (Taipei)",
     },
+    # `detect_market` 은 이 값을 돌려주지 않는다 — 유럽 목록을 쓰는 화면(`bot.eu_universe`)만 읽는다.
+    "EU": {
+        "name": "유럽",
+        "broad_benchmark": "EXSA.DE",
+        "broad_label": "스톡스 유럽 600 (EXSA.DE)",
+        "currency": "EUR",
+        "currency_symbol": "€",
+        "trading_hours": "09:00-17:30 CET",
+    },
 }
 
 
