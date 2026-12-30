@@ -65,6 +65,8 @@ def test_the_bonding_model_names_the_makers_of_each_step():
     who = {k: {c["n"] for c in p["cos"]} for k, p in parts.items()}
     assert {"베시", "한미반도체", "한화비전"} <= who["cu"] and "케이씨텍" in who["cmp"] and "HPSP" in who["heat"]
     assert not {"ASML", "주성엔지니어링", "유진테크"} & set().union(*who.values())
+    tsv = next(p for s in lab.payload() if s["id"] == "hbm" for p in s["parts"] if p["k"] == "tsv")
+    assert {c["n"] for c in tsv["cos"]} == {"램리서치", "어플라이드 머티리얼즈", "피에스케이홀딩스"}      # 구멍을 파고 채우고 씻는 곳만
     assert len({parts[k]["watch"] for k in ("oxide", "cu", "cmp", "plasma", "heat")}) == 5
 
 
