@@ -35,7 +35,7 @@ GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary
 
 JS = r"""
 (function(){'use strict';
-var D=JSON.parse(document.getElementById('data').textContent),S={m:'',p:'',tab:'co'},$=function(i){return document.getElementById(i)};
+var D=JSON.parse(document.getElementById('data').textContent),S={m:'',p:'',tab:'ag'},$=function(i){return document.getElementById(i)};
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function pct(v){return v==null?'<span class="flat">—</span>':'<span class="'+(v>0?'up':v<0?'down':'flat')+'">'+(v>0?'+':v<0?'−':'')+Math.abs(v).toFixed(1)+'%</span>'}
 //PERIOD
@@ -51,7 +51,7 @@ function byAgent(){var m={},a=vis();a.forEach(function(c){c.a.forEach(function(x
 function one(t){var c=D.cos.filter(function(x){return x.t===t})[0];if(!c)return list();
  $('main').innerHTML='<p class="nav"><button type="button" class="link" data-c="">← 목록</button></p><div class="card"><div class="hd"><h2>'+esc(c.n)+'</h2><a class="link" href="lookup/'+encodeURIComponent(c.t)+'">종목 조회 ↗</a></div><p class="note">'+esc(c.t)+' · '+esc(c.w)+(c.num?' · 회사 전체 매출 '+esc(ql(c.num[0]))+' 전년비('+esc(ql(c.num[0],1))+' 대비) '+pct(c.num[3]):'')+'</p>'+c.a.map(line).join('')+'</div>'}
 function list(){function b(k,o){return '<span class="seg">'+o.map(function(x){return '<button type="button" data-k="'+k+'" data-v="'+x[0]+'"'+(S[k]===x[0]?' class="on"':'')+'>'+x[1]+'</button>'}).join('')+'</span>'}
- $('main').innerHTML='<div class="bar3">'+b('tab',[['co','회사별'],['ag','에이전트별']])+b('m',[['','전체']].concat(Object.keys(D.lands).filter(function(k){return D.cos.some(function(c){return c.m===k})}).map(function(k){return [k,D.lands[k]]})))+'<select id="p" aria-label="역할"><option value="">모든 역할</option>'+Object.keys(D.parts).map(function(k){return '<option value="'+esc(k)+'"'+(S.p===k?' selected':'')+'>'+esc(D.parts[k])+'</option>'}).join('')+'</select></div>'+(S.tab==='co'?cos():byAgent())}
+ $('main').innerHTML='<div class="bar3">'+b('tab',[['ag','에이전트별'],['co','회사별']])+b('m',[['','전체']].concat(Object.keys(D.lands).filter(function(k){return D.cos.some(function(c){return c.m===k})}).map(function(k){return [k,D.lands[k]]})))+'<select id="p" aria-label="역할"><option value="">모든 역할</option>'+Object.keys(D.parts).map(function(k){return '<option value="'+esc(k)+'"'+(S.p===k?' selected':'')+'>'+esc(D.parts[k])+'</option>'}).join('')+'</select></div>'+(S.tab==='co'?cos():byAgent())}
 function route(){var m=decodeURIComponent(location.hash.slice(1)).match(/^c=(.+)$/);if(m){one(m[1]);window.scrollTo(0,0)}else list()}
 document.addEventListener('click',function(ev){var b=ev.target.closest('[data-k]');if(b){S[b.getAttribute('data-k')]=b.getAttribute('data-v');return list()}if(ev.target.closest('a'))return;b=ev.target.closest('[data-c]');if(b){var t=b.getAttribute('data-c');if(t)location.hash='c='+t;else{history.pushState(null,'',location.pathname+location.search);list()}}});
 document.addEventListener('change',function(ev){if(ev.target.id==='p'){S.p=ev.target.value;list()}});

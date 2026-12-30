@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 
 log = logging.getLogger("bot.tv_scanner")
@@ -37,14 +38,16 @@ MARKETS: dict[str, tuple[str, str, str]] = {
 # 그 밖의 시장은 TradingView market 자체가 정규 거래소만 담는다(거래소 필터 불요).
 EXCHANGES: dict[str, list[str]] = {"US": ["NYSE", "NASDAQ", "AMEX"]}
 
-ALL_LISTED = ("HK",)
+# '주 상장'(is_primary)으로 거르지 않는 시장 — 큰 회사가 통째로 빠진다(2026-12-30 실측: 홍콩의 알리바바·HSBC, 미국의 TSMC·ASML·버크셔 B).
+# 중국 본토는 홍콩이 주 상장인 회사의 A주 때문이다. 같은 회사의 다른 주식은 `twins` 가 가려낸다.
+ALL_LISTED = ("US", "CN_A", "HK")
 
 # 판정에 꼭 필요한 열 — 하나라도 원천이 모르면 그 시장 수집은 실패로 말한다.
 CORE = ("name", "description", "sector", "industry", "close", "change",
         "Value.Traded", "market_cap_basic")
 # 있으면 쓰는 열 — 원천이 모르면 빼고 다시 묻고, 뺐다고 기록한다(#43).
 OPTIONAL = ("sector.tr", "industry.tr", "average_volume_30d_calc", "currency",
-            "fundamental_currency_code")
+            "fundamental_currency_code", "is_primary")
 
 PAGE = 2000          # 한 요청 행 수 — 라이브러리 기본 50 은 5천 종목에 100콜이다
 MAX_PAGES = 8        # 시장당 상한(미국 ~5천 종목 = 3쪽) — 원천이 끝없이 주는 사고를 막는다
@@ -68,10 +71,9 @@ class ScanError(Exception):
 
 
 def build_query(market: str, columns: list[str], start: int, size: int) -> dict:
-    """한 쪽의 요청 본문(순수). 주 상장(`is_primary`)의 보통주·DR(홍콩만 상장된 것 전부) — 우선주는 같은 회사를 두 번
+    """한 쪽의 요청 본문(순수). 주 상장(`is_primary`)의 보통주·DR(`ALL_LISTED` 는 상장된 것 전부) — 우선주는 같은 회사를 두 번
     세고, ETF·펀드는 업종이 아니라서 뺀다."""
     tv = MARKETS[market][0]
-    # 홍콩은 알리바바·건설은행·HSBC 처럼 큰 회사 여럿의 '주 상장'이 다른 거래소라, 이 조건을 걸면 통째로 빠진다(2026-12-30 실측)
     filt = [] if market in ALL_LISTED else [{"left": "is_primary", "operation": "equal", "right": True}]
     if market in EXCHANGES:
         filt.append({"left": "exchange", "operation": "in_range",
@@ -85,7 +87,7 @@ def build_query(market: str, columns: list[str], start: int, size: int) -> dict:
     # 넣기 때문이다 — 그 나라에서 거래되는 대로 센다. 단 시총 통화가 거래 통화와 다르면
     # (`world_sectors.normalize` 의 `fx`) 종목 수·거래대금에만 들고 **등락 가중에선 빠진다** —
     # 몇 개인지는 화면(심리지도 주 머리)·`--probe` 가 적는다. 원천이 ADR 시총을 어느 통화로
-    # 주는지·`is_primary` 가 ADR 을 이미 빼는지는 재지 못했다(#165).
+    # 주는지는 재지 못했다(#165). `is_primary` 는 ADR 을 뺀다(2026-12-30 실측 — TSM·ASML·NVS).
     filt2 = {"operator": "and", "operands": [{"operation": {"operator": "or", "operands": [
         _and({"left": "type", "operation": "equal", "right": "stock"},
              {"left": "typespecs", "operation": "has", "right": ["common"]}),
@@ -148,6 +150,21 @@ def left_out(market: str, n: int = 8, *, session=None) -> list[str]:
     body["filter"] = [*f, {"left": "is_primary", "operation": "equal", "right": False}]
     r = _post(market, body, session)
     return [f"{x['d'][0]} {x['d'][1]}" for x in r.json().get("data") or []] if r.status_code == 200 else []
+
+
+_KIND = re.compile(r"[\s,]*\b(class|series|sponsored|unsponsored|adr|ads|pfd|depositary)\b.*$", re.I)
+
+
+def twins(rows: list[dict]) -> set[str]:
+    """같은 회사의 두 번째 주식(GOOG · BRK.A 와 B)의 기호 — 회사 시가총액을 두 번 더하지 않게. 이름에서 종류를 뗀 것이 같으면 같은 회사로 보고,
+    주 상장인 것을, 없으면 앞에 온 것을 대표로 둔다."""
+    seen, out = set(), set()
+    for r in sorted(rows, key=lambda r: r.get("is_primary") is not True):
+        k = _KIND.sub("", str(r.get("description") or "")).strip(" .,").lower()
+        if k and k in seen:
+            out.add(str(r.get("symbol")))
+        seen.add(k)
+    return out
 
 
 def scan(market: str, *, session=None, sleep=time.sleep) -> dict:

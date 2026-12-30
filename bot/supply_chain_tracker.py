@@ -655,7 +655,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
     # 칸을 누르면 그 묶음의 기록만 남기고 목록으로 내려간다(사용자 2026-12-29)
     P.append('<div class="sc-pills"><button type="button" class="sc-pill sc-pill-on" data-scb="" aria-pressed="true">전체<b>' + str(total) + '건</b></button>' + "".join(
         f'<button type="button" class="sc-pill" data-scb="{b["key"]}" aria-pressed="false"><span class="sc-dot" style="background:{b["color"]}"></span>{_e(b["name"])}'
-        f'<b>{by_b.get(b["key"], 0)}건</b></button>' for b in BUCKETS) + '</div>'
+        f'<b>{by_b.get(b["key"], 0)}건</b>' + ("" if by_b.get(b["key"]) else '<span class="sc-src">다음 수집(화·금 08:30)에 최근 30일치를 찾습니다</span>') + '</button>' for b in BUCKETS) + '</div>'
         '<div class="sc-sub">칸을 누르면 그 묶음의 기록만 모아 보여 줍니다.</div>')
     # 다가오는 정책 절벽
     up = [c for c in store.get("cliffs") or [] if c["date"] >= today.isoformat()]

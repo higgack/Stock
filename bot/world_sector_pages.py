@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import threading
 from datetime import date as _date
 from datetime import datetime, timedelta
 
@@ -837,7 +838,44 @@ def _int(v):
     return None if v is None else round(v)
 
 
-def top_by_cap(st: dict) -> list[dict]:
+KO_MARKETS, KO_TOP = ("HK", "JP", "TW", "CN_A"), 400      # 원천이 영문 이름만 주는 나라 · 한 나라에서 한글로 바꾸는 큰 회사 수
+_KO_LOCK = threading.Lock()
+
+
+def _ko_warm(pairs: list) -> None:
+    """한글 이름이 없는 것만 뒤에서 받아 저장한다(종목마다 한 번, Gemini Flash). 다음에 그릴 때 붙는다."""
+    def run() -> None:
+        try:
+            from bot.chart_translate import translate_names_kr
+            for i in range(0, len(pairs), 40):
+                translate_names_kr(pairs[i:i + 40])
+        except Exception as exc:                               # noqa: BLE001 — 이름을 못 받아도 영문으로 보인다
+            log.warning("world_sectors: 한글 이름 받기 실패: %s", type(exc).__name__)
+        finally:
+            _KO_LOCK.release()
+    if pairs and _KO_LOCK.acquire(blocking=False):
+        threading.Thread(target=run, daemon=True, name="ws-names").start()
+
+
+def ko_names(m: str, st: dict) -> tuple[dict[str, str], list]:
+    """({종목코드: 한글 이름}, 아직 없는 [(티커, 원천 이름)]) — 우리 산업 목록, 다른 화면이 저장해 둔 이름 순. 외부 호출 0."""
+    if m not in KO_MARKETS:
+        return {}, []
+    top = sorted((it.get("cap") or 0, code, it) for code, it in st["stocks"].items() if it.get("cap"))[::-1][:KO_TOP] if len(st["stocks"]) else []
+    tk = {code: t for _cap, code, it in top if (t := lookup_ticker(it["sym"]))}
+    try:
+        from bot.chart_translate import translate_names_kr
+        from bot.earn_results import asia_names
+        own = asia_names()
+        kept = translate_names_kr([(t, st["stocks"][c]["name"]) for c, t in tk.items()], cache_only=True) or {}
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("world_sectors: 한글 이름을 못 읽음: %s", exc)
+        return {}, []
+    return ({c: nm for c, t in tk.items() if (nm := own.get(t) or kept.get(t))},
+            [(t, st["stocks"][c]["name"]) for c, t in tk.items() if t not in own and t not in kept])
+
+
+def top_by_cap(st: dict, names: dict | None = None) -> list[dict]:
     """섹터마다 시가총액 상위 종목 표(순수) — 섹터 ETF 보유 목록을 받지 않는 나라의 섹터종목."""
     by: dict[str, list] = {}
     for code, it in st["stocks"].items():
@@ -850,7 +888,7 @@ def top_by_cap(st: dict) -> list[dict]:
         tot, rows = sum(x[0] for x in xs), []
         for cap, code, it in sorted(xs, key=lambda x: -x[0])[:TOP_CAP]:
             r = ws.stock_week_row(it, st["mval"])
-            rows.append({"c": code, "nm": display_name(it["name"], None), "ind": st["labels"]["ind"].get(it["industry"]) or it["industry"] or "", "href": lookup_href(it["sym"]), "cap": cap,
+            rows.append({"c": code, "nm": display_name(it["name"], (names or {}).get(code)), "ind": st["labels"]["ind"].get(it["industry"]) or it["industry"] or "", "href": lookup_href(it["sym"]), "cap": cap,
                          "chg": it["chg"], "wk": r["week"], "up": r["upshare"], "sh": r["share"], "dcap": r["dcap"], "w": cap / tot * 100})
         out.append({"key": sec, "label": st["labels"]["sec"].get(sec) or sec, "n": len(xs), "rows": rows})
     return out
@@ -861,9 +899,10 @@ def _week_payload(m: str, monday: _date, now: datetime, memo: dict | None = None
     """(화면용 주간 지도, 종목 JSON 한 주). 종목 표 숫자는 `stock_week_row` 가 만든다."""
     wk = ws.map_week(m, monday, now)
     st = _week_stocks(memo, m, monday)
-    hn = hold_names or {}
+    ko, need = ko_names(m, st)
+    hn = {**ko, **(hold_names or {})}
     if memo is not None and m not in ws.HOLD_MARKETS:          # 섹터종목이 다시 읽지 않게 상위 종목만 남긴다(한 주 전체는 수십 MB)
-        memo[("top", m, monday.isoformat())] = (st["days"], any(st["ok"]), top_by_cap(st))
+        memo[("top", m, monday.isoformat())] = (st["days"], any(st["ok"]), top_by_cap(st, ko))
     labels = st["labels"]
     secs = sorted({it["sector"] for it in st["stocks"].values() if it["sector"]})
     inds = sorted({it["industry"] for it in st["stocks"].values() if it["industry"]})
@@ -903,6 +942,7 @@ def _week_payload(m: str, monday: _date, now: datetime, memo: dict | None = None
           "status": status, "secs": secs, "inds": inds,
           "indLabels": [labels["ind"].get(k) or k for k in inds], "rows": rows}
     wk["sums"] = sums
+    wk["need"] = need
     wk["size"] = size_rows(m, monday, st)
     ok_days = [d for d, s in zip(days, status) if s == "ok"]
     bases = wk.get("basis") or []
@@ -910,7 +950,7 @@ def _week_payload(m: str, monday: _date, now: datetime, memo: dict | None = None
     fx = int((last or {}).get("fx_skip") or 0)
     wk["meta"] = (f"받은 날 {len(ok_days)}일 · 종목 {len(rows):,}" +
                   (" · 상대 거래대금 근사 포함" if "approx" in bases else "") +
-                  (f" · 시총 통화가 달라 등락 가중에서 뺀 종목 {fx}" if fx else ""))
+                  (f" · 등락 가중에서 뺀 종목(시총 통화가 다르거나 같은 회사의 다른 주식) {fx}" if fx else ""))
     return wk, js
 
 
@@ -965,7 +1005,7 @@ def size_rows(m: str, monday: _date, st: dict) -> dict | None:
 
 def map_payloads(now: datetime, memo: dict | None = None) -> tuple[dict, dict]:
     """나라마다 이번 주·지난주 — (화면 재료, 나라별 종목 JSON)."""
-    pages, jsons = {}, {}
+    pages, jsons, need = {}, {}, {}
     for m in ws.MARKETS:
         mon = ws.latest_monday(m)
         if mon is None:
@@ -975,12 +1015,14 @@ def map_payloads(now: datetime, memo: dict | None = None) -> tuple[dict, dict]:
         hn = _hold_names(m)
         for mm in (mon, mon - timedelta(days=7)):
             wk, js = _week_payload(m, mm, now, memo, hn)
+            need[m] = wk.pop("need")
             if not any(c["status"] == "ok" for c in wk["cols"]):
                 continue
             weeks.append(wk)
             js_weeks.append(js)
         pages[m] = {"weeks": weeks}
         jsons[m] = {"market": m, "cur": CURRENCY.get(m, ""), "weeks": js_weeks}
+    _ko_warm([p for m in KO_MARKETS for p in need.get(m) or []][:KO_TOP])
     return pages, jsons
 
 
@@ -1032,7 +1074,7 @@ def _cap_payload(m: str, mon: _date | None, now: datetime, state: dict, memo: di
         t = (memo or {}).get(("top", m, mm.isoformat()))
         if t is None:
             st = ws.week_stocks(m, mm)
-            t = (st["days"], any(st["ok"]), top_by_cap(st))
+            t = (st["days"], any(st["ok"]), top_by_cap(st, ko_names(m, st)[0]))
         if t[1]:
             got.append((mm, t[0], {x["key"]: x for x in t[2]}, t[2]))
     secs = got[0][3] if got else []

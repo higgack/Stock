@@ -116,6 +116,43 @@ def _parse_jp(content: bytes) -> list[str]:
     return out
 
 
+def _parse_jp17(content: bytes) -> dict:
+    """JPX data_j.xls → {'7203.T': [6, 0], …} — TOPIX-17 업종 번호(1~17)와 규모(0=Core30 · 1=Large70 · 2=Mid400). 그보다 작은 회사는 뺀다."""
+    import pandas as pd
+    df = pd.read_excel(BytesIO(content))
+    cols = {str(c): c for c in df.columns}
+    pick = lambda *w: next((cols[c] for c in cols if all(x in c for x in w)), None)      # noqa: E731
+    code_c, div_c, k_c, size_c = pick("コード"), pick("市場"), pick("17業種", "コード"), pick("規模", "区分")
+    if None in (code_c, k_c, size_c):
+        return {}
+    out = {}
+    for _, row in df.iterrows():
+        tk = _jp_pick(row.get(code_c), row.get(div_c) if div_c is not None else "")
+        size = next((i for i, w in enumerate(("Core30", "Large70", "Mid400")) if w in str(row.get(size_c))), None)
+        k = str(row.get(k_c)).split(".")[0]
+        if tk and size is not None and k.isdigit() and 1 <= int(k) <= 17:
+            out[tk] = [int(k), size]
+    return out
+
+
+def jp_topix17() -> dict:
+    """TOPIX 500 회사의 {티커: [업종 번호, 규모]} — 일주일 저장, 못 받으면 지난번 것."""
+    from bot.finviz_client import _cache_write, _cached
+    name = "jp_topix17_v1.json"
+    c = _cached(name, ttl=7 * 86400)
+    if isinstance(c, dict) and len(c) > 100:
+        return c
+    try:
+        got = _parse_jp17(_fetch_with_discovery("JP", _JPX_URL))
+        if len(got) <= 100:
+            raise RuntimeError(f"업종·규모 칸을 {len(got)}곳만 읽음")
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("jp_topix17 실패: %s", exc)
+        return _stale_cache(name, "topix17:JP", dict) or {}
+    _cache_write(name, got)
+    return got
+
+
 def _parse_hk(content: bytes) -> list[str]:
     """HKEX ListOfSecurities.xlsx → ['0700.HK', …] (Category=Equity 만)."""
     import pandas as pd

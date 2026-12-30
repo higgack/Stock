@@ -172,7 +172,25 @@ def row(vs: Vals, e: str) -> dict:
         out[k] = [flow(vs.get(k, {}), x, lo, hi) if x else None for x in three]
     for k in STOCK:
         out[k] = [at(vs.get(k, {}), x) if x else None for x in three]
-    out["fcf"] = [a - abs(b) if a is not None and b is not None else None for a, b in zip(out.pop("ocf"), out.pop("ppe"))]
+    out["fcf"] = [a - abs(b) if a is not None and b is not None else None for a, b in zip(out["ocf"], out.pop("ppe"))]
+    was = near(ends, e, n + 12)                                      # 직전 분기의 1년 전 — 성장이 빨라졌나 느려졌나를 잰다
+    out["was"] = [flow(vs.get(k, {}), was, lo, hi) if was else None for k in ("rev", "op")]
+    out["high"] = record(vs, ends, e, n, lo, hi)
+    return out
+
+
+def record(vs: Vals, ends: list[str], e: str, n: int, lo: int, hi: int) -> list[int]:
+    """[매출, 영업이익] 이 지난 몇 분기 가운데 가장 큰가. 2년치(석 달 보고 8개)가 안 되면 말하지 않는다(0)."""
+    need = 24 // n
+    past = [x for i in range(1, 13) if (x := near(ends, e, n * i))]
+    out = [0, 0]
+    if len(past) < need:
+        return out
+    for j, k in enumerate(("rev", "op")):
+        now = flow(vs.get(k, {}), e, lo, hi)
+        old = [v for x in past if (v := flow(vs.get(k, {}), x, lo, hi)) is not None]
+        if now is not None and now > 0 and len(old) >= need and now > max(old):
+            out[j] = len(old) + 1
     return out
 
 
@@ -183,6 +201,14 @@ def grow(a, b) -> float | None:
 
 def margin(a, r) -> float | None:
     return a / r * 100 if a is not None and r is not None and r > 0 else None
+
+
+_BANK = re.compile(r"금융|은행|보험|증권|캐피탈|[Bb]ank|[Ii]nsur|[Ff]inanc|银行|保险|证券")      # 이자·예금이 오가는 업종은 영업 현금흐름의 뜻이 다르다
+
+
+def speed(x: dict) -> tuple[float | None, float | None]:
+    """(이번 매출의 1년 전 대비, 직전 분기 매출의 1년 전 대비)."""
+    return grow(x["rev"][0], x["rev"][2]), grow(x["rev"][1], (x.get("was") or [None])[0])
 
 
 def signals(x: dict) -> list[str]:
@@ -206,6 +232,22 @@ def signals(x: dict) -> list[str]:
             out.append("margin")
         elif d <= -5 and (m[1] is None or m[0] < m[1]):
             out.append("thin")
+    oy = grow(op[0], op[2])
+    a, b = speed(x)
+    if a is not None and b is not None:
+        if a >= 10 and a - b >= 10:
+            out.append("speed")
+        elif b >= 10 and b - a >= 10 and a < 100:                    # 아직 두 배 넘게 크는 회사는 느려졌다고 부르지 않는다
+            out.append("slow")
+    if ry is not None and oy is not None and "profit" not in out and ry >= 5 and oy >= max(20, ry * 2):
+        out.append("lever")
+    if ry is not None and oy is not None and ry >= 5 and oy <= -10:
+        out.append("hollow")
+    if x.get("high") and any(x["high"]):
+        out.append("high")
+    ocf = x.get("ocf") or [None] * 3
+    if not _BANK.search(x.get("ind") or "") and ni[0] is not None and ocf[0] is not None and ni[0] > 0 > ocf[0] and (ocf[2] is None or ocf[2] > 0) and (rev[0] or 0) > 0 and -ocf[0] >= rev[0] * .03:
+        out.append("paper")
     if fcf[0] is not None and fcf[2] is not None and fcf[0] > 0 > fcf[2]:
         out.append("cash")
     if ni[0] is not None and ni[2] is not None and ni[0] > 0 >= ni[2] and "black" not in out:
@@ -238,6 +280,9 @@ SIGNS = {
     "netblack": ("순이익 흑자전환", 1, "1년 전은 순손실, 이번은 순이익(영업이익은 그대로 흑자이거나 자료 없음)"),
     "sales": ("매출 급증", 1, "1년 전보다 30% 넘게 늘고 직전 분기보다도 늘었다"),
     "profit": ("영업이익 급증", 1, "1년 전보다 50% 넘게 늘고 직전 분기보다도 늘었다"),
+    "lever": ("이익이 더 빨리 증가", 1, "영업이익이 매출보다 두 배 넘게 빨리 늘었다. 더 팔수록 남는 몫이 커지는 구간일 수 있다"),
+    "speed": ("성장이 빨라짐", 1, "매출의 1년 전 대비 증가율이 직전 분기보다 10%p 넘게 높아졌다"),
+    "high": ("2년 새 최대", 1, "매출이나 영업이익이 우리가 가진 지난 2년 넘는 기간에서 가장 크다. 모아 둔 기록이 2년이 안 되는 회사는 재지 않는다"),
     "margin": ("이익률 개선", 1, "영업이익률이 1년 전보다 5%p 넘게 높고 직전 분기보다도 높다"),
     "cash": ("현금 흑자전환", 1, "잉여현금흐름이 1년 전 마이너스에서 플러스로"),
     "sold": ("완제품 재고 감소", 1, "매출은 줄지 않았는데 완제품 재고가 10% 넘게 줄었다"),
@@ -247,10 +292,79 @@ SIGNS = {
     "new": ("새 사업", 1, "직전 보고서에 없던 신사업·신제품 문장이 있다"),
     "red": ("영업 적자전환", -1, "1년 전은 영업흑자, 이번은 적자"),
     "thin": ("이익률 악화", -1, "영업이익률이 1년 전보다 5%p 넘게 낮고 직전 분기보다도 낮다"),
+    "hollow": ("팔아도 덜 남음", -1, "매출은 5% 넘게 늘었는데 영업이익은 10% 넘게 줄었다. 원가나 비용이 더 빨리 늘었다는 뜻이다"),
+    "slow": ("성장이 느려짐", -1, "매출의 1년 전 대비 증가율이 직전 분기보다 10%p 넘게 낮아졌다. 아직 두 배 넘게 크는 회사는 뺀다"),
+    "paper": ("현금이 안 들어옴", -1, "순이익은 났는데 영업에서 현금이 빠져나갔고, 1년 전에는 그렇지 않았다. 외상값이나 재고가 늘었을 수 있다"),
     "pile": ("완제품 재고 쌓임", -1, "완제품 재고가 매출보다 15%p 넘게 빨리 늘었다"),
     "idle": ("가동률 하락", -1, "직전 보고서보다 5%p 넘게 내렸다"),
     "cut": ("직원 감소", -1, "직전 분기보다 5% 또는 1년 전보다 10% 넘게 줄었다"),
 }
+
+
+def _pct(v: float) -> str:
+    return f"{v / 100 + 1:.0f}배로" if v >= 400 else f"{abs(v):.0f}%"
+
+
+def say(x: dict, sig: list[str]) -> str:
+    """숫자를 말로 — 무엇이 달라졌고 왜 볼 만한가. 표식과 같은 값으로만 짓는다(AI 없음)."""
+    ry, oy, op, out = grow(x["rev"][0], x["rev"][2]), grow(x["op"][0], x["op"][2]), x["op"], []
+    if (x["rev"][0] or 0) < 0:                                       # 보험·증권은 투자 손실이 매출에서 빠진다
+        ry = None
+    d1 = 0 if ry is None or abs(ry) < 2 else 1 if ry > 0 else -1      # 매출 방향
+    d2, b, how = 0, "", ""                                           # 영업이익 방향, 주어, 서술
+    if op[0] is not None and op[2] is not None:
+        d2 = 0 if op[0] == op[2] or oy is not None and abs(oy) < 2 else 1 if op[0] > op[2] else -1
+        if op[0] > 0 >= op[2] or op[0] <= 0 < op[2]:
+            b, how = "영업이익", ("흑자로" if op[0] > 0 else "적자로") + " 돌아섰습니다"
+        elif op[0] <= 0:
+            b, how = "영업적자", "비슷합니다" if not d2 else "줄었습니다" if d2 > 0 else "커졌습니다"
+        elif oy is not None:
+            b, how = "영업이익", f"{_pct(oy)} " + ("늘었습니다" if d2 > 0 else "줄었습니다") if d2 else "비슷합니다"
+    if ry is not None and b:
+        if not d1 and not d2 and b == "영업이익":
+            out.append("매출과 영업이익 모두 1년 전과 비슷합니다")
+        else:
+            a = f"매출이 1년 전보다 {_pct(ry)} " + ("늘" if d1 > 0 else "줄") if d1 else "매출은 1년 전과 비슷하"
+            sep = "고" if not d1 else "었지만" if d1 * d2 < 0 else "고"
+            same = d1 == d2 != 0 and "돌아" not in how and b == "영업이익"
+            out.append(f"{a}{sep} {b}{'도' if same else '은' if b == '영업이익' else '는'} {how}")
+    elif ry is not None:
+        out.append(f"매출이 1년 전보다 {_pct(ry)} {'늘' if d1 > 0 else '줄'}었습니다" if d1 else "매출은 1년 전과 비슷합니다")
+    elif b:
+        out.append(f"{b}{'은' if b == '영업이익' else '는'} {how}" + (" (1년 전 대비)" if "돌아" not in how else ""))
+    s = set(sig)
+    sa, sb = speed(x)
+    more = [
+        ("hollow", "더 팔고도 남는 돈은 줄었으니 원가와 판매비가 왜 늘었는지 볼 만합니다"),
+        ("pile", "완제품이 매출보다 빨리 쌓여 다음 분기에 값을 내리거나 생산을 줄일 수 있습니다"),
+        ("paper", "이익은 났지만 영업에서 현금이 빠져나가 외상값과 재고를 확인할 필요가 있습니다"),
+        ("sold", "완제품 재고가 줄어 만드는 것보다 많이 팔리고 있습니다" + (". 가동률도 올랐습니다" if "busy" in s else "")),
+        ("slow", f"성장 속도는 직전 분기 {sb:+.0f}%에서 {sa:+.0f}%로 느려졌습니다" if None not in (sa, sb) else ""),
+        ("speed", f"성장 속도는 직전 분기 {sb:+.0f}%에서 {sa:+.0f}%로 빨라졌습니다" if None not in (sa, sb) else ""),
+        ("lever", "이익이 매출보다 훨씬 빨리 늘어, 더 팔수록 남는 몫이 커지는 모습입니다"),
+        ("raw", "원재료를 늘려 생산을 늘릴 준비를 하는 것일 수 있습니다"),
+        ("busy", "가동률이 올랐습니다"), ("idle", "가동률이 떨어졌습니다"),
+        ("high", ("매출과 영업이익이" if all(x.get("high") or [0]) else "매출이" if (x.get("high") or [0])[0] else "영업이익이") + " 우리가 가진 기간에서 가장 큽니다"),
+        ("hire", "사람을 늘리고 있습니다"), ("cut", "직원이 줄었습니다"),
+    ]
+    return ". ".join(out + [t for k, t in more if k in s and t][:2]) + "." if out or s & {k for k, _ in more} else ""
+
+
+# 여러 회사가 같은 때 새로 적는 말 — (이름, 찾는 말)
+THEMES = [(n, re.compile(p, re.I)) for n, p in (
+    ("AI 데이터센터", r"데이터\s*센터|AI\s*서버|AI\s*인프라"), ("고대역폭 메모리(HBM)", r"HBM|고대역폭"), ("첨단 패키징", r"첨단\s*패키|어드밴스드\s*패키|2\.5D|칩렛|하이브리드\s*본딩|FC-?BGA"),
+    ("유리기판", r"유리\s*기판|글[라래]스\s*기판|TGV"), ("로봇", r"로봇|휴머노이드|액추에이터"), ("자율주행", r"자율\s*주행|ADAS|라이다"),
+    ("전력기기", r"변압기|차단기|배전반|전력\s*기기|전력망|HVDC|초고압"), ("원전", r"원전|원자력|SMR"), ("에너지저장장치", r"ESS|에너지\s*저장"), ("2차전지", r"2차\s*전지|이차\s*전지|배터리|양극재|음극재|전고체"),
+    ("태양광·풍력", r"태양광|풍력"), ("수소", r"수소|연료\s*전지"), ("방산", r"방산|방위\s*산업|유도\s*무기|탄약|무인기|드론"), ("우주·위성", r"우주|위성|발사체"), ("조선·해양", r"LNG|선박|조선소|해양\s*플랜트"),
+    ("비만·당뇨 치료제", r"비만|GLP-?1|당뇨"), ("신약 임상", r"임상\s*[123I]|품목\s*허가|FDA"), ("위탁개발생산(CDMO)", r"CDMO|CMO|위탁\s*(개발)?\s*생산"), ("화장품", r"화장품|뷰티|스킨케어"), ("식품 수출", r"(식품|라면|김|음료|소스).{0,30}(수출|해외)"),
+    ("미국 공장·법인", r"(미국|텍사스|조지아|애리조나|인디애나|테네시).{0,40}(공장|법인|생산|라인|투자)"), ("동남아·인도 진출", r"(베트남|인도|태국|말레이시아|인도네시아|필리핀).{0,40}(공장|법인|생산|라인|진출)"),
+    ("관세", r"관세"), ("희토류·광물", r"희토류|핵심\s*광물|영구\s*자석"), ("스테이블코인·디지털자산", r"스테이블\s*코인|가상\s*자산|디지털\s*자산|토큰\s*증권|STO\b"), ("AI 서비스", r"생성형|LLM|거대\s*언어|AI\s*(에이전트|솔루션|서비스|플랫폼)"),
+)]
+
+
+def themes(news: list[tuple]) -> list[int]:
+    t = "\n".join(n[2] for n in news)
+    return [i for i, (_n, rx) in enumerate(THEMES) if t and rx.search(t)]
 
 
 # ── 보고서 원문: 글 ────────────────────────────────────────────────────
@@ -1021,6 +1135,8 @@ def universe(mk: str) -> dict[str, tuple[str, str, float | None, str]]:
     out = {}
     for r in (snap or {}).get("rows") or []:
         x = dict(zip(ws.ROW, r))
+        if mk == "US" and x["fx"]:                                   # 같은 회사의 다른 주식(GOOG)
+            continue
         ex, _, s = str(x["sym"]).rpartition(":")
         s = s.replace(".", "-") if mk == "US" else s
         t = {"JP": f"{s}.T", "TW": f"{s}.{'TWO' if 'TPEX' in ex else 'TW'}", "CN": f"{s}.{'SS' if s[:1] in '69' else 'SZ'}"}.get(mk, s)
@@ -1297,7 +1413,7 @@ def sync_yahoo(con, *, now: datetime | None = None, get=_yahoo, unis=None, pause
 
 
 # ── 화면이 읽는 자료 ────────────────────────────────────────────────────
-KEYS = ("tk", "name", "seg", "ind", "cap", "capd", "e", "filed", "url", "cur", "n", "es", "rev", "op", "ni", "fcf", "inv", "fin", "wip", "raw", "etc", "emp", "util", "sig", "new", "top", "why")
+KEYS = ("tk", "name", "seg", "ind", "cap", "capd", "e", "filed", "url", "cur", "n", "es", "rev", "op", "ni", "fcf", "inv", "fin", "wip", "raw", "etc", "emp", "util", "sig", "new", "top", "why", "ocf", "was", "high", "say", "th")
 
 
 def _slim(v):
@@ -1316,7 +1432,7 @@ def rows(con, mk: str) -> list[dict]:
     news: dict[str, list] = defaultdict(list)
     for i, e, tag, sec, t in con.execute("SELECT id, e, tag, sec, t FROM news WHERE id>=? AND id<? ORDER BY id, e, n", (f"{mk}:", f"{mk};")):
         news[f"{i}|{e}"].append((tag, sec, t))
-    ind = _ko(mk)
+    ind, kor = _ko(mk), _names(con, mk)
     out = []
     for i, tk, name, d, seg, cap, capd, e, filed, url, cur, why in con.execute("SELECT id, tk, name, ind, seg, cap, cap_d, e, filed, url, cur, why FROM co WHERE mk=? ORDER BY cap DESC", (mk,)):
         if not e or label(e) < label(FIRST):
@@ -1325,10 +1441,11 @@ def rows(con, mk: str) -> list[dict]:
         if all(x[k][0] is None for k in ("rev", "op", "ni")) and not news.get(f"{i}|{e}") and mk != "KR":
             continue
         ns = news.get(f"{i}|{e}") or []
+        x["ind"] = ind.get(d, d)
         sig = signals(x)
         if any(t[0] in ("신사업", "신제품·개발") for t in ns):
             sig.append("new")
-        x.update(tk=tk, name=name, seg=seg, ind=ind.get(d, d), cap=cap, capd=capd, e=e, filed=filed, url=url, cur=cur, why=why or "", sig=sig, new=len(ns), top=list(ns[0][::2]) if ns else [])
+        x.update(tk=tk, name=kor.get(tk) or name, seg=seg, ind=ind.get(d, d), cap=cap, capd=capd, e=e, filed=filed, url=url, cur=cur, why=why or "", sig=sig, new=len(ns), top=list(ns[0][::2]) if ns else [], say=say(x, sig), th=themes(ns))
         out.append({k: _slim(x.get(k)) for k in KEYS})
     return out
 
@@ -1344,6 +1461,19 @@ def _ko(mk: str) -> dict[str, str]:
         return {**(lab.get("sec") or {}), **(lab.get("ind") or {})}
     except Exception as exc:                                         # noqa: BLE001 — 이름을 못 옮기면 영어 그대로
         log.warning("quarter_report: 업종 이름을 못 읽었습니다: %s", exc)
+        return {}
+
+
+def _names(con, mk: str) -> dict[str, str]:
+    """{종목: 한글 이름} — 다른 화면이 이미 옮겨 둔 것만 쓴다. 외부 호출 0."""
+    if mk not in ("CN", "JP", "TW", "HK"):
+        return {}
+    try:
+        from bot.chart_translate import translate_names_kr
+        from bot.earn_results import asia_names
+        return {**(translate_names_kr(con.execute("SELECT tk, name FROM co WHERE mk=?", (mk,)).fetchall(), cache_only=True) or {}), **asia_names()}
+    except Exception as exc:                                         # noqa: BLE001 — 이름을 못 옮기면 원래 이름 그대로
+        log.warning("quarter_report: 한글 이름을 못 읽었습니다: %s", exc)
         return {}
 
 

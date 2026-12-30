@@ -1011,6 +1011,8 @@ _BS_CSS = """
 .bs-tbl .si-note{font-size:11px;color:var(--muted);font-weight:400}
 .bs-wide{overflow-x:auto}
 .bs-ov td,.bs-ov th{white-space:nowrap}
+.bs-ov a{color:var(--fg);text-decoration:none;border-bottom:1px dotted var(--muted)}
+.bs-ov a:hover{color:var(--accent)}
 .bs-bar{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 4px}
 .bs-b{font:inherit;font-size:13px;padding:6px 12px;border-radius:8px;border:1px solid var(--border,#2a3656);background:transparent;color:var(--muted);cursor:pointer}
 .bs-b.on{border-color:var(--accent,#4da3ff);color:var(--fg,inherit);font-weight:600}
@@ -1136,10 +1138,10 @@ def render_page(data: dict, now=None) -> str:
 모두 채운 과거 리더가 <b>한 개도 없으면</b> 살 대상이 없어 최종 투자비중 0% ·
 현금 100% 가 됩니다. 그래서 현재 구간 행의 '비중' 칸에는 규칙 옆에
 <b>→ 이번 판정 N%</b> 를 덧붙이고, 카드에는 <b>현금인 이유</b>를 한 줄로 적습니다.<br>
-<b>나라별 섹터 표본</b> — 한국 KODEX 섹터 ETF 13 · 미국 SPDR 11 · 일본 TOPIX-17 섹터 ETF 17 · 유럽 스톡스 유럽 600 섹터 ETF 19 ·
+<b>나라별 섹터 표본</b> — 한국 KODEX 섹터 ETF 13 · 미국 SPDR 11 · 일본 TOPIX-17 업종 17 · 유럽 스톡스 유럽 600 섹터 ETF 19 ·
 중국 업종 ETF 16 · 대만은 섹터 ETF 묶음이 없어 <b>거래소 업종지수</b> 27 · 홍콩은 ETF 도 받을 수 있는 업종지수도 없어 <b>항셍지수 구성 종목 등
 큰 회사 80여 곳을 16개 섹터로 묶어 하루 등락을 같은 비중으로 평균</b>한 지수를 우리가 만들어 씁니다. 한국·미국 밖은 마지막으로 끝난 거래일까지만 셉니다.
-일본 업종 ETF 는 하루 수백 주만 거래되는 것이 많아 종가가 업종 지수보다 하루이틀 늦게 움직일 수 있습니다.<br>
+일본은 업종 ETF 의 거래가 적어 종가가 늦게 움직이므로, 거래소가 정한 업종마다 시가총액이 큰 회사 10곳까지를 같은 방법으로 묶어 씁니다(못 묶은 업종만 ETF).<br>
 <b>⚠️ 나라 사이의 Breadth %를 직접 비교하지 마세요</b> — 표본과 섹터 수가 달라 같은 값이 같은 의미가 아닙니다. 원 전략은 한국 시장용이라
 30/40/60%와 낙폭 기준이 다른 나라에도 맞는지는 검증하지 않았습니다.<br>
 자동 신호이므로 참고용 — 확정 판단 금지.

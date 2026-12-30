@@ -40,7 +40,7 @@ def test_query_is_common_or_dr_on_primary_listing_in_korean():
     q = tv.build_query("US", ["name", "close"], 2000, 2000)
     assert q["markets"] == ["america"] and q["options"] == {"lang": "ko"}
     assert q["range"] == [2000, 4000]
-    assert {"left": "is_primary", "operation": "equal", "right": True} in q["filter"]
+    assert not any(f["left"] == "is_primary" for f in q["filter"]), "미국은 ADR 도 센다(2026-12-30 실측 — TSMC·ASML 이 빠졌다)"
     assert any(f.get("left") == "exchange" and f["right"] == ["NYSE", "NASDAQ", "AMEX"]
                for f in q["filter"]), "미국은 OTC 를 빼야 한다"
     ors = q["filter2"]["operands"][0]["operation"]["operands"]
@@ -1877,7 +1877,7 @@ def test_map_json_uses_the_same_korean_name_as_the_etf_table(store, monkeypatch)
 def test_map_meta_names_the_currency_mismatch_count(pages):
     meta = pages["map_payload"]["KR"]["weeks"][0]["meta"]
     n = sum(1 for i in range(fx.N_STOCKS) if i % fx.FX_EVERY == 7)
-    assert f"시총 통화가 달라 등락 가중에서 뺀 종목 {n}" in meta, meta
+    assert f"등락 가중에서 뺀 종목(시총 통화가 다르거나 같은 회사의 다른 주식) {n}" in meta, meta
 
 
 def test_regenerate_reads_each_week_once(tmp_path, monkeypatch):

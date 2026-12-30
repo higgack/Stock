@@ -385,12 +385,22 @@ def _num(v) -> float | None:
     return f if f == f and f not in (float("inf"), float("-inf")) else None
 
 
+def _rows(tv, market: str, raw: list[dict]) -> list[list]:
+    """원천의 행 → 저장 행. 같은 회사의 다른 주식은 거래대금에만 들고 등락 가중에선 뺀다(fx=1)."""
+    two = tv.twins(raw) if market in tv.ALL_LISTED else set()
+    rows = [r for r in (normalize(x) for x in raw) if r]
+    for r in rows:
+        if r[0] in two:
+            r[ROW.index("fx")] = 1
+    return rows
+
+
 def normalize(row: dict) -> list | None:
     """스캐너 한 행 → 저장 행(`ROW` 순서). 기호가 없으면 None."""
     sym = str(row.get("symbol") or "")
     if not sym:
         return None
-    if re.fullmatch(r"HKEX:(8\d{4}|433\d)", sym):  # 홍콩의 위안 창구(80700 = 텐센트)와 시범 거래 미국 주식(4338 = 마이크로소프트) — 홍콩 시장으로 세지 않는다
+    if re.fullmatch(r"HKEX:(8\d{4}|433\d)|SSE:900\d{3}|SZSE:200\d{3}", sym):  # 상하이·선전의 외화 주식(B주)과 홍콩의 위안 창구(80700 = 텐센트)와 시범 거래 미국 주식(4338 = 마이크로소프트) — 홍콩 시장으로 세지 않는다
         return None
     chg, val = _num(row.get("change")), _num(row.get("Value.Traded"))
     cap, close = _num(row.get("market_cap_basic")), _num(row.get("close"))
@@ -801,7 +811,7 @@ def _collect(market: str, now: datetime, st: dict, res: dict) -> None:
             got = eu_sectors.scan(d)
         else:
             got = tv.scan(market)
-        rows = [r for r in (normalize(x) for x in got["rows"]) if r]
+        rows = _rows(tv, market, got["rows"])
         prev_d = next((x for x in reversed(stored_dates(market)) if x < d), None)
         prev = load_snapshot(market, prev_d) if prev_d else None
         base = _base_rows(market, d)
@@ -837,7 +847,7 @@ def _fill_eu(d: str, got: dict, now: datetime) -> int:
             continue
         try:
             g = eu_sectors.scan(x, px={t: b for t, f in got["px"].items() if len(b := f.loc[:x]) > 31}, sh=got["sh"], rate=got["rate"])
-            rows = [r for r in (normalize(v) for v in g["rows"]) if r]
+            rows = _rows(_scanner(), "EU", g["rows"])
             if len(rows) >= MIN_ROWS:
                 save_snapshot("EU", x, rows, labels_of(g["rows"]), {"total": g["total"], "pages": 1, "dropped": [], "bad_rows": 0, "dup_rows": 0}, now)
                 n += 1
@@ -1357,7 +1367,7 @@ def why(now: datetime | None = None) -> int:
             base = base_aggs(m, last, aggs_for(m, stored_dates(m)))
             print(f"   {last}: 종목 {a.get('rows', 0):,} · 섹터 {len(a.get('sec') or {})} · 업종 "
                   f"{len(a.get('ind') or {})} · 시장 등락 {_fmt_ret(ret(a['mkt']))}"
-                  f" · 시총 통화가 달라 가중에서 뺀 종목 {a.get('fx_skip', 0)} · 상대 거래대금 기준 "
+                  f" · 등락 가중에서 뺀 종목(시총 통화가 다르거나 같은 회사의 다른 주식) {a.get('fx_skip', 0)} · 상대 거래대금 기준 "
                   f"{'직전 20거래일' if base else '30일 평균 거래량 근사(자체 이력 부족)'}")
             lab = (a.get("labels") or {})
             print(f"   한국어 이름: 섹터 {len(lab.get('sec') or {})} · 업종 {len(lab.get('ind') or {})}"
@@ -1432,7 +1442,7 @@ def probe(market: str | None = None) -> int:
             rc = 1
             continue
         rows = got["rows"]
-        norm = [r for r in (normalize(x) for x in rows) if r]
+        norm = _rows(tv, m, rows)
         agg = aggregate(norm)
         cols = [*tv.CORE, *tv.OPTIONAL]
         empty = [c for c in cols if c not in got["dropped"]
@@ -1445,7 +1455,7 @@ def probe(market: str | None = None) -> int:
         # 시총 통화가 거래 통화와 다른 종목(ADR 등) — 등락 가중에서 빠진다. 시총÷종가(= 내재 주식
         # 수)를 같이 찍어, 원천이 그 시총을 어느 통화로 주는지 사람이 가늠하게 한다(재지 못했다, #165)
         fxr = [r for r in norm if r[9]]
-        print(f"   시총 통화가 거래 통화와 다른 종목 {len(fxr):,}(등락 가중 제외)"
+        print(f"   등락 가중에서 뺀 종목(시총 통화가 다르거나 같은 회사의 다른 주식) {len(fxr):,}"
               + ("" if not fxr else " · 예: " + ", ".join(
                   f"{r[0]} 시총 {r[6]:,.0f} ÷ 종가 {r[8]:,.2f} = {r[6] / r[8]:,.0f}주"
                   if r[6] and r[8] else f"{r[0]} 시총·종가 없음" for r in fxr[:3])))
