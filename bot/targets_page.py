@@ -59,7 +59,9 @@ CARD_JS = r"""
   return '<svg class="tg-svg" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="목표가와 주가">'+g+'</svg><p class="tg-dim">'+(A.length>1?'굵은 선은 평균 목표가, ':'')+'점은 증권사별 목표가'+(T.length>1?', 가는 선은 주가':'')+'입니다.</p>'}
  window.tgFmt={esc:esc,pc:pc,mo:mo,vd:vd};
  window.tgCard=function(el,j,base,opt){opt=opt||{};var s=j.s,m=j.m,P=null,all=false;
-  function draw(){if(!j.rows.length){el.innerHTML='<p class="tg-dim">모아 둔 증권사 리포트가 아직 없습니다.</p>';return}
+  function draw(){if(j.cons&&j.cons.length&&s.avg){var q=j.cons.filter(function(r,i,a){return !i||r[1]!==a[i-1][1]}).slice(-12).reverse();
+    el.innerHTML=(opt.name?'<p><b style="font-size:17px">'+esc(opt.name)+'</b> <span class="tg-dim">'+esc(j.tk)+'</span></p>':'')+'<div class="tg-nums"><div><span class="tg-dim">'+(m==='cn'?'최고와 최저의 가운데':'평균 목표가')+(s.n?' · '+s.n+'곳':'')+'</span><b>'+mo(s.avg,m)+'</b></div><div><span class="tg-dim">낮은 곳 ~ 높은 곳</span><b>'+mo(s.lo,m)+' ~ '+mo(s.hi,m)+'</b></div><div><span class="tg-dim">현재가 대비</span><b>'+pc(s.u)+'</b></div><div><span class="tg-dim">한 달 전보다</span><b>'+pc(s.x30)+'</b></div></div><p class="tg-dim">이 나라는 증권사별 목표가를 무료로 주는 곳이 없어 여러 증권사를 합친 값만 보여 줍니다.</p><div class="tg-sc"><table class="tg-t"><tr><th class="tg-l">바뀐 날</th><th>'+(m==='cn'?'가운데':'평균')+'</th><th>낮은 곳</th><th>높은 곳</th><th>증권사</th></tr>'+q.map(function(r){return '<tr><td class="tg-l">'+esc(r[0].slice(2))+'</td><td>'+mo(r[1],m)+'</td><td>'+mo(r[3],m)+'</td><td>'+mo(r[2],m)+'</td><td>'+(r[4]||'—')+'</td></tr>'}).join('')+'</table></div>'+(opt.link?' <a class="tg-more" style="text-decoration:none" href="'+base+'lookup/'+encodeURIComponent(j.tk)+'#research">종목 화면</a>':'');return}
+   if(!j.rows.length){el.innerHTML='<p class="tg-dim">모아 둔 증권사 리포트가 아직 없습니다.</p>';return}
    var L=j.rows,seen=L.filter(function(r){return r.now}),old=L.filter(function(r){return !r.now});
    function row(r){return '<tr class="'+(r.now?'':'tg-old')+'"><td class="tg-l">'+esc(r.d.slice(2))+'</td><td class="tg-l">'+esc(r.firm)+'</td><td>'+(r.p&&r.v!=='첫 목표가'?'<span class="tg-dim tg-p">'+mo(r.p,m)+' → </span>':'')+(r.t?mo(r.t,m):'—')+'</td><td>'+vd(r)+(r.x!=null&&r.v!=='유지'?' '+pc(r.x):'')+'</td><td>'+pc(r.u)+'</td><td class="tg-l">'+(r.g0&&r.g0!==r.grade?'<span class="tg-dim">'+esc(r.g0)+' → </span>':'')+esc(r.grade||'')+'</td><td class="tg-w">'+(/^https?:/.test(r.url||'')?'<a href="'+esc(r.url)+'" target="_blank" rel="noopener">'+esc(r.title||'원문')+'</a>':esc(r.title||''))+'</td></tr>'}
    el.innerHTML=(opt.name?'<p><b style="font-size:17px">'+esc(opt.name)+'</b> <span class="tg-dim">'+esc(j.tk)+'</span></p>':'')
@@ -109,6 +111,7 @@ GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary
 <li><b>상향·하향</b>은 같은 증권사의 바로 앞 목표가와 견준 것입니다. 앞 리포트를 아직 못 모은 경우는 '첫 목표가'로 둡니다. 두 값이 2.2배 넘게 벌어지면 주식 분할 같은 기준 변화일 수 있어 '기준 바뀜'으로 적고 세지 않습니다.</li>
 <li><b>범위 그림</b>의 막대는 가장 낮은 곳부터 가장 높은 곳까지, 동그라미는 평균, 네모는 현재가입니다.</li>
 <li>한국은 네이버 종목 리포트이고, 메인 화면이 날마다 모아 둔 것부터 쌓입니다. 미국은 야후의 증권사별 이력으로 S&amp;P 500과 관심·보유 종목이 대상입니다.</li>
+<li><b>홍콩</b>은 동방재부가 모은 증권사별 의견과 목표가입니다(중국·홍콩 증권사 위주). <b>중국 본토</b>는 회사마다 증권사 수와 최고·최저만 공개돼 평균 칸에 그 가운데 값을 적습니다. <b>일본·대만·유럽</b>은 큰 회사의 야후 평균이고 사흘에 한 번씩 새로 받습니다. 이 셋은 증권사별 상향·하향이 없어, 한 달 변화는 저장해 둔 값이 쌓인 뒤부터 나옵니다.</li>
 <li>증권사 목표가는 대개 주가보다 늦게 따라가고 위로 치우쳐 있습니다. 여력의 크기보다 <b>여러 곳이 같은 방향으로 바꾸는지</b>를 보는 편이 낫습니다.</li></ul></details>"""
 
 JS = r"""
@@ -118,7 +121,9 @@ JS = r"""
  if((location.hash.match(/m=(\w+)/)||[])[1])S.m=location.hash.match(/m=(\w+)/)[1];
  function $(i){return document.getElementById(i)}
  function seg(id,xs){return '<span class="seg">'+xs.map(function(x){var on=String(S[id])===String(x[0]);return '<button type="button" data-set="'+id+'" data-val="'+x[0]+'" aria-pressed="'+on+'"'+(on?' class="on"':'')+'>'+x[1]+'</button>'}).join('')+'</span>'}
- function inM(m){return S.m==='all'||(S.m==='asia'?m!=='kr'&&m!=='us':m===S.m)}
+ function inM(m){return S.m==='all'||m===S.m}
+ var ML=[['kr','한국'],['us','미국'],['jp','일본'],['tw','대만'],['hk','홍콩'],['cn','중국'],['etc','유럽 등']];
+ function upw(c){return c.up==null?c.x30>0:c.up>c.dn}function dnw(c){return c.up==null?c.x30<0:c.dn>c.up}
  function hit(c,extra){var q=S.q.trim().toLowerCase();return !q||(c.name+' '+c.tk+' '+(extra||'')).toLowerCase().indexOf(q)>=0}
  function lo(){return new Date(Date.parse(D.today)-S.n*864e5).toISOString().slice(0,10)}
  function th(k,t,l){return '<th'+(l?' class="co"':'')+'><button type="button" data-sort="'+k+'"'+(S.key===k?' class="on"':'')+'>'+t+(S.key===k?(S.dir<0?' ▼':' ▲'):'')+'</button></th>'}
@@ -126,15 +131,15 @@ JS = r"""
  function rg(c){if(c.n<2||c.hi<=c.lo)return '';var a=Math.min(c.lo,c.c||c.lo),b=Math.max(c.hi,c.c||c.hi);function X(v){return 5+(v-a)/((b-a)||1)*110}
   return '<svg class="rg" viewBox="0 0 120 16" aria-hidden="true"><line x1="'+X(c.lo)+'" x2="'+X(c.hi)+'" y1="8" y2="8"/><circle r="4" cx="'+X(c.avg)+'" cy="8"/>'+(c.c?'<rect width="4" height="12" y="2" x="'+(X(c.c)-2)+'"/>':'')+'</svg>'}
  function who(c,m,sub){return (c.own?'<span class="star">★</span> ':'')+FL[m]+' <button type="button" class="link" data-id="'+esc(m+'|'+c.tk)+'">'+esc(c.name||c.tk)+'</button><small>'+esc(sub||c.tk)+'</small>'}
- function draw(){var asia=C.some(function(c){return c.m!=='kr'&&c.m!=='us'}),co=S.w==='co';
-  $('seg').innerHTML=seg('m',[['kr','🇰🇷 한국'],['us','🇺🇸 미국']].concat(asia?[['asia','🌏 그 밖']]:[],[['all','전체']]))+seg('w',[['co','회사별'],['rep','리포트별']])+seg('v',[['all','전체'],['up','상향'],['dn','하향']])+(co?'':seg('n',[[3,'3일'],[7,'7일'],[14,'14일'],[30,'30일']]));
+ function draw(){var co=S.w==='co',has={kr:1,us:1};C.forEach(function(c){has[c.m]=1});
+  $('seg').innerHTML=seg('m',ML.filter(function(x){return has[x[0]]}).map(function(x){return [x[0],FL[x[0]]+' '+x[1]]}).concat([['all','전체']]))+seg('w',[['co','회사별'],['rep','리포트별']])+seg('v',[['all','전체'],['up','상향'],['dn','하향']])+(co?'':seg('n',[[3,'3일'],[7,'7일'],[14,'14일'],[30,'30일']]));
   var L,h;
   var base=C.filter(function(c){return inM(c.m)&&(!S.own||c.own)});
-  $('stat').innerHTML=(function(){var u=base.filter(function(c){return c.up>c.dn}).length,d=base.filter(function(c){return c.dn>c.up}).length;return '<div>'+base.length.toLocaleString()+'<small>최근 45일 리포트가 나온 회사</small></div><div><span class="up">'+u+'</span> · <span class="down">'+d+'</span><small>최근 30일 상향이 많은 곳 · 하향이 많은 곳</small></div>'})();
-  if(co){L=base.filter(function(c){return hit(c)&&(S.v==='all'||(S.v==='up'?c.up>c.dn:c.dn>c.up))});
+  $('stat').innerHTML=(function(){var u=base.filter(upw).length,d=base.filter(dnw).length;return '<div>'+base.length.toLocaleString()+'<small>목표가나 최근 45일 리포트가 있는 회사</small></div><div><span class="up">'+u+'</span> · <span class="down">'+d+'</span><small>최근 30일 상향이 많은 곳 · 하향이 많은 곳</small></div>'})();
+  if(co){L=base.filter(function(c){return hit(c)&&(S.v==='all'||(S.v==='up'?upw(c):dnw(c)))});
    var k=S.key||(S.v==='dn'?'dn':'up');L=S.key?sort(L,k,S.dir):L.slice().sort(function(a,b){var x=S.v==='dn'?b.dn-b.up-(a.dn-a.up):b.up-b.dn-(a.up-a.dn);return x||b.n-a.n});
    h='<tr>'+th('name','회사',1)+th('avg','평균 목표가')+th('c','현재가')+th('u','현재가 대비')+'<th class="co">범위</th>'+th('x30','한 달 변화')+th('up','상향')+th('dn','하향')+th('n','증권사')+th('last','최근')+'</tr>'
-    +L.slice(0,S.show).map(function(c){var id=c.m+'|'+c.tk;return '<tr class="pick'+(id===S.on?' sel':'')+'" data-id="'+esc(id)+'"><td class="co">'+who(c,c.m)+'</td><td>'+mo(c.avg,c.m)+'</td><td>'+mo(c.c,c.m)+'</td><td>'+pc(c.u)+'</td><td>'+rg(c)+'</td><td>'+pc(c.x30)+(c.n30?'<small>'+c.n30+'곳</small>':'')+'</td><td class="'+(c.up?'up':'flat')+'">'+c.up+'</td><td class="'+(c.dn?'down':'flat')+'">'+c.dn+'</td><td>'+c.n+'곳</td><td>'+esc((c.last||'').slice(5))+'</td></tr>'}).join('')}
+    +L.slice(0,S.show).map(function(c){var id=c.m+'|'+c.tk;return '<tr class="pick'+(id===S.on?' sel':'')+'" data-id="'+esc(id)+'"><td class="co">'+who(c,c.m)+'</td><td>'+mo(c.avg,c.m)+'</td><td>'+mo(c.c,c.m)+'</td><td>'+pc(c.u)+'</td><td>'+rg(c)+'</td><td>'+pc(c.x30)+(c.n30?'<small>'+c.n30+'곳</small>':'')+'</td><td class="'+(c.up?'up':'flat')+'">'+(c.up==null?'—':c.up)+'</td><td class="'+(c.dn?'down':'flat')+'">'+(c.dn==null?'—':c.dn)+'</td><td>'+c.n+'곳</td><td>'+esc((c.last||'').slice(5))+'</td></tr>'}).join('')}
   else{var l=lo();L=R.filter(function(r){var c=by[r.m+'|'+r.tk]||{name:'',tk:r.tk};r.name=c.name;r.own=c.own;return inM(r.m)&&(!S.own||c.own)&&r.d>l&&(S.v==='all'||r.v===(S.v==='up'?'상향':'하향'))&&hit(c,r.firm+' '+r.title)});
    L=S.key?sort(L,S.key,S.dir):L;
    h='<tr>'+th('d','날짜')+th('name','회사 · 증권사',1)+'<th>목표가</th>'+th('x','변화')+th('u','현재가 대비')+'<th class="co">의견</th><th class="co">리포트</th></tr>'
@@ -182,6 +187,12 @@ def payload(now: datetime | None = None, own: set | None = None) -> dict:
         c = {"m": m, "tk": tk, "name": nm.get((m, tk)) or "", "own": int((m, tk) in own), **tg.company(rs, today.isoformat(), px.get((m, tk)))}
         d["c"].append([_r(c[k]) for k in CK])
         d["r"] += [[_r({**r, "u": tg.upside(r["t"], px.get((m, tk)))}[k]) for k in RK] for r in rs if r["d"] >= since]
+    with closing(tg.connect()) as con:
+        have = {(c[0], c[1]) for c in d["c"] if c[CK.index("avg")]}
+        for (m, tk), c in tg.crowd(con, today).items():
+            if (m, tk) not in have:
+                d["c"] = [x for x in d["c"] if (x[0], x[1]) != (m, tk)] if (m, tk) in g else d["c"]
+                d["c"].append([_r({"m": m, "tk": tk, "own": int((m, tk) in own), **c}[k]) for k in CK])
     i = RK.index("d")
     d["r"].sort(key=lambda r: r[i], reverse=True)
     return d
@@ -208,7 +219,7 @@ def warnings(d: dict) -> list[str]:
 def render(d: dict | None = None) -> str:
     from bot.earn_results_page import bar
     d = d or payload()
-    foot = ("한국 네이버 종목 리포트 · 해외 야후 증권사별 이력 · 현재가 KRX·나스닥·야후" + (f" · 마지막 갱신 {d['at']} KST" if d["at"] else " · 아직 첫 갱신 전입니다")
+    foot = ("한국 네이버 종목 리포트 · 미국 야후 증권사별 이력 · 홍콩·중국 동방재부 · 일본·대만·유럽 야후 평균 · 현재가 KRX·나스닥·야후" + (f" · 마지막 갱신 {d['at']} KST" if d["at"] else " · 아직 첫 갱신 전입니다")
             + " · 매일 07:40, 12:10, 18:50에 갱신")
     return cp.shell("🎯 증권사 목표가", (
         f"{bar(PAGE)}<h1>🎯 증권사 목표가</h1><p class='sub'>누가 언제 목표가를 올리고 내렸나 · 최근 {tg.BACK}일 안에 리포트가 나온 회사</p>"

@@ -317,7 +317,7 @@ def targets(now):
             tail, notes["us"] = f" · 해외는 야후 제한으로 {got:%m-%d %H:%M} 것까지", ""
         else:
             notes["us"] += f"(마지막으로 받은 때 {got:%m-%d %H:%M})" if got else "(아직 한 번도 못 받음)"
-    bad = [f"{t}: {notes[k]}" for k, t in (("kr", "한국"), ("us", "해외"), ("px", "현재가")) if notes.get(k) and "일시정지" not in notes[k]]
+    bad = [f"{t}: {notes[k]}" for k, t in (("kr", "한국"), ("us", "해외"), ("hk", "홍콩"), ("cn", "중국"), ("avg", "일본·대만·유럽"), ("px", "현재가")) if notes.get(k) and "일시정지" not in notes[k]]
     # 미국 목표가 칸은 야후가 안 주면 우리가 고칠 수 없다 — 건수로만 말하고 경고하지 않는다
     if n["kr"][0] >= 20 and n["kr"][1] < n["kr"][0] * .2:
         bad.append(f"한국 리포트 {n['kr'][0]}건 중 목표가가 있는 것이 {n['kr'][1]}건뿐입니다")

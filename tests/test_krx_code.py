@@ -140,6 +140,7 @@ _ALLOW = {
     ("bot/macro_snapshot.py", "if len(s) == 6 and s.isdigit():             # ECOS 월 (202604)"): "ECOS YYYYMM",
     ("bot/macro_snapshot.py", "elif len(s) == 6 and s.isdigit():               # 202604"): "ECOS YYYYMM",
     ("bot/macro_cadence.py", "elif len(s) == 6 and s.isdigit():                 # 202607 (ECOS 월간)"): "ECOS YYYYMM",
+    ("bot/targets.py", 'if not hi or not lo or not re.fullmatch(r"\\d{6}", c) or (x.get("RATING_ORG_NUM") or 0) < 2:'): "중국 A주 코드(한국 코드가 아니다)",
     ("bot/kind_ir_client.py", '_CODE_RE = re.compile(r"\\b(\\d{6})\\b")'): "자유 텍스트 — 넓히면 2026Q3 가 잡힌다",
     ("bot/jpx_flow_client.py", "r'[^\"]+/stock_val_1_(\\d{6})\\.xls)\"'"): "JPX 파일명 날짜",
     ("trade/scripts/catalog_guard.py", 'm = re.search(r"(20\\d{2}_MTIHSK[^\\s]*\\.xlsx|v[A-Za-z]*_?\\d{6})", ln)'): "카탈로그 파일명",

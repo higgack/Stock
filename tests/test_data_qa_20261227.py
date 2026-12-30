@@ -88,7 +88,7 @@ def test_the_named_things_come_first(box):
     x = next(x for x in s if x.title == "AI 1층 에너지 · 요약")
     assert any("HD현대일렉트릭" in ln or "효성중공업" in ln for ln in x.lines)
     t, s, _b = _t("여러 AI 에이전트가 함께 쓰는 회사")
-    assert "에이전트 겹침 · 여러 에이전트가 쓰는 회사" == t[0] and "부킹홀딩스" in s[0].lines[0]
+    assert "에이전트 겹침 · 여러 에이전트가 쓰는 회사" == t[0] and any("부킹홀딩스" in x for x in s[0].lines) and "에이전트 4개" in s[0].lines[0]
 
 
 def test_a_broken_page_is_named_and_the_rest_answers(box):

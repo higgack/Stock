@@ -30,6 +30,7 @@ MARKETS: dict[str, tuple[str, str, str]] = {
     "JP": ("japan", "일본", "🇯🇵"),
     "TW": ("taiwan", "대만", "🇹🇼"),
     "CN_A": ("china", "중국", "🇨🇳"),
+    "EU": ("", "유럽", "🇪🇺"),          # 이름만 — 유럽은 여기서 받지 않는다(`eu_sectors`, 야후 대형주)
 }
 # 미국 market 은 OTC 까지 담는다 — 장외 종목 수천 개의 값(거래 0·시총 공란)이 섹터 집계를 흐린다.
 # 그 밖의 시장은 TradingView market 자체가 정규 거래소만 담는다(거래소 필터 불요).

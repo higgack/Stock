@@ -39,7 +39,7 @@ _SNAP = _DIR / "snap"
 _REC_DIR = _DIR / "records"
 _STATE = _DIR / "state.json"
 
-MARKETS = ("KR", "US", "JP", "TW", "CN_A")
+MARKETS = ("KR", "US", "JP", "TW", "CN_A", "EU")   # EU = 야후로 받는 대형주 512곳(`eu_sectors`), 나머지는 TradingView 전 종목
 HOLD_MARKETS = ("KR", "US")      # 섹터종목 — Breadth 전략 섹터 ETF 가 있는 나라(사용자 지정)
 READY_MIN = 180            # 마감 뒤 이만큼 지나서 받는다(지연 15분 + 시간외 단일가·정산 여유)
 TICK_MIN = 15              # 봇이 '받을 때가 됐나' 를 보는 주기(분) — telegram_bot 주기가 이걸 쓴다
@@ -59,11 +59,11 @@ MIN_ROWS = 300             # 한 시장 종목이 이보다 적으면 굽지 않
 _FALLBACK_LOCAL = {
     "KR": ("Asia/Seoul", 9, 0, 15, 30), "US": ("America/New_York", 9, 30, 16, 0),
     "JP": ("Asia/Tokyo", 9, 0, 15, 30), "TW": ("Asia/Taipei", 9, 0, 13, 30),
-    "CN_A": ("Asia/Shanghai", 9, 30, 15, 0),
+    "CN_A": ("Asia/Shanghai", 9, 30, 15, 0), "EU": ("Europe/Berlin", 9, 0, 17, 30),
 }
 _FALLBACK_UTC = {
     "KR": (0, 0, 6, 30), "US": (14, 30, 21, 0), "JP": (0, 0, 6, 30),
-    "TW": (1, 0, 5, 30), "CN_A": (1, 30, 7, 0),
+    "TW": (1, 0, 5, 30), "CN_A": (1, 30, 7, 0), "EU": (8, 0, 16, 30),
 }
 # 받을 창의 끝 = 다음 세션 개장 − 이만큼(분). 개장 전에도 장전 거래(미국 프리마켓 04:00 ET ·
 # 한국 NXT 08:00 · 대만·한국 단일가 · 중국 09:15 동시호가)가 값을 움직일 수 있어, 그 전에 창을
@@ -195,7 +195,7 @@ def today_note(market: str, now: datetime | None = None) -> str:
     return f"오늘({h['date']:%m-%d}) 휴장(거래소 달력){nxt}"
 
 
-_HOLIDAY_XCAL = {"KR": "XKRX", "US": "XNYS", "JP": "XTKS", "TW": "XTAI", "CN_A": "XSHG"}
+_HOLIDAY_XCAL = {"KR": "XKRX", "US": "XNYS", "JP": "XTKS", "TW": "XTAI", "CN_A": "XSHG", "EU": "XETR"}
 
 
 def next_open(market: str, d: str) -> datetime | None:
@@ -313,7 +313,7 @@ def _cached_load(path: Path, loader, kind: str):
         if hit and hit[0] == mt:
             cache[key] = hit
             return hit[1]
-    obj = loader(path)
+    obj = _fix_labels(loader(path))
     with _CACHE_LOCK:
         cache.pop(key, None)
         while len(cache) >= _CACHE_MAX[kind]:
@@ -401,6 +401,18 @@ def normalize(row: dict) -> list | None:
     name = row.get("description") or row.get("name") or sym
     return [sym, str(name), row.get("sector") or None, row.get("industry") or None,
             chg, val, cap, avg, close, fx]
+
+
+# 원천의 한국어 이름 가운데 뜻이 안 통하는 것(사용자 2026-12-30 "의약품: 주요가 무슨 뜻이야?") — Major = 자기 신약을 파는 회사
+_LABEL_FIX = {"의약품: 주요": "제약(신약·오리지널)", "의약품: 기타": "제약(기타)", "의약품: 제네릭": "제약(복제약)", "의약품: 일반": "제약(복제약)"}
+
+
+def _fix_labels(obj):
+    """저장분을 읽는 자리에서 고친다 — 이미 받아 둔 날에도 같은 이름이 나온다."""
+    lab = obj.get("labels") if isinstance(obj, dict) else None
+    if isinstance(lab, dict) and isinstance(lab.get("ind"), dict):
+        lab["ind"] = {k: _LABEL_FIX.get(v, v) for k, v in lab["ind"].items()}
+    return obj
 
 
 def labels_of(rows: list[dict]) -> dict:
@@ -780,7 +792,11 @@ def _collect(market: str, now: datetime, st: dict, res: dict) -> None:
     # **같은 실패 경로**(날짜·횟수·백오프)로 보낸다. 날짜를 안 적으면 상태 줄이 '대기' 로 남고
     # 백오프도 안 걸려 15분마다 전 종목을 다시 받는다(독립 리뷰 실측: 6주기 · 6콜 · ⏳).
     try:
-        got = tv.scan(market)
+        if market == "EU":
+            from bot import eu_sectors
+            got = eu_sectors.scan(d)
+        else:
+            got = tv.scan(market)
         rows = [r for r in (normalize(x) for x in got["rows"]) if r]
         prev_d = next((x for x in reversed(stored_dates(market)) if x < d), None)
         prev = load_snapshot(market, prev_d) if prev_d else None
@@ -803,7 +819,29 @@ def _collect(market: str, now: datetime, st: dict, res: dict) -> None:
         return
     ms.update({"date": d, "n": 0, "kind": "ok", "reason": "", "next_try": None,
                "last_ok": _iso(now), "rows": len(rows), "dropped": meta["dropped"]})
+    if market == "EU":
+        _fill_eu(d, got, now)
     res["stored"].append(f"{market}:{d}")
+
+
+def _fill_eu(d: str, got: dict, now: datetime) -> int:
+    """유럽은 일봉 한 번에 지난 날도 같이 온다 — 비어 있는 지난 세션을 채운다(처음 켠 날의 두 주치·상대 거래대금의 20거래일 기준, 놓친 날)."""
+    from bot import eu_sectors
+    n, start = 0, (_date.fromisoformat(d) - timedelta(days=KEEP_SNAP_DAYS - 3)).isoformat()
+    for x in sessions_in("EU", start, d):
+        if agg_path("EU", x).exists():
+            continue
+        try:
+            g = eu_sectors.scan(x, px={t: b for t, f in got["px"].items() if len(b := f.loc[:x]) > 31}, sh=got["sh"], rate=got["rate"])
+            rows = [r for r in (normalize(v) for v in g["rows"]) if r]
+            if len(rows) >= MIN_ROWS:
+                save_snapshot("EU", x, rows, labels_of(g["rows"]), {"total": g["total"], "pages": 1, "dropped": [], "bad_rows": 0, "dup_rows": 0}, now)
+                n += 1
+        except Exception as exc:                               # noqa: BLE001 — 지난 날 하나가 오늘 것을 막지 않는다
+            log.info("world_sectors: EU %s 채우기 실패: %s", x, exc)
+    if n:
+        log.info("world_sectors: EU 지난 세션 %d개를 채웠다", n)
+    return n
 
 
 def _fail_market(market: str, ms: dict, d: str, n: int, now: datetime, reason: str,
@@ -1353,7 +1391,7 @@ def why_summary(kinds: dict[str, list[str]], bad: int) -> str:
         return f"❌ {bad}건 — 나라 수집 실패 또는 보유 목록 없음(사유는 위)"
     all_ok = set(kinds) <= {"ok", "h_ok"} and len(kinds.get("ok", [])) == len(MARKETS)
     if all_ok and len(kinds.get("h_ok", [])) == len(HOLD_MARKETS):
-        return "✅ 다섯 나라 다 받음 · 보유 목록 이상 없음"
+        return "✅ 여섯 곳 다 받음 · 보유 목록 이상 없음"
     # 기다리면 되는 것(⏳)과 사람이 볼 것(⚠️·❓)을 가른다 — '실패는 없음' 옆에 '갱신 실패' 를 적으면
     # 스스로 모순이다(독립 리뷰).
     wait = {"wait": "수집 대기", "none": "받을 세션 없음", "h_none": "보유 목록 아직 안 물음",
@@ -1380,7 +1418,11 @@ def probe(market: str | None = None) -> int:
     rc = 0
     for m in ([market] if market else list(MARKETS)):
         try:
-            got = tv.scan(m)
+            if m == "EU":
+                from bot import eu_sectors
+                got = eu_sectors.scan(due_session(m))          # 주식 수만 저장한다(석 달에 한 번 받는 값)
+            else:
+                got = tv.scan(m)
         except tv.ScanError as exc:
             print(f"❌ {m}: {exc.kind} — {exc.reason}")
             rc = 1

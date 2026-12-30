@@ -23,6 +23,9 @@ DAY = "2026-12-26"
 def con(tmp_path, monkeypatch):
     monkeypatch.setenv("TRADINGAGENTS_TARGETS_DB", str(tmp_path / "t.db"))
     monkeypatch.setattr("bot.us_symbol_names.us_symbol_names", lambda: {"NVDA": "NVIDIA"})
+    for n in ("sync_hk", "sync_cn"):                         # 다른 나라는 test_targets_lands 가 따로 본다
+        monkeypatch.setattr(tg, n, lambda con, today: 0)
+    monkeypatch.setattr(tg, "sync_avg", lambda con, today: (0, 0, ""))
     with closing(tg.connect()) as c:
         yield c
 

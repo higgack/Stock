@@ -119,6 +119,7 @@ def steps(tk: str, today: date | None = None) -> list[dict]:
         s = tg.card(tk)["s"]
         if not s.get("avg"):
             return "모아 둔 목표가 없음", ""
+        s = {**s, "up": s["up"] or 0, "dn": s["dn"] or 0}          # 평균만 있는 나라는 상향·하향 수가 없다
         return (f"평균까지 {pct(s['u'], 0)}" if s["u"] is not None else f"{s['n']}곳") + (f" · 상향 {s['up']} 하향 {s['dn']}" if s["up"] or s["dn"] else ""), "up" if s["up"] > s["dn"] else "down" if s["dn"] > s["up"] else ""
 
     def memo():

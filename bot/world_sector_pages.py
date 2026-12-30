@@ -24,10 +24,11 @@ log = logging.getLogger("bot.world_sector_pages")
 
 _WD = "월화수목금토일"
 _GEN = "\x00GEN\x00"     # 생성 시각 자리 — 내용 비교에서 빼려고 마지막에 채운다
-CURRENCY = {"KR": "원", "US": "달러", "JP": "엔", "TW": "대만달러", "CN_A": "위안"}
+CURRENCY = {"KR": "원", "US": "달러", "JP": "엔", "TW": "대만달러", "CN_A": "위안", "EU": "유로"}
 MIX_WEEKS = 2             # 섹터혼합 화면 — 이번 주 · 지난주(섹터종목·심리지도와 같은 창)
 RENDER_DAYS = 12          # 섹터혼합 — 읽어 올 기준일 상한(2주 창 = 최대 10평일 + 여유). 화면은 `MIX_WEEKS` 로 자른다
-STOCK_MARKETS = ws.HOLD_MARKETS   # 섹터종목 — Breadth 전략 섹터 ETF 가 있는 나라(단일 출처 #38)
+STOCK_MARKETS = ws.MARKETS   # 섹터종목 — 섹터 ETF 가 있는 한·미(`ws.HOLD_MARKETS`)는 보유 종목, 나머지는 섹터별 시가총액 상위(사용자 2026-12-30)
+TOP_CAP = 15
 
 SENT_HELP = {
     "hot_up": "거래가 몰리며 시장보다 강했다",
@@ -42,6 +43,10 @@ SENT_HELP = {
 }
 BASIS_LABEL = {"20d": "직전 20거래일 평균", "approx": "30일 평균 거래량×종가 근사",
                "mixed": "20거래일 평균·근사 섞임"}
+
+
+EU_NOTE = ("<b>🇪🇺 유럽</b> — 전 종목이 아니라 영국·독일·프랑스 등 16개국의 <b>대형주 약 500곳</b>입니다(야후 일봉, 유로로 바꿔 합산). "
+           "중소형주가 빠져 있어 다른 나라의 '시장 전체'와는 뜻이 다르고, 업종마다 종목 수가 적습니다. 업종은 우리가 붙인 것입니다.<br>")
 
 
 def market_name(m: str) -> str:
@@ -66,6 +71,8 @@ def lookup_ticker(sym: str) -> str:
         return code
     if ex in _SUFFIX:
         return code + _SUFFIX[ex]
+    if ex == "EU":                             # 유럽은 우리가 붙인 접두라 뒤가 곧 야후 표기다
+        return code
     if ex in _US_EX:
         return code.replace(".", "-")          # 미국 BRK.B → BRK-B
     return ""
@@ -227,7 +234,7 @@ _WS_JS = r"""
   function table(el,data,opts){
     opts=opts||{};
     var cols=[['nm','종목',1],['ind','산업',1]];
-    if(opts.weight) cols.push(['w','ETF 비중',0]);
+    if(opts.weight) cols.push(['w',opts.wt||'ETF 비중',0]);
     data.days.forEach(function(d,i){cols.push(['d'+i,data.dayLabels[i],0]);});
     cols=cols.concat([['wk','주간',0],['up','상승일 거래',0],['sh','거래 몫',0],['cap','시총',0],['dcap','시총 증감',0]]);
     var key=opts.sort||'cap', dir=-1, q='';
@@ -290,7 +297,8 @@ _WS_JS = r"""
   each(document.querySelectorAll('.js-ws-etf'),function(el){
     var src=document.getElementById(el.getAttribute('data-src'));
     if(!src) return;
-    table(el,JSON.parse(src.textContent),{weight:true,sort:'w',empty:el.getAttribute('data-empty')});
+    var wd=JSON.parse(src.textContent);
+    table(el,wd,{weight:true,wt:wd.wt,sort:'w',empty:el.getAttribute('data-empty')});
   });
   // 심리지도 칸 — 그 나라 종목 JSON 을 처음 누를 때 한 번 받는다(상대 경로 — 토큰 경로 보존)
   var cache={};
@@ -369,7 +377,7 @@ _NAV = ('<div class="nav"><a href="market.html">🌍 홈</a> · <a href="index.h
 
 
 def _foot(name: str) -> str:
-    return (f'<div class="footer">{_h.escape(name)} — TradingView(FactSet 분류) 관찰(교육·정보), '
+    return (f'<div class="footer">{_h.escape(name)} — TradingView(FactSet 분류)·유럽은 야후 관찰(교육·정보), '
             f'투자 권유 아님 · NOAH</div></div><script>{_live_js()}</script><script>{_WS_JS}</script></body></html>')
 
 
@@ -407,6 +415,8 @@ def status_lines(state: dict, now: datetime, markets=None) -> list[str]:
 def _mix_cell(m: str, c: dict | None, win: str, rec: dict) -> str:
     st = (rec.get("markets") or {}).get(m, {})
     if c is None:
+        if not st:                             # 그 나라를 싣기 전에 굳힌 날
+            return "<td class='ws-off'>—</td>"
         if win == "day" and st.get("day") in DAY_TEXT:
             return f"<td class='ws-off'>{DAY_TEXT[st['day']]}</td>"
         if win == "week" and not st.get("sessions"):
@@ -509,14 +519,14 @@ def mix_window(records: list[dict]) -> list[dict]:
 
 
 def render_mix(records: list[dict], state: dict, now: datetime, *, gen: str | None = None) -> str:
-    """sector_mix.html — 기준일마다 업종 × 5개국(최근 2주 · 최신일만 펼침)."""
+    """sector_mix.html — 기준일마다 업종 × 여섯 곳(최근 2주 · 최신일만 펼침)."""
     body = "".join(_mix_day(r, open_=(i == 0), idx=i) for i, r in enumerate(mix_window(records))) or (
         "<div class='ws-status'>아직 기록이 없습니다 — 나라마다 장 마감 3시간 뒤 자동으로 받습니다.</div>")
     gen_s = now.strftime("%Y-%m-%d %H:%M KST") if gen is None else gen
     st = "<br>".join(_h.escape(x) for x in status_lines(state, now))
     return f"""{_head('국가별 섹터혼합')}
 {_NAV}
-<h1>🌐 <em>국가별 섹터혼합</em> — 한국·미국·일본·대만·중국 업종 강약</h1>
+<h1>🌐 <em>국가별 섹터혼합</em> — 한국·미국·일본·대만·중국·유럽 업종 강약</h1>
 <div class="sub">TradingView 업종 분류(FactSet) · 업종 등락 − 그 나라 시장 등락(%p) · 두 나라 이상에 있는 업종만 ·
 매일 갱신 · 내용이 바뀐 시각 {_h.escape(gen_s)}</div>
 <div class="ws-status">{st}</div>
@@ -533,7 +543,8 @@ def render_mix(records: list[dict], state: dict, now: datetime, *, gen: str | No
 판정이 없는 업종은 '신호 약한 업종 더 보기'로 펼칩니다.<br>
 <b>업종이 '있다'</b> — 그 주에 받은 마지막 날 그 나라에 그 업종 종목이 {ws.MIN_N}개 이상일 때입니다(한
 종목짜리 업종은 그 종목의 등락일 뿐이라 뺍니다). 업종은 다섯 나라에 같은 이름으로 있는 TradingView 분류로
-맞춥니다 — 나라별 업종표를 손으로 짝짓지 않습니다.<br>
+맞춥니다. 유럽만 우리가 붙인 업종을 그 이름에 맞춰 옮긴 것입니다.<br>
+{EU_NOTE}
 <b>하루·주간</b> — 하루 = 기준일 하루(처음 열리는 탭) · 주간 = 기준일을 끝으로 한 7일(달력) 안의 그 나라
 거래일. 원래 블로그 표는 주간이고, 매일 갱신하려고 끝날을 하루씩 민 것입니다. 날짜 줄의 계수도 하루 → 주간
 순서입니다.<br>
@@ -697,7 +708,7 @@ def render_map(payloads: dict[str, dict], state: dict, now: datetime, *,
     return f"""{_head('국가별 심리지도')}
 {_NAV}
 <h1>🗺️ <em>국가별 심리지도</em> — 업종 × 요일, 거래대금과 등락으로 본 그날의 심리</h1>
-<div class="sub">한국·미국·일본·대만·중국 각각 · TradingView 섹터·업종(FactSet) · 매일 갱신 ·
+<div class="sub">한국·미국·일본·대만·중국·유럽 각각 · TradingView 섹터·업종(FactSet), 유럽은 야후 · 매일 갱신 ·
 내용이 바뀐 시각 {_h.escape(gen_s)}</div>
 <div class="ws-status">{st}</div>
 {_legend()}
@@ -710,6 +721,7 @@ def render_map(payloads: dict[str, dict], state: dict, now: datetime, *,
 날입니다.<br>
 <b>여섯 갈래</b> — 거래 몰린 상승(오르며 거래 많음) · 조용한 상승(오르는데 거래 평범) · 소강(둘 다 평범) ·
 손바뀜(등락은 평범한데 거래 많음) · 관심 이탈(거래 안 늘고 약함) · 거래 몰린 하락(약하며 거래 많음).<br>
+{EU_NOTE}
 <b>점선 칸</b> — 직전 20거래일 중 우리 자체 이력이 {ws.BASE_MIN}일이 안 돼 상대 거래대금을 TradingView 의
 <b>30일 평균 거래량 × 그날 종가</b>로 근사한 칸입니다. 이력이 쌓이면 저절로 실측으로 바뀝니다.<br>
 <b>등락 계산</b> — 업종·시장 모두 종목 등락률의 전일 시가총액 가중 평균(우리가 정함). 행 옆 숫자는 그
@@ -728,7 +740,7 @@ def render_map(payloads: dict[str, dict], state: dict, now: datetime, *,
 # ── 국가별 섹터종목 ───────────────────────────────────────────────────────────
 def render_stocks(payloads: dict[str, dict], state: dict, now: datetime, *,
                   gen: str | None = None) -> str:
-    """sector_stocks.html — 한·미 Breadth 섹터 ETF 마다 보유 상위 15종목의 이번 주·지난주 표."""
+    """sector_stocks.html — 섹터마다 큰 종목 15곳(한·미 = 섹터 ETF 보유, 그 밖 = 시가총액)의 이번 주·지난주 표."""
     tabs, panes, data_tags = [], [], []
     for j, m in enumerate(STOCK_MARKETS):
         p = payloads.get(m) or {}
@@ -755,8 +767,8 @@ def render_stocks(payloads: dict[str, dict], state: dict, now: datetime, *,
             if not inner:
                 inner.append(f"<div class='ws-off'>{_h.escape(e['nodays'])}</div>")
             blocks.append(
-                f"<details class='ws-day'{' open' if k == 0 else ''}><summary>{_h.escape(e['ticker'])} "
-                f"{_h.escape(e['label'])}<span class='ws-meta'>{_h.escape(e['meta'])}</span></summary>"
+                f"<details class='ws-day'{' open' if k == 0 else ''}><summary>{_h.escape((e['ticker'] + ' ' + e['label']).strip())}"
+                f"<span class='ws-meta'>{_h.escape(e['meta'])}</span></summary>"
                 f"{''.join(inner)}</details>")
         if not blocks:
             blocks.append("<div class='ws-status'>섹터 ETF 목록이 없습니다.</div>")
@@ -767,17 +779,19 @@ def render_stocks(payloads: dict[str, dict], state: dict, now: datetime, *,
     st = "<br>".join(_h.escape(x) for x in status_lines(state, now, STOCK_MARKETS))
     return f"""{_head('국가별 섹터종목')}
 {_NAV}
-<h1>📑 <em>국가별 섹터종목</em> — 섹터 ETF 보유 상위 15종목의 한 주</h1>
-<div class="sub">Breadth 전략의 섹터 ETF(🇰🇷 KODEX 13 · 🇺🇸 SPDR 11)마다 보유 비중 상위 15종목 · 매일 갱신 ·
+<h1>📑 <em>국가별 섹터종목</em> — 섹터마다 큰 종목 15곳의 한 주</h1>
+<div class="sub">🇰🇷 KODEX 13 · 🇺🇸 SPDR 11 섹터 ETF의 보유 상위 15종목 · 🇯🇵🇹🇼🇨🇳🇪🇺 섹터별 시가총액 상위 15종목 · 매일 갱신 ·
 내용이 바뀐 시각 {_h.escape(gen_s)}</div>
 <div class="ws-status">{st}</div>
 <details class="guide"><summary>ℹ️ 이 보드 읽는 법</summary>
 <b>종목</b> — 운용사가 공개한 ETF 보유 종목(🇺🇸 State Street 일일 보유 엑셀 · 🇰🇷 KRX ETF 구성종목) 중 비중
 상위 15개입니다. 보유 목록은 하루 한 번 받고, 받지 못한 날은 마지막으로 받은 목록을 그 기준일과 함께 씁니다.
-지난주 탭도 <b>오늘의 보유 목록</b>으로 그립니다(지난주 보유 목록은 따로 받지 않습니다).<br>
+일본·대만·중국·유럽은 이런 ETF 묶음이 없어 <b>섹터마다 시가총액이 큰 15곳</b>을 고르고, 비중 칸에는 그 섹터 전체 시가총액에서 차지하는 몫을 적습니다.<br>
+한국·미국은 지난주 탭도 <b>오늘의 보유 목록</b>으로 그립니다(지난주 보유 목록은 따로 받지 않습니다).<br>
 <b>열</b> — 요일별 등락(%) · 주간(그 주 누적 %) · <b>상승일 거래</b>(그 종목의 그 주 거래대금 중 오른 날의
 몫) · <b>거래 몫</b>(그 종목 주간 거래대금 ÷ 그 나라 시장 전체 주간 거래대금) · 시총 · 시총 증감(그 주
 등락으로 늘거나 준 시가총액). '산업'은 TradingView 업종 이름입니다. 머리글을 누르면 정렬하고, 종목 이름을 누르면 🦉 종목분석으로 가고, 이름 옆 괄호는 <b>실시간 등락률</b>(정규장 · 직전 종가 대비 · 네이버/TWSE · 화면을 연 동안 1분마다)입니다(거래소를 확인할 수 없는 종목은 링크·괄호 없음).<br>
+{EU_NOTE}
 <b>값의 출처</b> — 등락·거래대금·시총은 「국가별 심리지도」와 같은 하루치(TradingView)를 씁니다.
 받기 시작한 날 이전 요일과 놓친 날은 비어 있습니다.<br>
 <b>언제 갱신되나</b> — {when_line(now, STOCK_MARKETS)}. 그 나라가 오늘 평일 휴장이면(거래소 달력) 위 상태 줄에 '오늘 휴장'과 다음 세션을 받는 시각을 같이 적습니다(주말은 적지 않습니다). 보유 목록(ETF 구성종목)은 하루 한 번 따로 받습니다.
@@ -792,7 +806,7 @@ def render_stocks(payloads: dict[str, dict], state: dict, now: datetime, *,
 def _week_stocks(memo: dict | None, m: str, monday: _date) -> dict:
     """한 재생성 안에서 같은 주를 두 번 읽지 않는다 — 심리지도와 섹터종목이 한·미 두 주를 같이
     쓰는데, 하루치 원본 캐시(`_CACHE_MAX['snap']`)는 그 사이 다른 날로 밀려 다시 푼다(L9)."""
-    if memo is None or m not in STOCK_MARKETS:
+    if memo is None or m not in ws.HOLD_MARKETS:
         # 섹터종목이 다시 읽지 않는 나라는 붙들지 않는다 — 미국 한 주가 메모리에서 수십 MB 라
         # 다섯 나라를 다 들고 있으면 재생성 정점이 그만큼 오른다
         return ws.week_stocks(m, monday)
@@ -821,12 +835,33 @@ def _int(v):
     return None if v is None else round(v)
 
 
+def top_by_cap(st: dict) -> list[dict]:
+    """섹터마다 시가총액 상위 종목 표(순수) — 섹터 ETF 보유 목록을 받지 않는 나라의 섹터종목."""
+    by: dict[str, list] = {}
+    for code, it in st["stocks"].items():
+        if it["sector"] and it.get("cap") and not it.get("fx") and any(v is not None for v in it["chg"]):
+            by.setdefault(it["sector"], []).append((it["cap"], code, it))
+    out = []
+    for sec, xs in sorted(by.items(), key=lambda kv: -sum(x[0] for x in kv[1])):
+        if len(xs) < ws.MIN_N:
+            continue
+        tot, rows = sum(x[0] for x in xs), []
+        for cap, code, it in sorted(xs, key=lambda x: -x[0])[:TOP_CAP]:
+            r = ws.stock_week_row(it, st["mval"])
+            rows.append({"c": code, "nm": display_name(it["name"], None), "ind": st["labels"]["ind"].get(it["industry"]) or it["industry"] or "", "href": lookup_href(it["sym"]), "cap": cap,
+                         "chg": it["chg"], "wk": r["week"], "up": r["upshare"], "sh": r["share"], "dcap": r["dcap"], "w": cap / tot * 100})
+        out.append({"key": sec, "label": st["labels"]["sec"].get(sec) or sec, "n": len(xs), "rows": rows})
+    return out
+
+
 def _week_payload(m: str, monday: _date, now: datetime, memo: dict | None = None,
                   hold_names: dict | None = None) -> tuple[dict, dict]:
     """(화면용 주간 지도, 종목 JSON 한 주). 종목 표 숫자는 `stock_week_row` 가 만든다."""
     wk = ws.map_week(m, monday, now)
     st = _week_stocks(memo, m, monday)
     hn = hold_names or {}
+    if memo is not None and m not in ws.HOLD_MARKETS:          # 섹터종목이 다시 읽지 않게 상위 종목만 남긴다(한 주 전체는 수십 MB)
+        memo[("top", m, monday.isoformat())] = (st["days"], any(st["ok"]), top_by_cap(st))
     labels = st["labels"]
     secs = sorted({it["sector"] for it in st["stocks"].values() if it["sector"]})
     inds = sorted({it["industry"] for it in st["stocks"].values() if it["industry"]})
@@ -988,6 +1023,27 @@ def _holding_rows(h: dict, st: dict | None, m: str) -> list[dict]:
     return rows
 
 
+def _cap_payload(m: str, mon: _date | None, now: datetime, state: dict, memo: dict | None) -> dict:
+    """섹터 ETF 보유 목록이 없는 나라 — 섹터마다 시가총액 상위 `TOP_CAP`종목의 이번 주·지난주."""
+    got = []
+    for mm in (mon, mon - timedelta(days=7)) if mon else ():
+        t = (memo or {}).get(("top", m, mm.isoformat()))
+        if t is None:
+            st = ws.week_stocks(m, mm)
+            t = (st["days"], any(st["ok"]), top_by_cap(st))
+        if t[1]:
+            got.append((mm, t[0], {x["key"]: x for x in t[2]}, t[2]))
+    secs = got[0][3] if got else []
+    etfs = []
+    for x in secs:
+        tables = [{"days": days, "dayLabels": [_md(d) for d in days], "status": [ws.market_day_status(m, d, now, state) for d in days], "cur": CURRENCY.get(m, ""), "wt": "섹터 몫",
+                   "rows": (by.get(x["key"]) or {}).get("rows") or []} for _mm, days, by, _l in got]
+        etfs.append({"ticker": "", "label": x["label"], "meta": f"{x['n']:,}종목 가운데 시가총액 상위 {len(x['rows'])}곳 · 섹터 시가총액의 {sum(r['w'] for r in x['rows']):.0f}%",
+                     "empty": "해당 종목 없음", "nodays": "아직 받은 하루치가 없습니다", "tables": tables})
+    return {"etfs": etfs, "weeks": [f"{mm.month}/{mm.day}(월) 주" + week_tag(mm, now) for mm, *_x in got],
+            "head": ("유럽 대형주 약 500곳" if m == "EU" else "전 상장 종목") + f"을 섹터로 묶어 시가총액이 큰 {TOP_CAP}곳씩 — ETF 보유 목록이 아닙니다"}
+
+
 def stocks_payloads(now: datetime, memo: dict | None = None) -> dict:
     """섹터종목 — 한·미 ETF 마다 보유 상위 15종목의 이번 주·지난주 표 재료.
 
@@ -998,6 +1054,9 @@ def stocks_payloads(now: datetime, memo: dict | None = None) -> dict:
     state = ws.load_state()
     for m in STOCK_MARKETS:
         mon = ws.latest_monday(m)
+        if m not in ws.HOLD_MARKETS:
+            out[m] = _cap_payload(m, mon, now, state, memo)
+            continue
         weeks = []
         if mon:
             for mm in (mon, mon - timedelta(days=7)):

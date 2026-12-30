@@ -178,7 +178,7 @@ def one(tk: str, *, live=None, fin=None, fx=krw_per) -> dict:
         from bot import targets as tg
         s = tg.card(tk)["s"]
         if s.get("avg"):
-            return {"avg": s["avg"], "n": s["n"], "up": s["up"], "dn": s["dn"], "u": tg.upside(s["avg"], r.get("price")), "x30": s["x30"]}
+            return {"avg": s["avg"], "n": s["n"], "up": s["up"] or 0, "dn": s["dn"] or 0, "u": tg.upside(s["avg"], r.get("price")), "x30": s["x30"]}
         return {"avg": r["target"], "n": 0, "u": tg.upside(r["target"], r.get("price"))} if r.get("target") else {}
 
     def last():
