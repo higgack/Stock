@@ -54,7 +54,7 @@ td.qr-w{white-space:normal;min-width:150px;text-align:left}
 GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary><ul>
 <li>회사가 분기마다 내는 보고서를 읽어 <b>1년 전 같은 분기</b>와 <b>직전 분기</b>에 견줍니다. 2026년 3분기 보고서부터 쌓고, 새 보고서가 나오면 회사별로 넘어갑니다.</li>
 <li><b>위쪽 신호 칸</b>을 누르면 해당 회사만 남습니다. 빨강은 좋아진 쪽, 파랑은 나빠진 쪽입니다. 칸을 다시 누르면 풀립니다. 표에서 회사를 누르면 자세한 비교가 열립니다.</li>
-<li><b>한국</b>은 DART 보고서 전부를 읽습니다. 순이익은 비지배 몫까지 포함한 금액, 잉여현금흐름(FCF)은 영업활동 현금흐름에서 유형자산 취득을 뺀 값입니다. 시가총액과 업종은 <b>보고서를 낸 날</b>의 거래소 표입니다.</li>
+<li><b>한국</b>은 DART 보고서 전부를 읽습니다. 평일 07:00~20:38에 2분마다 새 보고서를 확인해 매출·이익 같은 숫자를 먼저 싣고, 직원 수·재고 종류·새로 적힌 문장은 원문을 읽는 대로 붙입니다. 화면을 열어 두면 1분마다 새 자료를 스스로 받습니다. 마감일처럼 수백 곳이 한꺼번에 내면 큰 회사부터라 더 걸립니다. 순이익은 비지배 몫까지 포함한 금액, 잉여현금흐름(FCF)은 영업활동 현금흐름에서 유형자산 취득을 뺀 값입니다. 시가총액과 업종은 <b>보고서를 낸 날</b>의 거래소 표입니다.</li>
 <li><b>재고</b>의 완제품·만드는 중·원재료는 보고서의 표에서 읽습니다. 합계가 재무상태표와 맞는 표만 쓰므로, 표를 못 찾은 회사는 총액만 나옵니다. 완제품이 매출보다 빨리 늘면 안 팔리고 쌓이는 것일 수 있고, 원재료가 늘면 생산을 늘릴 준비일 수 있습니다.</li>
 <li><b>가동률</b>은 보고서의 합계 줄, 없으면 두 보고서에 다 있는 품목의 단순 평균입니다. 회사마다 재는 법이 달라 회사끼리 견주기보다 <b>같은 회사의 변화</b>를 보십시오.</li>
 <li><b>새로 적힌 것</b>은 직전 보고서의 '회사의 개요'와 '사업의 내용'에 없던 문장입니다. 숫자만 바뀐 문장은 뺐습니다. 신사업·증설·신제품 같은 말로 고른 것이라 중요하지 않은 문장이 섞이거나 빠지는 것이 있을 수 있습니다. 원문 링크로 확인하십시오.</li>
@@ -120,8 +120,12 @@ function open(tk){var x=D.filter(function(r){return r.tk===tk})[0];if(!x)return;
   if(j.rate.length)$('#rate').innerHTML='<div class="qr-3">가동률</div><div class="scroll"><table><thead><tr><th>품목·공장</th><th>이번</th><th>직전 보고서</th><th>변화</th></tr></thead><tbody>'+j.rate.slice(0,14).map(function(r){return '<tr><td class="qr-n">'+esc(r[0])+'</td><td>'+r[1].toFixed(1)+'%</td><td>'+(r[2]==null?'—':r[2].toFixed(1)+'%')+'</td><td>'+sg(r[2]==null?null:r[1]-r[2],'%p')+'</td></tr>'}).join('')+'</tbody></table></div>'}).catch(function(){if(F.id===tk)$('#news').innerHTML='<p class="warn">불러오지 못했습니다. 잠시 뒤 다시 눌러 주십시오.</p>'})}
 function tabs(){var o=[['num','경영 숫자'],['inv','재고·가동률'],['emp','직원 수'],['txt','새로 적힌 것'],['ind','업종별'],['all','신호 모아 보기']].filter(function(t){return F.mk==='KR'||t[0]!=='emp'&&t[0]!=='txt'});if(!o.some(function(t){return t[0]===F.t}))F.t='num';$('#tabs').innerHTML=o.map(function(t){return '<button type="button" data-t="'+t[0]+'"'+(F.t===t[0]?' class="on"':'')+'>'+t[1]+'</button>'}).join('')}
 function draw(){tabs();ctl();cards();list()}
-function load(){var q=++SEQ,mk=F.mk;$('#det').innerHTML='';F.id='';$('#tbl').innerHTML='<p class="sub">불러오는 중입니다.</p>';$('#sig').innerHTML='';D=[];tabs();ctl();
- fetch('api/quarter_report?m='+mk).then(function(r){return r.json()}).then(function(j){if(q!==SEQ)return;if(!j.ok){$('#tbl').innerHTML='<p class="warn">'+esc(j.why)+'</p>';return}D=j.r.map(function(r){var o={};j.k.forEach(function(k,i){o[k]=r[i]});return o});draw();var h=decodeURIComponent((location.hash||'').slice(1));if(h&&q===1)open(h)}).catch(function(){if(q===SEQ)$('#tbl').innerHTML='<p class="warn">자료를 불러오지 못했습니다. 새로고침해 주십시오.</p>'})}
+var AT=0;function take(j){D=j.r.map(function(r){var o={};j.k.forEach(function(k,i){o[k]=r[i]});return o})}
+function fresh(){var mk=F.mk,q=SEQ;if(document.hidden||!AT)return;fetch('api/quarter_report?at='+mk).then(function(r){return r.json()}).then(function(j){if(!j.ok||j.at===AT||q!==SEQ)return;
+ return fetch('api/quarter_report?m='+mk).then(function(r){return r.json()}).then(function(n){if(!n.ok||q!==SEQ)return;AT=n.at;take(n);cards();list()})}).catch(function(){})}
+setInterval(fresh,60000);
+function load(){var q=++SEQ,mk=F.mk;AT=0;$('#det').innerHTML='';F.id='';$('#tbl').innerHTML='<p class="sub">불러오는 중입니다.</p>';$('#sig').innerHTML='';D=[];tabs();ctl();
+ fetch('api/quarter_report?m='+mk).then(function(r){return r.json()}).then(function(j){if(q!==SEQ)return;if(!j.ok){$('#tbl').innerHTML='<p class="warn">'+esc(j.why)+'</p>';return}AT=j.at;take(j);draw();var h=decodeURIComponent((location.hash||'').slice(1));if(h&&q===1)open(h)}).catch(function(){if(q===SEQ)$('#tbl').innerHTML='<p class="warn">자료를 불러오지 못했습니다. 새로고침해 주십시오.</p>'})}
 document.addEventListener('click',function(e){var b=e.target.closest('[data-f],[data-k],[data-o],[data-t],[data-m],[data-x],[data-g],[data-i]');if(!b||e.target.closest('a'))return;var g=function(n){return b.getAttribute(n)};
  if(b.hasAttribute('data-f')){F[g('data-f')]=g('data-v');F.n=60;if(g('data-f')==='mk'){F.seg=F.cap=F.ind=F.per=F.sig='';load();return}}
  else if(b.hasAttribute('data-k')){F.sig=F.sig===g('data-k')?'':g('data-k');F.n=60;if(F.t==='num'&&F.sig){F.t={pile:'inv',sold:'inv',raw:'inv',busy:'inv',idle:'inv',hire:'emp',cut:'emp','new':'txt'}[F.sig]||'num'}}
@@ -169,7 +173,7 @@ def render(st: dict | None = None) -> str:
     n = st["n"]
     data = {"signs": {k: list(v) for k, v in qr.SIGNS.items()}, "lands": [[k, qr.LAND[k]] for k in qr.MKS]}
     sub = "분기보고서가 나올 때마다 회사마다 무엇이 달라졌나 · " + (" · ".join(f"{qr.LAND[k]} {n[k]:,}곳" for k in qr.MKS if n.get(k)) or "첫 수집 전입니다")
-    foot = "한국 DART·KRX · 미국 SEC · 중국 거래소 공시 집계(동방재부) · 일본·대만·홍콩·유럽 야후 · 매일 20:40 갱신" + (f" · 마지막 {st['at'].replace('T', ' ')[:16]} KST" if st["at"] else "")
+    foot = "한국 DART·KRX · 미국 SEC · 중국 거래소 공시 집계(동방재부) · 일본·대만·홍콩·유럽 야후 · 한국은 DART 에 올라오면 몇 분 안에(2분마다 확인), 나머지 나라는 매일 20:40" + (f" · 마지막 {st['at'].replace('T', ' ')[:16]} KST" if st["at"] else "")
     return cp.shell("📑 분기실적분석", (
         f"<h1>📑 분기실적분석</h1><p class='sub'>{html.escape(sub)}</p>" + "".join(f"<p class='warn'>{html.escape(x)}</p>" for x in warnings(st)) + GUIDE
         + "<div id='ctl' class='qr-f'></div><div class='qr-f'><input id='q' type='search' placeholder='회사·업종·내용 찾기 (예: 삼성전기, 반도체, 로봇)' aria-label='회사·업종·내용 찾기'></div>"

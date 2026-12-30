@@ -1,0 +1,16 @@
+[Unit]
+Description=분기실적분석 실시간 — 방금 DART 에 올라온 한국 정기보고서만 읽는다
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# DART 목록을 한 번 묻고, 새 보고서가 없으면 바로 끝난다. AI 호출 없음. 매일 수집(quarter-report)과는 파일 잠금으로 겹치지 않는다.
+Type=oneshot
+User=higgack
+WorkingDirectory=/home/higgack/stock
+EnvironmentFile=/home/higgack/stock/.env
+Nice=10
+ExecStart=/home/higgack/stock/.venv/bin/python -m bot.quarter_report --live
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=900

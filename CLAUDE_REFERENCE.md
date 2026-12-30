@@ -1489,6 +1489,12 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 - 회사 전체 매출만 야후에서 받는다(`consumer_growth.sync_world`, 하루 15분, 회사마다 엿새에 한 번). 확인 `python -m bot.consumer_growth --world`.
 - 하루 한 번 그리는 화면은 봇이 시작할 때도 다시 그린다(`telegram_bot._static_pages_regen`) — 배포한 표시가 다음 날까지 안 보이던 것(월별 수입액 숫자)의 원인.
 
+### 분기실적분석 실시간(2026-12-31, 사용자 "빠른 Update 가 중요")
+- `quarter-live.timer` → `live_kr`: 오늘 정기공시 목록 1콜 → 새 접수를 `live` 표에 세움 → 줄에 선 모두의 재무제표(`part="num"`) → 화면 굽기 → 직원·원문(`part="txt"`), 각각 시가총액 순.
+- DART 재무제표 자료가 접수보다 늦게 열리면(얼마나 늦는지 미측정) 원문부터 싣고 10분마다 다시 묻는다. `--check` 의 '⚡ 실시간' 줄이 접수 확인 → 숫자 → 원문 시각을 적으니 그 간격으로 잰다.
+- 정정 보고서는 새 접수라 다시 읽는다(낸 날은 처음 것). 매일 수집과는 `quarter_report.lock` 으로 겹치지 않는다. KRX 시총표는 6시간 재사용.
+- 화면은 1분마다 `?at=KR` 로 자료가 바뀌었는지만 묻고, 바뀌면 표를 다시 받는다.
+
 ## 🇪🇺 국가별 심리지도·섹터혼합·섹터종목에 유럽, 목표가에 해외 (2026-12-31)
 - 유럽 = `eu_universe` 대형주 512곳. `bot/eu_sectors.py` 가 야후 일봉을 `tv_scanner.scan` 과 같은 모양으로 바꾼다(유로 환산, 업종은 `MAP` 으로 TradingView 이름에 맞춤). TradingView 를 쓰지 않는다. 화면은 '대형주만' 이라고 밝힌다(`EU_NOTE`).
 - 시가총액 = 종가 × 주식 수. 주식 수는 `~/.tradingagents/eu_shares.json` 에 석 달 보관, 한 번에 300곳씩 받아 80% 를 알아야 굽는다 → 처음 켠 날은 30분 뒤 두 번째 시도에서 완성된다.

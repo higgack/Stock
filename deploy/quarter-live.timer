@@ -1,0 +1,11 @@
+[Unit]
+Description=분기실적분석 실시간 — 평일 07:00~20:38 KST, 2분마다
+
+[Timer]
+OnCalendar=Mon..Fri *-*-* 07..19:00/2:00 Asia/Seoul
+OnCalendar=Mon..Fri *-*-* 20:00..38/2:00 Asia/Seoul
+AccuracySec=10s
+Unit=quarter-live.service
+
+[Install]
+WantedBy=timers.target

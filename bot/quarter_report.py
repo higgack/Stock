@@ -12,6 +12,7 @@
   · '새로 적힌 것'은 직전 보고서에 없던 문장이다. 숫자만 바뀐 문장은 세지 않는다.
 
   python -m bot.quarter_report --sync             받고 화면 자료를 다시 만든다(타이머: 매일 20:40 KST, 이어받기)
+  python -m bot.quarter_report --live             방금 DART 에 올라온 한국 보고서만(타이머: 07:00~20:38, 2분마다). 숫자부터 싣고 원문을 읽는다
   python -m bot.quarter_report --check            저장분 상태(원천을 부르지 않는다)
   python -m bot.quarter_report --why 005930       한 회사를 지금 받아 단계마다 무엇이 나왔는지 찍는다(저장하지 않는다)
 """
@@ -40,6 +41,9 @@ FIRST = "2026-09-30"                 # 이보다 앞에 끝난 분기의 보고�
 RUN_SEC = 5400                       # 한 번에 쓰는 시간
 DART_DAY = 6000                      # 하루에 이 화면이 쓰는 DART 호출(키 한도 2만, 공시 수집과 나눠 쓴다)
 DART_ALL = 13000                     # 다른 수집까지 합쳐 오늘 이만큼 썼으면 멈춘다
+LIVE_DAY = 9000                      # 실시간 수집이 하루에 쓰는 DART 호출(마감날 천 곳 넘게 한꺼번에 낸다)
+LIVE_ALL = 16500                     # 다른 수집까지 합쳐 오늘 이만큼이면 실시간도 멈춘다(키 한도 2만)
+LIVE_SEC = 540                       # 실시간 한 번에 쓰는 시간
 YAHOO_RUN = 260                      # 한 번에 야후에 묻는 회사
 CASH_RUN = 600                       # 한 번에 SEC 에 현금흐름을 묻는 회사
 MKS = ("KR", "US", "CN", "JP", "TW", "HK", "EU")
@@ -68,6 +72,7 @@ CREATE TABLE IF NOT EXISTS rate(id TEXT, e TEXT, name TEXT, v REAL, PRIMARY KEY(
 CREATE TABLE IF NOT EXISTS doc(id TEXT, e TEXT, rcept TEXT, z BLOB, PRIMARY KEY(id, e));
 CREATE TABLE IF NOT EXISTS news(id TEXT, e TEXT, n INT, tag TEXT, sec TEXT, t TEXT, PRIMARY KEY(id, e, n));
 CREATE TABLE IF NOT EXISTS seen(id TEXT, e TEXT, n INT, kept INT, PRIMARY KEY(id, e));
+CREATE TABLE IF NOT EXISTS live(id TEXT PRIMARY KEY, e TEXT, rcept TEXT, f TEXT, got TEXT, num TEXT, txt TEXT, n INT DEFAULT 0, due REAL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);""")
     return con
 
@@ -487,16 +492,16 @@ CODE = {1: "11013", 2: "11012", 3: "11014", 4: "11011"}
 class Dart:
     """호출 수를 세며 묻는다. 한도·키 오류는 `Stop`."""
 
-    def __init__(self, key: str, *, get=None, cap: int = DART_DAY, sleep=time.sleep):
+    def __init__(self, key: str, *, get=None, cap: int = DART_DAY, ceil: int = DART_ALL, sleep=time.sleep):
         import requests
-        self.key, self.n, self.cap, self.sleep = key, 0, cap, sleep
+        self.key, self.n, self.cap, self.ceil, self.sleep = key, 0, cap, ceil, sleep
         self.get = get or requests.get
 
     def _ask(self, path: str, timeout: int, **kw):
         from bot.dart_feed import _budget_add, _budget_today
         if self.n >= self.cap:
             raise Stop("이 화면의 오늘 몫을 다 썼습니다")
-        if _budget_today() > DART_ALL:
+        if _budget_today() > self.ceil:
             raise Stop("오늘 DART 호출이 많아 멈춥니다")
         self.n += 1
         _budget_add(1)
@@ -533,6 +538,22 @@ class Dart:
 _RPT = re.compile(r"(분기|반기|사업)보고서\s*\((\d{4})\.(\d{2})\)")
 
 
+def _take(out: dict, x: dict, cls: str) -> tuple[str, str] | None:
+    """공시 목록 한 줄이 12월 결산 회사의 정기보고서면 `out` 에 담고 그 열쇠를 돌려준다."""
+    m = _RPT.search(x.get("report_nm") or "")
+    code = (x.get("stock_code") or "").strip()
+    if not m or not code or "첨부" in x["report_nm"]:
+        return None
+    y, mo = int(m[2]), int(m[3])
+    if (m[1], mo) not in (("분기", 3), ("반기", 6), ("분기", 9), ("사업", 12)):
+        return None
+    k = (code, qend(y, mo // 3))
+    day = f"{x['rcept_dt'][:4]}-{x['rcept_dt'][4:6]}-{x['rcept_dt'][6:]}"
+    old = out.get(k)
+    out[k] = {"corp": x["corp_code"], "name": x["corp_name"].strip(), "rcept": x["rcept_no"], "filed": old["filed"] if old else day, "seg": "코스피" if cls == "Y" else "코스닥"}
+    return k
+
+
 def filings(dart: Dart, bgn: date, end: date) -> dict[tuple[str, str], dict]:
     """(종목코드, 분기 끝) → 보고서. 정정이 있으면 본문은 나중 것, 낸 날은 처음 것. 12월 결산이 아닌 회사의 어긋난 분기는 뺀다."""
     out: dict[tuple[str, str], dict] = {}
@@ -542,17 +563,7 @@ def filings(dart: Dart, bgn: date, end: date) -> dict[tuple[str, str], dict]:
             d = dart.js("list.json", bgn_de=f"{bgn:%Y%m%d}", end_de=f"{end:%Y%m%d}", pblntf_ty="A", corp_cls=cls, page_no=page, page_count=100, sort="date", sort_mth="asc")
             last = int(d.get("total_page") or 0)
             for x in d.get("list") or []:
-                m = _RPT.search(x.get("report_nm") or "")
-                code = (x.get("stock_code") or "").strip()
-                if not m or not code or "첨부" in x["report_nm"]:
-                    continue
-                y, mo = int(m[2]), int(m[3])
-                if (m[1], mo) not in (("분기", 3), ("반기", 6), ("분기", 9), ("사업", 12)):
-                    continue
-                k = (code, qend(y, mo // 3))
-                day = f"{x['rcept_dt'][:4]}-{x['rcept_dt'][4:6]}-{x['rcept_dt'][6:]}"
-                old = out.get(k)
-                out[k] = {"corp": x["corp_code"], "name": x["corp_name"].strip(), "rcept": x["rcept_no"], "filed": old["filed"] if old else day, "seg": "코스피" if cls == "Y" else "코스닥"}
+                _take(out, x, cls)
             page += 1
     return out
 
@@ -609,8 +620,13 @@ def staff(rows: list[dict]) -> float | None:
     return v or None
 
 
-def kr_one(dart: Dart, code: str, f: dict, e: str, prev: dict | None, con=None, say=None) -> dict:
-    """회사 하나 — {vals, rates, docs, news, seen, why}. 어느 단계가 안 됐는지는 why 에 남기고 나머지는 그대로 싣는다."""
+NO_FIN = "재무제표를 DART 자료로 받지 못했습니다"
+WAIT_TXT = "숫자를 먼저 실었습니다. 직원 수, 재고 종류, 새로 적힌 문장은 원문을 읽는 대로 붙습니다"
+
+
+def kr_one(dart: Dart, code: str, f: dict, e: str, prev: dict | None, con=None, say=None, part: str = "") -> dict:
+    """회사 하나 — {vals, rates, docs, news, seen, why}. 어느 단계가 안 됐는지는 why 에 남기고 나머지는 그대로 싣는다.
+    part: "num" = 재무제표만(빠르다) · "txt" = 직원 수와 원문만 · "" = 전부."""
     say = say or (lambda s: None)
     cid, (y, q) = f"KR:{code}", yq(e)
     vals: dict[tuple[str, str, str], float] = {}
@@ -626,10 +642,13 @@ def kr_one(dart: Dart, code: str, f: dict, e: str, prev: dict | None, con=None, 
                 say(f"재무 {yy}년 {qq}분기 {'연결' if div == 'CFS' else '별도'}: 계정 {len(it)}줄 → {len(got)}칸")
                 return len(got)
         return 0
-    if not fin(y, q):
-        why.append("재무제표를 DART 자료로 받지 못했습니다")
-    if p not in have:
-        fin(*yq(p))
+    if part != "txt":
+        if not fin(y, q):
+            why.append(NO_FIN)
+        elif p not in have:
+            fin(*yq(p))
+    if part == "num":
+        return {"vals": vals, "rates": {}, "docs": {}, "news": [], "seen": None, "why": why}
     if q == 4 and back(e, 4) and not have & {back(e, 5)}:             # 1년 전 넷째 분기를 만들려면 그해 셋째 분기 누적이 있어야 한다 — 올해 3분기 보고서가 실어 온다
         pass
     for yy, qq in {yq(e), yq(p), yq(back(e, 4))}:
@@ -719,6 +738,13 @@ def save(con, cid: str, res: dict, e: str) -> None:
         con.execute("INSERT OR REPLACE INTO seen VALUES(?,?,?,?)", (cid, e, *res["seen"]))
 
 
+def put(con, code: str, f: dict, e: str, x: tuple | None, capd: str, why: str, tries: int, now: datetime) -> None:
+    con.execute("INSERT OR REPLACE INTO co VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+        f"KR:{code}", "KR", code, f["name"], x[2] if x else "", x[1] if x else f["seg"], x[3] if x else None, capd, e, f["filed"],
+        f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={f['rcept']}", "KRW", now.isoformat(timespec="minutes"), why, tries))
+    con.commit()
+
+
 def sync_kr(con, *, dart: Dart | None = None, day=krx_day, now: datetime | None = None, out=print, budget: float = RUN_SEC) -> str:
     """새로 나온 정기보고서를 시가총액이 큰 회사부터 읽는다. 다 못 읽으면 다음 실행이 잇는다."""
     now, t0 = now or datetime.now(KST), time.time()
@@ -772,15 +798,192 @@ def sync_kr(con, *, dart: Dart | None = None, day=krx_day, now: datetime | None 
                 errs, bad = f"받다가 멈췄습니다({type(exc).__name__})", bad + 1
             x = px(f["filed"]).get(c) or last.get(c)
             tries = (done[c][2] if c in done and done[c][0] == e else 0) + 1
-            con.execute("INSERT OR REPLACE INTO co VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
-                f"KR:{c}", "KR", c, f["name"], x[2] if x else "", x[1] if x else f["seg"], x[3] if x else None, f["filed"] if px(f["filed"]).get(c) else today.isoformat(), e, f["filed"],
-                f"https://dart.fss.or.kr/dsaf001/main.do?rcpNo={f['rcept']}", "KRW", now.isoformat(timespec="minutes"), errs, tries))
-            con.commit()
+            put(con, c, f, e, x, f["filed"] if px(f["filed"]).get(c) else today.isoformat(), errs, tries, now)
             if n and not n % 200:
                 build(con, ("KR",))                                  # 첫 며칠은 한 번에 한 시간 넘게 돈다 — 읽은 만큼 먼저 보이게
     except Stop as exc:
         why = str(exc)
     return f"{n:,}곳 읽음 · 실패 {bad} · DART {dart.n:,}번" + (f" · {why}" if why else "")
+
+
+# ── 한국: 방금 올라온 보고서 ───────────────────────────────────────────
+def _new(con, dart: Dart, today: date) -> int:
+    """오늘 목록에서 처음 보는 접수를 줄에 세운다(정정도 새 접수다). 보통 한 번 묻는다."""
+    page, last = 1, 1
+    add: dict[str, tuple] = {}                                        # 끝까지 읽은 뒤 한꺼번에 적는다 — 중간에 끊기면 다음 번에 처음부터 다시
+    d8 = f"{today:%Y%m%d}"
+    while page <= last:
+        d = dart.js("list.json", bgn_de=d8, end_de=d8, pblntf_ty="A", page_no=page, page_count=100, sort="date", sort_mth="desc")
+        last = int(d.get("total_page") or 0)
+        known = False
+        for x in d.get("list") or []:
+            if x.get("corp_cls") not in ("Y", "K"):
+                continue
+            one: dict = {}
+            if f"KR:{(x.get('stock_code') or '').strip()}" in add:     # 같은 날 정정까지 낸 회사 — 먼저 온 것이 나중 접수다
+                continue
+            if not (k := _take(one, x, x["corp_cls"])) or k[1] < FIRST:
+                continue
+            f, cid = one[k], f"KR:{k[0]}"
+            q = con.execute("SELECT e, rcept FROM live WHERE id=?", (cid,)).fetchone()
+            if q and (q[0], q[1]) >= (k[1], f["rcept"]):              # 새것부터 온다 — 아는 접수가 나오면 그 뒤는 다 아는 것이다
+                known = True
+                continue
+            r = con.execute("SELECT e, filed, url, why FROM co WHERE id=?", (cid,)).fetchone()
+            if r and (r[0] > k[1] or r[0] == k[1] and r[2].endswith(f["rcept"]) and not r[3]):
+                continue
+            if r and r[0] == k[1]:
+                f["filed"] = r[1]                                      # 정정 — 낸 날은 처음 것
+            add[cid] = (cid, k[1], f["rcept"], json.dumps(f, ensure_ascii=False), datetime.now(KST).isoformat(timespec="minutes"))
+        if known:
+            break
+        page += 1
+    con.executemany("INSERT OR REPLACE INTO live(id, e, rcept, f, got) VALUES(?,?,?,?,?)", add.values())
+    con.commit()
+    return len(add)
+
+
+def px_kept(day: str) -> dict[str, tuple]:
+    """시가총액·업종 표 — 2분마다 KRX 에 묻지 않게 여섯 시간 쓴다."""
+    p = db_path().with_name("quarter_report_px.json")
+    try:
+        if time.time() - p.stat().st_mtime < 6 * 3600:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            if d["day"] == day:
+                return {k: tuple(v) for k, v in d["px"].items()}
+    except (OSError, ValueError, KeyError):
+        pass
+    px = krx_day(day)
+    if px:
+        tmp = p.with_name(f"{p.name}.{os.getpid()}")
+        tmp.write_text(json.dumps({"day": day, "px": px}, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, p)
+    return px
+
+
+def live_kr(con, *, dart: Dart | None = None, day=px_kept, now: datetime | None = None, budget: float = LIVE_SEC, clock=time.time) -> str:
+    """방금 올라온 보고서 — 먼저 줄에 선 회사 모두의 숫자를, 그다음 원문을 큰 회사부터. 할 일이 없으면 빈 글."""
+    now, t0 = now or datetime.now(KST), clock()
+    today = now.date().isoformat()
+    key_n = f"live:{today}"
+    used = int(meta(con, key_n) or 0)
+    if dart is None:
+        from bot.env_keys import env_key
+        if not (key := env_key("DART_API_KEY")):
+            return "DART 키가 없습니다"
+        dart = Dart(key, cap=LIVE_DAY - used, ceil=LIVE_ALL)
+    num = txt = 0
+    said = ""
+    px: dict | None = None
+
+    def cap(cid: str) -> float:
+        return -((px or {}).get(cid[3:]) or ("", "", "", 0))[3]
+
+    def left(sql: str) -> list:
+        rs = con.execute("SELECT id, e, f, num, n FROM live WHERE due<=? AND " + sql, (clock(),)).fetchall()
+        return sorted(rs, key=lambda r: cap(r[0]))
+    try:
+        _new(con, dart, now.date())
+        con.execute("UPDATE live SET num=coalesce(num, got), txt=coalesce(txt, got) WHERE (num IS NULL OR txt IS NULL) AND EXISTS(SELECT 1 FROM co WHERE co.id=live.id AND co.e=live.e AND co.why='' AND co.url LIKE '%'||live.rcept)")
+        if not left("(num IS NULL OR txt IS NULL)"):
+            return ""
+        try:
+            px = day(today)
+        except Exception as exc:                                     # noqa: BLE001 — 시총을 못 받아도 숫자는 싣는다
+            log.warning("quarter_report: KRX 표를 못 받았습니다: %s", exc)
+            px = {}
+
+        def one(r, part: str) -> None:
+            nonlocal num, txt
+            cid, e, f, had, n = r[0], r[1], json.loads(r[2]), r[3], r[4]
+            c = cid[3:]
+            was = con.execute("SELECT ind, seg, cap, cap_d FROM co WHERE id=? AND e=?", (cid, e)).fetchone()
+            x = px.get(c) or (("", was[1], was[0], was[2]) if was else None)
+            at = datetime.now(KST).isoformat(timespec="minutes")
+            wait = clock() + (600 if n < 12 else 3600 if n < 36 else 86400)     # 아직 DART 자료가 없으면 두 시간은 10분마다, 하루쯤 한 시간마다, 그 뒤 하루 한 번
+            try:
+                res = kr_one(dart, c, f, e, None, con, part=part)
+            except (Stop, KeyboardInterrupt):
+                raise
+            except Exception as exc:                                 # noqa: BLE001 — 한 회사가 나머지를 막지 않는다
+                log.warning("quarter_report: 실시간 %s 실패: %s: %s", c, type(exc).__name__, exc)
+                con.execute("UPDATE live SET n=n+1, due=? WHERE id=?", (wait, cid))
+                con.commit()
+                return
+            save(con, cid, res, e)
+            if part == "num":
+                ok = NO_FIN not in res["why"]
+                done = con.execute("SELECT txt FROM live WHERE id=?", (cid,)).fetchone()[0]
+                con.execute("UPDATE live SET num=?, n=n+1, due=? WHERE id=?", (at if ok else None, 0 if ok or not done else wait, cid))
+                put(con, c, f, e, x, today if px.get(c) else was[3] if was else "", (NO_FIN if not ok else "") if done else WAIT_TXT, 0, now)
+                num += ok
+            else:
+                why = "; ".join(([] if had else [NO_FIN]) + res["why"])
+                con.execute("UPDATE live SET txt=?, n=0, due=? WHERE id=?", (at, 0 if had else wait, cid))
+                con.execute("UPDATE co SET why=?, at=? WHERE id=?", (why, now.isoformat(timespec="minutes"), cid))
+                txt += 1
+            con.commit()
+        first = left("num IS NULL")
+        for r in first:
+            if clock() - t0 > budget:
+                break
+            one(r, "num")
+        if num:
+            build(con, ("KR",))                                       # 원문을 읽기 전에 숫자부터 보이게
+        for i, r in enumerate(left("txt IS NULL"), 1):
+            if clock() - t0 > budget:
+                break
+            one(r, "txt")
+            if not i % 40:
+                build(con, ("KR",))
+    except Stop as exc:
+        said = str(exc)
+    finally:
+        meta(con, key_n, str(used + dart.n))
+        con.execute("DELETE FROM kv WHERE k LIKE 'live:%' AND k<?", (key_n,))
+        con.execute("DELETE FROM live WHERE got<?", ((now - timedelta(days=100)).isoformat(),))
+        con.commit()
+    if num or txt:
+        build(con, ("KR",))
+        meta(con, "live", now.isoformat(timespec="minutes"))
+    wait = con.execute("SELECT count(*) FROM live WHERE num IS NULL OR txt IS NULL").fetchone()[0]
+    return f"숫자 {num:,}곳 · 원문 {txt:,}곳 · 남은 회사 {wait:,}곳 · DART {dart.n:,}번(오늘 {used + dart.n:,})" + (f" · {said}" if said else "")
+
+
+def _alone(wait: float = 0):
+    """한 번에 하나만 돈다 — 매일 수집과 실시간 수집이 같은 회사를 겹쳐 읽지 않게. 못 잡으면 None."""
+    import fcntl
+    p = db_path().with_suffix(".lock")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fh, end = open(p, "w"), time.time() + wait
+    while True:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fh
+        except OSError:
+            if time.time() >= end:
+                fh.close()
+                return None
+            time.sleep(2)
+
+
+def live(out=print) -> int:
+    lock = _alone()
+    if lock is None:
+        out("⏸ 다른 수집이 도는 중이라 이번은 건너뜁니다")
+        return 0
+    with lock, closing(connect()) as con:
+        try:
+            s = live_kr(con)
+        except Exception as exc:                                     # noqa: BLE001 — 예외 글에는 키가 든 주소가 실릴 수 있어 종류만 적는다
+            out(f"❌ 실시간 실패({type(exc).__name__}) — 2분 뒤 다시 돕니다")
+            return 1
+        meta(con, "live_at", datetime.now(KST).isoformat(timespec="minutes"))
+    if s:
+        out(s)
+        from bot.quarter_report_page import regenerate
+        regenerate()
+    return 0
 
 
 # ── 미국: SEC ──────────────────────────────────────────────────────────
@@ -1128,10 +1331,15 @@ def build(con, mks=MKS) -> dict[str, int]:
 
 
 def api(q: dict) -> dict:
-    """화면의 요청 — m=나라 전체, id=회사 하나의 새 문장과 가동률 품목."""
+    """화면의 요청 — at=나라 자료를 만든 때, m=나라 전체, id=회사 하나의 새 문장과 가동률 품목."""
+    if (mk := q.get("at")) in MKS:
+        try:
+            return {"ok": True, "at": str(out_path(mk).stat().st_mtime_ns)}
+        except OSError:
+            return {"ok": False, "why": "아직 첫 수집 전입니다."}
     if (mk := q.get("m")) in MKS:
         try:
-            return {"ok": True, **json.loads(out_path(mk).read_text(encoding="utf-8"))}
+            return {"ok": True, "at": str(out_path(mk).stat().st_mtime_ns), **json.loads(out_path(mk).read_text(encoding="utf-8"))}
         except FileNotFoundError:
             return {"ok": False, "why": "아직 첫 수집 전입니다."}
     cid = str(q.get("id") or "")
@@ -1151,7 +1359,11 @@ def api(q: dict) -> dict:
 # ── 실행 ──────────────────────────────────────────────────────────────
 def sync(now: datetime | None = None, out=print, only: tuple = ()) -> int:
     now = now or datetime.now(KST)
-    with closing(connect()) as con:
+    lock = _alone(900)
+    if lock is None:
+        out("❌ 다른 수집이 15분 넘게 돌고 있어 시작하지 못했습니다")
+        return 1
+    with lock, closing(connect()) as con:
         for name, fn, mks in (("미국", sync_us, ("US",)), ("중국", sync_cn, ("CN",)), ("한국", sync_kr, ("KR",)), ("일본·대만·홍콩·유럽", sync_yahoo, ("JP", "TW", "HK", "EU"))):
             if only and name not in only:
                 continue
@@ -1184,6 +1396,14 @@ def check(out=print) -> int:
                 continue
             f = lambda k: sum(x[k][0] is not None for x in rs)       # noqa: E731
             out(f"✅ {LAND[mk]} {len(rs):,}곳 — 매출 {f('rev'):,} · 영업이익 {f('op'):,} · 순이익 {f('ni'):,} · FCF {f('fcf'):,} · 재고 {f('inv'):,}(종류 {f('fin'):,}) · 가동률 {f('util'):,} · 직원 {f('emp'):,} · 새 문장 {sum(x['new'] > 0 for x in rs):,}")
+        try:
+            rs = con.execute("SELECT f, got, num, txt FROM live ORDER BY got DESC LIMIT 8").fetchall()
+            n, w = con.execute("SELECT count(*), sum(num IS NULL OR txt IS NULL) FROM live").fetchone()
+            out(f"⚡ 실시간: 마지막 반영 {meta(con, 'live') or '없음'} · 받은 보고서 {n:,}건 · 남은 것 {w or 0:,}건")
+            for f, got, a, b in rs:
+                out(f"   {json.loads(f)['name']}: 접수 확인 {got[5:16]} → 숫자 {(a or '아직')[-5:]} · 원문 {(b or '아직')[-5:]}")
+        except sqlite3.OperationalError:
+            out("⚡ 실시간: 아직 돈 적이 없습니다")
         bad = con.execute("SELECT why, count(*) FROM co WHERE why<>'' GROUP BY why ORDER BY 2 DESC LIMIT 6").fetchall()
         for w, n in bad:
             out(f"  ⚠️ {n:,}곳: {w}")
@@ -1228,6 +1448,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="분기실적분석")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--sync", action="store_true")
+    g.add_argument("--live", action="store_true")
     g.add_argument("--check", action="store_true")
     g.add_argument("--why", metavar="종목코드")
     a = ap.parse_args(argv)
@@ -1236,7 +1457,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(line_buffering=True)
     except AttributeError:
         pass
-    return why(a.why) if a.why else check() if a.check else sync()
+    return why(a.why) if a.why else check() if a.check else live() if a.live else sync()
 
 
 if __name__ == "__main__":
