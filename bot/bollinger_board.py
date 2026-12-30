@@ -1437,6 +1437,17 @@ _BB_CSS = """
 .bb-links a{color:var(--accent);text-decoration:none}
 .bb-links a:hover{text-decoration:underline}
 .num{text-align:right;font-variant-numeric:tabular-nums}
+.bb-wide{overflow-x:auto}
+.bb-ov{width:100%;border-collapse:collapse;font-size:13px}
+.bb-ov th,.bb-ov td{padding:7px 10px;border-bottom:1px solid var(--border);text-align:left;white-space:nowrap}
+.bb-ov th{color:var(--muted);font-weight:600;font-size:12px}
+.bb-ov th.num,.bb-ov td.num{text-align:right}
+.bb-ov td.bb-w{white-space:normal;color:var(--muted);font-size:12.5px}
+.bb-ov a{color:var(--fg);text-decoration:none;border-bottom:1px dotted var(--muted)}
+.bb-ov a:hover{color:var(--accent)}
+.bb-bar{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 4px}
+.bb-b{font:inherit;font-size:13px;padding:6px 12px;border-radius:8px;border:1px solid var(--border);background:transparent;color:var(--muted);cursor:pointer}
+.bb-b.on{border-color:var(--accent);color:var(--fg);font-weight:600}
 </style>
 """
 
@@ -1940,6 +1951,46 @@ def _market_section(d: dict) -> str:
             f"{stats}{warn}{chart}{table}{links}</div>")
 
 
+def _overview(data: dict) -> str:
+    """나라마다 한 줄 — 어느 나라가 강한지 먼저 보고, 이름을 누르면 그 나라 카드가 열린다."""
+    import html as _h
+    rows = ""
+    for m in MARKETS:
+        d = data.get(m)
+        flag, name = _MARKET_META.get(m, ("", m))
+        if not d or d.get("reason"):
+            why = (d or {}).get("reason") or "이번에 자료를 받지 못했습니다."
+            rows += f"<tr><td><b>{flag} {_h.escape(name)}</b></td><td colspan='7' class='bb-w'>{_h.escape(str(why))}</td></tr>"
+            continue
+        rank = f"{_n(d.get('pct_rank'), 0)}%" if d.get("pct_rank") is not None else "—"
+        rows += (f"<tr><td><a href='#{m}'><b>{flag} {_h.escape(name)}</b></a></td><td>{_h.escape(d.get('phase') or '판정 불가')}</td>"
+                 f"<td class='num'>{_n(d.get('count'), 0)}종목<div class='bb-note'>{_n(d.get('scanned'), 0)}종목 중 {_n(d.get('pct'))}%</div></td>"
+                 f"<td class='num'>{_n(d.get('new'), 0)}</td><td class='num'>{_n(d.get('avg5'))}</td>"
+                 f"<td>{_h.escape(DIR_LABEL.get((d.get('trend') or {}).get('dir') or '', '판정 불가'))} / {_h.escape(LEVEL_LABEL.get(d.get('level') or '', '판정 불가'))}</td>"
+                 f"<td class='num'>{rank}</td><td>{_h.escape(str(d.get('asof') or '—'))}</td></tr>")
+    return ("<div class='panel'><div class='panel-title'>🌏 나라별 한눈에</div><div class='bb-wide'><table class='bb-ov'><thead><tr><th>나라</th><th>국면</th>"
+            "<th class='num'>오늘 돌파</th><th class='num'>신규</th><th class='num'>5일 평균</th><th>추이 / 수준</th><th class='num'>이력 백분위</th><th>기준일</th></tr></thead>"
+            f"<tbody>{rows}</tbody></table></div></div>")
+
+
+def _tabs(data: dict) -> str:
+    """나라 단추 + 카드 하나씩. 스크립트가 안 돌면 전부 펼쳐 보인다."""
+    import html as _h
+    have = [m for m in MARKETS if data.get(m)]
+    btn = "".join(f"<button type='button' class='bb-b' data-m='{m}'>{' '.join(map(_h.escape, _MARKET_META.get(m, ('', m))))}</button>" for m in have)
+    return f"<div class='bb-bar'>{btn}</div>" + "".join(f"<div class='js-bb-p' data-m='{m}'>{_market_section(data[m])}</div>" for m in have)
+
+
+# 차트를 다 그린 **뒤에** 숨긴다 — 먼저 숨기면 폭이 0 인 칸에 그려진다. 나라를 열 때 그 칸의 차트 폭을 다시 맞춘다.
+_BB_TAB_JS = """(function(){var b=[].slice.call(document.querySelectorAll('.bb-b')),p=[].slice.call(document.querySelectorAll('.js-bb-p'));
+function has(m){return b.some(function(x){return x.getAttribute('data-m')===m})}
+function go(m){b.forEach(function(x){x.classList.toggle('on',x.getAttribute('data-m')===m)});p.forEach(function(x){var on=x.getAttribute('data-m')===m;x.style.display=on?'':'none';
+ if(on&&typeof Chart!=='undefined'&&Chart.getChart){var c=x.querySelector('canvas'),g=c&&Chart.getChart(c);if(g)g.resize()}})}
+b.forEach(function(x){x.addEventListener('click',function(){var m=x.getAttribute('data-m');go(m);try{history.replaceState(null,'','#'+m)}catch(e){}})});
+window.addEventListener('hashchange',function(){var m=(location.hash||'').slice(1);if(has(m)){go(m);var e=document.querySelector('.bb-bar');if(e&&e.scrollIntoView)e.scrollIntoView()}});
+var h=(location.hash||'').slice(1);if(b.length)go(has(h)?h:b[0].getAttribute('data-m'))})();"""
+
+
 _BB_JS = """
 function bbChart(id, rows, strong, weak){
   var el = document.getElementById(id);
@@ -1983,7 +2034,8 @@ def render_page(data: dict, now=None) -> str:
 
     from bot.fred_boards import _BOARD_CSS, _CHARTJS_NAME, _NAV, _theme_head
     ts = (now or _now_kst()).strftime("%Y-%m-%d %H:%M KST")
-    sections = "".join(_market_section(data.get(m) or {}) for m in MARKETS)
+    have = [m for m in MARKETS if data.get(m)]
+    sections = _overview(data) + _tabs(data) if have else ""
     if not sections:
         sections = ("<div class='panel'><div class='bb-empty'>데이터를 받지 "
                     "못했습니다 — 유니버스·yfinance 조회를 확인하세요.</div></div>")
@@ -2114,7 +2166,8 @@ HTS 는 표준편차 정의가 다를 수 있어
 </div>
 <script src="{_CHARTJS_NAME}"></script>
 <script>{_BB_JS}
-{calls}</script>
+{calls}
+{_BB_TAB_JS}</script>
 </body></html>"""
 
 

@@ -271,7 +271,8 @@ def test_yahoo_countries_and_a_company_without_data(db):
 # ── 화면 ──
 ROW = dict(tk="000010", name="가나<전기>", seg="코스피", ind="전기·전자", cap=2.5e12, capd="2026-11-13", e="2026-09-30", filed="2026-11-13", url="https://dart.fss.or.kr/x", cur="KRW", n=3, es=["2026-09-30", "2026-06-30", "2025-09-30"],
            rev=[300e9, 250e9, 200e9], op=[30e9, 10e9, -5e9], ni=[20e9, 5e9, 4e9], fcf=[25e9, None, 0], inv=[50e9, 48e9, None], fin=[13e9, 12e9, None], wip=[19e9, 18e9, None], raw=[16e9, 15e9, None], etc=[2e9, 3e9, None],
-           emp=[1200, 1100, 1000], util=[91.0, 85.0, None], sig=["black", "sales", "busy", "new"], new=2, top=["신사업", "유리기판 신규 사업에 진출"], why="")
+           emp=[1200, 1100, 1000], util=[91.0, 85.0, None], sig=["black", "sales", "busy", "new"], new=2, top=["신사업", "유리기판 신규 사업에 진출"], why="",
+           ocf=[28e9, None, 3e9], was=[240e9, 5e9], high=[0, 0], say="매출이 1년 전보다 50% 늘고 영업이익은 흑자로 돌아섰습니다.", th=[3])
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node 없음")

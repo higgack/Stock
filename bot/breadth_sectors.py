@@ -1,6 +1,6 @@
 """Breadth 전략의 나라별 섹터 표본 — 한국·미국은 `market_timing._BREADTH_SECTORS`, 나머지 다섯은 여기(사용자 2026-12-30 "다른 나라도 다 포함해서").
 
-  · 일본: NEXT FUNDS TOPIX-17 섹터 ETF 17개 · 유럽: iShares 스톡스 유럽 600 섹터 ETF 19개(Xetra) · 중국 본토: 업종 ETF 16개(상하이·선전) — 야후 일봉.
+  · 일본: TOPIX-17 업종마다 큰 회사 10곳까지의 묶음(업종 ETF 는 거래가 적어 종가가 늦는다 — 못 묶은 업종만 ETF) · 유럽: iShares 스톡스 유럽 600 섹터 ETF 19개(Xetra) · 중국 본토: 업종 ETF 16개(상하이·선전) — 야후 일봉.
   · 대만: 거래소가 매일 내는 업종지수 27개(FinMind, 무료) — 섹터 ETF 묶음이 없다.
   · 홍콩: 섹터 ETF 도 받을 수 있는 업종지수도 없어, 항셍지수 구성 종목 등 큰 회사를 섹터로 묶어 하루 등락을 똑같은 비중으로 평균한 지수를 우리가 만든다.
 
@@ -18,7 +18,7 @@ MARKETS = ("KR", "US", "JP", "TW", "CN_A", "HK", "EU")
 NAME = {"KR": "🇰🇷 한국", "US": "🇺🇸 미국", "JP": "🇯🇵 일본", "TW": "🇹🇼 대만", "CN_A": "🇨🇳 중국", "HK": "🇭🇰 홍콩", "EU": "🇪🇺 유럽"}
 BENCH = {"KR": ("^KS11", "KOSPI"), "US": ("^GSPC", "S&P 500"), "JP": ("1306.T", "TOPIX(1306 ETF)"), "TW": ("TWI:TAIEX", "가권지수"),
          "CN_A": ("510300.SS", "CSI 300(510300 ETF)"), "HK": ("2800.HK", "항셍지수(2800 ETF)"), "EU": ("EXSA.DE", "스톡스 유럽 600(EXSA ETF)")}
-LABEL = {"JP": "TOPIX-17 섹터 ETF", "TW": "대만거래소 업종지수", "CN_A": "중국 업종 ETF", "HK": "섹터별 대표 종목 묶음(우리가 만든 지수)", "EU": "스톡스 유럽 600 섹터 ETF"}
+LABEL = {"JP": "TOPIX-17 업종별 큰 회사 묶음", "TW": "대만거래소 업종지수", "CN_A": "중국 업종 ETF", "HK": "섹터별 대표 종목 묶음(우리가 만든 지수)", "EU": "스톡스 유럽 600 섹터 ETF"}
 EXTRA: dict[str, dict[str, str]] = {
     "JP": {f"{1617 + i}.T": n for i, n in enumerate((
         "식품", "에너지자원", "건설·자재", "소재·화학", "의약품", "자동차·수송기기", "철강·비철", "기계", "전기·정밀", "정보통신·서비스", "전력·가스", "운수·물류", "상사·도매", "소매", "은행", "금융(은행 제외)", "부동산"))},
@@ -59,6 +59,21 @@ def taiwan(name: str, start: str) -> list[dict]:
     return [{"date": r["date"], "close": float(r["close"]), "high": float(r["max"]), "low": float(r["min"]), "volume": r.get("Trading_Volume")} for r in rows if r.get("close")]
 
 
+def japan(n: int = 10) -> dict[str, list[str]]:
+    """{업종 이름: 큰 회사 티커} — 업종과 규모 구분은 일본거래소 상장 목록, 순서는 저장된 전 종목 표의 시가총액. 못 읽으면 빈 dict."""
+    from bot import world_sectors as ws
+    from bot.intl_universe import jp_topix17
+    ds = ws.stored_dates("JP")
+    rs = (ws.load_snapshot("JP", max(ds)) or {}).get("rows") if ds else []
+    i, j = ws.ROW.index("sym"), ws.ROW.index("cap")
+    cap = {str(r[i]).split(":")[-1] + ".T": r[j] or 0 for r in rs or []}
+    out: dict[str, list] = {}
+    names = list(EXTRA["JP"].values())
+    for t, (k, size) in jp_topix17().items():
+        out.setdefault(names[k - 1], []).append((size, -cap.get(t, 0), t))
+    return {k: [t for _s, _c, t in sorted(v, key=lambda x: (x[1], x[0], x[2]) if cap else x)[:n]] for k, v in out.items()}
+
+
 def basket(px: dict[str, dict[str, float]], days: list[str]) -> list[dict]:
     """종목별 {날짜: 종가} → 같은 비중 지수(첫날 100). 그날과 그 앞 거래일 값이 다 있는 종목이 절반을 넘는 날만 센다."""
     out, v, last = [], 100.0, None
@@ -96,7 +111,7 @@ def _path(market: str):
     return _SIGNAL_DIR / f"series_{market}.json"
 
 
-def fetch(market: str, series, *, closes=_closes, tw=taiwan, exp: str | None = None) -> tuple[list, dict[str, list], list[str]]:
+def fetch(market: str, series, *, closes=_closes, tw=taiwan, jp=japan, exp: str | None = None) -> tuple[list, dict[str, list], list[str]]:
     """(지수 일봉, {섹터: 일봉}, 못 받은 섹터) — 한국·미국 밖. `exp` = 마지막으로 끝난 거래일."""
     from datetime import timedelta
     from bot.market_timing import _expected_session, _market_today
@@ -129,16 +144,26 @@ def fetch(market: str, series, *, closes=_closes, tw=taiwan, exp: str | None = N
         return (old["bench"], old["rows"], old["miss"]) if old else ([], {}, list(names.values()))
     # 같은 날 이미 받은 섹터는 두고 못 받은 것만 다시 묻는다(대만은 무료 한도에 걸릴 때가 있다)
     rows: dict[str, list] = {k: v for k, v in old["rows"].items() if v[-1]["date"] >= exp} if keep else {}
-    px = closes([f"{c}.HK" for v in HK.values() for c in v.split()]) if market == "HK" else {}
+    group = {k: [f"{c}.HK" for c in v.split()] for k, v in HK.items()} if market == "HK" else {}
+    if market == "JP":
+        try:
+            group = jp()
+        except Exception as exc:                                     # noqa: BLE001 — 못 묶으면 업종 ETF 로
+            log.warning("breadth_sectors: 일본 업종 목록을 못 읽어 ETF 를 씁니다: %s", exc)
+    px = {}
+    if group:
+        try:
+            px = closes([t for v in group.values() for t in v])
+        except Exception as exc:                                     # noqa: BLE001
+            log.warning("breadth_sectors: %s 종목 묶음 일봉 실패: %s", market, type(exc).__name__)
     for t, label in names.items():
         if label in rows:
             continue
         try:
-            if t.startswith("HKB:"):
-                mine = {c: px[c] for c in (f"{x}.HK" for x in HK[label].split()) if c in px}
-                rs = basket(mine, [r["date"] for r in bench]) if len(mine) >= 3 else []
-            else:
-                rs = one(t)
+            mine = {c: px[c] for c in group.get(label) or () if c in px}
+            rs = basket(mine, [r["date"] for r in bench]) if len(mine) >= 3 else []
+            if not t.startswith("HKB:") and (not rs or rs[-1]["date"] < bench[-1]["date"]):
+                rs = one(t) or rs
         except Exception as exc:                                     # noqa: BLE001 — 한 섹터가 나머지를 막지 않는다
             log.warning("breadth_sectors: %s %s 실패: %s", market, t, type(exc).__name__)
             rs = []

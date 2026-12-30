@@ -242,7 +242,7 @@ JS = r"""
 (function(){
 'use strict';
 var D=JSON.parse(document.getElementById('data').textContent),$=function(s,r){return (r||document).querySelector(s)};
-var S={sort:'sector',open:{},cur:null,metric:'usd',span:'all',cby:'add',cterm:'m',rterm:'y',call:false,rall:false},MAP=null,seq=0;
+var S={sort:'sector',open:{},cur:null,metric:'usd',span:'all',cby:'add',cterm:'m',rterm:'m',call:false,rall:false},MAP=null,seq=0;
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function money(v){if(v==null)return '—';var a=Math.abs(v),s=v<0?'−':'';if(a>=1e10)return s+(a/1e8).toFixed(0).replace(/\B(?=(\d{3})+$)/g,',')+'억$';
  if(a>=1e8)return s+(a/1e8).toFixed(a>=1e9?1:2)+'억$';if(a>=1e4)return s+Math.round(a/1e4).toLocaleString()+'만$';return s+Math.round(a).toLocaleString()+'$'}
@@ -316,7 +316,7 @@ function ctry(d){
 function few(a,n){return a.slice(0,n).join(', ')+(a.length>n?' 외 '+(a.length-n)+'곳':'')}
 function who(r){var o=[];if(r.f.length)o.push((r.f.length>1?'🏘 ':'🏭 ')+few(r.f,3));if(r.h.length)o.push('🏢 '+few(r.h,3)+' 본사');if(!o.length&&r.s.length)o.push('🔎 같은 업종: '+few(r.s,3));return o.map(esc).join('<br>')}
 function regs(d){
- var g=d.region,t=S.rterm,box=$('#regs'),mp=$('#mapc'),h='<div class="hd"><h2>지역별</h2>'+seg('rterm',[['y','12개월'],['m',(+d.ym.slice(5))+'월']],t)+'</div>';
+ var g=d.region,t=S.rterm,box=$('#regs'),mp=$('#mapc'),h='<div class="hd"><h2>지역별</h2>'+seg('rterm',[['m',(+d.ym.slice(5))+'월'],['y','12개월']],t)+'</div>';
  mp.hidden=true;
  if(d.pending){box.innerHTML=h+'<p class="empty">지역별 자료를 관세청에서 받는 중입니다. 20초쯤 걸립니다.</p>';return}
  if(g.bad){box.innerHTML=h+'<p class="empty">지역 합이 전국 금액과 맞지 않아('+Math.round(g.cover*100)+'%) 싣지 않았습니다.</p>';return}
