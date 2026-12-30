@@ -868,7 +868,7 @@ def _overview(data: dict) -> str:
             continue
         b = d.get("breadth") or {}
         tg = ", ".join(t["name"] for t in d.get("targets") or []) or "없음"
-        rows += (f"<tr><td><b>{_h.escape(land(m))}</b></td><td>{_h.escape(REGIME_LABEL.get(d.get('regime'), '판정 불가'))}</td>"
+        rows += (f"<tr><td><a href='#{m}'><b>{_h.escape(land(m))}</b></a></td><td>{_h.escape(REGIME_LABEL.get(d.get('regime'), '판정 불가'))}</td>"
                  f"<td>{_h.escape(STATE_LABEL.get(d.get('state'), '—'))}</td>"
                  f"<td class='num'>{_pct_s(d.get('breadth_pct'), 1)}<div class='si-note'>{b.get('above', 0)}/{b.get('counted', 0)}</div></td>"
                  f"<td class='num'>{_pct_s(d.get('dd_pct'), 1)}</td><td class='num'>{(d.get('total_w') or 0) * 100:.0f}%</td>"
@@ -892,6 +892,7 @@ def _tabs(data: dict) -> str:
 _BS_JS = """(function(){var b=[].slice.call(document.querySelectorAll('.bs-b')),p=[].slice.call(document.querySelectorAll('.js-bs-p'));
 function go(m){b.forEach(function(x){x.classList.toggle('on',x.getAttribute('data-m')===m)});p.forEach(function(x){x.style.display=x.getAttribute('data-m')===m?'':'none'})}
 b.forEach(function(x){x.addEventListener('click',function(){go(x.getAttribute('data-m'));try{history.replaceState(null,'','#'+x.getAttribute('data-m'))}catch(e){}})});
+window.addEventListener('hashchange',function(){var m=(location.hash||'').slice(1);if(b.some(function(x){return x.getAttribute('data-m')===m})){go(m);var e=document.querySelector('.bs-bar');if(e&&e.scrollIntoView)e.scrollIntoView()}});
 var h=(location.hash||'').slice(1);if(b.length)go(b.some(function(x){return x.getAttribute('data-m')===h})?h:b[0].getAttribute('data-m'))})();"""
 
 
@@ -1137,7 +1138,8 @@ def render_page(data: dict, now=None) -> str:
 <b>→ 이번 판정 N%</b> 를 덧붙이고, 카드에는 <b>현금인 이유</b>를 한 줄로 적습니다.<br>
 <b>나라별 섹터 표본</b> — 한국 KODEX 섹터 ETF 13 · 미국 SPDR 11 · 일본 TOPIX-17 섹터 ETF 17 · 유럽 스톡스 유럽 600 섹터 ETF 19 ·
 중국 업종 ETF 16 · 대만은 섹터 ETF 묶음이 없어 <b>거래소 업종지수</b> 27 · 홍콩은 ETF 도 받을 수 있는 업종지수도 없어 <b>항셍지수 구성 종목 등
-큰 회사 80여 곳을 16개 섹터로 묶어 하루 등락을 같은 비중으로 평균</b>한 지수를 우리가 만들어 씁니다. 한국·미국 밖은 마지막으로 끝난 거래일까지만 셉니다.<br>
+큰 회사 80여 곳을 16개 섹터로 묶어 하루 등락을 같은 비중으로 평균</b>한 지수를 우리가 만들어 씁니다. 한국·미국 밖은 마지막으로 끝난 거래일까지만 셉니다.
+일본 업종 ETF 는 하루 수백 주만 거래되는 것이 많아 종가가 업종 지수보다 하루이틀 늦게 움직일 수 있습니다.<br>
 <b>⚠️ 나라 사이의 Breadth %를 직접 비교하지 마세요</b> — 표본과 섹터 수가 달라 같은 값이 같은 의미가 아닙니다. 원 전략은 한국 시장용이라
 30/40/60%와 낙폭 기준이 다른 나라에도 맞는지는 검증하지 않았습니다.<br>
 자동 신호이므로 참고용 — 확정 판단 금지.

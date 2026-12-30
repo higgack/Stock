@@ -108,9 +108,10 @@ def fetch(market: str, series, *, closes=_closes, tw=taiwan, exp: str | None = N
     except (OSError, ValueError):
         old = {}
     names = sectors(market)
-    keep = bool(exp and old.get("exp") == exp and old.get("names") == names and old["bench"][-1]["date"] >= exp)
-    if keep and not old["miss"]:
-        return old["bench"], old["rows"], []
+    old = old if old.get("names") == names and old.get("bench") else {}
+    keep = bool(exp and old.get("exp") == exp and old["bench"][-1]["date"] >= exp)
+    if keep and not old["miss"] or old.get("exp") == exp and time.time() - old.get("at", 0) < 3000:     # 시장타이밍·이 보드·점검이 잇따라 부른다
+        return old["bench"], old["rows"], old["miss"]
     start = (_market_today(market) - timedelta(days=640)).isoformat()
 
     def one(t: str) -> list:
@@ -121,9 +122,14 @@ def fetch(market: str, series, *, closes=_closes, tw=taiwan, exp: str | None = N
     def cut(rs: list) -> list:                                       # 장중 봉은 종가가 아니다
         return [r for r in rs if not exp or str(r["date"]) <= exp]
     bench = old["bench"] if keep else cut(one(BENCH[market][0]))
+    if not bench and market == "TW":                                 # 무료 한도에 걸린 날 — 지수는 야후에도 있다
+        bench = cut(series("^TWII"))
+    if not bench:                                                    # 지수가 없으면 섹터를 물어도 못 쓴다. 지난번 것을 그 날짜 그대로 보인다
+        log.warning("breadth_sectors: %s 지수를 못 받아 저장분을 씁니다(%s)", market, old["bench"][-1]["date"] if old else "없음")
+        return (old["bench"], old["rows"], old["miss"]) if old else ([], {}, list(names.values()))
     # 같은 날 이미 받은 섹터는 두고 못 받은 것만 다시 묻는다(대만은 무료 한도에 걸릴 때가 있다)
     rows: dict[str, list] = {k: v for k, v in old["rows"].items() if v[-1]["date"] >= exp} if keep else {}
-    px = closes([f"{c}.HK" for v in HK.values() for c in v.split()]) if market == "HK" and bench else {}
+    px = closes([f"{c}.HK" for v in HK.values() for c in v.split()]) if market == "HK" else {}
     for t, label in names.items():
         if label in rows:
             continue
@@ -140,7 +146,9 @@ def fetch(market: str, series, *, closes=_closes, tw=taiwan, exp: str | None = N
             rows[label] = rs
     miss = [n for n in names.values() if n not in rows]
     rows = {n: rows[n] for n in names.values() if n in rows}
-    if bench and rows:
+    if not rows and old:
+        return old["bench"], old["rows"], old["miss"]
+    if rows:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(f"{p.name}.{os.getpid()}")
         tmp.write_text(json.dumps({"exp": exp, "at": time.time(), "names": names, "bench": bench, "rows": rows, "miss": miss}, ensure_ascii=False), encoding="utf-8")

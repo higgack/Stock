@@ -5,6 +5,7 @@ import json
 import re
 import shutil
 import subprocess
+import time
 
 import pandas as pd
 import pytest
@@ -59,13 +60,16 @@ def test_every_country_gets_a_card_that_stops_at_the_last_finished_day(box):
     assert set(again) == {t for m in ("KR", "US") for t in (*sec.sectors(m), sec.BENCH[m][0])}, "그날 것을 받았으면 다시 묻지 않는다"
 
 
-def test_only_what_was_missing_is_asked_again(box):
+def test_only_what_was_missing_is_asked_again(box, monkeypatch):
     bad = {"Semiconductor", "Food"}
     tw = lambda n, a: [] if n in bad else (box.append(n), rows(.001))[1]          # noqa: E731
     _b, r, miss = sec.fetch("TW", None, tw=tw)
     assert miss == ["반도체", "식품"] and len(r) == 25
     box.clear()
     bad.clear()
+    assert sec.fetch("TW", None, tw=tw)[2] == ["반도체", "식품"] and not box, "방금 물었으면 또 묻지 않는다(시장타이밍과 이 보드가 잇따라 부른다)"
+    later = time.time() + 3100
+    monkeypatch.setattr(sec.time, "time", lambda: later)
     _b, r, miss = sec.fetch("TW", None, tw=tw)
     assert not miss and sorted(box) == ["Food", "Semiconductor"] and list(r) == list(sec.sectors("TW").values())
 
@@ -99,8 +103,8 @@ def test_the_page_opens_one_country_at_a_time_and_says_which_it_could_not_get(bo
     assert used <= set(re.findall(r"\.(bs-[a-z]+)", h)), used
     if shutil.which("node"):
         js = """const mk=m=>({m,style:{},on:0,getAttribute(){return m},classList:{toggle(c,v){}},addEventListener(t,f){this.f=f}});
-const B=%s.map(mk),P=%s.map(mk);global.document={querySelectorAll:s=>s==='.bs-b'?B:P};global.location={hash:'#EU'};global.history={replaceState(){}};
-%s;const vis=()=>P.filter(x=>x.style.display==='').map(x=>x.m).join();const a=vis();B[2].f();console.log(a,vis())""" % (json.dumps(list(data)), json.dumps(list(data)), bs._BS_JS)
+const B=%s.map(mk),P=%s.map(mk);global.document={querySelector(){return null},querySelectorAll:s=>s==='.bs-b'?B:P};global.location={hash:'#EU'};let H;global.window={addEventListener(t,f){H=f}};global.history={replaceState(){}};
+%s;const vis=()=>P.filter(x=>x.style.display==='').map(x=>x.m).join();const a=vis();B[2].f();const b=vis();location.hash='#CN_A';H();const c=vis();location.hash='#x';H();console.log(a,b,c,vis())""" % (json.dumps(list(data)), json.dumps(list(data)), bs._BS_JS)
         (tmp_path / "t.js").write_text(js, encoding="utf-8")
         r = subprocess.run(["node", str(tmp_path / "t.js")], capture_output=True, text=True, timeout=30)
-        assert r.stdout.split() == ["EU", "JP"], r.stderr
+        assert r.stdout.split() == ["EU", "JP", "CN_A", "CN_A"], r.stderr

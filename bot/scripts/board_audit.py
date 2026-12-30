@@ -594,7 +594,9 @@ def main() -> int:
                 elif exp and asof > exp:
                     mark = f"🕒 장중 미확정 봉 — 마지막 완결 세션은 {exp}"
                 elif behind and behind > grace:
-                    mark = f"⚠️ {behind}거래일 지연"
+                    # 한국·미국 밖은 지수를 못 받으면 지난번 것을 그대로 보인다 — 오래 이어지면 고칠 일이다
+                    mark = (f"❌ Breadth 전략 {mkt} 자료가 {asof}에서 {behind}거래일째 멈춤" if behind >= grace + 3
+                            else f"⚠️ {behind}거래일 지연")
                 else:
                     mark = "✅ 완결 세션"
                 _p(f"   {mkt:5} 기준 {asof or '—'} · 마지막 완결 {exp} {mark}")
