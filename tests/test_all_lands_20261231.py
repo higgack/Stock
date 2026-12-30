@@ -16,10 +16,26 @@ def row(sym, cur="HKD", fcur="CNY", **k):
 
 def test_hong_kong_rows():
     assert ws.normalize(row("HKEX:939"))[9] == 0, "위안으로 재무를 적는 본토 회사도 등락 계산에 든다"
-    assert ws.normalize(row("HKEX:5", fcur="USD"))[9] == 1 and ws.normalize(row("NYSE:TSM", "USD", "TWD"))[9] == 1
+    assert ws.normalize(row("HKEX:5", fcur="USD"))[9] == 0 and ws.normalize(row("NYSE:TSM", "USD", "TWD"))[9] == 1
     assert ws.normalize(row("HKEX:80700", "CNY")) is None and ws.normalize(row("HKEX:8069"))[0] == "HKEX:8069", "위안 창구만 뺀다(창업판 네 자리는 남긴다)"
     assert wp.lookup_ticker("HKEX:700") == "0700.HK" and wp.lookup_ticker("HKEX:9988") == "9988.HK" and wp.lookup_ticker("HKEX:X1") == ""
     assert set(wp.CURRENCY) == set(ws.MARKETS) and ws.session_times("HK", "2026-12-30") and not ws.session_times("HK", "2026-12-25")
+
+
+def test_the_yuan_counter_does_not_push_out_the_real_stock(monkeypatch):
+    """2026-12-31 VM 실측 — 차이나모바일·알리바바·CNOOC 가 등락 가중에서 빠져 있었다. 위안 창구(80941)가 같은 회사의 대표로 뽑힌 뒤 버려졌다."""
+    from bot import tv_scanner as tv
+    x = lambda s, d, p=False: {**row(s), "description": d, "is_primary": p}                                      # noqa: E731
+    raw = [x("HKEX:89988", "Alibaba Group Holding Limited", True), x("HKEX:9988", "Alibaba Group Holding Limited"), x("HKEX:80941", "China Mobile Limited"),
+           x("HKEX:941", "China Mobile Limited"), x("HKEX:700", "Tencent Holdings Ltd", True), x("HKEX:80700", "Tencent Holdings Ltd")]
+    assert {r[0]: r[9] for r in ws._rows(tv, "HK", raw)} == {"HKEX:9988": 0, "HKEX:941": 0, "HKEX:700": 0}
+    b = [x("SSE:900901", "Shanghai INESA Class B", True), x("SSE:600602", "Shanghai INESA Class A")]
+    assert {r[0]: r[9] for r in ws._rows(tv, "CN_A", b)} == {"SSE:600602": 0}
+    # 잘못 표시된 날이 주 앞에 있어도 그 주 지도는 마지막으로 받은 날의 표시를 쓴다
+    day = lambda fx: {"rows": [["HKEX:941", "CM", "T", "I", 1.0, 1e9, 1e12, 1e9, 80.0, fx]], "labels": {}}      # noqa: E731
+    got = {"2026-12-28": day(1), "2026-12-29": day(0)}
+    monkeypatch.setattr(ws, "load_snapshot", lambda m, d: got.get(d))
+    assert ws.week_stocks("HK", date(2026, 12, 28))["stocks"]["941"]["fx"] == 0
 
 
 def test_europe_is_not_america(monkeypatch):

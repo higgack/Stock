@@ -388,10 +388,11 @@ def _num(v) -> float | None:
 def _rows(tv, market: str, raw: list[dict]) -> list[list]:
     """원천의 행 → 저장 행. 같은 회사의 다른 주식과, 미국에서는 주 상장이 다른 나라인 회사(TSMC · 셸)를 거래대금에만 넣고 등락 가중에선 뺀다(fx=1).
     셸처럼 달러로 결산하는 회사는 통화만 봐서는 걸러지지 않는다. 홍콩·중국은 알리바바·공상은행이 그 시장의 큰 축이라 넣는다."""
-    two = tv.twins(raw) if market in tv.ALL_LISTED else set()
+    kept = [(x, r) for x in raw if (r := normalize(x))]         # 버릴 줄(위안 창구·B주)을 먼저 뺀다 — 안 그러면 그 줄이 대표로 뽑히고 진짜 주식이 빠진다
+    two = tv.twins([x for x, _r in kept]) if market in tv.ALL_LISTED else set()
     if market == "US":
         two |= {str(x.get("symbol")) for x in raw if x.get("is_primary") is False}
-    rows = [r for r in (normalize(x) for x in raw) if r]
+    rows = [r for _x, r in kept]
     for r in rows:
         if r[0] in two:
             r[ROW.index("fx")] = 1
@@ -412,10 +413,8 @@ def normalize(row: dict) -> list | None:
     cur, fcur = row.get("currency"), row.get("fundamental_currency_code")
     # 시총이 거래 통화가 아닌 통화로 올 수 있다(재무제표 통화 ≠ 거래 통화, #139) — 그런 종목은
     # 시총 가중에서 뺀다(거래대금·종목 수엔 남는다). 통화 열을 원천이 안 주면 판정하지 않는다.
-    # 홍콩은 본토 회사 다수가 재무를 위안으로 적는다 — 그걸 빼면 큰 은행·보험이 통째로 빠진다. 홍콩달러와 위안은 10% 안팎이라
-    # 시총이 위안으로 왔더라도 비중만 조금 어긋나고 등락률은 그대로다 → 빼지 않는다. 달러로 결산하는 곳(HSBC)은 시총이 달러로 왔으면
-    # 8분의 1로 잡히므로 뺀다 — 어느 돈인지는 `--probe HK` 가 HSBC 의 시총÷종가로 보여 준다(약 170억 주면 홍콩달러이니 그때 넣는다).
-    fx = 1 if (cur and fcur and str(cur) != str(fcur) and (cur, fcur) != ("HKD", "CNY")) else 0
+    # 홍콩은 본토 회사가 위안, HSBC 가 달러로 결산하지만 시총은 홍콩달러로 온다(2026-12-31 VM 실측: HSBC 시총÷종가 = 168억 주) → 빼지 않는다.
+    fx = 1 if (cur and fcur and str(cur) != str(fcur) and (cur, fcur) not in (("HKD", "CNY"), ("HKD", "USD"))) else 0
     name = row.get("description") or row.get("name") or sym
     return [sym, str(name), row.get("sector") or None, row.get("industry") or None,
             chg, val, cap, avg, close, fx]
@@ -1194,7 +1193,7 @@ def week_stocks(market: str, monday: _date) -> dict:
             it["chg"][i], it["val"][i], it["caps"][i] = chg, val, cap
             if cap:
                 it["cap"] = cap          # 화면의 '시총' = 그 주 마지막으로 받은 날 값
-            it["name"], it["sector"], it["industry"] = name, sec, ind
+            it["name"], it["sector"], it["industry"], it["fx"] = name, sec, ind, fx
         mval.append(tot)
     labels = {"sec": {}, "ind": {}}
     for x in days:
