@@ -13,4 +13,4 @@ Nice=10
 ExecStart=/home/higgack/stock/.venv/bin/python -m bot.industry --sync
 StandardOutput=journal
 StandardError=journal
-TimeoutStartSec=10800
+TimeoutStartSec=12600

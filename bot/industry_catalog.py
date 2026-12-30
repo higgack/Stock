@@ -61,13 +61,19 @@ def side(code: str) -> tuple[str, str]:
 
 
 def industries() -> tuple[Industry, ...]:
+    from bot.industry_agri import AGRI
     from bot.industry_auto import AUTO
     from bot.industry_bio import BIO
     from bot.industry_build import BUILD
+    from bot.industry_cell import CELL
+    from bot.industry_chip import CHIP
     from bot.industry_cos import COSM
     from bot.industry_def import DEF
+    from bot.industry_energy import ENERGY
+    from bot.industry_env import ENV
     from bot.industry_fin import FIN
     from bot.industry_food import FOOD
+    from bot.industry_logi import LOGI
     from bot.industry_med import MED
     from bot.industry_metal import METAL
     from bot.industry_net import NETCO
@@ -79,12 +85,13 @@ def industries() -> tuple[Industry, ...]:
     from bot.industry_ship import SHIP
     from bot.industry_shop import SHOP
     from bot.industry_wear import WEAR
-    return (SEMI, PARTSCO, NETCO, AUTO, SHIP, DEF, POWER, BIO, MED, FIN, BUILD, METAL, PETRO, COSM, FOOD, WEAR, SHOP, PLAY)
+    return (SEMI, CHIP, PARTSCO, NETCO, AUTO, CELL, SHIP, LOGI, DEF, POWER, ENERGY, BIO, MED, FIN, BUILD, METAL, PETRO, ENV, COSM, FOOD, AGRI, WEAR, SHOP, PLAY)
 
 
 # 미국에 상장했지만 다른 나라 회사 — 코드에 나라 표시가 없어 화면이 '미국' 으로 적는다
 HOME = {"CPNG": "한국", "SPOT": "스웨덴", "CRH": "아일랜드", "ONON": "스위스", "SHOP": "캐나다", "AS": "핀란드", "MELI": "우루과이", "CCJ": "캐나다", "ASML": "네덜란드", "CAMT": "이스라엘", "NVMI": "이스라엘", "ZIM": "이스라엘", "FRO": "노르웨이", "FLNG": "노르웨이", "NVO": "덴마크", "AZN": "영국", "GSK": "영국", "NVS": "스위스", "SNY": "프랑스", "ONC": "스위스", "TEVA": "이스라엘", "INMD": "이스라엘", "MBLY": "이스라엘",
-        "PHG": "네덜란드", "NXPI": "네덜란드", "ALC": "스위스", "UL": "영국", "STLA": "네덜란드"}
+        "PHG": "네덜란드", "NXPI": "네덜란드", "ALC": "스위스", "UL": "영국", "STLA": "네덜란드",
+        "SHEL": "영국", "BP": "영국", "TTE": "프랑스", "SQM": "칠레", "LAC": "캐나다", "ARM": "영국", "TSEM": "이스라엘", "NTR": "캐나다", "ICL": "이스라엘", "CNI": "캐나다", "CP": "캐나다", "WCN": "캐나다"}
 SOON: tuple[str, ...] = ()     # 차례로 만든다(사용자 2026-12-26)
 
 

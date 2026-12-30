@@ -4748,16 +4748,16 @@ SIG_TONES: dict[str, tuple[str, str]] = {
 # 고칠 것**(회귀가 기준마다 그 문구가 실제로 발화하는 픽스처를 갖는지 잰다).
 SIG_CRITERIA: dict[str, str] = {
     SIG_GOOD: ("손익(연간 매출+20%/영업익+30%·흑자전환) · 잠정실적 영업익 "
-               "전년동기 +30%/흑자전환 · 계약 매출10% · 시설 자기자본15% · "
+               "전년동기 +30%/흑자전환 · 계약 매출10% · "
                "소각/자사주 발행주식3% · 신규 5% 대량보유 · 배당 시가배당률3% · "
                "무상증자 1주당 0.5주↑ · 공개매수 대상 · 관리종목 해제 · "
                "물적분할 철회 · 회생절차 종결"),
-    SIG_BAD: ("잠정실적 영업익 전년동기 −30%/적자전환 · 유상증자 시총5% · "
+    SIG_BAD: ("손익(연간 매출−20%/영업익−30%·적자전환) · 공급계약 해지 매출10% · 잠정실적 영업익 전년동기 −30%/적자전환 · 유상증자 시총5% · "
               "CB/BW 잠재희석(주식총수 또는 시총 5%) · 감사의견 비적정 · "
               "횡령/배임 · 회생/부도/해산/파산 · 상장폐지 · 관리종목 · 물적분할 · "
               "무상감자 · 매매거래정지(병합·분할·합병·감자·중요내용 등 기계적 정지 "
               "제외) · 불성실공시법인 (풍문·조회공시 제목은 사건이 아니라 제외)"),
-    SIG_WATCH: ("활동주의(경영참가 목적 보유·주주제안·주총 소집허가) · 최대주주 "
+    SIG_WATCH: ("시설 자기자본15% · 매출과 이익이 반대로 간 손익 · 활동주의(경영참가 목적 보유·주주제안·주총 소집허가) · 최대주주 "
                 "변경 · 공개매수(사는 쪽) · 제3자배정 유상증자 · EB 발행 · "
                 "전환/행사/교환가액 조정 · 유상감자·방식 미확인 감자 · 주식병합 · "
                 "시장경보(투자경고·위험) 정지 — 방향이 내용에 달려 원문 확인"),
@@ -4834,13 +4834,15 @@ def significance_info(item: dict, shares_outstanding: float | None = None,
 
     사용자 기준(2026-06-12~07-05):
     1. 손익구조 변동 — 매출액 +20%↑ OR 영업이익 +30%↑ OR 영업이익
-       흑자전환 (사용자 2026-06-12 — Or 기준·**증가만**·적자전환 제외,
-       detail 필요) → 호재
-    2. 단일판매·공급계약 매출액대비 10%↑ → 호재
+       흑자전환 (사용자 2026-06-12 — Or 기준, detail 필요) → 호재.
+       매출액 −20%↓ · 영업이익 −30%↓ · 적자전환 → 악재, 둘이 반대면
+       판단 (사용자 2026-12-30)
+    2. 단일판매·공급계약 매출액대비 10%↑ → 호재, 그 해지 → 악재
     3. 주식소각 발행주식 3%↑ (detail 의 '발행주식의 X%' 우선, 없으면
        소각주식수÷shares) → 호재
     4. 자기주식취득결정 발행주식 3%↑ (shares 필요) → 호재
-    5. 신규시설투자 자기자본대비 15%↑ (사용자 2026-06-13 20→15) → 호재
+    5. 신규시설투자 자기자본대비 15%↑ (사용자 2026-06-13 20→15) → 판단
+       (2026-12-30 — 증자·빚으로 대는 투자도 많다)
     6. 지분공시(대량보유) 신규 5%↑ (직전<5%≤현재) → 호재
     7. 상장폐지 관련(제목 또는 파싱된 제목/사건 라인) → 악재
        7b. 관리종목 지정우려/지정 → 악재, 지정 **해제** → 호재
@@ -4950,8 +4952,7 @@ def significance_info(item: dict, shares_outstanding: float | None = None,
                 and ("경영참가" in s or "경영권" in s) and "없" not in s):
             return "경영참가 목적 보유", SIG_WATCH
     # 1 — 손익구조 변동(연간): 매출액 +20%↑ OR 영업이익 +30%↑ OR 흑자전환.
-    # **증가만**(사용자 2026-06-12 3차 '손익 30%는 + 일때만') · 적자전환 제외
-    # (2차). detail 미파싱이면 미발화(⚠️ 대기).
+    # 2026-06-12 엔 증가만 봤고, 2026-12-30 부터 감소·적자전환도 본다(사용자가 추천안을 받아 바꿈). detail 미파싱이면 미발화(⚠️ 대기).
     if "매출액또는손익구조" in rn:
         def _line_pct(prefix: str) -> float | None:
             for s in lines:
@@ -4966,12 +4967,20 @@ def significance_info(item: dict, shares_outstanding: float | None = None,
             return None
         sp = _line_pct("매출액:")
         op = _line_pct("영업이익:")
-        if sp is not None and sp >= 20.0:
-            return f"매출액 {sp:+.1f}%", SIG_GOOD
-        if op is not None and op >= 30.0:
-            return f"영업이익 {op:+.1f}%", SIG_GOOD
-        if any(s.startswith("영업이익:") and "흑자전환" in s for s in lines):
-            return "영업이익 흑자전환", SIG_GOOD
+        turn = next((w for s in lines if s.startswith("영업이익:")
+                     for w in ("흑자전환", "적자전환") if w in s), "")
+        ups = ([f"매출액 {sp:+.1f}%"] if sp is not None and sp >= 20.0 else [])
+        dns = ([f"매출액 {sp:+.1f}%"] if sp is not None and sp <= -20.0 else [])
+        if turn:                           # 부호가 바뀐 해의 증감률은 뜻이 없다
+            (ups if turn == "흑자전환" else dns).append(f"영업이익 {turn}")
+        elif op is not None and op >= 30.0:
+            ups.append(f"영업이익 {op:+.1f}%")
+        elif op is not None and op <= -30.0:
+            dns.append(f"영업이익 {op:+.1f}%")
+        if ups and dns:
+            return " · ".join(ups + dns), SIG_WATCH
+        if ups or dns:
+            return (ups or dns)[0], SIG_GOOD if ups else SIG_BAD
     # 11 — 잠정실적(분기·월간 공정공시) 영업이익 전년동기 ±30% · 흑자/적자
     # 전환. 연간 손익구조(규칙 1)와 달리 **양방향** — 시장이 실제로 반응하는
     # 쪽은 이 공시다(연간 공시는 감사 뒤라 늦다). 적자 구간의 증감률은
@@ -5010,6 +5019,10 @@ def significance_info(item: dict, shares_outstanding: float | None = None,
     # 2
     if "공급계약" in rn or "단일판매" in rn:
         p = _sig_pct(detail, r"매출액\s*대비")
+        if "해지" in n:                    # 해지는 같은 양식이라 비율만 보면 호재로 읽힌다(사용자 2026-12-30)
+            if "유동성" in n or p is not None and p < 10.0:
+                return None                # 유동성공급(LP) 계약이거나 작은 계약
+            return (f"매출대비 {p:g}% 계약 해지" if p is not None else "공급계약 해지"), SIG_BAD
         if p is not None and p >= 10.0:
             return f"매출대비 {p:g}% 계약", SIG_GOOD
     # 3 — 소각도 발행주식 3%↑만 (신도기연 1.21% 류 미발화, 2026-06-12)
@@ -5051,7 +5064,7 @@ def significance_info(item: dict, shares_outstanding: float | None = None,
     if "신규시설투자" in rn or "투자결정" in rn:
         p = _sig_pct(detail, r"자기자본\s*대비")
         if p is not None and p >= 15.0:
-            return f"자기자본대비 {p:g}% 투자", SIG_GOOD
+            return f"자기자본대비 {p:g}% 투자", SIG_WATCH
     # 8 — 유상증자 시총대비 5%↑ (유무상증자 포함, 무상은 자금 0 이라 자연
     # 미발화). 방식은 원문 '구분:' 줄 괄호 — 제3자배정은 대상(전략적 투자자
     # 인가)·가격에 따라 시장 반응이 갈려 판단으로 둔다.

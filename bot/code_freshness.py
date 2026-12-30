@@ -121,7 +121,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 # `SCAN_EXCLUDED` 는 스캔이 읽는 목록이 아니라 대조 회귀가 정규식의 기대 집합에서 그 갈래를 빼는
 # 데 쓰는 목록이다 — 사유와 한 자리에 둬 두 목록이 갈라지지 않게 한다(#38). 그 둘만 바뀐
 # 배포에서 대시보드 재시작이 실패하면 이 배너는 못 잡는다(못 보는 축, #274).
-_SCAN_FLAT = ("bot", "bot/scripts", "trade")       # 그 디렉터리 바로 아래만
+_SCAN_FLAT = ("bot", "bot/scripts", "trade", "trade/scripts")       # 그 디렉터리 바로 아래만
 _SCAN_TREE = ("TradingAgents/tradingagents",)      # 하위까지
 SCAN_EXCLUDED = ("trade/data/", "bot/screener_themes/")
 

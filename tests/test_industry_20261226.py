@@ -218,7 +218,7 @@ def test_financials_are_compared_by_net_income(tmp_path, monkeypatch):
 
 def test_the_industries_are_split_over_tuesday_to_friday(tmp_path, monkeypatch):
     days = [ind.scan_day(c) for c in ind.ALL.values()]
-    assert set(days) == {1, 2, 3, 4} and days.count(1) == days.count(4) == 4       # 화~금, 공급망 트래커가 있는 화·금은 적은 쪽
+    assert set(days) == {1, 2, 3, 4} and days.count(1) == days.count(4) == min(days.count(x) for x in (1, 2, 3, 4))       # 화~금, 공급망 트래커가 있는 화·금은 적은 쪽
     assert set(days) == set(ind.SCAN_DAYS) and max(days.count(x) for x in ind.SCAN_DAYS) <= ind.MAX_RUN
     ran = []
     for k, c in ind.ALL.items():
@@ -230,19 +230,21 @@ def test_the_industries_are_split_over_tuesday_to_friday(tmp_path, monkeypatch):
             cm._meta(con, "at", now.isoformat())
             con.close()
         monkeypatch.setattr(c, "sync", go)
+    monkeypatch.setattr(ind, "fill", lambda **k: 0)                                    # 매출 채우기는 따로 잰다
     kw = {"out": lambda s: None, "items": []}
     sun = SAT + timedelta(days=1)
     assert ind.sync(now=sun, **kw) == ind.MAX_RUN < len(ind.ALL)                      # 처음엔 모두 밀려 있어도 상한까지만
     for i in (1, 2):
         ind.sync(now=sun + timedelta(days=i), **kw)
     ind.sync(now=sun + timedelta(days=3), **kw)
-    assert len(set(ran[:15])) == 15 and set(ran) == set(ind.ALL)                      # 남은 것은 다음 날들에 — 안 한 산업이 먼저다
+    n = 3 * ind.MAX_RUN
+    assert len(set(ran[:n])) == n and set(ran) == set(ind.ALL)                      # 남은 것은 다음 날들에 — 안 한 산업이 먼저다
     ran.clear()
     ind.sync(now=WED, **kw)
     assert set(ran) == {k for k, c in ind.ALL.items() if ind.scan_day(c) == 2}
     from pathlib import Path
     assert "OnCalendar=Tue..Fri *-*-* 13:30:00" in Path("deploy/industry.timer").read_text(encoding="utf-8")
-    assert ind.MAX_RUN * 1500 < int(re.search(r"TimeoutStartSec=(\d+)", Path("deploy/industry.service").read_text(encoding="utf-8"))[1])
+    assert ind.MAX_RUN * 1500 + ind.FILL_SEC < int(re.search(r"TimeoutStartSec=(\d+)", Path("deploy/industry.service").read_text(encoding="utf-8"))[1])
 
 
 def test_it_researches_on_wednesday_or_when_overdue(petro, monkeypatch):
