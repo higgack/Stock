@@ -979,8 +979,9 @@ def _news_chunk(ex: dict, new: list[dict], meter: Meter) -> tuple[list[dict], st
                         for i, it in enumerate(new))
     prompt = f"""아래 기사들에서 **{ex['name']}** 본인이 한 말(직접 인용·인터뷰·기고문)만 골라 정리하세요.
 이 사람: {ex['role']}. {ex['identity']}
-규칙: 1) 기자·다른 사람의 해석, 그의 보유 공시를 풀이한 말은 제외. 2) 기사에 적힌 것만 — 짐작 금지. 3) 옛 발언을 다시 소개한
-기사면 said 에 그 발언의 날짜를 적고, 모르면 "옛 발언" 이라고 적을 것. 4) 시장·투자와 무관한 말은 제외.
+규칙: 1) 기자·다른 사람의 해석, 그의 보유 공시를 풀이한 말은 제외. 2) 기사에 적힌 것만 — 짐작 금지. 3) said 는 **말한 날**이지 기사
+날짜가 아닙니다. 기사에 말한 날·자리가 나오면 그 날짜, 옛 발언(지난 국정감사·회의·결정문·인터뷰 등)을 다시 소개한 것인데 날짜를 모르면 "옛 발언",
+언제 한 말인지 기사로 알 수 없으면 빈칸. 4) 시장·투자와 무관한 말은 제외.
 출력은 JSON 하나: {{"points": [{{"i": 기사번호, "said": "YYYY-MM-DD 또는 빈칸 또는 옛 발언", "kind": "{'|'.join(KINDS)}",
  "asset": "대상", "text": "한국어 1~2문장", "quote": "원문 한 구절"}}]}} (최대 40개, 없으면 빈 목록)
 
@@ -1005,7 +1006,7 @@ def _news_chunk(ex: dict, new: list[dict], meter: Meter) -> tuple[list[dict], st
         if (said and not d) or (d and d > it["date"]):
             continue                                           # 날짜를 모르는 옛 발언은 '최근 뷰' 의 근거가 못 된다
         for q in parse_points({"points": [p]}):
-            out.append(dict(q, date=d or it["date"], src=it.get("src") or "뉴스", source=it["source"] or "뉴스", title=it["title"],
+            out.append(dict(q, date=d or it["date"], undated=not d, src=it.get("src") or "뉴스", source=it["source"] or "뉴스", title=it["title"],
                             url=it.get("link", it["url"])))
     return out, ""
 
@@ -1222,7 +1223,7 @@ def add_evidence(st: dict, rows: list[dict], today: _date) -> int:
         if r.get("src") == "웹" and r.get("url") in old_urls:
             continue
         e = {k: r.get(k) for k in ("date", "src", "source", "title", "url", "t", "kind", "asset", "text", "quote")}
-        for k in ("unopened", "date_approx"):
+        for k in ("unopened", "date_approx", "undated"):
             if r.get(k):
                 e[k] = True
         e["id"] = ev_id(e)
@@ -1307,7 +1308,7 @@ def third_lines(st: dict, today: _date) -> list[dict]:
 
 
 def ev_line(e: dict) -> str:
-    bits = [e["date"] + ("경" if e.get("date_approx") else ""), e["src"], e.get("source") or "", e.get("kind") or ""]
+    bits = [e["date"] + ("경" if e.get("date_approx") else " 기사(말한 날 모름)" if e.get("undated") else ""), e["src"], e.get("source") or "", e.get("kind") or ""]
     q = f' (원문: "{e["quote"]}")' if e.get("quote") else ""
     a = f"[{e['asset']}] " if e.get("asset") else ""
     return f"- {' · '.join(b for b in bits if b)}: {a}{e['text']}{q}"
@@ -1372,7 +1373,7 @@ SECTIONS = (("market", "🔭 지금 시장을 어떻게 보나"), ("position", "
 VIEWS = ("확대", "보유", "축소", "회피", "숏", "관망")
 POLICY_SECTIONS = {"market": "🔭 지금 경제를 어떻게 보나", "position": "🏦 정책 — 금리·물가·환율·금융안정", "outlook": "🗓️ 앞으로의 정책 경로",
                    "action": "🧭 투자자는 어떻게 읽어야 하나(AI 해석)", "triggers": "🔄 정책이 바뀔 조건", "logic": "🧠 지금의 페르소나 — 이 사람이 판단하는 방식"}
-POLICY_VIEWS = ("인상", "인하", "동결", "경계", "양호", "관망")
+POLICY_VIEWS = ("인상", "인하", "동결", "경계", "양호", "찬성", "반대", "관망")
 
 
 def stances(ex: dict) -> dict[int, str]:
@@ -1429,7 +1430,8 @@ def view_prompt(ex: dict, st: dict, today: _date, market: list[str]) -> str:
 2) 출처 표기·번호·링크를 글에 넣지 말 것. 다만 그가 실제로 한 말과 당신이 이어 붙인 해석은 문장으로 구분되게 쓸 것
    ("~라고 말합니다" / "~로 읽힙니다").
 3) 자료에 없는 숫자·종목·포지션을 만들지 말 것. 자료가 얇은 칸은 짧게 쓰고, 모르는 것은 gaps 에.
-4) 발언이 서로 다르면 더 최근 말이 현재 뷰입니다. 지금 시장 숫자·정책과 전혀 다른 시기를 말하는 줄은 옛 대담이 다시 올라온 것이니 쓰지 말 것. 말이 바뀐 흐름과 지난 정리와 달라진 점은 changes 에.
+4) 발언이 서로 다르면 더 최근 말이 현재 뷰입니다. 지금 시장 숫자·정책과 전혀 다른 시기를 말하는 줄은 옛 대담이 다시 올라온 것이니 쓰지 말 것.
+   "말한 날 모름" 인 줄은 앞서 한 말을 기사가 다시 옮긴 것일 수 있으니, 새 발언이나 태도 변화의 근거로 쓰지 말고 headline 에도 올리지 말 것. 말이 바뀐 흐름과 지난 정리와 달라진 점은 changes 에.
 5) 발언 뒤 시장이 크게 움직였으면 그 점을 감안해 지금 시점에서 어떻게 읽어야 하는지 쓸 것.
 6) logic 은 이 사람의 **페르소나**입니다. 질문란이 이 글을 읽고 그처럼 생각해 답하므로, 처음 보는 종목·상황을 줘도 그의 판단을 따라 할 수
    있게 쓸 것: 무엇을 먼저 보고 어떤 순서로 판단하나 · 싸다/비싸다를 가르는 잣대 · 사고 나누고 자르는 습관과 비중 감각 · 절대 하지 않는 것 ·
@@ -1624,14 +1626,19 @@ def settle_dates(st: dict) -> int:
     return len(moved)
 
 
+AGAIN_DAYS = 7                     # 이보다 앞서 한 말이면 말한 날로 옮긴다
+
+
 def check_era(ex: dict, st: dict, today: _date, market: list[str], meter: Meter) -> str:
     """옛 대담을 최근에 다시 올린 영상·늦게 저장한 자료의 말을 가려낸다 → 한 일. 아직 안 본 줄만 한 번 묻는다.
 
     게시일·저장일로는 알 수 없다(2026-12-24 실측: 드러켄밀러의 몇 해 전 말 '1880년대 이래…파산이 없다' 가 이번 달 뷰로 실렸다).
     옛말로 판정된 줄은 지우지 않고 **말한 시기로 날짜를 옮긴다** — 그러면 '최근' 창에서 저절로 빠진다."""
     lo = (today - timedelta(days=SPARSE_DAYS)).isoformat()
-    todo = sorted((e for e in st["evidence"] if e["date"] >= lo and not e.get("era")), key=lambda e: (str(e.get("title")), str(e.get("url"))))
-    moved, bad = [], ""
+    # 정책 결정자의 기사는 판정을 넓힌 뒤(era 2) 한 번 더 본다 — 10월 국정감사 답변이 12월 말 새 발언으로 실렸다(2026-12-31)
+    todo = sorted((e for e in st["evidence"] if e["date"] >= lo and (not e.get("era") or ex.get("policy") and e["era"] != 2 and e["src"] not in ("유튜브", "해설"))), key=lambda e: (str(e.get("title")), str(e.get("url"))))
+    moved, again, bad = [], [], ""
+    said = [f"- {e['date']} · {clean(e.get('title'), 50)}: {clean(e['text'], 90)}" for e in st["evidence"] if e["src"] == "유튜브" and e["date"] >= lo][:120] if ex.get("policy") else []
     for k in range(0, len(todo), ERA_CHUNK):
         part, lines, head = todo[k:k + ERA_CHUNK], [], None
         for i, e in enumerate(part):
@@ -1642,14 +1649,15 @@ def check_era(ex: dict, st: dict, today: _date, market: list[str], meter: Meter)
             lines.append(f"[{i}] {e['text']}" + (f' (원문: "{e["quote"]}")' if e.get("quote") else ""))
         txt, why = ask_json(f"""오늘은 {today.isoformat()} 입니다. 아래는 {ex['name']}({ex['role']})의 말을 최근에 게시·저장된 자료에서 옮긴 것입니다.
 옛 대담을 최근에 다시 올린 영상이나 옛 글이 섞여 있을 수 있습니다. **몇 달~몇 해 전에 한 말** 인 줄만 골라 주세요.
+게시일보다 앞선 자리(국정감사·지난 회의·기자간담회·결정문·인터뷰)에서 한 말을 최근 기사가 다시 옮긴 줄도 고르고, 알면 when 을 날짜까지 쓰세요.
 판단 근거로 쓸 것: 당신이 아는 과거의 공개 대담과 같은 말 · 말 속의 사건·인물·정책·금리·지수·가격이 지금과 다른 시기의 것.
 같은 자료(###)의 다른 줄들도 함께 보고 판단할 것. 시기를 특정할 근거가 없으면 고르지 말 것 — 최근 말일 수 있고, 당신이 모르는 최근 사건도 있습니다.
 오래된 원칙을 지금 다시 말한 것, 과거를 회상한 것은 옛말이 아닙니다.
-출력은 JSON 하나: {{"old": [{{"i": 번호, "when": "YYYY 또는 YYYY-MM", "why": "근거 한 구절"}}]}} (없으면 빈 목록)
+출력은 JSON 하나: {{"old": [{{"i": 번호, "when": "YYYY · YYYY-MM · YYYY-MM-DD", "why": "근거 한 구절"}}]}} (없으면 빈 목록)
 
 ## 지금 시장 숫자
 {chr(10).join(market) or '(받지 못함)'}
-
+{chr(10).join(['', '## 본인이 공식 자리에서 한 말(날짜 확인됨 — 같은 말이 뒤 날짜 기사에 있으면 이 날의 말입니다)', *said]) if said else ''}
 ## 줄
 {chr(10).join(lines)}""", lambda o: isinstance(o.get("old"), list), label="말한 시기", model=MODEL_THINK if ex.get("official") else MODEL_READ, meter=meter, thinking=4096)
         obj = parse_json(txt) if txt else None
@@ -1657,14 +1665,21 @@ def check_era(ex: dict, st: dict, today: _date, market: list[str], meter: Meter)
             bad = why or "형식 오류"
             continue
         for e in part:
-            e["era"] = 1
+            e["era"] = 2
         for x in obj["old"]:
             try:
                 i = int(x.get("i"))
-                end = _when_end(x.get("when"))
+                day = iso_day(x.get("when"))
+                end = _date.fromisoformat(day) if day else _when_end(x.get("when"))
             except (AttributeError, TypeError, ValueError):
                 continue
-            if not 0 <= i < len(part) or not end or end.isoformat() >= lo or not clean(x.get("why"), 80):
+            if not 0 <= i < len(part) or not end or not clean(x.get("why"), 80):
+                continue
+            if end.isoformat() >= lo:                          # 창 안의 앞선 말 — 버리지 않고 말한 날로만 옮긴다
+                if (_date.fromisoformat(part[i]["date"]) - end).days >= AGAIN_DAYS:
+                    part[i].update(posted=part[i].get("posted") or part[i]["date"], date=end.isoformat(), era_why=clean(x["why"], 160))
+                    part[i].pop("undated", None)
+                    again.append(part[i])
                 continue
             part[i].update(posted=part[i]["date"], date=end.isoformat(), old_why=clean(x["why"], 160))
             moved.append(part[i])
@@ -1680,8 +1695,10 @@ def check_era(ex: dict, st: dict, today: _date, market: list[str], meter: Meter)
             st["videos"][vid]["date"] = max(e["date"] for e in rows)
     st["evidence"].sort(key=lambda e: e["date"], reverse=True)
     out = []
-    if moved and st["views"]:
+    if (moved or again) and st["views"]:
         st["views"][-1]["tainted"] = True
+    if again:
+        out.append(f"기사가 다시 옮긴 앞선 말 {len(again)}줄은 말한 날로 옮겼습니다: " + " / ".join(f"{clean(e['text'], 40)}({e['posted'][5:]} 기사 → {e['date']})" for e in again[:5]))
     if moved:
         by = {}
         for e in moved:
@@ -1874,7 +1891,7 @@ def update_expert(ex: dict, now: datetime | None = None) -> dict:
     if era:
         run["notes"].insert(0, era)
     market: list[str] = []
-    if any(not e.get("era") for e in st["evidence"]):
+    if ex.get("policy") or any(not e.get("era") for e in st["evidence"]):
         market = step("시장 숫자", lambda: market_lines(today), [])
         era = step("말한 시기 대조", lambda: check_era(ex, st, today, market, meter), "")
         if era:
@@ -2051,6 +2068,20 @@ def show(only: str | None = None, out=print) -> int:
     return 0
 
 
+def find(word: str, only: str | None = None, out=print) -> int:
+    """이 낱말이 든 근거 줄 — 언제 한 말로 세고 있고 어느 글에서 왔는지(읽기 전용, AI 0)."""
+    n = 0
+    for ex in EXPERTS:
+        if only and ex["key"] != only:
+            continue
+        for e in load(ex["key"])["evidence"]:
+            if word in f"{e['text']} {e.get('quote')} {e.get('title')}":
+                n += 1
+                out(f"{ex['name']} {ev_line(e)}\n    글: {e.get('title')} · {e.get('url')}" + (f"\n    게시 {e['posted']} → 옮김: {e.get('old_why') or e.get('era_why') or '방송일·검색으로 확인'}" if e.get("posted") else ""))
+    out(f"'{word}' {n}줄")
+    return 0
+
+
 def probe(out=print) -> int:
     """원천이 지금 답하는지만 잰다 — AI 호출 0, 저장 0."""
     from bot.genai_factory import llm_ready
@@ -2087,6 +2118,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--check", action="store_true", help="저장 상태(읽기 전용)")
     ap.add_argument("--show", action="store_true", help="현재 정리와 최근 질문·답 전문을 글로(점검용, AI 0)")
     ap.add_argument("--probe", action="store_true", help="원천 응답만 확인(AI 호출 0)")
+    ap.add_argument("--find", metavar="낱말", help="이 낱말이 든 근거 줄과 출처(AI 0)")
     ap.add_argument("--no-push", action="store_true", help="텔레그램 없이 정리")
     ap.add_argument("--only", choices=[x["key"] for x in EXPERTS])
     a = ap.parse_args(argv)
@@ -2094,6 +2126,8 @@ def main(argv: list[str] | None = None) -> int:
         return check()
     if a.show:
         return show(a.only)
+    if a.find:
+        return find(a.find, a.only)
     if a.probe:
         return probe()
     from bot import feed_health

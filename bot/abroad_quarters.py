@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
+from contextlib import contextmanager
 from datetime import date
 
 log = logging.getLogger("bot.abroad_quarters")
@@ -22,6 +24,20 @@ Row = tuple            # (이름표, 매출 또는 순이익, 영업이익, 통�
 # 홍콩 손익계산서의 줄 이름 — 일반 회사의 매출은 '营运收入', 보험·은행은 '经营收入总额'
 HK = {"营运收入": "rev", "经营收入总额": "rev", "经营溢利": "op", "股东应占溢利": "ni"}
 CN = {"TOTAL_OPERATE_INCOME": "rev", "OPERATE_PROFIT": "op", "PARENT_NETPROFIT": "ni"}
+_LOUD = threading.Lock()
+
+
+@contextmanager
+def loud():
+    """이 안에서는 yfinance 가 재무 표의 오류를 숨기지 않는다. 평소엔 요청 제한(429)도 빈 표로 돌려줘 '자료 없음' 과 구별되지 않는다
+    (2026-12-31 실측: 도요타·LVMH 가 '분기 매출 없음')."""
+    from yfinance.config import YfConfig
+    with _LOUD:
+        was, YfConfig.debug.hide_exceptions = YfConfig.debug.hide_exceptions, False
+        try:
+            yield
+        finally:
+            YfConfig.debug.hide_exceptions = was
 
 
 def _em(report: str, where: str, columns: str, n: int) -> list[dict]:
@@ -36,7 +52,8 @@ def _yh(tk: str):
     """(분기 손익표, 야후 요약 칸들)."""
     import yfinance as yf
     t = yf.Ticker(tk)
-    df = t.quarterly_income_stmt
+    with loud():
+        df = t.quarterly_income_stmt
     try:
         js = t._analysis._fetch(["financialData", "defaultKeyStatistics"])
         d = (((js or {}).get("quoteSummary") or {}).get("result") or [{}])[0]

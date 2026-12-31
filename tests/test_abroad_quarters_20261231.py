@@ -244,3 +244,20 @@ def test_the_delisted_fertiliser_company_is_gone():
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__]))
+
+
+@pytest.mark.parametrize("who", ["abroad", "report", "consumer"])
+def test_a_blocked_yahoo_is_not_an_empty_company(monkeypatch, who):
+    """2026-12-31 — 요청 제한이 빈 표로 와 도요타가 '분기 매출 없음' 이었다. 분기보고서 수집이면 그 회사를 30일 동안 다시 묻지 않는다."""
+    from yfinance.config import YfConfig
+    from yfinance.exceptions import YFRateLimitError
+    from yfinance.scrapers.fundamentals import Financials
+
+    def blocked(*_a, **_k):
+        raise YFRateLimitError()
+    monkeypatch.setattr(Financials, "_get_financials_time_series", blocked)
+    was = YfConfig.debug.hide_exceptions
+    from bot import consumer_growth, quarter_report
+    with pytest.raises(YFRateLimitError):
+        {"abroad": aq._yh, "report": quarter_report._yahoo, "consumer": consumer_growth.pull}[who]("7203.T")
+    assert YfConfig.debug.hide_exceptions is was
