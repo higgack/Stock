@@ -1151,7 +1151,11 @@ def universe(mk: str) -> dict[str, tuple[str, str, float | None, str]]:
     """{야후 표기: (이름, 업종, 시가총액, 그날)} — 이미 받아 둔 나라별 전 종목 표에서. 유럽은 정해 둔 대형주."""
     if mk == "EU":
         from bot.eu_universe import ALL
-        return {t: (n, ind, None, "") for t, (n, ind) in ALL.items()}
+        from bot import world_sectors as ws
+        d = next(iter(sorted(ws.stored_dates("EU"), reverse=True)), None)
+        snap = ws.load_snapshot("EU", d) if d else None              # 시가총액(유로) — 유럽 전 종목 표가 채워진 뒤부터 있다
+        cap = {str(x["sym"]).partition(":")[2]: x["cap"] for x in (dict(zip(ws.ROW, r)) for r in (snap or {}).get("rows") or [])}
+        return {t: (n, ind, cap.get(t), d if cap.get(t) else "") for t, (n, ind) in ALL.items()}
     if mk == "HK":
         from bot.bollinger_board import _universe
         u, _m = _universe("HK")
@@ -1428,6 +1432,7 @@ def sync_yahoo(con, *, now: datetime | None = None, get=_yahoo, unis=None, pause
     todo = []
     for mk in ("JP", "TW", "HK", "EU"):
         u = (unis or {}).get(mk) if unis is not None else universe(mk)
+        con.executemany("UPDATE co SET cap=?, cap_d=? WHERE id=? AND cap IS NULL", [(x[2], x[3], f"{mk}:{t}") for t, x in (u or {}).items() if x[2]])      # 숫자를 먼저 받고 시가총액이 나중에 온 회사
         big = sorted(((t, x) for t, x in (u or {}).items() if x[2] is None or x[2] >= FLOOR.get(mk, 0)), key=lambda x: -(x[1][2] or 0))[:TOP[mk]]
         for i, (t, x) in enumerate(big):
             r = con.execute("SELECT e, at, why FROM co WHERE id=?", (f"{mk}:{t}",)).fetchone()
