@@ -49,6 +49,7 @@ import logging
 import os
 import re
 import sys
+import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from pathlib import Path
@@ -60,6 +61,7 @@ from bot.archive import ARCHIVE_ROOT
 # 안에서만 지연 import 하면 배포 직후 첫 요청이 시각을 찍어 **감지하려던
 # 바로 그 상태에서 'fresh'** 라고 답한다(자기검토 2026-09-12 · #91b).
 from bot import code_freshness as _code_freshness  # noqa: F401
+from bot import table_sort
 from bot.dashboard import regenerate_index
 
 log = logging.getLogger("bot.dashboard_server")
@@ -186,6 +188,19 @@ def _pick_content_type(header_bytes: bytes):
                     .decode("latin-1", errors="replace").split(";", 1)[0]
                     .strip().lower())
     return None
+
+
+_BORN = time.time()
+
+
+def _older_than_process(since: str | None) -> bool:
+    if not since:
+        return False
+    try:
+        from email.utils import parsedate_to_datetime
+        return parsedate_to_datetime(since).timestamp() < _BORN
+    except (TypeError, ValueError):
+        return True
 
 
 def _patch_headers(header_bytes: bytes, *, content_length, add: dict) -> bytes:
@@ -1069,6 +1084,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         import time as _t
         _t0 = _t.time()
         try:
+            if self._is_page():
+                return self._with_sort()
             return self._do_GET_routed()
         finally:
             _ms = (_t.time() - _t0) * 1000.0
@@ -1084,6 +1101,27 @@ class DashboardHandler(SimpleHTTPRequestHandler):
                     log.info("api-timing %s %s %.0fms", _r, _tag, _ms)
             except Exception:                                  # noqa: BLE001
                 pass          # 계측이 응답을 막으면 안 된다
+
+    def _is_page(self) -> bool:
+        """그 자리에서 그리는 화면(/earnings·/lookup/… 등) — API·수출입 중계·파일이 아닌 경로."""
+        r = self.path.split("?", 1)[0]
+        if _TOKEN and r.startswith(f"/{_TOKEN}/"):
+            r = r[len(_TOKEN) + 1:]
+        return r.startswith("/lookup/") or ("." not in r and not r.endswith("/") and not r.startswith(("/api/", "/trade")))
+
+    def _with_sort(self) -> None:
+        """즉석 화면의 응답을 받아 표 정렬 스크립트를 붙여 내보낸다."""
+        orig, buf = self.wfile, _CapturingWFile()
+        self.wfile = buf
+        try:
+            self._do_GET_routed()
+        finally:
+            self.wfile = orig
+            head, body = buf.split()
+            if body and _pick_content_type(head) == "text/html":
+                body = table_sort.inject(body)
+                head = _patch_headers(head, content_length=len(body), add={})
+            orig.write(head + body)
 
     def _do_GET_routed(self):
         if not self._authorize():
@@ -1242,6 +1280,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
         없고 GET 과 Content-Length 불일치를 피하려 항상 pass-through(압축 안 함)."""
         if method == "HEAD" or "gzip" not in self.headers.get("Accept-Encoding", ""):
             return super().do_HEAD() if method == "HEAD" else super().do_GET()
+        # 스크립트를 붙이는 쪽(이 코드)이 바뀌면 파일이 그대로여도 다시 보내야 한다 — 브라우저가 들고 있는 옛 판에 "안 바뀜" 이라 답하지 않는다
+        if self.path.split("?", 1)[0].endswith((".html", "/")) and _older_than_process(self.headers.get("If-Modified-Since")):
+            del self.headers["If-Modified-Since"]
         orig = self.wfile
         buf = _CapturingWFile()
         self.wfile = buf
@@ -1251,6 +1292,9 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self.wfile = orig
         header_bytes, body = buf.split()
         mime = _pick_content_type(header_bytes)
+        if mime == "text/html" and body:
+            body = table_sort.inject(body)
+            header_bytes = _patch_headers(header_bytes, content_length=len(body), add={})
         gzippable = (mime is not None
                      and any(mime.startswith(p) for p in _GZIP_MIME_PREFIXES)
                      and len(body) >= _GZIP_MIN_BYTES)
@@ -2253,7 +2297,7 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             ).encode("utf-8")
             m = _re.search(rb"<body[^>]*>", body, _re.IGNORECASE)
             if m:
-                body = body[:m.end()] + _banner + body[m.end():]
+                body = table_sort.inject(body[:m.end()] + _banner + body[m.end():])
             # <body> 없는 응답(industry_panel.html 등 lazy 프래그먼트, #455)엔 배너
             # 주입 안 함 — prepend 하면 탭 콘텐츠 안에 nav 가 중복 표시됨(사용자
             # 2026-06-16 '연결 대시보드 두번'). 풀페이지(<body> 보유)만 배너 1회.

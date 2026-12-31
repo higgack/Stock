@@ -134,7 +134,8 @@ trn|그 밖의 칩|전력용 트랜지스터|854129|ana
 
 PLANTS = (
     Plant("한국", "삼성전자 4분기 실적과 주주환원안", "005930.KS", "2027년 1월", "예정", "남은 주주환원 계획을 1월 이사회에서 정한다는 보도가 있습니다"),
-    Plant("미국 텍사스", "삼성전자 테일러 파운드리 투자", "005930.KS", "", "진행", "3분기 발표에서 파운드리 투자는 테일러 중심이라고 했습니다"),
+    Plant("미국 아이다호", "마이크론 새 D램 공장 첫 웨이퍼", "MU", "2027년 중반", "예정", "12월 17일 실적 발표에서 일정대로라고 했습니다. 뒤이은 공장은 2028년 말입니다", "https://www.benzinga.com/content/64279793/micron-technology-q1-2027-earnings-call-complete-transcript"),
+    Plant("미국 텍사스", "삼성전자 테일러 2나노 양산", "005930.KS", "2027년", "목표", "여러 번 미뤄진 공장이라 날짜는 흔들릴 수 있습니다", "https://www.koreajoongangdaily.com/business/2027/12536884"),
 )
 
 _W = r"반도체|메모리|D램|디램|낸드|파운드리|팹리스|칩|웨이퍼|설계자산|\bHBM\d?\b|\bSSD\b|\bDDI\b|semiconductor|memory|DRAM|NAND|foundr|chip|wafer|fabless|processor|\bGPU\b|\bASIC\b|\bEDA\b|半導體|半导体|半導体|晶圓|晶圆|芯片|晶片|存储|記憶體|メモリ"
@@ -154,5 +155,5 @@ CHIP = Industry(
           "test": r"시험|샘플|인증|테이프아웃|협의|양해각서|개발|sample|qualif|tape-?out|pilot|negotiat|\bMOU\b"},
     labels={"sales": "판매·양산", "order": "공급·설계 계약", "test": "시험·인증", "plan": "계획·정책", "": "근거 없음"},
     steps="sales=분기 실적이 나왔거나 양산해 팔고 있다, order=공급·설계 계약을 맺었다, test=샘플·인증·시험 생산 중, plan=계획·정책·전망",
-    plants=PLANTS, plant_note="2026-12-30에 보도로 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("일정", "지켜볼 일정", "일정", "시기"),
+    plants=PLANTS, plant_note="2027-01-01에 보도로 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("일정", "지켜볼 일정", "일정", "시기"),
     exports=EXPORTS, export_note="국내에서 설계해 대만에서 찍은 칩은 우리 수출에 잡히지 않습니다.", fact="메모리값이 언제까지 오르나, 성숙 공정 공장이 계속 차 있나, 설계 회사가 양산 매출을 내나")

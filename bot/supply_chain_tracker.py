@@ -497,6 +497,7 @@ CSS = """<style>
 .sc-hi{color:var(--neg);font-weight:700}
 .sc-what{font-size:13.5px;margin-top:4px}
 .sc-mine{border:1px solid var(--accent)}
+.sc-mo{margin:8px 0}.sc-mo>summary{cursor:pointer;font-weight:700;padding:7px 2px}
 .sc-kw{display:block}
 .sc-kw>summary{cursor:pointer;font-size:17px;font-weight:700}
 @media (max-width:760px){.sc-pills{grid-template-columns:repeat(2,1fr)}}
@@ -509,6 +510,7 @@ JS = r"""
   L.querySelectorAll('.sc-ev').forEach(function(x){var s=q.length?x.textContent.toLowerCase():'';
    var on=(!k||x.getAttribute('data-b')===k)&&(!t||x.getAttribute('data-t')===t)&&(!g||x.getAttribute('data-r')===g)&&(!hi||x.getAttribute('data-i')==='상')&&(!me||x.hasAttribute('data-m'))&&q.every(function(w){return s.indexOf(w)>=0});
    x.hidden=!on;if(on)n++});
+  var f=k||t||g||hi||me||q.length;L.querySelectorAll('.sc-mo').forEach(function(m,i){var s=m.querySelectorAll('.sc-ev:not([hidden])').length;m.hidden=!s;m.open=f?!!s:!i;m.querySelector('summary span').textContent=s+'건'});
   var name='';document.querySelectorAll('[data-scb]').forEach(function(b){var on=b.getAttribute('data-scb')===k;b.classList.toggle('sc-pill-on',on);b.setAttribute('aria-pressed',on);if(on&&k)name=b.childNodes[1].textContent+' '});
   N.textContent=name+n+'건';el('sc-none').hidden=n>0;if(go)L.scrollIntoView({block:'start',behavior:'smooth'})}
  document.addEventListener('click',function(e){var b=e.target.closest('[data-scb]');if(b){k=b.getAttribute('data-scb');run(true)}});
@@ -754,8 +756,13 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
         kw.append('<div class="sc-sub">감시 기관·기업</div><div class="sc-chips">' + "".join(f'<span class="sc-chip">{_e(x)}</span>' for x in b["watch"]) + '</div>')
     P.append("".join(kw) + '</details>')
     # 기록 목록
-    items = []
-    for e in evs[:400]:
+    shown = evs[:400]
+    per = Counter(e["date"][:7] for e in shown)
+    items, ym = [], ""
+    for e in shown:
+        if e["date"][:7] != ym:                                  # 달마다 접고(가장 최근 달만 펼침) 해는 `year_fold` 가 접는다
+            items.append(("</details>" if ym else "") + f'<details class="sc-mo"{"" if ym else " open"}><summary>{e["date"][:4]}년 {int(e["date"][5:7])}월 <span class="sc-src">{per[e["date"][:7]]}건</span></summary>')
+            ym = e["date"][:7]
         k = event_key(e)
         src = _src(e, f'원문 보기 · {_e(e.get("source") or "")}')
         own = any(x.get("code") in mine for x in e.get("stocks") or [])
@@ -770,6 +777,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
             + (f'<div class="sc-what"><b>그래서</b> · {_e(e["so_what"])}</div>' if e.get("so_what") else "") + _stock_chips(e, mine) +
             '<div class="sc-chips">' + "".join(f'<span class="sc-chip">{_e(t)}</span>' for t in e.get("tags") or []) + '</div>'
             f'<div class="sc-src">{src}</div></div>')
+    items.append("</details>" if ym else "")
     P.append(f'<div class="sc-card" id="sc-list"><h2>기록 목록 <span id="sc-n">{total}건</span></h2>'
              + '<div class="sc-tools"><input type="search" id="sc-q" placeholder="제목·요약·종목·키워드 찾기" aria-label="기록 찾기">'
              + _pick("sc-type", "모든 유형", TYPES) + _pick("sc-reg", "모든 나라", sorted(r for r in by_r if r != "표시 없음"))
@@ -777,7 +785,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
              + ('<label><input type="checkbox" id="sc-me">⭐ 내 종목만</label>' if mine else "") + '</div>'
              + '<div class="sc-sub">영향 크기·「그래서」·관련 종목은 AI 의견이며 2026-12-30 이후 수집분부터 붙습니다.</div>'
              + '<div class="sc-sub" id="sc-none" hidden>조건에 맞는 기록이 없습니다.</div>'
-             + ("".join(items) or '<div class="sc-sub">아직 기록이 없습니다 — 화·금 08:30 KST 에 수집합니다.</div>') + '</div>')
+             + ("".join(items) if shown else '<div class="sc-sub">아직 기록이 없습니다 — 화·금 08:30 KST 에 수집합니다.</div>') + '</div>')
     P.append('<div class="sc-foot">수집: Claude(구독) 또는 Gemini 2.5 Pro 의 웹 검색. 날짜는 각국 관보·보도 기준이며 연장·유예 여부는 '
              '수시로 바뀔 수 있습니다. 투자 권유가 아닙니다.</div>')
     head = _SCREENER_CSS.replace("<title>Screener — Archive</title>", "<title>공급망·정책 통제 트래커</title>", 1)
@@ -786,7 +794,8 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
            '<a href="daily_byte.html">📰 Daily Byte</a> · <a href="daily_inst.html">🏦 Daily 기관매수</a></div>')
     from bot.ideas import CSS as BOX
     from bot.ideas import panel
-    return head + CSS + f'<style>{BOX}.sc-wrap .guide{{font-size:13px;margin:10px 0}}.sc-wrap .guide summary{{cursor:pointer}}</style><div class="sc-wrap">{nav}{P[0]}{panel("supply")}{"".join(P[1:])}</div><script>{JS}</script></body></html>'
+    from bot.year_fold import YEAR_FOLD
+    return head + CSS + f'<style>{BOX}.sc-wrap .guide{{font-size:13px;margin:10px 0}}.sc-wrap .guide summary{{cursor:pointer}}</style><div class="sc-wrap">{nav}{P[0]}{panel("supply")}{"".join(P[1:])}</div><script>{JS}</script>{YEAR_FOLD}</body></html>'
 
 
 def regenerate_page(store: dict | None = None, *, new_keys: set[str] | None = None) -> bool:

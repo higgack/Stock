@@ -24,8 +24,8 @@ _JS = r"""
 (function(){
   if(window.__yrFold){ window.__yrFold(); return; }
   var MONTH='details.month,.df-month,details.di-month,details.hn-month,details.cn-month,'+
-    'details.archive-month,details.month-section,details.m-sec';
-  var BADGE='.count,.cnt,.df-month-cnt,.g-count,.month-count,.hn-meta';
+    'details.archive-month,details.month-section,details.m-sec,details.sc-mo';
+  var BADGE='.count,.cnt,.df-month-cnt,.g-count,.month-count,.hn-meta,.sc-src';
   function head(m){ return m.querySelector(':scope>summary,:scope>.df-month-hd'); }
   function yearOf(m){
     var h=head(m), t=(m.getAttribute('data-month')||'')+' '+(h?h.textContent:'');
@@ -85,7 +85,7 @@ _JS = r"""
         return c.classList.contains('yr-fold')&&c.getAttribute('data-year')===yr;})[0];
       if(!y){ y=make(p,m,yr); fresh.push(y); }
       y.appendChild(m);
-      mo.observe(m,{attributes:true,attributeFilter:['open','class','style']});
+      mo.observe(m,{attributes:true,attributeFilter:['open','class','style','hidden']});
       if(head(m)) mo.observe(head(m),{childList:true,characterData:true,subtree:true});
       if(roots.indexOf(p)<0) roots.push(p);
     });

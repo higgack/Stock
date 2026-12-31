@@ -8,7 +8,7 @@ import re
 
 from bot.ai_layers import _claims, _cos, _parts
 from bot.humanoid_catalog import Topic
-from bot.industry_catalog import Industry, _prices
+from bot.industry_catalog import Industry, Plant, _prices
 
 PARTS = _parts("""
 las|미용 장비(레이저·초음파·고주파)|피부를 당기고 태워 탄력을 만드는 병원 장비. 우리 회사들이 가장 잘하는 분야.|장비를 한 번 팔고 끝나는지, 쓸 때마다 사는 소모품(팁·카트리지) 매출이 붙는지 볼 것.|
@@ -156,6 +156,14 @@ joi|병원|인공관절·골절 나사|902131 902110|ort
 len|안과|콘택트렌즈|9001300000|eye
 """)
 
+PLANTS = (
+    Plant("한국", "리브스메드 수술로봇 스타크 국내 허가", "491000.KQ", "2026년 말 목표", "확인 필요", "회사는 연내 허가를 목표로 했습니다. 결과는 아직 확인하지 못했습니다", "https://m.dailypharm.com/user/news/343517"),
+    Plant("유럽", "의료기기 등록망에 인증서 올리기 마감", "", "2027년 5월 28일", "예정", "인증 기관이 옛 인증서까지 올려야 해서, 어느 제품이 인증을 잃었는지 드러납니다", "https://www.dnv.com/article/eudamed-mandatory-use-what-manufacturers-need-to-know/"),
+    Plant("미국", "혈당 센서·인슐린 펌프 공공보험 입찰 결과", "DXCM", "2027년 늦여름~초가을", "예정", "낙찰 업체와 값을 발표하고 2028년 1월부터 적용합니다. 덱스콤·인슐렛 매출에 바로 닿습니다", "https://www.cms.gov/newsroom/fact-sheets/durable-medical-equipment-prosthetics-orthotics-supplies-competitive-bidding-program-updates"),
+    Plant("유럽", "심장 판막·이식 기기의 옛 인증이 끝나는 날", "", "2027년 12월 31일", "규정", "이날까지 새 규정(MDR) 인증을 못 받으면 유럽에서 새로 팔 수 없습니다", "https://www.jamasoftware.com/requirements-management-guide/medical-devices/eu-mdr-compliance/"),
+    Plant("미국", "의료기기 관세 조사 결론", "", None, "조사 중", "2025년 9월에 시작했고 2026년 10월 말까지 결론이 공개되지 않았습니다", "https://www.spscommerce.com/community/articles/section-232-medical-device-tariffs-the-investigation-that-never-closed"),
+)
+
 _W = r"의료기기|의료|병원|수술|임플란트|진단|환자|시술|미용|피부|치과|혈당|렌즈|로봇|medical|surg|patient|hospital|device|health|dental|implant|diagnos|glucose|insulin|clinical|cathet|procedure|医疗|醫療|手術|病院|診断"
 TOPIC = Topic(
     key="ind_med", emoji="🩺", title="의료기기", short="의료기기", unit="분야", db="industry/med.db", parts=PARTS, cos=COS, claims=CLAIMS,
@@ -174,4 +182,5 @@ MED = Industry(
           "test": r"임상|심사|신청|재신청|제출|허가.{0,12}(?:목표|추진|예정)|(?:목표|추진|예정).{0,12}허가|파일럿|시범|trial|submit|application|review|pilot|試験|临床"},
     labels={"sales": "판매·실적", "order": "허가·계약", "test": "임상·심사", "plan": "계획", "": "근거 없음"},
     steps="sales=팔리거나 병원에 깔렸거나 분기 실적으로 나왔다, order=허가를 받았거나 공급·인수 계약을 맺었다, test=임상·허가 심사 중, plan=계획·전망",
+    plants=PLANTS, plant_note="2027-01-01에 보도와 기관 발표로 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("허가·정책 일정", "2027년에 지켜볼 일정", "일정", "시기"),
     exports=EXPORTS, export_note="무게(kg)로 나눈 값이라 장비 단가가 아니라 '무거운 장비와 가벼운 소모품의 비중'도 섞여 있습니다. 진단 시약은 유행병이 돌면 크게 흔들립니다.", fact="병원이 무엇을 사고, 어느 나라에서 허가가 났고, 소모품이 붙나")

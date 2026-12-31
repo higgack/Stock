@@ -838,7 +838,7 @@ def _macro_html(rows: list) -> str:
             ch = fmt_signed(m.get("change"), m.get("decimals", 2))
             dv = m.get("change")
         unit = m.get("unit") or ""
-        val = (f"{unit}{fmt_num(m['value'], m['decimals'])}" if unit == "$"
+        val = (f"{unit}{fmt_num(m['value'], m['decimals'])}" if unit in ("$", "₩")
                else f"{fmt_num(m['value'], m['decimals'])}{unit}")
         out.append('<div class="db-row"><div class="db-row-main">'
                    f'<div class="db-row-title">{_e(m["label"])}</div>'

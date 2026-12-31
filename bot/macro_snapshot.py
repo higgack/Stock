@@ -112,11 +112,12 @@ GLOBAL = [
     # 빈칸이 된다, #165). 네이버 코드가 확인되면 그때 _MACRO_NAVER 에 더한다.
     ("palladium", "팔라듐", "$", "yf", "PA=F", 0),
     ("nickel", "니켈", "$", "yf", "NI=F", 0),  # 사용자 2026-06-14 (네이버 NI, yf 무차트)
-    ("corn", "옥수수", "$", "yf", "ZC=F", 0),
-    ("soybean", "대두", "$", "yf", "ZS=F", 0),
-    ("wheat", "소맥", "$", "yf", "ZW=F", 0),
-    ("hogs", "돈육", "$", "yf", "HE=F", 2),
-    ("cotton", "면화", "$", "yf", "CT=F", 2),
+    # 곡물·돈육·면화 선물은 **센트**로 부른다(옥수수 443 = 부셸당 4.43달러) — 2027-01-01 까지 $ 를 붙여 백 배로 읽혔다.
+    ("corn", "옥수수", "¢", "yf", "ZC=F", 0),
+    ("soybean", "대두", "¢", "yf", "ZS=F", 0),
+    ("wheat", "소맥", "¢", "yf", "ZW=F", 0),
+    ("hogs", "돈육", "¢", "yf", "HE=F", 2),
+    ("cotton", "면화", "¢", "yf", "CT=F", 2),
     ("btc", "비트코인", "$", "yf", "BTC-USD", 0),
     ("eth", "이더리움", "$", "yf", "ETH-USD", 0),
     # 솔라나 — 코멘트 의도(2026-06-14 '코인은 비트·이더·솔만')대로 복원. _MACRO_NAVER
@@ -137,7 +138,7 @@ _ABS_CHANGE_SIDS = {"USDKRW=X"}
 
 _DEFS_VERSION = _hashlib.md5(
     (repr([(k, sid) for k, _, _, _, sid, _ in (DOMESTIC + GLOBAL)])
-     + "|spark1mo_span_pct_absfx_dxypct_periodchg_dailylag_liveasof_dropnote_valsrc367_customs413_qtr415").encode()
+     + "|spark1mo_span_pct_absfx_dxypct_periodchg_dailylag_liveasof_dropnote_valsrc367_customs413_qtr415_unit504").encode()
 ).hexdigest()[:12]
 
 _SPARK_N = 12  # months in sparkline
@@ -1104,16 +1105,29 @@ _MACRO_NAVER = {
 }
 
 
+# 네이버에 없는 둘 — 야후 일봉은 한 시간 묵으므로 트레이딩뷰 값을 먼저 쓴다(사용자 2027-01-01 "우선순위대로").
+_MACRO_CME = {"PA=F": "PA", "DX-Y.NYB": "DXY"}
+
+
 def _fetch_macro_naver_values(sids: list) -> dict:
     """{sid: {value, change}} — 매핑된 sid 의 현재값만 네이버에서. 소스별 1회 fetch,
     실패/미반환 sid 는 제외(호출부가 yf 값으로 폴백). 순수-ish(네트워크는 네이버 모듈)."""
     need = [(s, _MACRO_NAVER[s]) for s in sids if s in _MACRO_NAVER]
+    out: dict = {}
+    if any(s in _MACRO_CME for s in sids):
+        try:
+            from bot.cme_quotes import quotes
+            got = quotes()
+            out.update({s: {"value": r["close"], "change": r["change"], "_at": r.get("_at"), "src": r["src"]}
+                        for s in sids if (r := got.get(_MACRO_CME.get(s, "")))})
+        except Exception as exc:                                     # noqa: BLE001 — 못 받으면 야후 일봉으로 간다
+            log.warning("macro: 팔라듐·달러지수 시세 실패(%s: %s)", type(exc).__name__, exc)
     if not need:
-        return {}
+        return out
     try:
         from bot import naver_marketindex as _nm
     except Exception:
-        return {}
+        return out
     idx_codes = tuple(c for _, (k, c) in need if k == "idx")
     pools = {
         "idx": (_nm.fetch_world_indices(idx_codes) if idx_codes else {}),
@@ -1121,7 +1135,6 @@ def _fetch_macro_naver_values(sids: list) -> dict:
         "coin": (_nm.fetch_naver_coins() if any(k == "coin" for _, (k, _) in need) else {}),
         "fx": (_nm.fetch_kr_fx() if any(k == "fx" for _, (k, _) in need) else {}),
     }
-    out: dict = {}
     for sid, (k, code) in need:
         rec = (pools.get(k) or {}).get(code)
         if rec and rec.get("close") is not None:
@@ -1252,7 +1265,7 @@ def fetch_macro_snapshot() -> dict[str, Any]:
                 nv = macro_nv.get(sid)
                 if nv:
                     value, change = nv["value"], nv["change"]
-                    _val_tag = "nv:" + _MACRO_NAVER[sid][0]
+                    _val_tag = "nv:" + _MACRO_NAVER.get(sid, ("com",))[0]      # 팔라듐·달러지수는 트레이딩뷰(`_MACRO_CME`), 나이는 받은 시각으로
                 # (2026-07-26 회고: VIX 를 CNN "값"으로 덮어쓰려 했었으나 —
                 # 사용자가 말한 "CNN 값"은 VIX 가 아니라 CNN Fear & Greed
                 # 지수 자체였음(사용자 스크린샷으로 확인). CNN 은 원시 VIX
@@ -1260,6 +1273,7 @@ def fetch_macro_snapshot() -> dict[str, Any]:
                 # 되돌림 — VIX 는 계속 네이버/yfinance 가 정확한 소스,
                 # bot/fear_greed_client.py 독스트링 참조. F&G 지수 자체는
                 # 아래 sentiment 섹션에서 이미 별도로 다룸.)
+                _won = sid.endswith("-USD") and bool(nv_spark.get(sid) or macro_nv.get(sid))      # 코인은 업비트 원화 시세
                 if nv_spark.get(sid):
                     # 원자재·지수·코인·환율 — 네이버 history(yfinance 무티커/throttle
                     # 무관, 매크로 야후 차트 0). 카드=최근 1개월(뒤 22점). **라인 끝점을
@@ -1284,6 +1298,8 @@ def fetch_macro_snapshot() -> dict[str, Any]:
                     # _yf_daily_1mo_batch 개별 재시도로 결측 최소화). FRED/ECOS(월간)는
                     # 이 분기 밖이라 12개월 유지(사용자 '모든게 아니고 캡쳐한 것만').
                     one_mo = yf_daily_1mo.get(sid) or []
+                    if _won and value is not None:
+                        one_mo, chart_spark = [], []      # 값은 원화인데 야후 이력은 달러 — 한 그림에 섞지 않는다
                     card_spark = one_mo or (chart_spark[-2:] if len(chart_spark) >= 2
                                             else chart_spark)
                     spark_span = "1개월"
@@ -1302,6 +1318,9 @@ def fetch_macro_snapshot() -> dict[str, Any]:
                     elif value is None and chart_spark:
                         value = chart_spark[-1]
                         _val_tag = "yfm"       # yf 월간 배치(1h 캐시·실패 시 24h)
+                    if sid in _MACRO_CME and _val_tag[:3] == "nv:" and one_mo and value is not None:
+                        card_spark = [*one_mo[:-1], value]      # 값은 트레이딩뷰, 이력은 야후(한 시간 묵음) — 끝점을 값으로
+                        _spark_src = "야후 일봉"
                     if sid in _nv_hist_why:
                         # 네이버 이력 → 야후 일봉 폴백. 값은 네이버(실시간)라 끝점을
                         # 값으로 맞춘다 — 네이버 경로와 같은 규칙(값·차트 끝 싱크).
@@ -1466,7 +1485,7 @@ def fetch_macro_snapshot() -> dict[str, Any]:
                 if _age is None:
                     _live_why = live_age_why(_val_tag)
             rows.append({
-                "key": key, "label": label, "unit": unit,
+                "key": key, "label": label, "unit": "₩" if src == "yf" and _won else unit,
                 "value": value, "change": change, "change_pct": change_pct,
                 "decimals": dec,
                 "spark": card_spark, "spark_dir": spark_dir,

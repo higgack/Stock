@@ -118,6 +118,9 @@ coa|수입|유연탄 수입|<270112|pol
 PLANTS = (
     Plant("산유국 협의체", "생산 능력을 다시 재는 협의", "", "2027년 3월 말", "예정", "11월 29일 회의에서 2027년 전체 기준을 정하지 못해 이어서 논의합니다"),
     Plant("산유국 협의체", "다음 생산 목표 결정", "", "2027년 6월", "예정", "그때까지는 12월 목표를 이어 씁니다"),
+    Plant("한국", "석유 최고가격제 단계 해제", "", "2027년", "검토", "정부의 2027년 경제정책방향에 들어 있고 시점은 정하지 않았습니다. 정유사 내수 이익에 닿습니다", "https://view.asiae.co.kr/en/article/2026122212574964475"),
+    Plant("한국", "유류세 인하가 끝나는 날", "", "2027년 1월 31일", "연장 여부 미정", "휘발유 15%, 경유와 부탄 25%를 깎아 주고 있습니다", "https://www.news-wa.com/amp/automobiles/drive-info/2026/12/04/20261204500023"),
+    Plant("미국 텍사스", "골든패스 LNG 둘째 설비 생산", "XOM", "2027년 상반기", "예정", "첫 설비는 2026년 4월부터 수출합니다", "https://www.spglobal.com/energy/en/news-research/latest-news/lng/062626-golden-pass-lng-exports-third-cargo-as-commissioning-advances"),
 )
 
 _W = r"정유|정제마진|원유|유가|석유|휘발유|경유|항공유|윤활|천연가스|도시가스|가스전|자원개발|\bLNG\b|\bLPG\b|주유소|crude|\boil\b|refin|natural gas|liquefied|petroleum|gasoline|diesel|lubricant|upstream|drilling|OPEC|barrel|pipeline|石油|原油|炼油|煉油|天然气|天然氣|燃气|燃氣|ガス|製油"
@@ -137,5 +140,5 @@ ENERGY = Industry(
           "test": r"협의|시험|탐사|시추|양해각서|추진|negotiat|explor|pilot|\bMOU\b"},
     labels={"sales": "실적·생산", "order": "계약·투자 결정", "test": "탐사·협의", "plan": "계획·정책", "": "근거 없음"},
     steps="sales=분기 실적이 나왔거나 실제로 생산·판매 중이다, order=장기 공급 계약·투자를 확정했다, test=탐사·협의 중, plan=계획·정책·전망",
-    plants=PLANTS, plant_note="2026-12-30에 보도로 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("일정", "지켜볼 일정", "일정", "시기"),
+    plants=PLANTS, plant_note="2027-01-01에 보도로 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("일정", "지켜볼 일정", "일정", "시기"),
     exports=EXPORTS, export_note="석유제품은 우리나라 큰 수출 품목입니다. 원유·LNG 수입액은 값이 올라도, 양이 늘어도 커집니다.", fact="정제마진이 버티나, 유가가 내릴 때 재고 손실이 얼마나 나나, 받을 돈이 줄어드나")

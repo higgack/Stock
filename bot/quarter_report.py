@@ -447,7 +447,7 @@ TAGS = [  # (표식, 무게, 찾는 말) — 앞에 있는 것이 먼저
 ]
 _RX = [(n, w, re.compile(p)) for n, w, p in TAGS]
 _DULL = re.compile(r"감사인|회계(처리|정책|기준)|기준서|공정가치|손상|상각|이자율|환율|의결권|이사회|주주총회|사외이사|보통주|우선주|전환사채|신주인수권|배당|신용위험|유동성\s*위험|법률|시행령|규정에|작성기준|기재하지|해당\s*사항|참조|참고하|하시기 바랍니다|공시서류|단위\s*:")
-_OURS = re.compile(r"당사|회사는|회사의|연결실체|연결회사|지배기업|자회사|종속|당분기|올해|금년|2026|2027")
+_OURS = re.compile(r"당사|회사는|회사의|연결실체|연결회사|지배기업|자회사|종속|당분기|올해|금년|202[6-9]|203\d")
 
 
 def fresh(now: list[tuple[str, str]], old: list[tuple[str, str]], top: int = 14) -> tuple[list[tuple[str, str, str]], int]:
@@ -1896,6 +1896,11 @@ def sync(now: datetime | None = None, out=print, only: tuple = ()) -> int:
         meta(con, "at", datetime.now(KST).isoformat(timespec="minutes"))
     from bot.quarter_report_page import regenerate
     regenerate()
+    try:                                                             # 산업분석의 주가 문단이 이 파일들을 읽는다
+        from bot.industry_page import regenerate as industry
+        industry()
+    except Exception:                                                # noqa: BLE001 — 다른 화면 때문에 이 수집이 실패로 끝나지 않게
+        log.exception("quarter_report: 산업분석 화면을 다시 못 그렸습니다")
     return 0
 
 

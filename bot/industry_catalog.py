@@ -28,6 +28,7 @@ class Plant(NamedTuple):
     delta: int | str | None        # 늘고 주는 양(또는 시기). 정해지지 않았으면 None
     state: str
     note: str
+    u: str = ""                    # 출처
 
 
 class Industry(NamedTuple):

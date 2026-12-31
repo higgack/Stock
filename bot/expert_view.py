@@ -104,7 +104,7 @@ _EXPERTS: list[dict] = [
      "role": "듀케인 패밀리오피스(Duquesne Family Office) 회장 · 매크로 투자자",
      "identity": "Stanley Druckenmiller — founder of Duquesne Capital, runs Duquesne Family Office. 기자·해설자가 그의 13F 를 "
                  "풀이한 말은 본인 발언이 아니다. 옛 인터뷰를 다시 올린 영상은 녹화 시점이 근거 날짜다.",
-     "yt": ["Stanley Druckenmiller interview", "Druckenmiller market outlook", "Druckenmiller 2026", "Druckenmiller portfolio AI dollar",
+     "yt": ["Stanley Druckenmiller interview", "Druckenmiller market outlook", "Druckenmiller {year}", "Druckenmiller portfolio AI dollar",
             "드러켄밀러 시장 전망", "드러켄밀러 인터뷰"], "yt_lang": "en",
      "news": ["Stanley Druckenmiller", "Druckenmiller Duquesne", "Druckenmiller says"], "news_market": "US",
      "web": ["Stanley Druckenmiller interview latest", "Druckenmiller says market AI dollar rates",
@@ -118,7 +118,7 @@ _EXPERTS: list[dict] = [
      "role": "퍼싱스퀘어(Pershing Square) 설립자 겸 CEO · 집중투자 가치투자자",
      "identity": "Bill (William) Ackman — founder and CEO of Pershing Square. 본인이 X(트위터)에 쓴 글과 주주서한·실적 발표에서 한 말은 본인 말이다. "
                  "기자·해설자가 그의 13F 나 매매를 풀이한 말은 본인 발언이 아니다. 옛 인터뷰를 다시 올린 영상은 녹화 시점이 근거 날짜다.",
-     "yt": ["Bill Ackman interview", "Bill Ackman 2026", "Ackman Pershing Square market outlook", "Bill Ackman podcast stocks", "빌 애크먼 인터뷰",
+     "yt": ["Bill Ackman interview", "Bill Ackman {year}", "Ackman Pershing Square market outlook", "Bill Ackman podcast stocks", "빌 애크먼 인터뷰",
             "빌 애크먼 포트폴리오"], "yt_lang": "en",
      "news": ["Bill Ackman", "Ackman Pershing Square", "Ackman says stocks"], "news_market": "US",
      "web": ["Bill Ackman interview latest market stocks cheap", "Bill Ackman X post market December", "Pershing Square shareholder letter investor call Ackman latest",
@@ -136,7 +136,7 @@ _EXPERTS: list[dict] = [
      "role": "오크트리캐피털(Oaktree Capital) 공동창업자 겸 공동회장 · 사이클·위험 관리의 대가",
      "identity": "Howard Marks — co-founder of Oaktree Capital, 투자 메모(The Memo)의 저자. 본인이 쓴 메모와 그 낭독은 본인 말이다. 같은 이름의 "
                  "영국인 작가(2016년 사망)는 다른 사람이다. 옛 강연을 짜깁기해 다시 올린 영상이 아주 많다 — 녹화 시점이 근거 날짜다.",
-     "yt": ["Howard Marks interview", "Howard Marks memo Oaktree 2026", "Howard Marks Oaktree market outlook", "Howard Marks AI bubble credit",
+     "yt": ["Howard Marks interview", "Howard Marks memo Oaktree {year}", "Howard Marks Oaktree market outlook", "Howard Marks AI bubble credit",
             "하워드 막스 인터뷰", "하워드 막스 메모"], "yt_lang": "en",
      "news": ["Howard Marks Oaktree", "Howard Marks memo", "Howard Marks says"], "news_market": "US",
      "web": ["Howard Marks latest memo oaktreecapital.com", "Howard Marks interview market AI credit latest", "Howard Marks says offense defense portfolio",
@@ -155,7 +155,7 @@ _EXPERTS: list[dict] = [
      "yt": ["Kevin Warsh press conference", "Fed Chair Kevin Warsh speaks", "Kevin Warsh speech"], "yt_lang": "en",
      "news": ["Kevin Warsh", "Fed Chair Warsh says"], "news_market": "US",
      "web": ["Kevin Warsh press conference transcript federalreserve.gov", "Fed Chair Warsh speech latest inflation rates balance sheet",
-             "Warsh says rate hike 2027", "케빈 워시 의장 발언"],
+             "Warsh says rate hike {year}", "케빈 워시 의장 발언"],
      "official": r"^Associated Press$|^Federal Reserve", "seeds": [], "cik": None},
     {"key": "bok_governor", "region": "KR", "name": "신현송", "aliases": ["신현송"],
      "role": "한국은행 총재 · 금융통화위원회 의장", "policy": True, "sparse": True, "max_videos": 6,
@@ -639,7 +639,7 @@ def find_videos(ex: dict, st: dict, today: _date, extra: list[dict] | None = Non
     """(최근 한 달 영상 후보 — 읽을 순서, 실패·제외 사유). 이미 읽은 영상은 뺀다. `extra` = 웹 검색이 찾은 [{url, date}]."""
     cand: dict[str, dict] = {}
     why: list[str] = []
-    for q in ex["yt"]:
+    for q in (q.replace("{year}", str(datetime.now(_KST).year)) for q in ex["yt"]):
         vids, w = yt_search(q, ex["yt_lang"])
         if w:
             why.append(f"'{q}': {w}")

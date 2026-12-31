@@ -25,6 +25,7 @@ CUR_KO = {"EUR": "유로", "GBp": "펜스", "CHF": "스위스프랑", "SEK": "�
 
 # 야후 종목코드|한글 이름|업종. 앞 묶음 = 대형주, 뒤 묶음 = 업종별로 더한 회사.
 _BIG = """
+EXPN.L|익스페리언|전문 서비스;ALE.WA|알레그로|전문 유통;HAL.AS|HAL홀딩|증권·자산운용;VSURE.ST|베리슈어|전문 서비스;VIG.VI|비엔나보험그룹|보험;SPM.MI|사이펨|건설·엔지니어링
 III.L|3i그룹|증권·자산운용;ABBN.SW|ABB|전기장비;ABN.AS|ABN암로|은행;ANA.MC|악시오나|건설·엔지니어링;AC.PA|아코르|호텔·레저;ACS.MC|ACS|건설·엔지니어링;ADS.DE|아디다스|의류·명품;ADM.L|애드미럴|보험
 ADYEN.AS|아디옌|결제·특수금융;AGN.AS|에이곤|보험;AENA.MC|아에나(공항)|교통 인프라;ADP.PA|파리공항공단|교통 인프라;AGS.BR|아게아스|보험;A5G.IR|AIB그룹|은행;AIR.PA|에어버스|항공우주·방산;AAF.L|에어텔아프리카|통신
 AKER.OL|아케르|유전 서비스;AKRBP.OL|아케르BP|석유·가스;AKZA.AS|악조노벨|화학;ALC.SW|알콘|의료기기;ALFA.ST|알파라발|기계;ALV.DE|알리안츠|보험;AMS.MC|아마데우스IT|IT 서비스;AMRZ.SW|암라이즈|건자재

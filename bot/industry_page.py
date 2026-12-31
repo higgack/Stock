@@ -6,6 +6,7 @@ import html
 from bot import chain_page as cp
 from bot import ideas
 from bot import industry as ind
+from bot import industry_price as ip
 from bot.feed_health import last, note
 from bot.industry_catalog import HOME, SOON
 
@@ -24,6 +25,9 @@ GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary
 <li>산업마다 상장사들의 숫자를 줄 세워 한가운데 값을 냅니다. 큰 회사 한 곳이 평균을 끌고 가지 않게 하려는 것입니다.</li>
 <li><b>영업이익률</b>은 최근 분기와 1년 전 같은 분기를 둘 다 받은 회사만으로 견줍니다. 회사 전체 숫자라 다른 사업이 섞여 있습니다.</li>
 <li><b>기간이 다른 까닭</b> — 이 화면의 매출·이익률은 여러 나라 회사가 석 달마다 내는 실적이라 가장 최근이 앞 분기입니다. 산업을 눌렀을 때 나오는 품목별 수출은 우리나라 관세청이 달마다 내는 통관 자료라 두 달쯤 더 최근입니다.</li>
+<li><b>직전 분기 대비</b>는 분기실적분석이 받아 둔 숫자로 냅니다. 계절을 타는 산업은 1년 전 대비와 함께 보십시오. 반기만 보고하는 회사는 뺍니다.</li>
+<li><b>주가</b>는 회사마다 같은 나라 가운데 회사와 견준 뒤 산업의 가운데 값을 낸 것입니다. 주가는 실적보다 먼저 움직일 때가 많아, 지난 분기들에서 주가가 이익의 방향과 언제 맞았는지(분기가 끝나기 전 여섯 달 · 끝난 뒤 석 달)를 같이 적습니다. 반반이면 50%입니다. 지금 상장된 회사만 있고, 사고파는 신호가 아닙니다.</li>
+<li>표의 <b>열 이름을 누르면</b> 그 열로 정렬합니다. 한 번 더 누르면 반대로, 또 누르면 원래 순서입니다.</li>
 <li>산업을 누르면 제품 마진이나 품목별 수출, 분야별 회사, 근거와 원문이 나옵니다.</li></ul></details>"""
 
 PAGE_GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary><ul>
@@ -60,12 +64,14 @@ def render_one(c: ind.IndustryChain, d: dict, px: dict | None, ex: dict | None =
     guide = PAGE_GUIDE.format(margin=(MARGIN_GUIDE.format(note=e(y.margin.note)) if y.margin else "") + (EXPORT_GUIDE if y.exports else "") + (f"<li>{e(y.no_export)}</li>\n" if y.no_export else ""), num=NET_GUIDE if y.net else NUM_GUIDE, steps=steps, day=day, word=e(c.T.about_word))
     d = {**d, "st": {k: st[k] for k in ("sales", "order", "test", "plan", "")}, "sw": f"{st['sales']}·{st['order']}", "day": f"새 근거는 매주 {day}에 찾습니다", "op": int(not y.net), "net": int(y.net), "tab": "px" if px else "ex" if ex else "part"}
     d["cos"] = [{**x, "h": HOME[x["t"]] + "(미국 상장)"} if x["t"] in HOME else x for x in d["cos"]]
+    if say := ip.look([x["t"] for x in d["cos"]], y.net)["say"]:
+        d["pxsay"] = say
     if px:
         d["px"] = px
     if ex:
         d["ex"] = {**ex, "note": y.export_note}
     if y.plants:
-        d["cap"] = {"head": y.plant_head, "note": y.plant_note, "rows": [[p.site, p.name, p.tk, p.delta, p.state, p.note] for p in y.plants]}
+        d["cap"] = {"head": y.plant_head, "note": y.plant_note, "rows": [[p.site, p.name, p.tk, p.delta, p.state, p.note, p.u] for p in y.plants]}
     return cp.render(d, c.T, sub=y.fact, market=y.market, hint=y.hint, nav=nav(y.page), lead=ideas.fix(ideas.fixes(), c.T.key, "lead", y.lead), bands=y.bands, guide=guide)
 
 
@@ -74,13 +80,14 @@ def render_hub(xs: list[tuple]) -> str:
     fx, fresh = ideas.fixes(), [{"uid": c.T.key, "key": p["k"], "n": f"{c.T.title} › {p['n']}", "w": p["w"]} for c, d, _px, _ex in xs for p in d["new"]]
     for c, d, px, ex in xs:
         p, y = ind.pulse(d), c.Y
-        rows += (f"<tr><td class='nm'><a class='link' href='{y.page}'>{c.T.emoji} {e(c.T.title)}</a><small>상장사 {p['n']}곳{' · ' + p['when'] if p['when'] else ''}</small></td><td>{_p(p['rev'])}{'<small>순이익</small>' if y.net else ''}</td><td>{'—' if p['op'] is None else str(p['op']) + '%'}</td>"
-                 f"<td>{_p(round(p['op'] - p['op0'], 1) if p['op'] is not None and p['op0'] is not None else None, '%p')}</td><td>{p['red']}/{p['m']}곳</td></tr>")
-        say = "".join(f"<p class='note'><b>{w}</b> {e(x['say'])}</p>" for w, x in (("제품 마진", px), ("수출", ex)) if x)     # 언제 숫자인지는 문장이 말한다
+        q = ip.look([x["t"] for x in d["cos"]], y.net)
+        rows += (f"<tr><td class='nm'><a class='link' href='{y.page}'>{c.T.emoji} {e(c.T.title)}</a><small>상장사 {p['n']}곳{' · ' + p['when'] if p['when'] else ''}</small></td><td>{_p(p['rev'])}{'<small>순이익</small>' if y.net else ''}</td><td>{_p(q['rq'])}</td><td>{'—' if p['op'] is None else str(p['op']) + '%'}</td>"
+                 f"<td>{_p(round(p['op'] - p['op0'], 1) if p['op'] is not None and p['op0'] is not None else None, '%p')}</td><td>{_p(q['oq'], '%p')}</td><td>{p['red']}/{p['m']}곳</td><td>{_p(q['p6'])}</td><td>{_p(q['r6'], '%p')}</td></tr>")
+        say = "".join(f"<p class='note'><b>{w}</b> {e(x['say'])}</p>" for w, x in (("제품 마진", px), ("수출", ex), ("주가", q if q["say"] else None)) if x)     # 언제 숫자인지는 문장이 말한다
         nw = "".join(f"<div class='nw'><span class='vd {x['s']}'>{e(c.LABELS[x['s']])}</span> <a class='link' href='{y.page}#c={e(x['t'])}'>{e(x['n'])}</a> <small>{x['ym'][2:4]}년 {int(x['ym'][5:])}월</small><p>{e(x['x'])} <a class='link' target='_blank' rel='noopener noreferrer' href='{e(x['u'])}'>원문</a></p></div>" for x in ind.news(d, 2))
         cards += (f"<div class='card'><div class='hd'><h2>{c.T.emoji} {e(c.T.title)}</h2><a class='link' href='{y.page}'>자세히 →</a></div><p class='lead'>{e(ideas.fix(fx, c.T.key, 'lead', y.lead))}</p>{say}" + nw + "</div>")
     soon = "".join(f"<span>{e(s)}</span>" for s in SOON)
-    return cp.shell("🏭 산업분석", f"<h1>🏭 산업분석</h1><p class='sub'>산업마다 돈이 어디서 남고 판이 어떻게 바뀌나 · {e(note('industry') if last('industry') else '첫 자동 갱신은 07:30')}</p>{nav(PAGE)}{ideas.panel('industry', fresh)}{GUIDE}<div class='card'><div class='hd'><h2>한눈에 비교</h2><small class='flat'>회사들을 줄 세운 가운데값 · 회사별 최근 분기를 1년 전 같은 분기와 비교</small></div><div class='scroll'><table><thead><tr><th>산업</th><th>매출 전년비<small>1년 전 같은 분기 대비</small></th><th>영업이익률<small>최근 분기</small></th><th>1년 전보다<small>같은 분기 대비</small></th><th>적자 회사</th></tr></thead><tbody>{rows}</tbody></table></div></div><div class='ig'>{cards}</div>"
+    return cp.shell("🏭 산업분석", f"<h1>🏭 산업분석</h1><p class='sub'>산업마다 돈이 어디서 남고 판이 어떻게 바뀌나 · {e(note('industry') if last('industry') else '첫 자동 갱신은 07:30')}</p>{nav(PAGE)}{ideas.panel('industry', fresh)}{GUIDE}<div class='card'><div class='hd'><h2>한눈에 비교</h2><small class='flat'>회사들을 줄 세운 가운데값 · 회사별 최근 분기 · 열 이름을 누르면 정렬</small></div><div class='scroll'><table><thead><tr><th>산업</th><th>매출 전년비<small>1년 전 같은 분기 대비</small></th><th>매출 전분기비<small>바로 앞 분기 대비</small></th><th>영업이익률<small>최근 분기</small></th><th>이익률 변화<small>1년 전보다</small></th><th>이익률 변화<small>바로 앞 분기보다</small></th><th>적자 회사</th><th>주가<small>여섯 달</small></th><th>주가<small>나라 가운데 회사 대비</small></th></tr></thead><tbody>{rows}</tbody></table></div></div><div class='ig'>{cards}</div>"
                     + (f"<h2>준비 중</h2><div class='soon'>{soon}</div>" if soon else ""), CSS + ideas.CSS)
 
 

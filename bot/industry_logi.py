@@ -108,6 +108,8 @@ crn|물류 장비|항만·창고 크레인|8426|prt
 PLANTS = (
     Plant("미국", "유니언퍼시픽·노퍽서던 합병 심사", "UNP", "2027년 하반기", "심사 중", "회사가 예상하는 마무리 시점입니다. 심사 기관의 결정은 아직 없습니다"),
     Plant("한국", "CJ대한통운 4분기 실적", "000120.KS", "2027년 2월", "예정", "3분기에 빠진 추석 영향이 되돌아오는지 봅니다"),
+    Plant("미국", "유니언퍼시픽·노퍽서던 합병 반대 의견 마감", "UNP", "2027년 2월 16일", "예정", "화주와 경쟁 철도가 조건을 요구하는 마지막 날입니다", "https://www.freightwaves.com/news/regulators-set-schedule-for-review-of-up-ns-merger"),
+    Plant("미국", "합병 심사 마지막 서면 제출", "UNP", "2027년 5월 28일", "예정", "기록이 닫힌 뒤 90일 안에 결정합니다", "https://www.freightwaves.com/news/regulators-set-schedule-for-review-of-up-ns-merger"),
 )
 
 _W = r"물류|택배|화물|운송|배송|창고|하역|항만|철도|전동차|고속철|고속버스|터미널|풀필먼트|포워딩|logistic|parcel|freight|courier|express|shipping|warehouse|rail|train|trucking|forwarding|locomotive|deliver|物流|快递|快遞|铁路|鐵路|鉄道|高铁|高鐵|宅配|运输|運輸"
@@ -127,5 +129,5 @@ LOGI = Industry(
           "test": r"입찰|우선협상|심사|협의|양해각서|시범|bid|review|negotiat|pilot|\bMOU\b"},
     labels={"sales": "실적·납품", "order": "계약·수주", "test": "입찰·심사", "plan": "계획·정책", "": "근거 없음"},
     steps="sales=분기 실적이 나왔거나 납품했다, order=물류·차량 계약을 맺었다, test=입찰·우선협상·심사 중, plan=계획·정책·전망",
-    plants=PLANTS, plant_note="2026-12-30에 보도로 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("일정", "지켜볼 일정", "일정", "시기"),
+    plants=PLANTS, plant_note="2027-01-01에 보도로 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("일정", "지켜볼 일정", "일정", "시기"),
     exports=EXPORTS, export_note="나르는 일은 수출 통계에 잡히지 않아 기차와 물류 장비만 보입니다. 전동차는 한꺼번에 실어 보내 달마다 크게 출렁입니다.", fact="짐 한 개 값이 오르나, 새 물류 고객이 붙나, 기차가 남는 장사가 되나")

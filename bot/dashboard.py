@@ -17993,6 +17993,7 @@ _MARKET_CSS = (
     "color:var(--text);padding-bottom:6px;border-bottom:1px solid var(--border)}"
     ".mcard table{width:100%;border-collapse:collapse;font-size:13px}"
     ".mcard td{padding:3px 0}"
+    ".mk-src{display:block;font-size:10px;line-height:1.3;color:var(--muted);opacity:.8}"
     ".mcard td:first-child{color:var(--muted);padding-right:8px}"
     ".mcard td:nth-child(2){text-align:right;font-weight:600;"
     "font-variant-numeric:tabular-nums}"
@@ -18203,6 +18204,8 @@ def _chg_cell(chg: float | None, pct: float | None) -> str:
     """Render a change cell with ▲/▼ and color."""
     if chg is None and pct is None:
         return '<td class="up">—</td>'
+    if (pct if pct is not None else chg) == 0:            # 움직이지 않은 값에 ▲ 를 붙이면 오른 것으로 읽힌다
+        return f'<td class="neu">{"0.00%" if pct is not None else "0.00"}</td>'
     parts = []
     if pct is not None:
         arrow = "▲" if pct >= 0 else "▼"
@@ -18234,9 +18237,10 @@ def _render_market_card(title: str, items: list, yf: dict) -> str:
             continue
         if d.get("src"):
             # 1순위(네이버 실시간)가 아닌 원천으로 채운 값 — 실시간이 아님을 밝힌다(#43).
-            lab += (f' <span style="font-size:10px;color:var(--muted)" '
-                    f'title="{_html.escape(str(d["src"]))}">({_html.escape(str(d["src"]).split("(")[0])})</span>')
-        val_str = _fmt_price(d.get("close"), label)
+            # 이름 아랫줄 — 옆에 붙이면 괄호가 접혀 줄이 들쭉날쭉하다(사용자 2027-01-01).
+            lab += (f'<span class="mk-src" title="{_html.escape(str(d["src"]))}">'
+                    f'{_html.escape(str(d["src"]).split("(")[0])}</span>')
+        val_str = ("₩" if tk.startswith("nvc:") and d.get("close") is not None else "") + _fmt_price(d.get("close"), label)      # 코인은 업비트 원화 시세
         rows.append(f'<tr><td>{lab}</td>'
                     f'<td>{val_str}</td>'
                     f'{_chg_cell(d.get("change"), d.get("pct"))}</tr>')
@@ -18291,13 +18295,13 @@ def _render_fred_card(fred_data: list, dollar_idx: dict | None) -> str:
         if chg is not None:
             arrow = "▲" if chg >= 0 else "▼"
             cls = "up" if chg >= 0 else "dn"
-            chg_str = f'{arrow}{abs(chg):.2f}'
+            chg_str = f'{arrow}{abs(chg):,.0f}' if unit not in ("M", "K", "%") else f'{arrow}{abs(chg):.2f}'
             chg_cell = f'<td class="{cls}">{chg_str}</td>'
         else:
             chg_cell = '<td class="neu">—</td>'
         # 기준월 라벨 — 헤드라인이 어느 관측월 값인지(FRED 발표지표, 사용자 2026-06-24).
         # 일별 series 는 월 잘림 없이 정확한 날짜(macro_snapshot 과 동일 규칙).
-        _full = item.get("series_id") in _DAILY_SIDS
+        _full = item.get("series_id") in _DAILY_SIDS or item.get("series_id") == "ICSA"      # 실업수당은 주마다 — 달만 적으면 어느 주인지 모른다
         # 분기 계열은 분기로 — FRED 는 분기를 **분기 첫날**로 찍어 와 월로 자르면 미국 GDP 가
         # '(2026-04)' 가 된다. 같은 화면의 매크로 카드는 '2026 Q2' 라 두 표면이 한 값을 다른
         # 기간으로 말했다(리뷰 M2 · #38 — 규칙은 `macro_snapshot` 한 벌을 쓴다).
@@ -18703,8 +18707,10 @@ def _macro_fmt_value(v, dec: int, unit: str) -> str:
     if v is None:
         return "—"
     num = f"{v:,.0f}" if dec == 0 else f"{v:,.{dec}f}"
-    if unit == "$":
-        return f"${num}"
+    if unit in ("$", "₩"):
+        return f"{unit}{num}"
+    if unit == "¢":
+        return f"{num}¢"
     if unit == "%":
         return f"{num}%"
     if unit == "억$":
@@ -18739,7 +18745,7 @@ def _macro_fmt_change_pct(pct) -> str:
     up = pct > 0
     color = "var(--pos)" if up else "var(--neg)"
     arrow = "▲" if up else "▼"
-    return f'<span class="mc" style="color:{color}">{arrow} {abs(pct):.2f}%</span>'
+    return f'<span class="mc" style="color:{color};white-space:nowrap">{arrow} {abs(pct):.2f}%</span>'
 
 
 def _render_macro_card(ind: dict) -> str:

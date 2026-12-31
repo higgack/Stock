@@ -55,6 +55,13 @@ CREATE TABLE IF NOT EXISTS rep(m TEXT, tk TEXT, d TEXT, name TEXT, hour TEXT, pe
 CREATE TABLE IF NOT EXISTS due(m TEXT, tk TEXT, d TEXT, name TEXT, n INT DEFAULT 0, PRIMARY KEY(m, tk, d));
 CREATE TABLE IF NOT EXISTS asked(tk TEXT, d TEXT, at REAL, n INT, PRIMARY KEY(tk, d));
 CREATE TABLE IF NOT EXISTS kv(k TEXT PRIMARY KEY, v TEXT);""")
+    have = {r["name"] for r in con.execute("PRAGMA table_info(due)")}
+    for c in ("eps_e", "rev_e"):                                 # 발표 전 증권사 예상(2027-01-01) — 옛 DB 에 칸을 더한다
+        if c not in have:
+            try:
+                con.execute(f"ALTER TABLE due ADD COLUMN {c} REAL")
+            except sqlite3.OperationalError:                     # 다른 프로세스가 방금 더했다
+                pass
     return con
 
 
@@ -277,16 +284,17 @@ def sync_due(con, today: date, *, month=None, kr=_kr_soon) -> tuple[int, int]:
     if month is None:
         from bot.earnings_calendar import us_month as month
     nxt = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
-    us = [(str(e.get("symbol") or "").upper(), str(e.get("date") or ""), e.get("name") or "") for y, m in ((today.year, today.month), (nxt.year, nxt.month))
+    est = lambda e: (num(e.get("eps_estimate")), num(e.get("revenue_estimate")) or None)      # noqa: E731
+    us = [(str(e.get("symbol") or "").upper(), str(e.get("date") or ""), e.get("name") or "", *est(e)) for y, m in ((today.year, today.month), (nxt.year, nxt.month))
           for e in month(y, m)[0] if num(e.get("eps_actual")) is None and num(e.get("revenue_actual")) is None]
-    ko = [(re.sub(r"\.K[SQ]$", "", str(e.get("symbol") or "").upper()), str(e.get("date") or ""), e.get("name") or "") for e in kr() or []]
+    ko = [(re.sub(r"\.K[SQ]$", "", str(e.get("symbol") or "").upper()), str(e.get("date") or ""), e.get("name") or "", *est(e)) for e in kr() or []]
     n = []
     for m, xs in (("us", us), ("kr", ko)):
         xs = sorted({x for x in xs if x[0] and x[1] >= today.isoformat()}, key=lambda x: x[1])
         n.append(len(xs))
         if xs:
             con.execute("DELETE FROM due WHERE m=?", (m,))
-            con.executemany("INSERT OR IGNORE INTO due(m, tk, d, name) VALUES(?,?,?,?)", [(m, *x) for x in xs])
+            con.executemany("INSERT OR IGNORE INTO due(m, tk, d, name, eps_e, rev_e) VALUES(?,?,?,?,?,?)", [(m, *x) for x in xs])
     con.commit()
     return n[0], n[1]
 
