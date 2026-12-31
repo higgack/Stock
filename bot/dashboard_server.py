@@ -1214,6 +1214,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_compare()
         if raw == "/api/targets":
             return self._handle_targets()
+        if raw == "/api/lab_jobs":
+            return self._handle_lab()
         if raw == "/api/data_qa":
             return self._handle_data_qa_get()
         if raw == "/api/expert_qa":
@@ -1310,6 +1312,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_calls_post()
         if self.path == "/api/note_do":
             return self._handle_notes(None)
+        if self.path in ("/api/lab_make", "/api/lab_remove"):
+            return self._handle_lab()
         if self.path in ("/api/data_ask", "/api/data_qa_delete"):
             return self._handle_data_qa_post()
         if self.path in ("/api/expert_ask", "/api/expert_qa_delete"):
@@ -3012,6 +3016,26 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._reply_json(400, {"ok": False, "error": str(exc)})
         except Exception as exc:                                # noqa: BLE001
             log.exception("calls: 요청 실패")
+            self._reply_json(500, {"ok": False, "error": f"처리 중 오류({type(exc).__name__})"})
+
+    def _handle_lab(self) -> None:
+        """실험실 모형 넣기 — GET /api/lab_jobs · POST /api/lab_make {mk, k} · /api/lab_remove {id}. Basic Auth 뒤."""
+        try:
+            from bot import lab_custom
+            if self.command == "GET":
+                return self._reply_json(200, lab_custom.api_list())
+            length = int(self.headers.get("Content-Length", 0))
+            if length <= 0 or length > 2048:
+                raise ValueError("요청 본문이 없거나 너무 깁니다")
+            p = json.loads(self.rfile.read(length))
+            if not isinstance(p, dict):
+                raise ValueError("요청 형식이 다릅니다")
+            res = lab_custom.make(str(p.get("mk") or ""), str(p.get("k") or "")) if self.path == "/api/lab_make" else lab_custom.remove(str(p.get("id") or ""))
+            self._reply_json(200 if res["ok"] else 400, res)
+        except ValueError as exc:
+            self._reply_json(400, {"ok": False, "error": str(exc)})
+        except Exception as exc:                                # noqa: BLE001
+            log.exception("lab: 요청 실패")
             self._reply_json(500, {"ok": False, "error": f"처리 중 오류({type(exc).__name__})"})
 
     def _handle_data_qa_get(self) -> None:

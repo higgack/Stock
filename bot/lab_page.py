@@ -11,6 +11,8 @@ PAGE = "lab.html"
 LIB = "three-0.170.0.module.min.js"
 
 CSS = """
+.lb-new li{margin:0 0 12px}.lb-mk{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:6px 0 0}
+.lb-mk button{font:inherit;font-size:13px;padding:6px 12px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text);cursor:pointer}.lb-mk button:disabled{opacity:.5;cursor:default}
 .lb-seg{display:flex;flex-wrap:wrap;gap:8px 18px;margin:0 0 14px}
 .lb-grp{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
 .lb-grp>small{color:var(--muted);font-size:12px;margin-right:2px}
@@ -112,11 +114,12 @@ function info(){const p=part(sel);$('parts').innerHTML=cur.parts.map(q=>{const o
    +p.cos.map(firm).join('')
    +(p.add.length?'<h3>새로 들어온 회사</h3>'+p.add.map(firm).join('')+'<p class="note">처음 목록에 없다가 주간 조사나 공시로 더해진 곳입니다'+(p.add.some(c=>c.in)?'. 분야가 적힌 곳은 그 분야의 회사라, 바로 이 부품을 만드는지는 원문에서 확인하십시오':'')+(p.na>p.add.length?' · 모두 '+p.na+'곳':'')+'.</p>':'')
    +(p.news.length?'<h3>최근 소식</h3>'+p.news.map(x=>'<div class="lb-nw"><a class="link" href="'+esc(x.h)+'">'+esc(x.n)+'</a> <small>'+[mon(x.ym),x.s,x.ok===1?'':x.ok===2?'원문을 서버가 못 읽음':'원문 확인 전'].filter(Boolean).map(esc).join(' · ')+'</small><p>'+esc(x.x)+' <a class="link" href="'+esc(x.u)+'" target="_blank" rel="noopener noreferrer">원문</a></p></div>').join(''):'')
-   +'<p class="note">'+(p.cos.length?'오른쪽 숫자는 회사 전체 매출을 1년 전 같은 분기와 견준 값이고, 이름 아래에 언제 매출인지 적었습니다. ':'아직 이어 둔 회사가 없습니다. ')+'전체 '+p.of+'곳: '+p.more.map(m=>'<a class="link" href="'+m[0]+'">'+esc(m[1])+'</a>').join(' · ')+'</p>'+srcs()}
-const srcs=()=>cur.src.length?'<p class="note">모형 근거: '+cur.src.map(s=>'<a class="link" href="'+esc(s[1])+'" target="_blank" rel="noopener">'+esc(s[0])+' ↗</a>').join(' · ')+'</p>':'';
+   +'<p class="note">'+(p.cos.length?'오른쪽 숫자는 회사 전체 매출을 1년 전 같은 분기와 견준 값이고, 이름 아래에 언제 매출인지 적었습니다. ':'아직 이어 둔 회사가 없습니다. ')+(p.more.length?'전체 '+p.of+'곳: '+p.more.map(m=>'<a class="link" href="'+m[0]+'">'+esc(m[1])+'</a>').join(' · '):'')+'</p>'+srcs()}
+const aiNote=()=>cur.ai?'<p class="note">✨ AI가 만든 모형입니다('+esc(cur.ai)+'). 모양과 설명이 틀릴 수 있으니 근거 문서로 확인하십시오.'+(cur.src.length?'':' 서버가 열어 본 근거 문서가 없습니다.')+'</p><div class="lb-mk"><button type="button" data-ai="redo">다시 그리기</button><button type="button" data-ai="del">모형 지우기</button><small class="flat" role="status"></small></div>':'';
+const srcs=()=>aiNote()+(cur.src.length?'<p class="note">모형 근거: '+cur.src.map(s=>'<a class="link" href="'+esc(s[1])+'" target="_blank" rel="noopener">'+esc(s[0])+' ↗</a>').join(' · ')+'</p>':'');
 function ctl(){const c=$('ctl'),n=cur.steps;if(!n){c.innerHTML='<label for="op">펼치기</label><input id="op" type="range" min="0" max="100" value="'+Math.round(open*100)+'">';return}
   c.innerHTML='<div class="lb-step"><button type="button" data-go="-1"'+(step<2?' disabled':'')+' aria-label="앞 단계">◀</button><div aria-live="polite"><b>'+step+'/'+n.length+' · '+esc(n[step-1][0])+'</b><small>'+esc(n[step-1][1])+'</small></div><button type="button" data-go="1"'+(step>=n.length?' disabled':'')+' aria-label="다음 단계">▶</button></div>'}
-function show(id){cur=S.find(s=>s.id===id)||S[0];step=1;open=0;sel='';zoom=1;fx=0;near=1;if(!cur.cam){cur.f0=fit(cur,0);cur.f1=cur.steps?cur.f0:fit(cur,1)}yaw=cur.steps?.35:.7;pitch=cur.steps?.32:.45;$('seg').innerHTML=[...new Set(S.map(s=>s.grp))].map(g=>'<div class="lb-grp"><small>'+esc(g)+'</small>'+S.filter(s=>s.grp===g).map(s=>'<button type="button" data-id="'+s.id+'" class="'+(s===cur?'on':'')+'" aria-pressed="'+(s===cur)+'">'+esc(s.n)+'</button>').join('')+'</div>').join('');{const b=$('seg').querySelector('.on'),r=b.parentNode;r.scrollLeft=b.offsetLeft-r.offsetLeft-70}build();ctl();info();history.replaceState(null,'','#'+cur.id)}
+function show(id){cur=S.find(s=>s.id===id)||S[0];step=1;open=0;sel='';zoom=1;fx=0;near=1;if(!cur.cam){cur.f0=fit(cur,0);cur.f1=cur.steps?cur.f0:fit(cur,1)}yaw=cur.steps?.35:.7;pitch=cur.steps?.32:.45;$('seg').innerHTML=[...new Set(S.map(s=>s.grp))].map(g=>'<div class="lb-grp"><small>'+esc(g)+'</small>'+S.filter(s=>s.grp===g).map(s=>'<button type="button" data-id="'+s.id+'" class="'+(s===cur?'on':'')+'" aria-pressed="'+(s===cur)+'">'+(s.ai?'✨ ':'')+esc(s.n)+'</button>').join('')+'</div>').join('');{const b=$('seg').querySelector('.on'),r=b.parentNode;r.scrollLeft=b.offsetLeft-r.offsetLeft-70}build();ctl();info();history.replaceState(null,'','#'+cur.id)}
 $('seg').onclick=e=>{const b=e.target.closest('[data-id]');if(b)show(b.dataset.id)};
 $('parts').onclick=e=>{const b=e.target.closest('[data-k]');if(b){sel=sel===b.dataset.k?'':b.dataset.k;const o=cur.obj.filter(x=>x.k===sel);if(o.length&&cur.steps&&!o.some(inStep)){step=(o[0].st||[1])[0];ctl()}spin=false;info();want=true}};
 $('ctl').addEventListener('input',e=>{if(e.target.id==='op'){open=e.target.value/100;want=true}});
@@ -131,6 +134,20 @@ $('zoom').onclick=e=>{const b=e.target.closest('[data-z]');if(b){if(b.dataset.z=
  c.onpointerup=e=>{const was=P.delete(e.pointerId);if(was&&mvd<6){const k=hit(e);sel=k===sel?'':k;spin=false;info();want=true}};c.onpointercancel=e=>P.delete(e.pointerId);c.onpointerleave=()=>{$('tip').hidden=true}}
 new ResizeObserver(size).observe($('view'));addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(h!==cur.id&&S.some(s=>s.id===h))show(h)});
 size();show(location.hash.slice(1));requestAnimationFrame(frame);
+// 화면에서 모형 넣기 — 만드는 일은 서버가 하고, 여기서는 시키고 끝났는지 묻는다
+const api=(u,b)=>fetch('api/'+u,b?{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{credentials:'include',cache:'no-store'}).then(r=>r.json()).catch(()=>({ok:false,error:'서버에 닿지 못했습니다. 잠시 뒤 다시 눌러 주십시오'}));
+let wait=null,poll=0;const jobs=[];
+const spot=j=>[...document.querySelectorAll('#fresh li')].find(l=>l.dataset.mk===j.mk&&l.dataset.f===j.k)||(cur.id===j.id?$('info'):null);
+function say(box,t,busy){if(!box)return;const s=box.querySelector('.lb-mk small');if(s)s.textContent=t;box.querySelectorAll('.lb-mk button').forEach(b=>b.disabled=!!busy)}
+function draw(){for(const j of jobs){const b=spot(j);if(j.st==='running')say(b,j.at+'부터 만드는 중입니다. 끝나면 화면이 새로 열립니다.',1);else if(j.st==='fail')say(b,'만들지 못했습니다: '+j.why);else if(j.st==='stop')say(b,'서버가 도중에 다시 시작돼 멈췄습니다. 다시 눌러 주십시오.')}}
+async function look(){clearTimeout(poll);const d=await api('lab_jobs');if(d.ok){jobs.splice(0,jobs.length,...d.jobs);const j=wait&&jobs.find(x=>x.id===wait);if(j&&j.st==='done'){location.hash=j.id;location.reload();return}const r=jobs.find(x=>x.st==='running');if(r)wait=r.id;else wait=null;draw()}if(wait)poll=setTimeout(look,8000)}
+async function make(mk,k,box){say(box,'맡기는 중…',1);const d=await api('lab_make',{mk,k});if(!d.ok){say(box,d.error);return}wait=d.id;look()}
+if($('fresh'))$('fresh').onclick=e=>{const b=e.target.closest('[data-make]');if(b){const l=b.closest('li');make(l.dataset.mk,l.dataset.f,l)}};
+let sure=0;$('info').addEventListener('click',async e=>{const b=e.target.closest('[data-ai]');if(!b)return;const j=jobs.find(x=>x.id===cur.id),I=$('info');if(!j){say(I,'서버에서 이 모형을 찾지 못했습니다. 화면을 새로 고쳐 주십시오.');look();return}
+  if(b.dataset.ai==='redo'){make(j.mk,j.k,I);return}
+  if(sure!==cur.id){sure=cur.id;say(I,'한 번 더 누르면 지웁니다.');return}
+  const d=await api('lab_remove',{id:cur.id});if(d.ok){location.hash='';location.reload()}else say(I,d.error)});
+look();
 """.replace("LIBNAME", LIB)
 
 
@@ -141,8 +158,8 @@ def _unseen(xs: list[dict]) -> str:
     rows = ""
     for x in xs:
         who = ", ".join(x["cos"][:5]) + (f" 외 {len(x['cos']) - 5}곳" if len(x["cos"]) > 5 else "")
-        rows += f"<li><a class='link' href='{e(x['u'])}'>{e(x['n'])}</a> <small class='flat'>{e(x['in'])}{' · ' + e(who) if who else ''}</small><br>{e(x['w'] or '설명이 아직 없습니다')}</li>"
-    return f"<details class='guide'><summary>🆕 아직 모형에 없는 새 분야 {len(xs)}개 — {e(' · '.join(x['n'] for x in xs[:3]))}{' …' if len(xs) > 3 else ''}</summary><p>주간 조사가 원문에서 찾은 것들입니다. 모형은 저절로 바뀌지 않으므로, 넣고 싶은 것이 있으면 말씀해 주십시오.</p><ul>{rows}</ul></details>"
+        rows += f"<li data-mk='{e(x['mk'])}' data-f='{e(x['k'])}'><a class='link' href='{e(x['u'])}'>{e(x['n'])}</a> <small class='flat'>{e(x['in'])}{' · ' + e(who) if who else ''}</small><br>{e(x['w'] or '설명이 아직 없습니다')}<div class='lb-mk'><button type='button' data-make='1'>3D 모형 만들기</button><small class='flat' role='status'></small></div></li>"
+    return f"<details class='guide'><summary>🆕 아직 모형에 없는 새 분야 {len(xs)}개 — {e(' · '.join(x['n'] for x in xs[:3]))}{' …' if len(xs) > 3 else ''}</summary><p>주간 조사가 원문에서 찾은 것들입니다. '3D 모형 만들기'를 누르면 AI가 구조를 웹에서 확인해 모형을 만들고 이 화면에 넣습니다. 몇 분에서 20분쯤 걸리고, 화면을 닫아도 계속 만듭니다. Claude 구독을 쓰고, 한도가 차 있으면 유료인 Gemini가 대신합니다(비용 카드의 '보조').</p><ul class='lb-new' id='fresh'>{rows}</ul></details>"
 
 
 def render(d: list[dict], new: list[dict] = ()) -> str:
@@ -152,7 +169,7 @@ def render(d: list[dict], new: list[dict] = ()) -> str:
                                  "<p class='warn' id='no3d' hidden>이 브라우저가 3D를 그리지 못합니다. 아래 부품 이름을 누르면 설명과 회사는 볼 수 있습니다.</p><div class='lb-tip' id='tip' hidden></div>"
                                  "<div class='lb-zoom' id='zoom'><button type='button' data-z='0.85' aria-label='크게'>＋</button><button type='button' data-z='1.18' aria-label='작게'>－</button><button type='button' data-z='0' aria-label='자동 회전 켜고 끄기'>⟳</button></div>"
                                  "<div class='lb-ctl' id='ctl'></div></div><label class='lb-heat'><input type='checkbox' id='heat'> 매출 증가율로 색칠(붉을수록 빠르게 늘고, 파랄수록 줄고 있음 · 회색은 자료 부족)</label><div class='lb-parts' id='parts'></div></div>"
-                                 "<div class='card lb-info' id='info'></div></div><p class='note'>크기와 간격은 보기 좋게 바꾼 모형입니다. 실제 비율이 아닙니다. 회사와 매출은 산업분석·AI 5단·휴머노이드 화면의 자료이고, 색은 부품을 가르려는 것일 뿐 뜻이 없습니다. 모형의 모양과 설명은 저절로 바뀌지 않습니다. 주간 조사에서 모형에 없는 새 분야가 나오면 이 화면 맨 위에 적습니다. 은행·게임·유통처럼 눈에 보이는 구조가 없는 산업은 모형이 없습니다.</p>"
+                                 "<div class='card lb-info' id='info'></div></div><p class='note'>크기와 간격은 보기 좋게 바꾼 모형입니다. 실제 비율이 아닙니다. 회사와 매출은 산업분석·AI 5단·휴머노이드 화면의 자료이고, 색은 부품을 가르려는 것일 뿐 뜻이 없습니다. 모형의 모양과 설명은 저절로 바뀌지 않습니다. ✨가 붙은 모형은 이 화면에서 AI로 만든 것이라 모양과 설명이 틀릴 수 있고, 다시 그리거나 지울 수 있습니다. 주간 조사에서 모형에 없는 새 분야가 나오면 이 화면 맨 위에 적습니다. 은행·게임·유통처럼 눈에 보이는 구조가 없는 산업은 모형이 없습니다.</p>"
                                  f"<script id='data' type='application/json'>{cp.blob(d)}</script><script type='module'>{JS}</script>"), CSS)
 
 

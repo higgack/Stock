@@ -210,7 +210,7 @@ def test_the_news_is_recent_and_says_what_is_not_checked(monkeypatch):
 
 def test_a_field_no_model_has_is_announced_on_top():
     new = lab.unseen(_fresh())
-    assert new == [{"n": "광", "w": "빛으로 잇는다", "in": "산업", "u": "ind.html#c=새", "cos": ["새"]}]
+    assert new == [{"mk": "m", "k": "new:광", "n": "광", "w": "빛으로 잇는다", "in": "산업", "u": "ind.html#c=새", "cos": ["새"]}]
     h = page.render([], [{**new[0], "n": "광<b>"}])
     assert "아직 모형에 없는 새 분야 1개 — 광&lt;b&gt;" in h and h.index("새 분야 1개") < h.index("id='seg'") and "🆕" not in page.render([])
 

@@ -206,34 +206,53 @@ def news(d: dict, key: str, stage, page: str, who: set[str]) -> list[dict]:
     return out
 
 
+def maps_of(src: dict[str, tuple]) -> dict[str, tuple]:
+    return {k: (m.payload(), m.stage, page, m.T) for k, (m, page) in src.items()}
+
+
 def load() -> dict[str, tuple]:
     """모형이 쓰는 자료만 저장된 데서 읽는다 — {"2": (payload, 단계 이름 함수, 화면 파일, 명부), …}."""
-    use = {split(r)[0] for f in SCENES for p in f()["parts"].values() for r in p[2]}
-    return {k: (m.payload(), m.stage, page, m.T) for k, (m, page) in sources().items() if k in use}
+    from bot import lab_custom
+    use = {split(r)[0] for s in (*(f() for f in SCENES), *lab_custom.scenes()) for p in s["parts"].values() for r in p[2]}
+    return maps_of({k: v for k, v in sources().items() if k in use})
 
 
-def unseen(maps: dict[str, tuple]) -> list[dict]:
-    """조사가 찾았지만 어느 모형에도 없는 새 분야 — 회사가 많은 것부터."""
+def find_new(mk: str, k: str) -> dict | None:
+    """새 분야 하나(`unseen` 의 꼴) — 화면이 보낸 이름을 그대로 믿지 않고 자료에서 찾는다."""
+    src = sources()
+    return next((x for x in unseen(maps_of({mk: src[mk]}), made=()) if x["k"] == k), None) if mk in src else None
+
+
+def unseen(maps: dict[str, tuple], made=None) -> list[dict]:
+    """조사가 찾았지만 어느 모형에도 없는 새 분야 — 회사가 많은 것부터. `made` = 화면에서 만든 모형이 이미 쓰는 분야."""
+    if made is None:
+        from bot import lab_custom
+        made = {r.partition("=")[0] for s in lab_custom.scenes() for p in s["parts"].values() for r in p[2]}
     out = []
-    for d, _s, page, T in maps.values():
+    for mk, (d, _s, page, T) in maps.items():
         for p in d.get("new") or ():
+            if f"{mk}:{p['k']}" in made:
+                continue
             cs = [c for c in d["cos"] if p["k"] in c["p"]]
-            out.append({"n": p["n"], "w": p["w"], "in": T.short, "u": page + (f"#c={cs[0]['t']}" if cs else ""), "cos": [c["n"] for c in cs]})
+            out.append({"mk": mk, "k": p["k"], "n": p["n"], "w": p["w"], "in": T.short, "u": page + (f"#c={cs[0]['t']}" if cs else ""), "cos": [c["n"] for c in cs]})
     return sorted(out, key=lambda x: -len(x["cos"]))
 
 
 def payload(maps: dict[str, tuple] | None = None) -> list[dict]:
     """화면에 넣을 장면들. `maps` 는 `load()` 의 꼴."""
+    from bot import lab_custom
     maps = load() if maps is None else maps
-    out = []
-    for s in (f() for f in SCENES):
+    out, mine_ai = [], []
+    for s in lab_custom.scenes():      # 화면에서 만든 모형 — 조사 자료가 바뀌어 사라진 분야는 빼고 그린다
+        mine_ai.append(s | {"parts": {k: (p[0], p[1], [r for r in (lab_custom.ref_ok(q, maps) for q in p[2]) if r], *p[3:]) for k, p in s["parts"].items()}})
+    for s in (f() for f in (grouped((*SCENES, *((lambda s=s: s) for s in mine_ai))) if mine_ai else SCENES)):
         parts = []
         for k, (name, what, refs, *own) in s["parts"].items():
             cos, info, add, home, nw = {}, [], {}, set(), []
             for ref in refs:
                 mk, pk, only = split(ref)
                 d, stage, page, T = maps[mk]
-                info.append((next(p for p in d["parts"] if p["k"] == pk), page))
+                info.append((next(p for p in (*d["parts"], *(d.get("new") or ())) if p["k"] == pk), page))
                 mine = firms(d, pk, stage, only)
                 late = joined(d, pk, T.cos)
                 for c in mine:
