@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 from bot import chain_page as cp
+from bot.ideas import CSS as BOX
 
 PAGE = "lab.html"
 LIB = "three-0.170.0.module.min.js"
@@ -142,7 +143,8 @@ function say(box,t,busy){if(!box)return;const s=box.querySelector('.lb-mk small'
 function draw(){for(const j of jobs){const b=spot(j);if(j.st==='running')say(b,j.at+'부터 만드는 중입니다. 끝나면 화면이 새로 열립니다.',1);else if(j.st==='fail')say(b,'만들지 못했습니다: '+j.why);else if(j.st==='stop')say(b,'서버가 도중에 다시 시작돼 멈췄습니다. 다시 눌러 주십시오.')}}
 async function look(){clearTimeout(poll);const d=await api('lab_jobs');if(d.ok){jobs.splice(0,jobs.length,...d.jobs);const j=wait&&jobs.find(x=>x.id===wait);if(j&&j.st==='done'){location.hash=j.id;location.reload();return}const r=jobs.find(x=>x.st==='running');if(r)wait=r.id;else wait=null;draw()}if(wait)poll=setTimeout(look,8000)}
 async function make(mk,k,box){say(box,'맡기는 중…',1);const d=await api('lab_make',{mk,k});if(!d.ok){say(box,d.error);return}wait=d.id;look()}
-if($('fresh'))$('fresh').onclick=e=>{const b=e.target.closest('[data-make]');if(b){const l=b.closest('li');make(l.dataset.mk,l.dataset.f,l)}};
+if($('fresh'))$('fresh').onclick=async e=>{const b=e.target.closest('button');if(!b)return;const l=b.closest('li');if(b.dataset.make){make(l.dataset.mk,l.dataset.f,l);return}
+  say(l,'빼는 중…',1);const d=await api('idea',l.dataset.mk==='idea'?{id:l.dataset.f,do:'no'}:{kind:'lab',uid:l.dataset.mk,key:l.dataset.f,do:'no'});if(d.ok)location.reload();else say(l,d.error)};
 let sure=0;$('info').addEventListener('click',async e=>{const b=e.target.closest('[data-ai]');if(!b)return;const j=jobs.find(x=>x.id===cur.id),I=$('info');if(!j){say(I,'서버에서 이 모형을 찾지 못했습니다. 화면을 새로 고쳐 주십시오.');look();return}
   if(b.dataset.ai==='redo'){make(j.mk,j.k,I);return}
   if(sure!==cur.id){sure=cur.id;say(I,'한 번 더 누르면 지웁니다.');return}
@@ -158,22 +160,23 @@ def _unseen(xs: list[dict]) -> str:
     rows = ""
     for x in xs:
         who = ", ".join(x["cos"][:5]) + (f" 외 {len(x['cos']) - 5}곳" if len(x["cos"]) > 5 else "")
-        rows += f"<li data-mk='{e(x['mk'])}' data-f='{e(x['k'])}'><a class='link' href='{e(x['u'])}'>{e(x['n'])}</a> <small class='flat'>{e(x['in'])}{' · ' + e(who) if who else ''}</small><br>{e(x['w'] or '설명이 아직 없습니다')}<div class='lb-mk'><button type='button' data-make='1'>3D 모형 만들기</button><small class='flat' role='status'></small></div></li>"
+        rows += f"<li data-mk='{e(x['mk'])}' data-f='{e(x['k'])}'><a class='link' href='{e(x['u'])}'>{e(x['n'])}</a> <small class='flat'>{e(x['in'])}{' · ' + e(who) if who else ''}</small><br>{e(x['w'] or '설명이 아직 없습니다')}<div class='lb-mk'><button type='button' data-make='1'>3D 모형 만들기</button><button type='button' data-no='1'>필요 없음</button><small class='flat' role='status'></small></div></li>"
     return f"<details class='guide'><summary>🆕 아직 모형에 없는 새 분야 {len(xs)}개 — {e(' · '.join(x['n'] for x in xs[:3]))}{' …' if len(xs) > 3 else ''}</summary><p>주간 조사가 원문에서 찾은 것들입니다. '3D 모형 만들기'를 누르면 AI가 구조를 웹에서 확인해 모형을 만들고 이 화면에 넣습니다. 몇 분에서 20분쯤 걸리고, 화면을 닫아도 계속 만듭니다. Claude 구독을 쓰고, 한도가 차 있으면 유료인 Gemini가 대신합니다(비용 카드의 '보조').</p><ul class='lb-new' id='fresh'>{rows}</ul></details>"
 
 
-def render(d: list[dict], new: list[dict] = ()) -> str:
+def render(d: list[dict], new: list[dict] = (), box: str = "") -> str:
     n = len({s["grp"] for s in d})
-    return cp.shell("🧪 실험실", (f"<h1>🧪 실험실</h1><p class='sub'>칩부터 차·배·공장까지 3D로 돌려 보고, 부품을 누르면 누가 만드는지 봅니다 — 모형 {len(d)}개 · 산업 묶음 {n}개</p>{_unseen(new)}"
+    return cp.shell("🧪 실험실", (f"<h1>🧪 실험실</h1><p class='sub'>칩부터 차·배·공장까지 3D로 돌려 보고, 부품을 누르면 누가 만드는지 봅니다 — 모형 {len(d)}개 · 산업 묶음 {n}개</p>{_unseen(new)}{box}"
                                  "<div class='lb-seg' id='seg'></div><div class='lb-two'><div><div class='lb-view' id='view'><canvas id='cv' role='img' aria-label='3D 모형. 부품은 아래 단추로도 고를 수 있습니다'></canvas>"
                                  "<p class='warn' id='no3d' hidden>이 브라우저가 3D를 그리지 못합니다. 아래 부품 이름을 누르면 설명과 회사는 볼 수 있습니다.</p><div class='lb-tip' id='tip' hidden></div>"
                                  "<div class='lb-zoom' id='zoom'><button type='button' data-z='0.85' aria-label='크게'>＋</button><button type='button' data-z='1.18' aria-label='작게'>－</button><button type='button' data-z='0' aria-label='자동 회전 켜고 끄기'>⟳</button></div>"
                                  "<div class='lb-ctl' id='ctl'></div></div><label class='lb-heat'><input type='checkbox' id='heat'> 매출 증가율로 색칠(붉을수록 빠르게 늘고, 파랄수록 줄고 있음 · 회색은 자료 부족)</label><div class='lb-parts' id='parts'></div></div>"
-                                 "<div class='card lb-info' id='info'></div></div><p class='note'>크기와 간격은 보기 좋게 바꾼 모형입니다. 실제 비율이 아닙니다. 회사와 매출은 산업분석·AI 5단·휴머노이드 화면의 자료이고, 색은 부품을 가르려는 것일 뿐 뜻이 없습니다. 모형의 모양과 설명은 저절로 바뀌지 않습니다. ✨가 붙은 모형은 이 화면에서 AI로 만든 것이라 모양과 설명이 틀릴 수 있고, 다시 그리거나 지울 수 있습니다. 주간 조사에서 모형에 없는 새 분야가 나오면 이 화면 맨 위에 적습니다. 은행·게임·유통처럼 눈에 보이는 구조가 없는 산업은 모형이 없습니다.</p>"
-                                 f"<script id='data' type='application/json'>{cp.blob(d)}</script><script type='module'>{JS}</script>"), CSS)
+                                 "<div class='card lb-info' id='info'></div></div><p class='note'>크기와 간격은 보기 좋게 바꾼 모형입니다. 실제 비율이 아닙니다. 회사와 매출은 산업분석·AI 5단·휴머노이드 화면의 자료이고, 색은 부품을 가르려는 것일 뿐 뜻이 없습니다. 모형의 모양은 저절로 바뀌지 않고, 설명은 AI가 매주 몇 개씩 훑어 바뀐 공정을 찾으면 화면 위 '넣을까요?' 에서 묻습니다. ✨가 붙은 모형은 이 화면에서 AI로 만든 것이라 모양과 설명이 틀릴 수 있고, 다시 그리거나 지울 수 있습니다. 주간 조사에서 모형에 없는 새 분야가 나오면 이 화면 맨 위에 적습니다. 은행·게임·유통처럼 눈에 보이는 구조가 없는 산업은 모형이 없습니다.</p>"
+                                 f"<script id='data' type='application/json'>{cp.blob(d)}</script><script type='module'>{JS}</script>"), CSS + BOX)
 
 
 def regenerate() -> bool:
+    from bot import ideas
     from bot.dashboard import ARCHIVE_ROOT
     from bot.lab import load, payload, unseen
     maps = load()
@@ -183,4 +186,4 @@ def regenerate() -> bool:
         tmp = dst.with_suffix(".tmp")
         shutil.copyfile(src, tmp)
         tmp.replace(dst)
-    return cp.save(PAGE, render(payload(maps), unseen(maps)))
+    return cp.save(PAGE, render(payload(maps), unseen(maps), ideas.panel("lab")))

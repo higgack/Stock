@@ -21,6 +21,7 @@ log = logging.getLogger("bot.lab_custom")
 
 SHAPES = ("box", "cyl", "ball", "cone", "frus", "ring", "hoop", "wedge", "trap")
 COLORS = {k: v for k, v in vars(lab_shape).items() if isinstance(v, str) and v.startswith("#")}
+IDEA = "idea"                          # 조사 분야가 아니라 제안(`bot.ideas`)에서 온 모형
 STALE = timedelta(minutes=45)          # 이만큼 지나도 '만드는 중' 이면 서버가 다시 시작된 것
 KEEP = 60
 _LOCK = threading.Lock()
@@ -81,7 +82,7 @@ PROMPT = """'{name}' 을(를) 투자자가 돌려 보며 이해할 3D 모형으�
 
 {{"grp":묶음,"lead":"한두 문장 소개","parts":{{"키(영문 소문자)":{{"n":"이름","w":"하는 일 한두 문장","t":"투자자가 지켜볼 것 한 문장","r":["이어 줄 분야"]}}}},"obj":[물체…],"src":[["문서 이름","https://…"]]}}
 - grp: {groups} 가운데 하나.
-- r: 아래 목록에 있는 분야만 "자료:분야" 또는 그 분야 회사 가운데 만드는 곳만 골라 "자료:분야=회사,회사" 로. 정말 그 부품을 만드는 회사가 있을 때만 적고, 없으면 빈 목록으로 둡니다. 부품 가운데 이 분야 그 자체인 것 하나에는 "{own}" 를 꼭 넣습니다.
+- r: 아래 목록에 있는 분야만 "자료:분야" 또는 그 분야 회사 가운데 만드는 곳만 골라 "자료:분야=회사,회사" 로. 정말 그 부품을 만드는 회사가 있을 때만 적고, 없으면 빈 목록으로 둡니다. {own}
 - 모든 글은 쉬운 한국어 존댓말이 아닌 서술체("~한다")로, lead 만 "~합니다"로. 점유율·금액·전망처럼 확인하지 못한 숫자는 쓰지 않습니다.
 - src: 구조를 확인한 공개 문서 1~3개.
 
@@ -115,19 +116,19 @@ def fields(maps: dict[str, tuple]) -> str:
 
 
 def prompt_of(x: dict, maps: dict[str, tuple]) -> str:
-    return PROMPT.format(name=x["n"], why=x["w"] or "없음", cos=", ".join(x["cos"]) or "없음", colors=", ".join(COLORS), groups=" · ".join(groups()), own=f"{x['mk']}:{x['k']}", example=_example(), fields=fields(maps))
+    return PROMPT.format(name=x["n"], why=x["w"] or "없음", cos=", ".join(x["cos"]) or "없음", colors=", ".join(COLORS), groups=" · ".join(groups()), own="" if x["mk"] == IDEA else f"부품 가운데 이 분야 그 자체인 것 하나에는 \"{x['mk']}:{x['k']}\" 를 꼭 넣습니다.", example=_example(), fields=fields(maps))
 
 
 # ── 답 검사 ──────────────────────────────────────────────────────────
-def read(text: str) -> dict:
-    """답에서 `obj` 가 있는 JSON 하나 — 앞뒤에 말이 붙어도 읽는다."""
+def read(text: str, need=("obj", "parts")) -> dict:
+    """답에서 `need` 가 있는 JSON 하나 — 앞뒤에 말이 붙어도 읽는다."""
     dec = json.JSONDecoder(strict=False)
     for m in re.finditer(r"\{", text or ""):
         try:
             d = dec.raw_decode(text, m.start())[0]
         except ValueError:
             continue
-        if isinstance(d, dict) and "obj" in d and "parts" in d:
+        if isinstance(d, dict) and all(k in d for k in need):
             return d
     raise ValueError("답에서 JSON 을 읽지 못했습니다")
 
@@ -161,7 +162,7 @@ def ref_ok(ref: str, maps: dict[str, tuple]) -> str:
 
 def check(d: dict, x: dict, maps: dict[str, tuple]) -> dict:
     """AI 가 준 모형 → 화면이 그릴 수 있는 장면. 어긋나면 고쳐 달라고 할 수 있게 이유를 말하는 ValueError."""
-    ps, obj, own = d.get("parts"), d.get("obj"), f"{x['mk']}:{x['k']}"
+    ps, obj, own = d.get("parts"), d.get("obj"), "" if x["mk"] == IDEA else f"{x['mk']}:{x['k']}"
     if not isinstance(ps, dict) or not 3 <= len(ps) <= 14:
         raise ValueError("parts 는 부품 3~14개여야 합니다")
     if not isinstance(obj, list) or not 6 <= len(obj) <= 90:
@@ -172,7 +173,7 @@ def check(d: dict, x: dict, maps: dict[str, tuple]) -> dict:
             raise ValueError(f"부품 키 {k!r}: 영문 소문자여야 합니다")
         refs = tuple(dict.fromkeys(r for r in (ref_ok(r, maps) for r in p.get("r") or ()) if r))
         parts[k] = (_text(p.get("n"), 1, 30, f"{k} 이름"), _text(p.get("w"), 8, 220, f"{k} 설명"), refs, _text(p.get("t"), 6, 220, f"{k} 지켜볼 것"))
-    if all(own not in p[2] for p in parts.values()):
+    if own and all(own not in p[2] for p in parts.values()):
         raise ValueError(f'부품 하나의 r 에 "{own}" 가 있어야 합니다')
     out, many = [], 0
     for i, q in enumerate(obj, 1):
@@ -222,17 +223,17 @@ def opened(src: list, get=None) -> list:
 
 
 # ── 만들기 ───────────────────────────────────────────────────────────
-def ask(prompt: str, search: bool) -> tuple[str, str, str]:
+def ask(prompt: str, search: bool, system: str = SYSTEM) -> tuple[str, str, str]:
     """(글, 실패 사유, 쓴 AI)."""
     from bot import claude_sub
     from bot.brief_ai import MODELS, ask_in_turn
     why = "Claude 구독 연결이 없음"
     if claude_sub.ready():
-        text, why, _m = ask_in_turn(prompt, system=SYSTEM, timeout=900, search=search, models=MODELS, label="실험실 모형")
+        text, why, _m = ask_in_turn(prompt, system=system, timeout=900, search=search, models=MODELS, label="실험실 모형")
         if text:
             return text, "", "Claude"
     from bot.expert_view import MODEL_THINK, call_ai
-    text, miss = call_ai(SYSTEM + "\n\n" + prompt, model=MODEL_THINK, search=search, thinking=4096, retries=(20,), subsystem="chain_scan")
+    text, miss = call_ai(system + "\n\n" + prompt, model=MODEL_THINK, search=search, thinking=4096, retries=(20,), subsystem="chain_scan")
     return text or "", f"Claude: {why[:80]} / Gemini: {str(miss)[:80]}" if not text else "", "Gemini"
 
 

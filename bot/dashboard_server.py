@@ -1214,6 +1214,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_compare()
         if raw == "/api/targets":
             return self._handle_targets()
+        if raw == "/api/idea_jobs":
+            return self._handle_idea()
         if raw == "/api/lab_jobs":
             return self._handle_lab()
         if raw == "/api/data_qa":
@@ -1312,6 +1314,8 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             return self._handle_calls_post()
         if self.path == "/api/note_do":
             return self._handle_notes(None)
+        if self.path == "/api/idea":
+            return self._handle_idea()
         if self.path in ("/api/lab_make", "/api/lab_remove"):
             return self._handle_lab()
         if self.path in ("/api/data_ask", "/api/data_qa_delete"):
@@ -3016,6 +3020,25 @@ class DashboardHandler(SimpleHTTPRequestHandler):
             self._reply_json(400, {"ok": False, "error": str(exc)})
         except Exception as exc:                                # noqa: BLE001
             log.exception("calls: 요청 실패")
+            self._reply_json(500, {"ok": False, "error": f"처리 중 오류({type(exc).__name__})"})
+
+    def _handle_idea(self) -> None:
+        """'넣을까요?' — GET /api/idea_jobs · POST /api/idea {id 또는 kind·uid·key, do: yes|no|undo}. Basic Auth 뒤."""
+        try:
+            from bot import ideas
+            if self.command == "GET":
+                return self._reply_json(200, ideas.jobs())
+            length = int(self.headers.get("Content-Length", 0))
+            if length <= 0 or length > 2048:
+                raise ValueError("요청 본문이 없거나 너무 깁니다")
+            p = json.loads(self.rfile.read(length))
+            if not isinstance(p, dict):
+                raise ValueError("요청 형식이 다릅니다")
+            self._reply_json(200, ideas.decide(p))
+        except ValueError as exc:
+            self._reply_json(400, {"ok": False, "error": str(exc)})
+        except Exception as exc:                                # noqa: BLE001
+            log.exception("ideas: 요청 실패")
             self._reply_json(500, {"ok": False, "error": f"처리 중 오류({type(exc).__name__})"})
 
     def _handle_lab(self) -> None:

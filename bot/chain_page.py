@@ -208,7 +208,8 @@ def blob(d: dict) -> str:
 def render(d: dict, t: Topic, *, sub: str, market: tuple[str, str], hint: str, nav: str = "", lead: str = "", bands: tuple = (), guide: str = "") -> str:
     d = {**d, "title": t.title, "short": t.short, "unit": t.unit, "rb": t.weak_word}
     if bands:
-        d["bands"] = [[n, ks.split()] for n, ks in bands]
+        more = [p["k"] for p in d["parts"] if p["k"].startswith("new:")]          # 화면에서 정식으로 넣은 분야
+        d["bands"] = [[n, ks.split()] for n, ks in bands] + ([["새로 넣은 분야", more]] if more else [])
     n = sum(bool(c["c"]) for c in d["cos"])
     return shell(f"{t.emoji} {t.title}", (
         f"<h1>{t.emoji} {html.escape(t.title)}</h1><p class='sub'>{html.escape(sub)} · 상장사 {len(d['cos'])}곳 중 근거가 있는 곳 {n}곳</p>{nav}"
