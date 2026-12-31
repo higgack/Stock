@@ -70,6 +70,27 @@ def test_the_bonding_model_names_the_makers_of_each_step():
     assert len({parts[k]["watch"] for k in ("oxide", "cu", "cmp", "plasma", "heat")}) == 5
 
 
+def test_every_named_firm_is_in_its_field():
+    """부품에 적은 회사 이름이 자료와 다르면 조용히 사라진다."""
+    maps = lab.load()
+    for s in (f() for f in lab.SCENES):
+        for k, p in s["parts"].items():
+            for mk, pk, only in map(lab.split, p[2]):
+                assert set(only) <= {c["n"] for c in maps[mk][0]["cos"] if pk in c["p"]}, (s["id"], k)
+
+
+@pytest.mark.parametrize("scene, part, no", [
+    ("chip", "hbm", "샌디스크 난야테크"), ("hbm", "base", "샌디스크 난야테크 SMIC"), ("rack", "cable", "대한광통신 킹슬라이드"), ("rack", "bus", "바이코 크레도"),
+    ("nand", None, "TSMC 베시"), ("phone", None, "CATL 삼화전기"), ("cell", None, "인지컨트롤스"), ("plane", None, "스피어"), ("jet", None, "스피어"), ("steel", None, "뉴몬트 서던코퍼 프리포트맥모란"),
+    ("nuke", None, "제룡전기"), ("grid", None, "지엔씨에너지"), ("wind", None, "퍼스트솔라"), ("apt", None, "유니드 진성티이씨"), ("bio", None, "에스티팜 우시앱텍"), ("mri", None, "인바디 레즈메드"), ("glu", None, "올릭스 화이자"), ("ramen", None, "팜스코 하림지주")])
+def test_firms_that_do_not_make_the_part_stay_out(scene, part, no):
+    """분야를 통째로 이어 두어 그 부품을 만들지 않는 회사가 나왔다(사용자 2026-12-31 "틀린것들 꼼꼼히 검토해서 고쳐줘"). 나중에 조사로 새로 들어온 회사는 따로 보이므로 보지 않는다."""
+    s = next(x for x in (f() for f in lab.SCENES) if x["id"] == scene)
+    maps = lab.load()
+    got = {c["n"] for k, p in s["parts"].items() if part in (None, k) for mk, pk, only in map(lab.split, p[2]) for c in maps[mk][0]["cos"] if pk in c["p"] and (not only or c["n"] in only)}
+    assert not got & set(no.split())
+
+
 def test_the_rack_has_the_published_number_of_trays():
     n = {}
     for o in lab.rack()["obj"]:
