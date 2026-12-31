@@ -410,12 +410,12 @@ def alerts(now):
 
 
 def calendars(now):
-    """거래일 달력이 언제까지 아나 — 해가 바뀌면 중국 휴장일은 거래소 공지(12월 하순)를 보고 `market_calendar.CLOSED` 에 적어야 한다."""
+    """거래일 달력이 언제까지 아나 — 해가 바뀌면 중국 휴장일은 거래소 공지(12월 하순)를 보고 `bot.xcal_extra` 에 적어야 한다."""
     from bot import market_calendar as mc
     last = {m: c.last_session.date() for m in mc._MARKET_TO_XCAL if (c := mc._calendar(m))}
     if not last:
         raise FileNotFoundError
-    bad = [f"{m} 달력이 {d} 까지만 있습니다 — 다음 해 휴장일을 bot/market_calendar.py 의 CLOSED 에 적어야 합니다" for m, d in last.items() if (d - now.date()).days < 10]
+    bad = [f"{m} 달력이 {d} 까지만 있습니다 — 다음 해 휴장일을 bot/xcal_extra.py 에 적어야 합니다" for m, d in last.items() if (d - now.date()).days < 10]
     return now, f"{len(last)}개 시장 · 가장 짧은 것 {min(last.values())} 까지", bad
 
 

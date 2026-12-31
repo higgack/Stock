@@ -712,11 +712,8 @@ def render_surge_html(db_path=None) -> str:
         # months, which read like a 'N-month retention cap' — misleading,
         # since retention is unlimited. Count items instead.
         item_count = sum(len(v) for v in by_month.values())
-        from bot.year_fold import Years
-        years = Years({ym: len(by_month[ym]) for ym in months})
         blocks = []
         for idx, ym in enumerate(months):
-            blocks.append(years.at(ym))
             # newest month expanded; older months collapsed (volume grows
             # ~60 rows/month, so default-open only the latest).
             open_attr = " open" if idx == 0 else ""
@@ -741,7 +738,6 @@ def render_surge_html(db_path=None) -> str:
                 f"<summary>{_esc(ym)} ({len(items)})</summary>"
                 "<ul>" + "".join(lis) + "</ul></details>"
             )
-        blocks.append(years.end())
         # 표시가 fetch 캡(600행)에 걸려 잘렸으면 라벨이 사실을 말해야 한다 —
         # '무제한 보관'은 DB 얘기고 화면은 최근 우선 일부일 수 있다.
         if total_items > item_count:

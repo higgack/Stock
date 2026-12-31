@@ -40,7 +40,7 @@ def test_holiday_is_judged_on_the_exchange_local_date():
 
 def test_weekend_unknown_calendar_and_out_of_range_say_nothing():
     assert mh.holiday("XTKS", datetime(2026, 11, 22, 12, 0, tzinfo=K)) is None, "주말은 표시 안 함"
-    assert mh.holiday("XSHG", datetime(2029, 3, 5, 12, 0, tzinfo=K)) is None, "달력 밖은 모른다"
+    assert mh.holiday("XSHG", datetime(2028, 3, 1, 12, 0, tzinfo=K)) is None, "달력 밖은 모른다"
     assert mh.holiday("XNOPE", JP_HOLIDAY) is None
     assert mh.holiday(None, JP_HOLIDAY) is None
 
@@ -129,12 +129,12 @@ def test_taiwan_widget_is_wired_to_its_own_calendar(at):
 
 
 def test_out_of_range_is_said_once_not_every_render(caplog, monkeypatch):
-    """달력 범위 밖(XSHG 는 우리가 적어 둔 해까지)은 배지 없이 모른다 — 조용히 사라지지 않게 한 번은
-    경고하고(독립 리뷰: 2027 춘절이 말없이 빠진다), 렌더마다 되풀이하지 않는다."""
+    """달력 범위 밖(XSHG 는 보충분 `bot/xcal_extra.py` 의 2027-12-31 까지)은 배지 없이 모른다 — 조용히 사라지지 않게 한 번은
+    경고하고(독립 리뷰: 다음 해 춘절이 말없이 빠진다), 렌더마다 되풀이하지 않는다."""
     import logging
     monkeypatch.setattr(mh, "_OUT_OF_RANGE", set())
     with caplog.at_level(logging.INFO, logger="bot.market_holiday"):
-        assert mh.holiday("XSHG", datetime(2029, 3, 5, 12, 0, tzinfo=K)) is None
-        assert mh.holiday("XSHG", datetime(2029, 3, 6, 12, 0, tzinfo=K)) is None
+        assert mh.holiday("XSHG", datetime(2028, 3, 1, 12, 0, tzinfo=K)) is None
+        assert mh.holiday("XSHG", datetime(2028, 3, 2, 12, 0, tzinfo=K)) is None
     msgs = [r.getMessage() for r in caplog.records]
     assert len(msgs) == 1 and "XSHG" in msgs[0] and "갱신" in msgs[0], msgs

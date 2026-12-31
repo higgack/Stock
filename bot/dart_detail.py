@@ -146,7 +146,7 @@ def get_disclosure_summaries(stock_code: str, days_back: int = 400) -> dict:
     # ── 배당: 정기보고서 배당정보(alotMatter) — 최근 연간 주당배당금·시가배당률 ──
     try:
         import requests
-        for yr in (end.year - 1, end.year):
+        for yr in (end.year - 1, end.year, end.year - 2):     # 1~3월엔 작년 결산이 아직 없다
             r = requests.get(
                 f"{_BASE}/alotMatter.json",
                 params={"crtfc_key": d.api_key, "corp_code": corp,

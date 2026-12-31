@@ -50,6 +50,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from bot.year_fold import YEAR_FOLD
+
 log = logging.getLogger("bot.daily_inst")
 
 _KST = timezone(timedelta(hours=9))
@@ -1356,17 +1358,15 @@ def render_page(records: list[dict], state: dict | None = None,
     by_month: dict[str, list[dict]] = {}
     for r in recs:
         by_month.setdefault(r["date"][:7], []).append(r)
-    from bot.year_fold import Years
-    years = Years({ym: len(rs) for ym, rs in by_month.items()}, unit="거래일", now=now)
     blocks = []
     for i, (ym, rs) in enumerate(by_month.items()):
         y, m = ym.split("-")
         days = "".join(_day_html(r, open_=(r["date"] == latest)) for r in rs)
-        blocks.append(years.at(ym) +
+        blocks.append(
             f"<details class='di-month' data-open='{1 if i == 0 else 0}'"
             f"{' open' if i == 0 else ''}><summary>📆 {int(y)}년 {int(m)}월 "
             f"<span class='di-n'>{len(rs)}거래일</span></summary>{days}</details>")
-    body = "".join(blocks) + years.end() or (
+    body = "".join(blocks) or (
         "<div class='di-status'>아직 기록이 없습니다 — 매 거래일 "
         f"{bh:02d}:{bm:02d} 이후 자동으로 수집합니다.</div>")
     shown = (f"총 {len(allrecs)}거래일 기록" if len(allrecs) <= RENDER_DAYS else
@@ -1418,7 +1418,7 @@ KRX 가 정확히 언제 집계를 끝내는지는 재지 않았으므로, <b>�
 {body}
 <div class="footer">Daily 기관매수 — KRX 수급 관찰(교육·정보), 투자 권유 아님 · NOAH</div>
 </div>
-<script>{_DI_JS}</script>
+<script>{_DI_JS}</script>{YEAR_FOLD}
 </body></html>"""
 
 

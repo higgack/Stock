@@ -37,6 +37,8 @@ import json
 import logging
 import os
 from datetime import datetime, timedelta, timezone
+
+from bot.year_fold import _CSS as _YR_CSS
 from pathlib import Path
 
 log = logging.getLogger(__name__)
@@ -963,16 +965,16 @@ def _market_section(d: dict) -> str:
     # ⚠️ 숫자 컬럼은 **헤더도** 우측정렬(class="num") — 셀만 우측이고 헤더가
     # 좌측이면 제목과 값이 어긋나 보인다(사용자 2026-08-16 스크린샷).
     from itertools import groupby
-
-    from bot.year_fold import Years
-    years = Years(dict.fromkeys((m for m, _r in hist), 1), unit="개월")
-    hist_html = ("".join(years.at(y) + (
-                 f"<div class='bs-wide'><table class='bs-tbl'><thead><tr><th>월</th><th>구간</th><th>상태</th>"
+    this = datetime.now(_KST).year
+    hist_html = ("".join(
+                 (f"<details class='yr-fold'{' open' if y == hist[0][0][:4] else ''}><summary><span>🗂 {y}년</span><span class='yr-n'>{len(rs)}개월</span></summary>" if old else "")
+                 + f"<div class='bs-wide'><table class='bs-tbl'><thead><tr><th>월</th><th>구간</th><th>상태</th>"
                  f"<th class='num'>Breadth</th><th class='num'>지수 DD</th>"
                  f"<th class='num'>지수비중</th><th class='num'>최종비중</th>"
                  f"<th class='num'>현금</th></tr></thead><tbody>{''.join(r for _m, r in rs)}"
-                 f"</tbody></table></div>")
-                 for y, rs in groupby(hist, key=lambda x: x[0][:4])) + years.end()
+                 f"</tbody></table></div>" + ("</details>" if old else "")
+                 for old in (any(m[:4] < str(this) for m, _r in hist),)
+                 for y, rs in ((y, list(g)) for y, g in groupby(hist, key=lambda x: x[0][:4])))
                  if hist else
                  "<div class='sub'>아직 확정 신호 이력이 없습니다 — "
                  "첫 월말 종가에 기록됩니다.</div>")
@@ -1025,7 +1027,7 @@ _BS_CSS = """
 /* 기준일 줄 — stat-grid 바로 아래, 본문보다 한 톤 또렷하게(묻히면 또 묻는다) */
 .bs-asof{margin-top:8px;font-size:12.5px}
 </style>
-"""
+""" + "<style>" + _YR_CSS + "</style>"
 
 
 def _asof_line(d: dict) -> str:

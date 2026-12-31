@@ -21,11 +21,11 @@ def con(tmp_path, monkeypatch):
     monkeypatch.setenv("TRADINGAGENTS_TARGETS_DB", str(tmp_path / "t.db"))
     monkeypatch.setattr("bot.us_symbol_names.us_symbol_names", lambda: {})
 
-    class Day(tg.datetime):                                      # 자료가 2026-12-31 것이라 그날로 묶는다 — 안 묶으면 한 달 뒤부터 깨진다
+    class _DT(datetime):                                      # `card` 는 실제 시계를 읽는다 — 자료의 날(DAY)에 묶는다
         @classmethod
         def now(cls, tz=None):
-            return cls(DAY.year, DAY.month, DAY.day, 12, tzinfo=tz)
-    monkeypatch.setattr(tg, "datetime", Day)
+            return cls(DAY.year, DAY.month, DAY.day, 9, tzinfo=tz)
+    monkeypatch.setattr(tg, "datetime", _DT)
     with closing(tg.connect()) as c:
         yield c
 

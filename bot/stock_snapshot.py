@@ -1903,6 +1903,16 @@ def collect_kr_financials(ticker: str, *, why: list | None = None) -> dict:
     # 두어, 그 모양만 아는 대역·래퍼가 깨지지 않는다.
     fin = (dart.get_normalized_financials(ticker, why=why) if why is not None
            else dart.get_normalized_financials(ticker))
+    # 1~4월엔 작년 사업보고서가 아직 없는 회사가 대부분이다(2027-01-01 — 해가 바뀐 날
+    # 모든 국내 종목의 연간 재무 칸이 빈다). 그 앞 해로 물러선다 · 연도는 `year` 로 표시된다.
+    from bot.dart_client import annual_pending
+    from datetime import timedelta as _td, timezone as _tz
+    _today = _dt.now(_tz(_td(hours=9))).date()
+    _late = annual_pending(_today)
+    if _late and not (fin and fin.get("financials")):
+        fin = dart.get_normalized_financials(ticker, year=_today.year - 2)
+        if fin and fin.get("financials") and why is not None:
+            why.clear()
     if fin and fin.get("financials"):
         compact = {"year": fin.get("year"), "fs_div": fin.get("fs_div")}
         for k in _KR_FIN_RELAY_KEYS:
@@ -1924,7 +1934,7 @@ def collect_kr_financials(ticker: str, *, why: list | None = None) -> dict:
         out.setdefault("kr", {})["financials"] = compact
     current_year = _dt.now().year
     _years = list(range(current_year - 1,
-                        current_year - 1 - (_Y_TABLE + _Y_LEAD), -1))
+                        current_year - 1 - (_Y_TABLE + _Y_LEAD + (1 if _late else 0)), -1))
     # 연간 조회는 해마다 서로 독립인데 **직렬**이었다 — 병렬로 미리 받아
     # 디스크 캐시에 넣어 둔다(아래 루프는 그대로, 두 번째 호출은 0초).
     # 2026-08-21 계측: `kr:dart.financials` 가 enrich:KR 을 지배했다.

@@ -36,42 +36,6 @@ _CAL_CACHE: dict = {}
 _FAILED: set = set()   # 한 번 실패한 코드는 재시도 안 함(로그 도배 방지)
 
 
-# 설치된 라이브러리가 아직 모르는 휴장일(평일만). 서버는 판을 저절로 올리지 않아 목록을 여기 둔다 — 라이브러리가 이미 알면 겹쳐도 같다.
-# 한국: 2026년부터 제헌절이 다시 쉬는 날(2027 은 토요일이라 월요일 대체) · 중국: 상하이·선전거래소 2026-12-23 공지(라이브러리 4.13.4 는 2026년까지만 안다).
-CLOSED = {
-    "XKRX": ("2026-07-17", "2027-07-19"),
-    "XSHG": ("2027-01-01", "2027-02-05", "2027-02-08", "2027-02-09", "2027-02-10", "2027-02-11", "2027-02-12", "2027-04-05", "2027-05-03", "2027-05-04", "2027-05-05",
-             "2027-06-09", "2027-09-15", "2027-10-01", "2027-10-04", "2027-10-05", "2027-10-06", "2027-10-07"),
-}
-
-
-def open_calendar(code: str):
-    """거래소 달력 하나 — 우리가 아는 휴장일을 보태서 연다. 라이브러리가 없거나 코드를 모르면 예외."""
-    import exchange_calendars as xcals
-    cal = xcals.get_calendar(code)
-    try:
-        import pandas as pd
-        days = [pd.Timestamp(d) for d in CLOSED.get(code, ())]
-        far = pd.Timestamp(f"{max(d.year for d in days)}-12-31") if days else None
-        if not days or cal.last_session.year >= far.year and not any(cal.is_session(d) for d in days if cal.first_session <= d <= cal.last_session):
-            return cal
-        base = type(cal)
-
-        class Known(base):                                      # 휴장일과 끝 날짜만 넓힌다 — 여닫는 시각·점심시간은 그대로
-            @property
-            def adhoc_holidays(self):
-                return sorted({pd.Timestamp(d) for d in (*super().adhoc_holidays, *days)})
-
-            @classmethod
-            def bound_max(cls):
-                old = base.bound_max()
-                return None if old is None else max(old, far)
-        return Known(end=max(far, cal.last_session))
-    except Exception as exc:                                   # noqa: BLE001 — 보태지 못해도 라이브러리 달력은 쓴다
-        log.warning("market_calendar: %s 달력에 휴장일을 보태지 못했습니다(%s: %s)", code, type(exc).__name__, exc)
-        return cal
-
-
 def _calendar(market: str):
     """market → ExchangeCalendar 또는 None(graceful)."""
     code = _MARKET_TO_XCAL.get(market)
@@ -80,7 +44,8 @@ def _calendar(market: str):
     if code in _CAL_CACHE:
         return _CAL_CACHE[code]
     try:
-        cal = open_calendar(code)
+        from bot.xcal_extra import get_calendar
+        cal = get_calendar(code)
         _CAL_CACHE[code] = cal
         return cal
     except Exception as exc:

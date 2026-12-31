@@ -63,6 +63,35 @@ def _norm_time(s: str) -> str:
     return ""
 
 
+def _now_kst() -> datetime:
+    return datetime.now(_KST)
+
+
+def _start_date(p: tuple, base: _date) -> str:
+    """'MM.DD' 에 **연도**를 붙인다 — `base`(지정한 날)에서 본 시작일.
+
+    올해 그 날짜가 지났어도 반년 안이면 올해(밀린 알람은 바로 울린다), 그보다 오래됐으면 내년.
+    옛 판은 월·일만 견줘서, 12월에 건 1월 알람은 즉시 울리고 12월 알람은 해가 바뀌면 멈췄다."""
+    def at(y: int) -> _date:
+        try:
+            return _date(y, p[0], p[1])
+        except ValueError:                                     # 02.29·04.31 → 그 달 말일 다음 날
+            return _date(y + (p[0] == 12), p[0] % 12 + 1, 1)
+    d = at(base.year)
+    return (d if (base - d).days <= 183 else at(base.year + 1)).isoformat()
+
+
+def _from_of(v: dict, p: tuple) -> str:
+    """저장된 시작일. 옛 기록(없음)은 만든 날 기준으로 정한다."""
+    if v.get("from"):
+        return str(v["from"])
+    try:
+        base = datetime.fromtimestamp(int(v["created"]), _KST).date()
+    except (KeyError, TypeError, ValueError, OSError):
+        base = _now_kst().date()
+    return _start_date(p, base)
+
+
 def key_of(surface: str, rem_id: str) -> str:
     """텔레그램 callback_data 용 짧은 키(≤64B). surface/id → 16hex."""
     return hashlib.sha1((surface + "\x1f" + rem_id).encode("utf-8")).hexdigest()[:16]
@@ -122,6 +151,10 @@ def set_reminder(surface: str, rem_id: str, time_str: str, on: bool,
                 "last_sent": "" if prev.get("time") != norm else prev.get("last_sent", ""),
                 "created": prev.get("created", int(time.time())),
             }
+            p = _parse_dt(norm)
+            if p:
+                bucket[rem_id]["from"] = (_from_of(prev, p) if prev.get("time") == norm
+                                          else _start_date(p, _now_kst().date()))
             res = {"ok": True, "active": True, "time": norm}
         else:
             bucket.pop(rem_id, None)
@@ -151,8 +184,8 @@ def due(now_dt: datetime, today: str) -> list[dict]:
             t = v.get("time", "")
             p = _parse_dt(t)
             if p:                                   # 특정일 MM.DD.HH:MM
-                mo, da, hh, mi = p
-                ok = (now_dt.month, now_dt.day) >= (mo, da) and now_hm >= hh * 60 + mi
+                hh, mi = p[2:]
+                ok = now_dt.date().isoformat() >= _from_of(v, p) and now_hm >= hh * 60 + mi
             else:                                   # 매일 HH:MM
                 hm = _parse_hm(t)
                 ok = bool(hm) and now_hm >= hm[0] * 60 + hm[1]

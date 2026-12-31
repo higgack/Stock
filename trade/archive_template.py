@@ -59,6 +59,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
+from bot.year_fold import YEAR_FOLD
 from trade.archive_assets import ARCHIVE_CSS as _RAW_CSS, ARCHIVE_JS as _RAW_JS
 
 # The handoff assets bundle a full <!DOCTYPE>…</head><body> preamble (and a
@@ -350,10 +351,7 @@ def render_archive_page(
     for date in sorted(by_date.keys(), reverse=True):
         months[(date or "")[:7]].append(date)
 
-    from bot.year_fold import Years
-    years = Years(month_counts)
     for month in sorted(months.keys(), reverse=True):
-        parts.append(years.at(month))
         # 이번 달(month)은 항상 펼침 — 날짜 인덱스가 보여야 함(사용자 2026-06-18
         # 스크린샷: 달 펼침 + 일 접힘 = '최신 날짜는 행으로 나오되 내용은 없이').
         # default_open 은 '오늘 일·카드 내용까지 펼칠지'만 제어(아래 d_open/card).
@@ -460,10 +458,10 @@ def render_archive_page(
                 )
             parts.append('</div></details>')  # close day
         parts.append('</div></details>')  # close month
-    parts.append(years.end())
 
     parts.append('</div>\n')  # close .wrap
     parts.append(ARCHIVE_JS)
+    parts.append(YEAR_FOLD)
     if delete_api:
         # 🗑️ 삭제 — trade 프록시는 GET 만 포워드(POST 미지원)라 GET 으로(다른 trade
         # API 동일). 인증·토큰 뒤라 안전. 성공 시 카드 DOM 제거.
