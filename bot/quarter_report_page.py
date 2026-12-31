@@ -99,7 +99,7 @@ GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary
 <li><b>미국</b>은 SEC, <b>중국 본토</b>는 거래소 공시 집계라 대부분의 회사가 있습니다. SEC 의 분기 숫자 표에 없는 미국 상장사(ASML·알리바바 같은 해외 회사, 씨티처럼 SEC 자료에 빠진 회사)는 야후에서 큰 곳부터 채웁니다. <b>일본·대만·홍콩·유럽</b>은 야후에서 받는 큰 회사와 대표 지수 회사입니다. 한국 말고는 직원 수·가동률·새 문장이 없습니다. 유럽과 홍콩에는 여섯 달마다 내는 회사가 많아 <span class='tag'>반기</span>로 표시하고 직전 반기와 견줍니다.</li>
 <li><b>시가총액</b>은 보고서를 낸 날이 아니라 <b>가장 최근에 마감한 날</b>의 값이고, 날짜를 표 위에 적습니다. 한국은 마감 한 시간 뒤부터, 다른 나라는 그 나라 마감 서너 시간 뒤에 바뀝니다. 토요일에 들어오는 미국·유럽 금요일 값은 그날 20:40에 반영합니다.</li>
 <li><b>엑셀로 받기</b>는 지금 고른 조건에 맞는 회사를 모두 받습니다. 어느 탭에서 눌러도 경영 숫자·한 줄 해석·신호가 함께 들어가고, 업종별 표는 둘째 시트에 있습니다. 재고 탭처럼 자료가 있는 회사만 보이는 탭에서는 그 회사들만 받습니다.</li>
-<li>회사 이름 아래에 <b>상장한 거래소와 드는 지수</b>를 적고, 위에서 골라 볼 수 있습니다. 지수 구성종목은 일주일에 한 번 확인합니다(한국·중국은 거래소·공시 집계, 나머지는 위키백과의 구성종목 표라 막 바뀐 종목은 늦을 수 있습니다). 대만은 구성종목 표를 찾지 못해 거래소만 적습니다.</li>
+<li>회사 이름 아래에 <b>상장한 거래소와 드는 지수</b>를 적고, 위에서 골라 볼 수 있습니다. 옆의 숫자는 이 화면에 있는 회사 수라, 자료를 다 받기 전이거나 작은 회사가 많은 지수는 지수 전체보다 적습니다. 지수 구성종목은 일주일에 한 번 확인합니다(한국·중국은 거래소·공시 집계, 토픽스와 도쿄 시장 구분은 일본거래소, 닛케이·항셍·대만 50·러셀·유럽 나라별 지수는 트레이딩뷰, 나머지는 위키백과의 구성종목 표라 막 바뀐 종목은 늦을 수 있습니다).</li>
 <li>은행·보험은 매출의 뜻이 달라 비거나 크게 움직일 수 있습니다. 1년 전 값이 적자면 비율 대신 흑자전환·적자 확대처럼 말로 적습니다.</li></ul></details>"""
 
 JS = xlsx_js.JS + r"""
@@ -111,7 +111,7 @@ function won(v){return v>=1e12?v/1e12+'조':v>=1e11?v/1e11+'천억':v/1e8+'억'}
 function capo(){var c=CAPS[F.mk],u=CUR[HOME[F.mk]],n=function(a,z){return D.filter(function(x){return x.cap!=null&&x.cap>=a&&x.cap<z}).length},b=[],o=[],g=function(t,l){return l.length?'<optgroup label="'+t+'">'+l.map(function(x){return '<option value="'+x[0]+'"'+(F.cap===x[0]?' selected':'')+'>'+x[1]+' '+x[2].toLocaleString()+'곳</option>'}).join('')+'</optgroup>':''};
  c.concat([0]).forEach(function(a,i){var z=i?c[i-1]:Infinity,k=n(a,z),t=!i?won(a)+u+' 이상':a?won(a)+'~'+won(z)+u:won(z)+u+' 미만';if(k||F.cap===a+'-'+z)b.push([a+'-'+z,t,k]);if(a&&(k||F.cap===a+'-Infinity'))o.push([a+'-Infinity',won(a)+u+' 이상',n(a,Infinity)])});
  return b.length?'<select data-s="cap" aria-label="모든 시가총액"><option value="">모든 시가총액</option>'+g('구간',b)+g('이만큼 이상 모두',o.slice(1))+'</select>':''}
-function ato(){var s=cnt(D,function(x){return F.mk==='KR'?'':x.seg}),t={},o=function(p,m,l){var k=Object.keys(m).sort(function(a,b){return m[b]-m[a]});return k.length?'<optgroup label="'+l+'">'+k.map(function(x){return '<option value="'+esc(p+x)+'"'+(F.at===p+x?' selected':'')+'>'+esc(x)+' '+m[x].toLocaleString()+'곳</option>'}).join('')+'</optgroup>':''};D.forEach(function(x){(x.idx||[]).forEach(function(i){t[i]=(t[i]||0)+1})});
+function ato(){var s=cnt(D,function(x){return F.mk==='KR'?'':x.seg}),t={},o=function(p,m,l){var k=Object.keys(m).sort(function(a,b){return p==='i'?M.ix.indexOf(a)-M.ix.indexOf(b):m[b]-m[a]});return k.length?'<optgroup label="'+l+'">'+k.map(function(x){return '<option value="'+esc(p+x)+'"'+(F.at===p+x?' selected':'')+'>'+esc(x)+' '+m[x].toLocaleString()+'곳</option>'}).join('')+'</optgroup>':''};D.forEach(function(x){(x.idx||[]).forEach(function(i){t[i]=(t[i]||0)+1})});
  var h=o('i',t,'지수')+o('s',s,'거래소');return h?'<select data-s="at" aria-label="모든 거래소·지수"><option value="">모든 거래소·지수</option>'+h+'</select>':''}
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
 function big(v){var a=Math.abs(v),t;if(a>=1e12){t=(a/1e12).toLocaleString('en-US',{maximumFractionDigits:a>=1e14?0:a>=1e13?1:2})+'조'}else if(a>=1e8){t=Math.round(a/1e8).toLocaleString()+'억'}else if(a>=1e4){t=(a/1e8).toFixed(a>=1e7?1:2)+'억'}else t=String(Math.round(a));return (v<0?'-':'')+t}
@@ -178,7 +178,7 @@ function key(x){var k=F.sort;switch(k){case 'cap':return x.cap;case 'p0':case 'p
 function sorted(a){return a.map(function(x){return [key(x),x]}).sort(function(p,q){if(p[0]==null)return q[0]==null?0:1;if(q[0]==null)return -1;return F.dir*(p[0]-q[0])}).map(function(p){return p[1]})}
 function th(k,n,s){return '<th><button type="button" data-o="'+k+'"'+(F.sort===k?' class="on"':'')+'>'+n+(F.sort===k?(F.dir<0?' ↓':' ↑'):'')+'</button>'+(s?'<small>'+s+'</small>':'')+'</th>'}
 function fc(x){return x.cur&&HOME[F.mk]&&x.cur!==HOME[F.mk]?'<span class="tag">'+esc(CUR[x.cur]||x.cur)+'</span>':''}
-function ix(x){return (x.idx||[]).length?'<small class="qr-ix">'+x.idx.map(esc).join(' · ')+'</small>':''}
+function ix(x){return (x.idx||[]).length?'<small class="qr-ix" title="'+esc(x.idx.join(' · '))+'">'+x.idx.slice(0,4).map(esc).join(' · ')+(x.idx.length>4?' 외 '+(x.idx.length-4):'')+'</small>':''}
 function name(x){return '<td class="qr-n"><b>'+esc(x.name)+'</b>'+(x.n===6?'<span class="tag">반기</span>':'')+fc(x)+'<small>'+esc([x.tk,x.seg,x.ind].filter(Boolean).join(' · '))+(x.cap!=null?' · '+big(x.cap):'')+'</small>'+ix(x)+'</td>'}
 function fd(){return D.some(function(x){return x.filed})}
 function pq(){return th('p0','주가','1년 · 석 달')}
@@ -352,9 +352,10 @@ def warnings(st: dict) -> list[str]:
 
 
 def render(st: dict | None = None) -> str:
+    from bot import index_members
     st = st or state()
     n = st["n"]
-    data = {"signs": {k: list(v) for k, v in qr.SIGNS.items()}, "lands": [[k, qr.LAND[k]] for k in qr.MKS], "themes": [n for n, _rx in qr.THEMES]}
+    data = {"signs": {k: list(v) for k, v in qr.SIGNS.items()}, "lands": [[k, qr.LAND[k]] for k in qr.MKS], "themes": [n for n, _rx in qr.THEMES], "ix": index_members.order()}
     sub = "분기보고서가 나올 때마다 회사마다 무엇이 달라졌나 · " + (" · ".join(f"{qr.LAND[k]} {n[k]:,}곳" for k in qr.MKS if n.get(k)) or "첫 수집 전입니다")
     foot = "한국 DART·KRX · 미국 SEC · 중국 거래소 공시 집계(동방재부) · 일본·대만·홍콩·유럽 야후 · 한국은 DART 에 올라오면 몇 분 안에(2분마다 확인), 나머지 나라는 매일 20:40" + (f" · 마지막 {st['at'].replace('T', ' ')[:16]} KST" if st["at"] else "")
     return cp.shell("📑 분기실적분석", (

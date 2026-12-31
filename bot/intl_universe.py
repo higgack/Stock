@@ -135,6 +135,26 @@ def _parse_jp17(content: bytes) -> dict:
     return out
 
 
+def _parse_jp_seg(content: bytes) -> dict:
+    """JPX 상장 목록 → {'7203.T': ['도쿄 프라임', 0], …} — 시장 구분과 토픽스 규모(0=Core30 · 1=Large70 · 2=Mid400 · 그 밖은 None)."""
+    import pandas as pd
+    df = pd.read_excel(BytesIO(content))
+    pick = lambda w: next((c for c in df.columns if w in str(c)), None)      # noqa: E731
+    code_c, div_c, size_c = pick("コード"), pick("市場"), next((c for c in df.columns if "規模" in str(c) and "区分" in str(c)), None)
+    if None in (code_c, div_c, size_c):
+        return {}
+    out = {}
+    for code, div, size in zip(df[code_c], df[div_c], df[size_c]):
+        if tk := _jp_pick(code, div):
+            out[tk] = [next((n for w, n in (("プライム", "도쿄 프라임"), ("スタンダード", "도쿄 스탠더드"), ("グロース", "도쿄 그로스")) if w in str(div)), ""),
+                       next((i for i, w in enumerate(("Core30", "Large70", "Mid400")) if w in str(size)), None)]
+    return out
+
+
+def jp_segments() -> dict:
+    return _parse_jp_seg(_fetch_with_discovery("JP", _JPX_URL))
+
+
 def jp_topix17() -> dict:
     """TOPIX 500 회사의 {티커: [업종 번호, 규모]} — 일주일 저장, 못 받으면 지난번 것."""
     from bot.finviz_client import _cache_write, _cached

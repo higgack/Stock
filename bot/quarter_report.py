@@ -1212,8 +1212,8 @@ def universe(mk: str) -> dict[str, tuple[str, str, float | None, str]]:
     """{야후 표기: (이름, 업종, 시가총액, 그날)} — 이미 받아 둔 나라별 전 종목 표에서. 유럽은 정해 둔 대형주."""
     if mk == "EU":
         from bot.eu_universe import ALL
-        from bot.index_members import load
-        more = {t: tuple(v) for t, v in (load().get("EU", {}).get("스톡스 600", {}).get("nm") or {}).items() if t not in ALL}
+        from bot.index_members import eu_names
+        more = {t: v for t, v in eu_names().items() if t not in ALL}
         from bot import world_sectors as ws
         d = next(iter(sorted(ws.stored_dates("EU"), reverse=True)), None)
         snap = ws.load_snapshot("EU", d) if d else None              # 시가총액(유로) — 유럽 전 종목 표가 채워진 뒤부터 있다
@@ -1476,7 +1476,7 @@ def sync_cn(con, *, now: datetime | None = None, get=_em, uni=None, out=print) -
 # ── 일본·대만·홍콩·유럽: 야후 ────────────────────────────────────────────
 YH = {"rev": ("i", "Total Revenue"), "op": ("i", "Operating Income"), "ni": ("i", "Net Income Common Stockholders"), "ocf": ("c", "Operating Cash Flow"), "ppe": ("c", "Purchase Of PPE", "Capital Expenditure"),
       "inv": ("b", "Inventory"), "fin": ("b", "Finished Goods"), "wip": ("b", "Work In Process"), "raw": ("b", "Raw Materials")}
-TOP = {"JP": 450, "TW": 300, "HK": 300, "EU": 700, "US": 900}
+TOP = {"JP": 450, "TW": 300, "HK": 300, "EU": 1200, "US": 900}
 
 
 def _yahoo(tk: str) -> tuple[dict, str]:
@@ -1662,7 +1662,7 @@ def rows(con, mk: str) -> list[dict]:
     from bot import index_members, quarter_price
     px = quarter_price.paths(con, mk)
     pr = quarter_price.recent(con, mk, px)
-    idx, ex = index_members.of(mk), _us_ex() if mk == "US" else {}
+    idx, ex = index_members.of(mk), _us_ex() if mk == "US" else index_members.jp_ex() if mk == "JP" else {}
     out = []
     for i, tk, name, d, seg, cap, capd, e, filed, url, cur, why in con.execute("SELECT id, tk, name, ind, seg, cap, cap_d, e, filed, url, cur, why FROM co WHERE mk=? ORDER BY cap DESC", (mk,)):
         if not e or label(e) < label(FIRST):

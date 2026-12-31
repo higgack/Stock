@@ -456,8 +456,8 @@ def test_index_members_are_kept_when_the_page_changes(tmp_path, monkeypatch):
     assert "CSI 300" in im.of("CN")["600519.SS"] and "닛케이 225" in im.of("JP")["7203.T"] and "항셍" in im.of("HK")["0700.HK"] and "KOSPI 200" in im.of("KR")["005930"] and "스톡스 600" in im.of("EU")["ROG.SW"]
     table = lambda n: "<table><tr><th>Ticker</th><th>Company</th></tr>" + "".join(f"<tr><td>A{i}.X[1]</td><td>c</td></tr>" for i in range(n)) + "</table>"      # noqa: E731
     now = datetime(2027, 1, 20, tzinfo=qr.KST)
-    bad = im.pull(now=now, wiki=lambda t, raw=False: table(30 if "Dow" in t else 7), em=lambda k: 1 / 0, kr=lambda: 1 / 0, only=("US", "CN", "KR"))
-    assert set(bad) == {"S&P 500", "나스닥 100", "S&P 중형 400", "S&P 소형 600", "CSI 300", "상하이 50", "CSI 500", "과창 50", "KOSPI 200"}
+    bad = im.pull(now=now, wiki=lambda t, raw=False: table(30 if "Dow" in t else 7), em=lambda k: 1 / 0, kr=lambda: 1 / 0, tv=lambda *a: [], jp=lambda: 1 / 0, only=("US", "CN", "KR"))
+    assert set(bad) == {"S&P 500", "나스닥 100", "S&P 중형 400", "S&P 소형 600", "CSI 300", "상하이 50", "CSI 500", "과창 50", "KOSPI 200", "S&P 100", "필라델피아 반도체", "러셀 1000", "러셀 2000"} | {n for n, _k, _r in im.EM}
     now_ = im.load()["US"]
     assert now_["다우 30"]["d"] == "2027-01-20" and "A0-X" in now_["다우 30"]["t"] and len(now_["S&P 500"]["t"]) == 503
     assert [im.exchange(*x) for x in (("US", "AMAT", "NASDAQ"), ("CN", "688981.SS"), ("CN", "300750.SZ"), ("CN", "600519.SS"), ("TW", "3105.TWO"), ("EU", "SAP.DE"), ("KR", "005930"))] == ["나스닥", "과창판", "창업판", "상하이", "상궤(TPEx)", "독일 증시", ""]
