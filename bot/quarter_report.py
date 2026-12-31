@@ -821,12 +821,12 @@ def kr_one(dart: Dart, code: str, f: dict, e: str, prev: dict | None, con=None, 
     return res
 
 
-def krx_day(day: str, *, stock=None) -> dict[str, tuple[str, str, str, float]]:
+def krx_day(day: str, *, stock=None, back_days: int = 8) -> dict[str, tuple[str, str, str, float]]:
     """그날(쉬는 날이면 바로 앞 거래일)의 {코드: (이름, 시장, 업종, 시가총액)}. KRX 업종 분류표 두 번."""
     if stock is None:
         from bot.daily_inst import _pykrx_stock
         stock = _pykrx_stock()
-    for i in range(9):
+    for i in range(back_days + 1):
         d = _d(day) - timedelta(days=i)
         if d.weekday() > 4:
             continue
@@ -1091,6 +1091,11 @@ def live(out=print) -> int:
         return 0
     with lock, closing(connect()) as con:
         try:
+            if new := recap(con):
+                out("시가총액 갱신: " + ", ".join(f"{LAND[k]} {cap_day(k)}" for k in new))
+        except Exception:                                            # noqa: BLE001 — 시총 때문에 새 보고서를 못 읽으면 안 된다
+            log.exception("quarter_report: 시가총액을 못 고쳤습니다")
+        try:
             s = live_kr(con)
         except Exception as exc:                                     # noqa: BLE001 — 예외 글에는 키가 든 주소가 실릴 수 있어 종류만 적는다
             out(f"❌ 실시간 실패({type(exc).__name__}) — 2분 뒤 다시 돕니다")
@@ -1134,7 +1139,12 @@ def _sec(url: str):
 
 
 def _hk_ind() -> dict[str, str]:
-    """{0700.HK: 업종(영문)} — 저장된 홍콩 전 종목 표에서. 은행·보험을 가려내고 업종끼리 묶는 데 쓴다."""
+    """{0700.HK: 업종(영문)} — 은행·보험을 가려내고 업종끼리 묶는 데 쓴다."""
+    return {t: v[0] for t, v in _hk_rows().items()}
+
+
+def _hk_rows() -> dict[str, tuple[str, float | None, str]]:
+    """{0700.HK: (업종, 시가총액, 그날)} — 저장된 홍콩 전 종목 표에서."""
     from bot import world_sectors as ws
     ds = ws.stored_dates("HK")
     rs = (ws.load_snapshot("HK", max(ds)) or {}).get("rows") if ds else []
@@ -1143,7 +1153,7 @@ def _hk_ind() -> dict[str, str]:
         x = dict(zip(ws.ROW, r))
         c = str(x["sym"]).rpartition(":")[2]
         if c.isdigit():
-            out[f"{int(c):04d}.HK"] = x["industry"] or x["sector"] or ""
+            out[f"{int(c):04d}.HK"] = (x["industry"] or x["sector"] or "", x["cap"], max(ds))
     return out
 
 
@@ -1159,8 +1169,8 @@ def universe(mk: str) -> dict[str, tuple[str, str, float | None, str]]:
     if mk == "HK":
         from bot.bollinger_board import _universe
         u, _m = _universe("HK")
-        ind = _hk_ind()
-        return {t: (str(x.get("name") or t), ind.get(t, ""), x.get("mcap"), "") for t, x in u.items()}
+        hk = _hk_rows()
+        return {t: (str(x.get("name") or t), hk[t][0], hk[t][1], hk[t][2]) if t in hk else (str(x.get("name") or t), "", x.get("mcap"), "") for t, x in u.items()}
     from bot import world_sectors as ws
     key = {"CN": "CN_A"}.get(mk, mk)
     d = next(iter(sorted(ws.stored_dates(key), reverse=True)), None)
@@ -1484,6 +1494,64 @@ def _slim(v):
     return v
 
 
+def cap_day(mk: str) -> str:
+    """시가총액 표의 가장 최근 날. 한국은 KRX(아래 `pull_kr_caps`), 나머지는 나라별 전 종목 표(마감 서너 시간 뒤 받는다)."""
+    if mk == "KR":
+        return _kr_caps()[0]
+    from bot import world_sectors as ws
+    return max(ws.stored_dates({"CN": "CN_A"}.get(mk, mk)), default="")
+
+
+def _kr_caps() -> tuple[str, dict[str, float]]:
+    try:
+        d = json.loads(db_path().with_name("quarter_report_cap_KR.json").read_text(encoding="utf-8"))
+        return d["day"], d["cap"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "", {}
+
+
+def caps(mk: str) -> dict[str, tuple[float, str]]:
+    """{종목: (시가총액, 그날)} — 가장 최근에 마감한 날. 표에 없는 회사는 회사 줄에 적힌 값을 그대로 쓴다."""
+    if mk == "KR":
+        d, m = _kr_caps()
+        return {t: (v, d) for t, v in m.items()}
+    try:
+        return {t: (x[2], x[3]) for t, x in universe(mk).items() if x[2] and x[3]}
+    except Exception as exc:                                         # noqa: BLE001 — 시총을 못 고쳐도 숫자는 싣는다
+        log.warning("quarter_report: %s 시가총액 표를 못 읽었습니다: %s", mk, exc)
+        return {}
+
+
+def pull_kr_caps(con, *, now: datetime | None = None, day=krx_day) -> str:
+    """마감 한 시간 뒤부터 그날 KRX 시가총액을 한 번 받는다. 아직 안 나왔으면 30분 뒤 다시. 받은 날(안 받았으면 빈 글)."""
+    from bot.kr_session import last_closed_session
+    now = now or datetime.now(KST)
+    d = last_closed_session(now - timedelta(hours=1))
+    if not d or d <= _kr_caps()[0] or now.isoformat() < meta(con, "capkr:next"):
+        return ""
+    meta(con, "capkr:next", (now + timedelta(minutes=30)).isoformat())
+    try:
+        px = day(d, back_days=0)
+    except Exception as exc:                                         # noqa: BLE001 — 사유에 계정 값이 섞일 수 있어 종류만
+        log.warning("quarter_report: %s KRX 시가총액을 못 받았습니다(%s)", d, type(exc).__name__)
+        return ""
+    if len(px) < 1500:                                               # 한 시장만 온 날·집계 전 — 다 온 뒤에 바꾼다
+        return ""
+    p = db_path().with_name("quarter_report_cap_KR.json")
+    tmp = p.with_name(f"{p.name}.{os.getpid()}")
+    tmp.write_text(json.dumps({"day": d, "cap": {c: v[3] for c, v in px.items() if v[3] > 0}}), encoding="utf-8")
+    os.replace(tmp, p)
+    return d
+
+
+def recap(con, *, now: datetime | None = None, day=krx_day) -> list[str]:
+    """새 날의 시가총액이 와 있는 나라만 화면 자료를 다시 만든다."""
+    pull_kr_caps(con, now=now, day=day)
+    todo = [mk for mk in MKS if (d := cap_day(mk)) and d != meta(con, f"cap:{mk}") and con.execute("SELECT 1 FROM co WHERE mk=? LIMIT 1", (mk,)).fetchone()]
+    build(con, todo)
+    return todo
+
+
 def rows(con, mk: str) -> list[dict]:
     vals: dict[str, Vals] = defaultdict(lambda: defaultdict(dict))
     for i, k, s, e, v in con.execute("SELECT id, item, s, e, v FROM val WHERE id>=? AND id<?", (f"{mk}:", f"{mk};")):
@@ -1493,11 +1561,13 @@ def rows(con, mk: str) -> list[dict]:
         news[f"{i}|{e}"].append((tag, sec, t))
     ind, kor = _ko(mk), _names(con, mk)
     hk = _hk_ind() if mk == "HK" else {}
+    fresh = caps(mk)
     out = []
     for i, tk, name, d, seg, cap, capd, e, filed, url, cur, why in con.execute("SELECT id, tk, name, ind, seg, cap, cap_d, e, filed, url, cur, why FROM co WHERE mk=? ORDER BY cap DESC", (mk,)):
         if not e or label(e) < label(FIRST):
             continue
         d = d or hk.get(tk, "")
+        cap, capd = fresh.get(tk) or (cap, capd)
         x = row(vals[i], e)
         if all(x[k][0] is None for k in ("rev", "op", "ni")) and not news.get(f"{i}|{e}") and mk != "KR":
             continue
@@ -1508,7 +1578,7 @@ def rows(con, mk: str) -> list[dict]:
             sig.append("new")
         x.update(tk=tk, name=kor.get(tk) or name, seg=seg, ind=ind.get(d, d), cap=cap, capd=capd, e=e, filed=filed, url=url, cur=cur, why=why or "", sig=sig, new=len(ns), top=list(ns[0][::2]) if ns else [], say=say(x, sig), th=themes(ns), org=name if kor.get(tk, name) != name else "")
         out.append({k: _slim(x.get(k)) for k in KEYS})
-    return out
+    return sorted(out, key=lambda x: -(x["cap"] or 0))
 
 
 def _ko(mk: str) -> dict[str, str]:
@@ -1546,11 +1616,13 @@ def build(con, mks=MKS) -> dict[str, int]:
     """나라마다 한 파일 — 화면이 요청할 때 다시 계산하지 않게 미리 구워 둔다."""
     n = {}
     for mk in mks:
+        d = cap_day(mk)
         rs = rows(con, mk)
         p = out_path(mk)
         tmp = p.with_name(p.name + f".{os.getpid()}")
         tmp.write_text(json.dumps({"k": KEYS, "r": [[x[k] for k in KEYS] for x in rs]}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         os.replace(tmp, p)
+        meta(con, f"cap:{mk}", d)
         n[mk] = len(rs)
     return n
 
@@ -1589,6 +1661,10 @@ def sync(now: datetime | None = None, out=print, only: tuple = ()) -> int:
         out("❌ 다른 수집이 15분 넘게 돌고 있어 시작하지 못했습니다")
         return 1
     with lock, closing(connect()) as con:
+        try:
+            recap(con, now=now)
+        except Exception:                                            # noqa: BLE001 — 시총 때문에 새 보고서를 못 읽으면 안 된다
+            log.exception("quarter_report: 시가총액을 못 고쳤습니다")
         for name, fn, mks in (("미국", sync_us, ("US",)), ("중국", sync_cn, ("CN",)), ("한국", sync_kr, ("KR",)), ("일본·대만·홍콩·유럽", sync_yahoo, ("JP", "TW", "HK", "EU"))):
             if only and name not in only:
                 continue
@@ -1620,7 +1696,7 @@ def check(out=print) -> int:
                 out(f"⏳ {LAND[mk]}: 0곳")
                 continue
             f = lambda k: sum(x[k][0] is not None for x in rs)       # noqa: E731
-            out(f"✅ {LAND[mk]} {len(rs):,}곳 — 매출 {f('rev'):,} · 영업이익 {f('op'):,} · 순이익 {f('ni'):,} · FCF {f('fcf'):,} · 재고 {f('inv'):,}(종류 {f('fin'):,}) · 가동률 {f('util'):,} · 직원 {f('emp'):,} · 새 문장 {sum(x['new'] > 0 for x in rs):,}")
+            out(f"✅ {LAND[mk]} {len(rs):,}곳(시가총액 {cap_day(mk) or '날짜 모름'}) — 매출 {f('rev'):,} · 영업이익 {f('op'):,} · 순이익 {f('ni'):,} · FCF {f('fcf'):,} · 재고 {f('inv'):,}(종류 {f('fin'):,}) · 가동률 {f('util'):,} · 직원 {f('emp'):,} · 새 문장 {sum(x['new'] > 0 for x in rs):,}")
         try:
             rs = con.execute("SELECT f, got, num, txt FROM live ORDER BY got DESC LIMIT 8").fetchall()
             n, w = con.execute("SELECT count(*), sum(num IS NULL OR txt IS NULL) FROM live").fetchone()

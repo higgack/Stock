@@ -1,0 +1,30 @@
+"""화면의 표를 엑셀(.xlsx)로 내려받는 브라우저 코드 — 서버에 묻지 않고 지금 보이는 조건 그대로 만든다.
+
+`xlsx([{n:'시트 이름', h:[머리글], w:[열 너비], f:[열 서식], r:[[값]]}])` → 파일 내용. 서식은 G(글) · N(1,234) · P(12.3) · W(줄바꿈 글).
+숫자는 숫자로 들어가 엑셀에서 정렬·계산된다. null 은 빈칸. `save(이름, 내용)` 이 내려받기를 연다.
+"""
+JS = r"""
+var XL=(function(){var T=[],i,j,c;for(i=0;i<256;i++){c=i;for(j=0;j<8;j++)c=c&1?0xEDB88320^(c>>>1):c>>>1;T[i]=c>>>0}
+function crc(b){var c=0xFFFFFFFF;for(var i=0;i<b.length;i++)c=T[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0}
+function x(s){return String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g,'').replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function col(n){var s='';for(n++;n;n=Math.floor((n-1)/26))s=String.fromCharCode(65+(n-1)%26)+s;return s}
+var ST={G:0,N:2,P:3,W:4},HD='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n',NS='http://schemas.openxmlformats.org/';
+function cell(r,k,v,f){var a=' r="'+col(k)+(r+1)+'"';if(v==null||v===''||typeof v==='number'&&!isFinite(v))return '';return typeof v==='number'?'<c'+a+' s="'+(ST[f]||0)+'"><v>'+v+'</v></c>':'<c'+a+' s="'+(r?f==='W'?4:0:1)+'" t="inlineStr"><is><t xml:space="preserve">'+x(v)+'</t></is></c>'}
+function sheet(s){var o=[HD+'<worksheet xmlns="'+NS+'spreadsheetml/2006/main"><sheetViews><sheetView workbookViewId="0"><pane xSplit="1" ySplit="1" topLeftCell="B2" activePane="bottomRight" state="frozen"/></sheetView></sheetViews><cols>'+s.h.map(function(_,i){return '<col min="'+(i+1)+'" max="'+(i+1)+'" width="'+(s.w[i]||12)+'" customWidth="1"/>'}).join('')+'</cols><sheetData>'];
+ [s.h].concat(s.r).forEach(function(r,i){o.push('<row r="'+(i+1)+'">'+r.map(function(v,k){return cell(i,k,v,s.f[k])}).join('')+'</row>')});
+ o.push('</sheetData><autoFilter ref="A1:'+col(s.h.length-1)+(s.r.length+1)+'"/></worksheet>');return o.join('')}
+function zip(fs){var E=new TextEncoder(),ps=[],cd=[],at=0,d=new Date(),tm=d.getHours()<<11|d.getMinutes()<<5,dt=(d.getFullYear()-1980)<<9|(d.getMonth()+1)<<5|d.getDate();
+ function hd(sig,n,crc_,len,off){var c=sig===0x02014b50,b=new DataView(new ArrayBuffer(c?46:30)),p=0,w=function(v){b.setUint16(p,v,true);p+=2},l=function(v){b.setUint32(p,v,true);p+=4};l(sig);if(c)w(20);w(20);w(0);w(0);w(tm);w(dt);l(crc_);l(len);l(len);w(n);w(0);if(c){w(0);w(0);w(0);l(0);l(off)}return new Uint8Array(b.buffer)}
+ fs.forEach(function(f){var n=E.encode(f[0]),b=E.encode(f[1]),k=crc(b);ps.push(hd(0x04034b50,n.length,k,b.length),n,b);cd.push(hd(0x02014b50,n.length,k,b.length,at),n);at+=30+n.length+b.length});
+ var cl=cd.reduce(function(a,b){return a+b.length},0),e=new DataView(new ArrayBuffer(22));e.setUint32(0,0x06054b50,true);e.setUint16(8,fs.length,true);e.setUint16(10,fs.length,true);e.setUint32(12,cl,true);e.setUint32(16,at,true);
+ var all=ps.concat(cd,[new Uint8Array(e.buffer)]),o=new Uint8Array(at+cl+22),p=0;all.forEach(function(b){o.set(b,p);p+=b.length});return o}
+function xlsx(ss){var R=NS+'officeDocument/2006/relationships',P=NS+'package/2006/',C='application/vnd.openxmlformats-officedocument.spreadsheetml.';
+ return zip([['[Content_Types].xml',HD+'<Types xmlns="'+P+'content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="'+C+'sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="'+C+'styles+xml"/>'+ss.map(function(_,i){return '<Override PartName="/xl/worksheets/sheet'+(i+1)+'.xml" ContentType="'+C+'worksheet+xml"/>'}).join('')+'</Types>'],
+ ['_rels/.rels',HD+'<Relationships xmlns="'+P+'relationships"><Relationship Id="rId1" Type="'+R+'/officeDocument" Target="xl/workbook.xml"/></Relationships>'],
+ ['xl/workbook.xml',HD+'<workbook xmlns="'+NS+'spreadsheetml/2006/main" xmlns:r="'+R+'"><sheets>'+ss.map(function(s,i){return '<sheet name="'+x(s.n)+'" sheetId="'+(i+1)+'" r:id="rId'+(i+1)+'"/>'}).join('')+'</sheets></workbook>'],
+ ['xl/_rels/workbook.xml.rels',HD+'<Relationships xmlns="'+P+'relationships">'+ss.map(function(_,i){return '<Relationship Id="rId'+(i+1)+'" Type="'+R+'/worksheet" Target="worksheets/sheet'+(i+1)+'.xml"/>'}).join('')+'<Relationship Id="rId'+(ss.length+1)+'" Type="'+R+'/styles" Target="styles.xml"/></Relationships>'],
+ ['xl/styles.xml',HD+'<styleSheet xmlns="'+NS+'spreadsheetml/2006/main"><numFmts count="1"><numFmt numFmtId="164" formatCode="#,##0.0"/></numFmts><fonts count="2"><font><sz val="10"/><name val="맑은 고딕"/></font><font><b/><sz val="10"/><name val="맑은 고딕"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE8ECF4"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="5"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf><xf numFmtId="3" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>']]
+ .concat(ss.map(function(s,i){return ['xl/worksheets/sheet'+(i+1)+'.xml',sheet(s)]})))}
+function save(name,bytes){var u=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'})),a=document.createElement('a');a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},4000)}
+return {xlsx:xlsx,save:save}})();
+"""

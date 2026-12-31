@@ -8,6 +8,7 @@ from contextlib import closing
 
 from bot import chain_page as cp
 from bot import quarter_report as qr
+from bot import xlsx_js
 
 log = logging.getLogger("bot.quarter_report_page")
 PAGE = "quarter_report.html"
@@ -73,14 +74,16 @@ GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary
 <li><b>한 줄 해석</b>은 숫자를 말로 옮긴 것입니다. 매출과 이익이 어디로 갔고, 그 가운데 볼 만한 것을 두 가지까지 적습니다. 사람이나 AI의 의견이 아니라 신호와 같은 규칙으로 짓습니다.</li>
 <li><b>성장이 빨라짐·느려짐</b>은 이번 매출 증가율(1년 전 대비)을 직전 분기의 증가율과 견준 것입니다. 매출이 늘고 있어도 속도가 꺾이면 느려짐으로 나옵니다. <b>팔아도 덜 남음</b>은 매출이 늘었는데 영업이익이 준 회사, <b>현금이 안 들어옴</b>은 이익은 났는데 영업에서 현금이 빠져나간 회사입니다(은행·보험·증권은 뺍니다).</li>
 <li><b>업종 지도</b>는 업종마다 가운데 회사의 매출 증가율(가로)과 영업이익률 변화(세로)입니다. 오른쪽 위는 더 팔면서 더 남긴 업종, 오른쪽 아래는 더 팔았지만 덜 남긴 업종입니다. 원이 크면 회사가 많습니다.</li>
-<li><b>한국</b>은 DART 보고서 전부를 읽습니다. 평일 07:00~20:38에 2분마다 새 보고서를 확인해 매출·이익 같은 숫자를 먼저 싣고, 직원 수·재고 종류·새로 적힌 문장은 원문을 읽는 대로 붙입니다. 화면을 열어 두면 1분마다 새 자료를 스스로 받습니다. 마감일처럼 수백 곳이 한꺼번에 내면 큰 회사부터라 더 걸립니다. 순이익은 비지배 몫까지 포함한 금액, 잉여현금흐름(FCF)은 영업활동 현금흐름에서 유형자산 취득을 뺀 값입니다. 시가총액과 업종은 <b>보고서를 낸 날</b>의 거래소 표입니다.</li>
+<li><b>한국</b>은 DART 보고서 전부를 읽습니다. 평일 07:00~20:38에 2분마다 새 보고서를 확인해 매출·이익 같은 숫자를 먼저 싣고, 직원 수·재고 종류·새로 적힌 문장은 원문을 읽는 대로 붙입니다. 화면을 열어 두면 1분마다 새 자료를 스스로 받습니다. 마감일처럼 수백 곳이 한꺼번에 내면 큰 회사부터라 더 걸립니다. 순이익은 비지배 몫까지 포함한 금액, 잉여현금흐름(FCF)은 영업활동 현금흐름에서 유형자산 취득을 뺀 값입니다. 업종은 보고서를 낸 날의 거래소 표입니다.</li>
 <li><b>재고</b>의 완제품·만드는 중·원재료는 보고서의 표에서 읽습니다. 합계가 재무상태표와 맞는 표만 쓰므로, 표를 못 찾은 회사는 총액만 나옵니다. 완제품이 매출보다 빨리 늘면 안 팔리고 쌓이는 것일 수 있고, 원재료가 늘면 생산을 늘릴 준비일 수 있습니다.</li>
 <li><b>가동률</b>은 보고서의 합계 줄, 없으면 두 보고서에 다 있는 품목의 단순 평균입니다. 회사마다 재는 법이 달라 회사끼리 견주기보다 <b>같은 회사의 변화</b>를 보십시오.</li>
 <li><b>새로 적힌 것</b>은 직전 보고서의 '회사의 개요'와 '사업의 내용'에 없던 문장입니다. 숫자만 바뀐 문장은 뺐습니다. 신사업·증설·신제품 같은 말로 고른 것이라 중요하지 않은 문장이 섞이거나 빠지는 것이 있을 수 있습니다. 원문 링크로 확인하십시오.</li>
-<li><b>미국</b>은 SEC, <b>중국 본토</b>는 거래소 공시 집계라 대부분의 회사가 있습니다. <b>일본·대만·홍콩·유럽</b>은 야후에서 받는 큰 회사만입니다. 이 나라들은 직원 수·가동률·새 문장이 없고, 시가총액은 자료를 받을 때 값입니다. 유럽과 홍콩에는 여섯 달마다 내는 회사가 많아 <span class='tag'>반기</span>로 표시하고 직전 반기와 견줍니다.</li>
+<li><b>미국</b>은 SEC, <b>중국 본토</b>는 거래소 공시 집계라 대부분의 회사가 있습니다. <b>일본·대만·홍콩·유럽</b>은 야후에서 받는 큰 회사만입니다. 이 나라들은 직원 수·가동률·새 문장이 없습니다. 유럽과 홍콩에는 여섯 달마다 내는 회사가 많아 <span class='tag'>반기</span>로 표시하고 직전 반기와 견줍니다.</li>
+<li><b>시가총액</b>은 보고서를 낸 날이 아니라 <b>가장 최근에 마감한 날</b>의 값이고, 날짜를 표 위에 적습니다. 한국은 마감 한 시간 뒤부터, 다른 나라는 그 나라 마감 서너 시간 뒤에 바뀝니다. 토요일에 들어오는 미국·유럽 금요일 값은 그날 20:40에 반영합니다.</li>
+<li><b>엑셀로 받기</b>는 지금 고른 조건에 맞는 회사를 모두 받습니다. 어느 탭에서 눌러도 경영 숫자·한 줄 해석·신호가 함께 들어가고, 업종별 표는 둘째 시트에 있습니다. 재고 탭처럼 자료가 있는 회사만 보이는 탭에서는 그 회사들만 받습니다.</li>
 <li>은행·보험은 매출의 뜻이 달라 비거나 크게 움직일 수 있습니다. 1년 전 값이 적자면 비율 대신 흑자전환·적자 확대처럼 말로 적습니다.</li></ul></details>"""
 
-JS = r"""
+JS = xlsx_js.JS + r"""
 var M=JSON.parse(document.getElementById('data').textContent),S=M.signs,D=[],F={mk:'KR',seg:'',cap:'',ind:'',per:'',sig:'',day:'',th:'',t:'num',s:'',sort:'cap',dir:-1,n:60,id:''},SEQ=0,$=function(s){return document.querySelector(s)};
 var CUR={KRW:'원',USD:'달러',CNY:'위안',JPY:'엔',TWD:'대만달러',HKD:'홍콩달러',EUR:'유로',GBP:'파운드',CHF:'스위스프랑',SEK:'크로나',DKK:'덴마크크로네',NOK:'노르웨이크로네',PLN:'즈워티'};
 var HOME={KR:'KRW',US:'USD',CN:'CNY',JP:'JPY',TW:'TWD',HK:'HKD',EU:'EUR'};
@@ -103,8 +106,11 @@ function lk(x){return 'lookup/'+encodeURIComponent(F.mk==='KR'?x.tk+(x.seg==='�
 function tg(k){var s=S[k];return '<span class="qr-t '+(s[1]>0?'p':s[1]<0?'m':'z')+'" title="'+esc(s[2])+'">'+esc(s[0])+'</span>'}
 function capi(x){var r=F.cap.split('-');return x.cap!=null&&x.cap>=+r[0]&&x.cap<+r[1]}
 function ago(n){return new Date(Date.now()+324e5-(n-1)*864e5).toISOString().slice(0,10)}
+var G={good3:['좋은 신호만 세 가지 이상','이익·매출·현금·재고처럼 서로 다른 세 가지 이상에서 좋은 신호만 나온 회사입니다.'],bad2:['나쁜 신호 두 가지 이상','서로 다른 두 가지 이상에서 나쁜 신호가 나온 회사입니다. 좋은 신호가 함께 있을 수도 있습니다.']};
+function has(x,k){return k==='good3'?many(x,1)>=3&&!many(x,-1):k==='bad2'?many(x,-1)>=2:x.sig.indexOf(k)>=0}
+function now(a){var c=cnt(a,function(x){return per(x.e)}),k=Object.keys(c).sort(function(p,q){return c[q]-c[p]||(p<q?1:-1)});return k.map(function(p){return [p,c[p]]})}
 function base(){var q=F.s.trim().toLowerCase();return D.filter(function(x){return(!F.seg||x.seg===F.seg)&&(F.cap===''||capi(x))&&(!F.ind||x.ind===F.ind)&&(!F.per||per(x.e)===F.per)&&(!F.day||x.filed&&x.filed>=ago(+F.day))&&(F.th===''||(x.th||[]).indexOf(+F.th)>=0)&&(!q||(x.name+' '+(x.org||'')+' '+x.tk+' '+x.ind+' '+(x.top[1]||'')+' '+(x.th||[]).map(function(i){return M.themes[i]}).join(' ')).toLowerCase().indexOf(q)>=0)})}
-function pick(){var a=base();return F.sig?a.filter(function(x){return x.sig.indexOf(F.sig)>=0}):a}
+function pick(){var a=base();return F.sig?a.filter(function(x){return has(x,F.sig)}):a}
 function seg(k,o){return '<span class="seg">'+o.map(function(x){return '<button type="button" data-f="'+k+'" data-v="'+esc(x[0])+'"'+(String(F[k])===String(x[0])?' class="on"':'')+'>'+esc(x[1])+'</button>'}).join('')+'</span>'}
 function sel(k,all,o){return '<select data-s="'+k+'" aria-label="'+all+'"><option value="">'+all+'</option>'+o.map(function(x){return '<option value="'+esc(x[0])+'"'+(String(F[k])===String(x[0])?' selected':'')+'>'+esc(x[1])+'</option>'}).join('')+'</select>'}
 function cnt(a,f){var m={};a.forEach(function(x){var k=f(x);if(k!=null&&k!=='')m[k]=(m[k]||0)+1});return m}
@@ -128,10 +134,10 @@ function top5(a){var o=[],r=a.filter(function(x){return gr(x.rev[0],x.rev[2])!=n
  if(s1+s2>4)o.push('성장이 빨라진 회사 <b>'+s1.toLocaleString()+'곳</b>, 느려진 회사 <b>'+s2.toLocaleString()+'곳</b>입니다. '+(s1>s2*1.3?'빨라지는 쪽이 많습니다.':s2>s1*1.3?'느려지는 쪽이 많습니다.':'두 쪽이 비슷합니다.'));
  if(!F.ind){var g=groups(a).filter(function(x){return x.n>=5&&x.mid!=null}).sort(function(x,y){return y.mid-x.mid}),w=function(l){return l.map(function(x){return '<button type="button" class="qr-o" data-g="'+esc(x.k)+'">'+esc(x.k)+'</button> '+sg(x.mid,'%')}).join(', ')};
   if(g.length>=6)o.push('매출이 가장 많이 는 업종은 '+w(g.slice(0,3))+', 가장 약한 업종은 '+w(g.slice(-3).reverse())+'입니다(업종 안 가운데 회사의 1년 전 대비).')}
- var by=function(x,y){return (y.cap||0)-(x.cap||0)},good=a.filter(function(x){return many(x,1)>=3&&!many(x,-1)}).sort(by),bad=a.filter(function(x){return many(x,-1)>=2}).sort(by);
- if(good.length)o.push('이익·매출·현금·재고처럼 서로 다른 세 가지 이상에서 좋은 신호만 나온 회사 <b>'+good.length.toLocaleString()+'곳</b>. 큰 곳부터 '+who(good.slice(0,5))+(good.length>5?' 등':'')+'입니다.');
- if(bad.length)o.push('서로 다른 두 가지 이상에서 나쁜 신호가 나온 회사 <b>'+bad.length.toLocaleString()+'곳</b>. 큰 곳부터 '+who(bad.slice(0,5))+(bad.length>5?' 등':'')+'입니다.');
- $('#sum').innerHTML='<div class="qr-i"><h2>이번 분기에 눈에 띄는 것</h2><ul>'+o.map(function(x){return '<li>'+x+'</li>'}).join('')+'</ul></div>'}
+ var by=function(x,y){return (y.cap||0)-(x.cap||0)},good=a.filter(function(x){return has(x,'good3')}).sort(by),bad=a.filter(function(x){return has(x,'bad2')}).sort(by),go=function(k){return ' <button type="button" class="qr-c'+(F.sig===k?' on':'')+'" data-k="'+k+'" data-go="1">'+(F.sig===k?'풀기':'이 회사들만 보기')+'</button><button type="button" class="qr-c" data-xl="'+k+'">엑셀</button>'},qs=now(a);
+ if(good.length)o.push('이익·매출·현금·재고처럼 서로 다른 세 가지 이상에서 좋은 신호만 나온 회사 <b>'+good.length.toLocaleString()+'곳</b>. 큰 곳부터 '+who(good.slice(0,5))+(good.length>5?' 등':'')+'입니다.'+go('good3'));
+ if(bad.length)o.push('서로 다른 두 가지 이상에서 나쁜 신호가 나온 회사 <b>'+bad.length.toLocaleString()+'곳</b>. 큰 곳부터 '+who(bad.slice(0,5))+(bad.length>5?' 등':'')+'입니다.'+go('bad2'));
+ $('#sum').innerHTML='<div class="qr-i"><h2>이번 분기('+esc(qs[0][0])+')에 눈에 띄는 것</h2>'+(qs.length>1?'<p class="sub">'+qs.slice(0,3).map(function(q){return esc(q[0])+' '+q[1].toLocaleString()+'곳'}).join(' · ')+(qs.length>3?' · 그 밖 '+qs.slice(3).reduce(function(s,q){return s+q[1]},0).toLocaleString()+'곳':'')+'. 결산 달이 회사마다 달라 가장 가까운 분기로 셉니다.</p>':'')+'<ul>'+o.map(function(x){return '<li>'+x+'</li>'}).join('')+'</ul></div>'}
 function chips(){var c={};D.forEach(function(x){(x.th||[]).forEach(function(i){c[i]=(c[i]||0)+1})});var k=Object.keys(c).sort(function(a,b){return c[b]-c[a]});return k.length?'<div class="qr-gh">여러 회사가 새로 적은 말</div><div>'+k.slice(0,18).map(function(i){return '<button type="button" class="qr-c'+(String(F.th)===i?' on':'')+'" data-th="'+i+'">'+esc(M.themes[i])+' '+c[i]+'곳</button>'}).join('')+'</div>':''}
 function fast(x){var a=gr(x.rev[0],x.rev[2]),b=gr(x.rev[1],(x.was||[])[0]);return a==null||b==null?null:a-b}
 function stay(x,i){return x.inv[i]==null||!(x.rev[i]>0)?null:x.inv[i]/(x.rev[i]/x.n)}
@@ -161,8 +167,27 @@ function map(r){var p=r.filter(function(x){return x.mid!=null&&x.om!=null});if(p
  return '<div class="qr-gh">업종 지도</div><div class="scroll"><svg class="qr-v" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="업종별 매출 증가율과 영업이익률 변화">'+h+'</svg></div><p class="note">가로는 매출의 1년 전 대비, 세로는 영업이익률 변화이고 둘 다 업종 안 가운데 값입니다. 범위를 넘는 업종은 가장자리에 붙였습니다. 원을 누르면 그 업종 회사만 봅니다.</p>'}
 function inds(){var r=groups(pick()).sort(function(a,b){return (b.mid==null?-1e9:b.mid)-(a.mid==null?-1e9:a.mid)});
  return r.length?map(r)+'<div class="scroll"><table><thead><tr><th>업종</th><th>회사</th><th>매출 합계<small>1년 전 대비</small></th><th>매출 가운데 값<small>1년 전 대비</small></th><th>영업이익 합계<small>1년 전 대비</small></th><th>이익 는 회사</th><th>이익률 변화<small>가운데 값</small></th><th>재고 변화<small>직전 대비 가운데 값</small></th></tr></thead><tbody>'+r.map(function(x){return '<tr class="pick" data-g="'+esc(x.k)+'"><td>'+esc(x.k)+'</td><td>'+x.n+'</td><td>'+sg(x.rv,'%')+'</td><td>'+sg(x.mid,'%')+'</td><td>'+turn(x.o[0],x.o[1])+'</td><td>'+(x.t?Math.round(x.up/x.t*100)+'%':'—')+'</td><td>'+sg(x.om,'%p')+'</td><td>'+sg(x.iv,'%')+'</td></tr>'}).join('')+'</tbody></table></div><p class="note">합계는 두 기간 값이 다 있는 회사끼리만 더했습니다. 업종을 누르면 그 업종 회사만 봅니다.</p>':'<p class="sub">업종으로 묶을 회사가 아직 모자랍니다.</p>'}
-function list(){var t=T[F.t],a;if(F.t==='ind'){$('#tbl').innerHTML=inds();return}a=pick();if(t.f)a=a.filter(t.f);a=sorted(a);
- $('#tbl').innerHTML=(F.t==='txt'?chips():'')+'<p class="sub">'+(F.th!==''?'<b>'+esc(M.themes[F.th])+'</b>을(를) 새로 적은 회사 · ':'')+(F.sig?'<b>'+esc(S[F.sig][0])+'</b>: '+esc(S[F.sig][2])+' · ':'')+a.length.toLocaleString()+'곳'+(HOME[F.mk]&&F.mk!=='EU'?' · 금액 단위 '+CUR[HOME[F.mk]]+(F.mk==='HK'?'(회사 보고 통화가 다르면 그 통화)':''):' · 금액은 회사 보고 통화')+'</p>'+(a.length?'<div class="scroll"><table><thead><tr>'+th('cap','회사','시가총액 순')+t.h()+'</tr></thead><tbody>'+a.slice(0,F.n).map(function(x){return '<tr class="pick'+(x.tk===F.id?' mark':'')+'" data-i="'+esc(x.tk)+'">'+name(x)+t.r(x)+'</tr>'}).join('')+'</tbody></table></div>'+(a.length>F.n?'<button type="button" class="qr-m" data-m="1">더 보기('+(a.length-F.n).toLocaleString()+'곳)</button>':''):'<p>'+(D.length?'조건에 맞는 회사가 없습니다.':'이 나라는 아직 첫 수집 전입니다.')+'</p>')}
+function capn(){var c=cnt(D,function(x){return x.cap!=null?x.capd:''}),k=Object.keys(c).sort(function(p,q){return c[q]-c[p]})[0];var n=D.filter(function(x){return x.cap!=null}).length;return !k?'':c[k]>=n*.9?' · 시가총액은 '+esc(k)+' 종가 기준':' · 시가총액 날짜는 회사마다 다름'}
+var XB=' <button type="button" class="qr-c" data-xl="">엑셀로 받기</button>';
+function list(){var t=T[F.t],a;if(F.t==='ind'){$('#tbl').innerHTML='<p class="sub">'+pick().length.toLocaleString()+'곳'+XB+'</p>'+inds();return}a=pick();if(t.f)a=a.filter(t.f);a=sorted(a);
+ $('#tbl').innerHTML=(F.t==='txt'?chips():'')+'<p class="sub">'+(F.th!==''?'<b>'+esc(M.themes[F.th])+'</b>을(를) 새로 적은 회사 · ':'')+(F.sig?'<b>'+esc((S[F.sig]||G[F.sig])[0])+'</b>: '+esc(S[F.sig]?S[F.sig][2]:G[F.sig][1])+' · ':'')+a.length.toLocaleString()+'곳'+(HOME[F.mk]&&F.mk!=='EU'?' · 금액 단위 '+CUR[HOME[F.mk]]+(F.mk==='HK'?'(회사 보고 통화가 다르면 그 통화)':''):' · 금액은 회사 보고 통화')+capn()+(a.length?XB:'')+'</p>'+(a.length?'<div class="scroll"><table><thead><tr>'+th('cap','회사','시가총액 순')+t.h()+'</tr></thead><tbody>'+a.slice(0,F.n).map(function(x){return '<tr class="pick'+(x.tk===F.id?' mark':'')+'" data-i="'+esc(x.tk)+'">'+name(x)+t.r(x)+'</tr>'}).join('')+'</tbody></table></div>'+(a.length>F.n?'<button type="button" class="qr-m" data-m="1">더 보기('+(a.length-F.n).toLocaleString()+'곳)</button>':''):'<p>'+(D.length?'조건에 맞는 회사가 없습니다.':'이 나라는 아직 첫 수집 전입니다.')+'</p>')}
+function txt(h){return h.replace(/<[^>]*>/g,'').replace(/^—$/,'')}
+function nz(v){return v==null||!isFinite(v)?null:+v.toFixed(1)}
+function sheets(a){var kr=F.mk==='KR',U=kr?1e8:1e6,un=kr?'억원':'백만',m=function(v){return v==null?null:+(v/U).toFixed(Math.abs(v/U)<100?1:0)},tn=function(p,q){var g=p>0&&q>0?gr(p,q):null;return g==null?txt(turn(p,q)):nz(g)},
+ C=[['회사',24,'G',function(x){return x.name}],['종목코드',12,'G',function(x){return x.tk}],['원래 이름',22,'G',function(x){return x.org}],['시장',8,'G',function(x){return x.seg}],['업종',18,'G',function(x){return x.ind}],['시가총액('+(kr?'억원':'백만 '+CUR[HOME[F.mk]])+')',14,'N',function(x){return x.cap==null?null:Math.round(x.cap/U)}],['시가총액 날짜',12,'G',function(x){return x.cap==null?'':x.capd}],
+ ['분기',14,'G',function(x){return pn(x,0)}],['결산일',11,'G',function(x){return x.e}],['보고서 낸 날',11,'G',function(x){return x.filed}],['한 줄 해석',60,'W',function(x){return x.say}],['보고 통화',9,'G',function(x){return x.cur}],
+ ['매출('+un+')',13,'N',function(x){return m(x.rev[0])}],['매출 1년 전 대비(%)',11,'P',function(x){return nz(gr(x.rev[0],x.rev[2]))}],['매출 직전 대비(%)',11,'P',function(x){return nz(gr(x.rev[0],x.rev[1]))}],['성장 속도 직전 분기 대비(%p)',12,'P',function(x){return nz(fast(x))}],
+ ['영업이익('+un+')',13,'N',function(x){return m(x.op[0])}],['영업이익 1년 전 대비(%)',11,'P',function(x){return tn(x.op[0],x.op[2])}],['영업이익률(%)',10,'P',function(x){return nz(mg(x,'op',0))}],['영업이익률 변화(%p)',10,'P',function(x){return nz(pp(x,'op',2))}],
+ ['순이익('+un+')',13,'N',function(x){return m(x.ni[0])}],['순이익 1년 전 대비(%)',11,'P',function(x){return tn(x.ni[0],x.ni[2])}],['순이익률(%)',10,'P',function(x){return nz(mg(x,'ni',0))}],['FCF('+un+')',13,'N',function(x){return m(x.fcf[0])}],
+ ['재고('+un+')',13,'N',function(x){return m(x.inv[0])}],['재고(몇 달치 매출)',10,'P',function(x){return nz(stay(x,0))}],['재고 직전 대비(%)',10,'P',function(x){return nz(gr(x.inv[0],x.inv[1]))}]];
+ if(kr)C.push(['가동률(%)',9,'P',function(x){return nz(x.util[0])}],['가동률 변화(%p)',9,'P',function(x){return x.util[0]==null||x.util[1]==null?null:nz(x.util[0]-x.util[1])}],['직원 수',9,'N',function(x){return x.emp[0]}],['직원 1년 전 대비(명)',10,'N',function(x){return x.emp[0]==null||x.emp[2]==null?null:x.emp[0]-x.emp[2]}],['새 문장 수',8,'N',function(x){return x['new']}],['가장 눈에 띄는 새 문장',50,'W',function(x){return x.top.length?x.top[0]+': '+x.top[1]:''}]);
+ var sg_=function(s){return function(x){return x.sig.filter(function(k){return S[k]&&S[k][1]===s}).map(function(k){return S[k][0]}).join(', ')}};
+ C.push(['좋은 신호',30,'W',sg_(1)],['나쁜 신호',30,'W',sg_(-1)],['보고서 원문',30,'G',function(x){return x.url}]);
+ var o=[{n:'회사',h:C.map(function(c){return c[0]}),w:C.map(function(c){return c[1]}),f:C.map(function(c){return c[2]}),r:a.map(function(x){return C.map(function(c){return c[3](x)})})}],g=groups(a).sort(function(p,q){return (q.mid==null?-1e9:q.mid)-(p.mid==null?-1e9:p.mid)});
+ if(g.length)o.push({n:'업종별',h:['업종','회사 수','매출 합계 1년 전 대비(%)','매출 가운데 값 1년 전 대비(%)','영업이익 합계 1년 전 대비(%)','이익 는 회사(%)','이익률 변화 가운데 값(%p)','재고 직전 대비 가운데 값(%)'],w:[22,9,13,13,13,11,13,13],f:['G','N','P','P','P','N','P','P'],r:g.map(function(x){return [x.k,x.n,nz(x.rv),nz(x.mid),tn(x.o[0],x.o[1]),x.t?Math.round(x.up/x.t*100):null,nz(x.om),nz(x.iv)]})});
+ return o}
+function excel(k){var a=k?base().filter(function(x){return has(x,k)}):pick(),t=T[F.t];if(!k&&t&&t.f)a=a.filter(t.f);if(!a.length)return;a=sorted(a);k=k||F.sig;
+ var l=M.lands.filter(function(x){return x[0]===F.mk})[0][1],n=['분기실적분석',l,now(a)[0][0].replace(' ',''),k?(S[k]||G[k])[0].replace(/[^가-힣A-Za-z0-9]/g,''):'',new Date(Date.now()+324e5).toISOString().slice(0,10)];XL.save(n.filter(Boolean).join('_')+'.xlsx',XL.xlsx(sheets(a)))}
 function bar(x,i){var ks=[['fin','qr-k1'],['wip','qr-k2'],['raw','qr-k3'],['etc','qr-k4']],s=0;ks.forEach(function(k){s+=Math.max(x[k[0]][i]||0,0)});return s?'<div class="qr-l">'+esc(pn(x,i))+' · '+big(x.inv[i]!=null?x.inv[i]:s)+'</div><div class="qr-b">'+ks.map(function(k){var v=x[k[0]][i];return v>0?'<span class="'+k[1]+'" style="flex:'+(v/s).toFixed(4)+'"></span>':''}).join('')+'</div>':''}
 function peers(x){var a=D.filter(function(y){return y.ind===x.ind});if(!x.ind||a.length<5)return '';
  var h=[['매출 증가율(1년 전 대비)',function(y){return gr(y.rev[0],y.rev[2])},'%'],['직전 분기의 매출 증가율',function(y){return gr(y.rev[1],(y.was||[])[0])},'%'],['영업이익률',function(y){return mg(y,'op',0)},'%'],['영업이익률 변화(1년 전 대비)',function(y){return pp(y,'op',2)},'%p'],['재고(몇 달치 매출)',function(y){return stay(y,0)},'달']].map(function(q){var v=q[1](x),l=a.map(q[1]).filter(function(z){return z!=null&&isFinite(z)});if(v==null||l.length<5)return '';var m=med(l),f=q[2]==='달'||q[0]==='영업이익률'?function(z){return z.toFixed(1)+q[2]}:function(z){return sg(z,q[2])};return '<tr><td>'+q[0]+'</td><td>'+f(v)+'</td><td>'+f(m)+'</td><td>'+l.length+'곳 중 '+(l.filter(function(z){return z>v}).length+1)+'번째</td></tr>'}).join('');
@@ -186,10 +211,11 @@ function fresh(){var mk=F.mk,q=SEQ;if(document.hidden||!AT)return;fetch('api/qua
 setInterval(fresh,60000);
 function load(){var q=++SEQ,mk=F.mk;AT=0;$('#det').innerHTML='';F.id='';$('#tbl').innerHTML='<p class="sub">불러오는 중입니다.</p>';$('#sig').innerHTML='';$('#sum').innerHTML='';D=[];tabs();ctl();
  fetch('api/quarter_report?m='+mk).then(function(r){return r.json()}).then(function(j){if(q!==SEQ)return;if(!j.ok){$('#tbl').innerHTML='<p class="warn">'+esc(j.why)+'</p>';return}AT=j.at;take(j);draw();var h=decodeURIComponent((location.hash||'').slice(1));if(h&&q===1)open(h)}).catch(function(){if(q===SEQ)$('#tbl').innerHTML='<p class="warn">자료를 불러오지 못했습니다. 새로고침해 주십시오.</p>'})}
-document.addEventListener('click',function(e){var b=e.target.closest('[data-th],[data-f],[data-k],[data-o],[data-t],[data-m],[data-x],[data-g],[data-i]');if(!b||e.target.closest('a'))return;var g=function(n){return b.getAttribute(n)};
+document.addEventListener('click',function(e){var b=e.target.closest('[data-xl],[data-th],[data-f],[data-k],[data-o],[data-t],[data-m],[data-x],[data-g],[data-i]');if(!b||e.target.closest('a'))return;var g=function(n){return b.getAttribute(n)};
+ if(b.hasAttribute('data-xl')){excel(g('data-xl'));return}
  if(b.hasAttribute('data-f')){F[g('data-f')]=g('data-v');F.n=60;if(g('data-f')==='mk'){F.seg=F.cap=F.ind=F.per=F.sig=F.day=F.th='';load();return}}
  else if(b.hasAttribute('data-th')){F.th=String(F.th)===g('data-th')?'':g('data-th');F.n=60}
- else if(b.hasAttribute('data-k')){F.sig=F.sig===g('data-k')?'':g('data-k');F.n=60;if(F.t==='num'&&F.sig){F.t={pile:'inv',sold:'inv',raw:'inv',busy:'inv',idle:'inv',hire:'emp',cut:'emp','new':'txt',hollow:'say',paper:'say',speed:'say',slow:'say',lever:'say'}[F.sig]||'num'}}
+ else if(b.hasAttribute('data-k')){F.sig=F.sig===g('data-k')?'':g('data-k');F.n=60;if(F.t==='num'&&F.sig){F.t={pile:'inv',sold:'inv',raw:'inv',busy:'inv',idle:'inv',hire:'emp',cut:'emp','new':'txt',hollow:'say',paper:'say',speed:'say',slow:'say',lever:'say'}[F.sig]||'num'}if(b.hasAttribute('data-go')){draw();var y=$('#tabs');if(F.sig&&y.scrollIntoView)y.scrollIntoView({block:'start'});return}}
  else if(b.hasAttribute('data-o')){if(F.sort===g('data-o'))F.dir=-F.dir;else{F.sort=g('data-o');F.dir=-1}list();return}
  else if(b.hasAttribute('data-t')){F.t=g('data-t');F.n=60;F.sort={txt:'new',all:'sig'}[F.t]||'cap';F.dir=-1;tabs();list();return}
  else if(b.hasAttribute('data-m')){F.n+=120;list();return}

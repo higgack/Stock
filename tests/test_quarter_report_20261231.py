@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytest
 
@@ -319,6 +319,27 @@ const wait=()=>new Promise(r=>setTimeout(r,5));
     new = json.dumps({**kr, "at": "2", "r": [[{**ROW, "name": "방금낸회사"}[k] for k in qr.KEYS]]})
     f = run(f"tap('data-i','000010');await wait();if(every!==60000)throw 1;net['at=KR']={{ok:true,at:'1'}};net['m=KR']={new};fresh();await wait();if(els['#tbl'].innerHTML.includes('방금'))throw 2;net['at=KR']={{ok:true,at:'2'}};fresh();await wait()")
     assert "방금낸회사" in f["#tbl"] and "26년 3분기" in f["#det"], "새 자료가 있을 때만 표를 바꾸고, 열어 둔 회사는 닫지 않는다"
+    # 좋은 신호만·나쁜 신호 회사만 따로 + 엑셀
+    mix = "var B=D[0];D=[['black','sales','cash'],['black','sales','cash','slow'],['red','paper']].map(function(v,i){return Object.assign({},B,{tk:'s'+i,name:'회사'+i,sig:v,cap:5-i,e:i?'2026-09-30':'2026-06-30',es:[i?'2026-09-30':'2026-06-30','2026-03-31','2025-06-30']})});for(var i=3;i<9;i++)D.push(Object.assign({},B,{tk:'s'+i,name:'남'+i,sig:[],cap:0}));draw();"
+    m = run(mix)
+    assert m["#sum"].count("이 회사들만 보기") == 2 and "이번 분기(26년 3분기)에" in m["#sum"] and "26년 3분기 8곳 · 26년 2분기 1곳" in m["#sum"]
+    assert re.findall(r"회사\d|남\d", run(mix + "tap('data-k','good3')")["#tbl"]) == ["회사0"]
+    assert re.findall(r"회사\d|남\d", run(mix + "F.sig='bad2';draw()")["#tbl"]) == ["회사2"]
+    x = run(mix + "var got;XL.save=function(n,b){got=[n,Buffer.from(b).toString('base64')]};tap('data-xl','good3');el('got').innerHTML=got;el('two').innerHTML=(excel(''),got)")
+    import base64
+    import io
+
+    import openpyxl
+    nm, b = x["got"]
+    assert nm.startswith("분기실적분석_한국_26년2분기_좋은신호만세가지이상_") and nm.endswith(".xlsx")
+    wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(b)))
+    rs = list(wb["회사"].values)
+    r = dict(zip(rs[0], rs[1]))
+    assert len(rs) == 2 and r["회사"] == "회사0" and r["종목코드"] == "s0" and r["매출(억원)"] == 3000 and r["매출 1년 전 대비(%)"] == 50 and r["영업이익 1년 전 대비(%)"] == "흑자전환" and r["한 줄 해석"] == ROW["say"]
+    assert r["분기"] == "26년 2분기" and r["좋은 신호"].count(",") == 2 and r["나쁜 신호"] is None and r["재고 직전 대비(%)"] == 4.2
+    wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(x["two"][1])))
+    assert len(list(wb["회사"].values)) == 10 and list(wb["업종별"].values)[1][:2] == ("전기·전자", 9)
+    assert wb["회사"].freeze_panes == "B2" and wb["회사"]["F2"].number_format == "#,##0"
     u = run("tap('data-f','x');F.mk='US';load()")
     assert "Acme" in u["#tbl"] and "직원 수" not in u["#tabs"] and "코스닥" not in u["#ctl"]
 
@@ -349,4 +370,35 @@ def test_europe_takes_its_size_from_the_daily_table(tmp_path, monkeypatch):
     assert u["SAP.DE"][2:] == (2.5e11, "2026-12-30") and u["MC.PA"][2] is None
     qr.sync_yahoo(con, now=NOW, get=lambda t: 1 / 0, unis={"EU": {"SAP.DE": u["SAP.DE"]}}, paused=lambda: False, sleep=lambda s: None)
     assert con.execute("SELECT cap, cap_d FROM co").fetchone() == (2.5e11, "2026-12-30")
+    con.close()
+
+
+def test_the_size_is_the_latest_close_not_the_filing_day(db, monkeypatch):
+    from bot import world_sectors as ws
+    con = qr.connect()
+    for i, (mk, tk, cap) in enumerate([("KR", "000010", 5e12), ("KR", "000020", 9e12), ("US", "AAA", 1e9), ("HK", "0700.HK", None)]):
+        con.execute("INSERT INTO co VALUES(?,?,?,?,'','',?,'2026-11-13','2026-09-30','','','KRW','','',0)", (f"{mk}:{tk}", mk, tk, tk, cap))
+        con.execute("INSERT INTO val VALUES(?,'rev','2026-07-01','2026-09-30',?)", (f"{mk}:{tk}", 100. + i))
+    con.commit()
+    days = {"US": ["2026-12-29"], "HK": ["2026-12-30"]}
+    monkeypatch.setattr(ws, "stored_dates", lambda m: days.get(m, []))
+    monkeypatch.setattr(ws, "load_snapshot", lambda m, d: {"rows": {"US": [["NASDAQ:AAA", "A", "", "", 0, 0, 3e9 if d < "2026-12-30" else 4e9, 0, 0, 0]], "HK": [["HKEX:700", "T", "", "Banks", 0, 0, 7e12, 0, 0, 0]]}.get(m, [])})
+    monkeypatch.setattr("bot.bollinger_board._universe", lambda m: ({"0700.HK": {"name": "Tencent", "mcap": None}}, {}))
+    asked = []
+    px = {f"{i:06d}": ("n", "코스피", "", 1e12) for i in range(100, 1700)} | {"000010": ("n", "코스피", "", 20e12)}
+
+    def day(d, back_days=8):
+        asked.append((d, back_days))
+        return px if len(asked) > 1 else dict(list(px.items())[:900])
+    at = datetime(2026, 12, 30, 16, 0, tzinfo=qr.KST)
+    assert set(qr.recap(con, now=at, day=day)) == {"US", "HK"} and asked == [("2026-12-29", 0)], "한 시장만 온 답은 쓰지 않는다"
+    assert qr.recap(con, now=at + timedelta(minutes=10), day=day) == [] and len(asked) == 1, "30분 안에는 다시 묻지 않는다"
+    assert qr.recap(con, now=at + timedelta(minutes=40), day=day) == ["KR"] and asked[1] == ("2026-12-30", 0)
+    assert qr.recap(con, now=at + timedelta(hours=3), day=day) == [] and len(asked) == 2
+    kr = qr.rows(con, "KR")
+    assert [(r["tk"], r["cap"], r["capd"]) for r in kr] == [("000010", 2e13, "2026-12-30"), ("000020", 9e12, "2026-11-13")], "새 값으로 다시 줄 세우고, 표에 없는 회사는 적힌 값을 둔다"
+    assert qr.rows(con, "HK")[0]["cap"] == 7e12
+    days["US"].append("2026-12-30")
+    assert qr.recap(con, now=at + timedelta(hours=3), day=day) == ["US"]
+    assert json.loads(qr.out_path("US").read_text())["r"][0][qr.KEYS.index("cap")] == 4e9
     con.close()
