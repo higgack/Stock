@@ -15,6 +15,9 @@ pykrx>=1.2.8
 # VM 에 NanumGothic 필요: `sudo apt install -y fonts-nanum` (없으면 인포그래픽
 # 만 skip, 텍스트 브리프는 정상 push).
 matplotlib>=3.8.0
+# yfinance — 야후 시세·재무. 1.9.0 미만은 총매출·EPS·주식 수 행이 통째로 빈다: 야후가 이 항목의 옛 이름에
+# 값을 싣지 않게 됐고(2026-12), 새 코드로 채우는 것은 1.9.0 부터다. 서버 판은 new_boards_audit 가 날마다 본다.
+yfinance>=1.9.0
 # openpyxl — 미국 SPDR 섹터 ETF 일일 보유 엑셀 파서(bot/etf_holdings.py, 「국가별
 # 섹터종목」). akshare 의 transitive dep 이기도 하나 직접 import 하므로 명시.
 openpyxl>=3.1

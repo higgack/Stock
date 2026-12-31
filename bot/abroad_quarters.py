@@ -25,6 +25,20 @@ Row = tuple            # (이름표, 매출 또는 순이익, 영업이익, 통�
 HK = {"营运收入": "rev", "经营收入总额": "rev", "经营溢利": "op", "股东应占溢利": "ni"}
 CN = {"TOTAL_OPERATE_INCOME": "rev", "OPERATE_PROFIT": "op", "PARENT_NETPROFIT": "ni"}
 _LOUD = threading.Lock()
+YF_MIN = (1, 9)        # 야후가 총매출·EPS 의 옛 이름을 비우기 시작했고(2026-12), 새 코드로 채우는 것은 1.9.0 부터다
+
+
+def yf_old() -> str:
+    """야후 라이브러리가 총매출을 못 읽는 옛 판이면 그 판 번호, 아니면 ''."""
+    from importlib.metadata import version
+    v = version("yfinance")
+    return v if tuple(int(x) for x in v.split(".")[:2]) < YF_MIN else ""
+
+
+def _blank(what: str, df) -> str:
+    rows = "빈 표" if df is None or df.empty else f"{len(df.index)}줄 {len(df.columns)}칸이 왔지만 이 줄이 비어 있음"
+    old = yf_old()
+    return f"분기 {what} 없음({rows}{f' · yfinance {old} 은 야후의 새 항목 이름을 못 읽음 — 1.9.0 이상 필요' if old else ''})"
 
 
 @contextmanager
@@ -119,10 +133,10 @@ def yahoo(tk: str, *, net: bool = False, get=_yh) -> tuple[Row, Row | None]:
     df, info = get(tk)
     name = "Net Income" if net else "Total Revenue"
     if df is None or df.empty or name not in df.index:
-        raise LookupError(f"분기 {'순이익' if net else '매출'} 없음")
+        raise LookupError(_blank("순이익" if net else "매출", df))
     a = {str(d.date()): float(v) for d, v in df.loc[name].items() if v == v}
     if not a:
-        raise LookupError(f"분기 {'순이익' if net else '매출'} 없음")
+        raise LookupError(_blank("순이익" if net else "매출", df))
     b = {str(d.date()): float(v) for d, v in df.loc["Operating Income"].items() if v == v} if not net and "Operating Income" in df.index else {}
     es = sorted(str(d.date()) for d in df.columns)
     half = len(es) > 1 and min(_days(x, y) for x, y in zip(es, es[1:])) >= 170      # 칸 사이가 여섯 달이면 반기 보고 회사다
@@ -152,7 +166,8 @@ def growth(now: Row, old: Row | None) -> float | None:
 
 def main(argv: list[str]) -> int:
     from bot.chain_map import market
-    print(f"# abroad_quarters · {sys.executable}")
+    from importlib.metadata import version
+    print(f"# abroad_quarters · yfinance {version('yfinance')} · {sys.executable}")
     bad = 0
     for tk in argv:
         if market(tk) not in ("JP", "EU", "CN"):
@@ -165,7 +180,7 @@ def main(argv: list[str]) -> int:
             print(f"{'✅' if y is not None else '❌'} {tk}: {a[0]} 매출 {a[1]:,.0f} {a[3]} · 한 해 전 {f'{b[1]:,.0f}' if b else '칸 없음'} · 전년비 {f'{y:+.1f}%' if y is not None else '없음'} · {a[4]}")
         except Exception as exc:                                 # noqa: BLE001
             bad += 1
-            print(f"❌ {tk}: {type(exc).__name__}: {str(exc)[:120]}")
+            print(f"❌ {tk}: {type(exc).__name__}: {str(exc)[:200]}")
     return int(bad > 0)
 
 

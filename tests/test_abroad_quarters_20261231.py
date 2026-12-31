@@ -261,3 +261,31 @@ def test_a_blocked_yahoo_is_not_an_empty_company(monkeypatch, who):
     with pytest.raises(YFRateLimitError):
         {"abroad": aq._yh, "report": quarter_report._yahoo, "consumer": consumer_growth.pull}[who]("7203.T")
     assert YfConfig.debug.hide_exceptions is was
+
+
+def test_an_old_yfinance_is_named_as_the_cause(monkeypatch):
+    """2026-12-31 — 야후가 총매출의 옛 이름을 비웠고 1.9.0 미만은 오류 없이 그 줄만 비운다."""
+    for v, old in (("1.8.0", True), ("0.2.66", True), ("1.9.0", False), ("1.10.1", False), ("2.0", False)):
+        monkeypatch.setattr("importlib.metadata.version", lambda _n, v=v: v)
+        assert bool(aq.yf_old()) is old and A.yahoo_line()[0] == ("❌" if old else "✅")
+        with pytest.raises(LookupError) as e:
+            aq.yahoo("7203.T", get=lambda _t: (frame({"2026-09-30": 1.}).rename(index={"Total Revenue": "Operating Revenue"}), {}))
+        assert "이 줄이 비어" in str(e.value) and (v in str(e.value)) is old
+
+
+def test_a_company_without_revenue_is_asked_again_in_five_days(tmp_path, monkeypatch):
+    from bot import quarter_report as qr
+    monkeypatch.setattr(qr, "db_path", lambda: tmp_path / "q.db")
+    now, asked = datetime(2026, 12, 31, 21, tzinfo=timezone(timedelta(hours=9))), []
+    full = [False]
+
+    def get(tk):
+        asked.append(tk)
+        rows = {"Net Income Common Stockholders": 1.} | ({"Total Revenue": 9.} if full[0] else {})
+        return {"i": pd.DataFrame({pd.Timestamp(d): rows for d in ("2026-07-31", "2026-10-31")}), "c": None, "b": None}, "JPY"
+    con = qr.connect()
+    for days, n in ((0, 1), (4, 1), (6, 2), (12, 3), (18, 3)):
+        full[0] = days >= 12
+        qr.sync_yahoo(con, now=now + timedelta(days=days), get=get, unis={"JP": {"1.T": ("하나", "기계", 1e13, "d")}}, paused=lambda: False, sleep=lambda s: None)
+        assert len(asked) == n, days
+    con.close()
