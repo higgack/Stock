@@ -301,6 +301,7 @@ def quarters(now):
         perf = dict((k[5:], v) for k, v in con.execute("SELECT k, v FROM kv WHERE k LIKE 'perf:%'"))
         n = dict(con.execute("SELECT mk, count(*) FROM co WHERE e>=? GROUP BY mk", ("2026-08-16",)))
         kr, blank = con.execute("SELECT count(*), sum(NOT EXISTS(SELECT 1 FROM val v WHERE v.id=co.id AND v.item IN ('rev','op') AND v.e=co.e)) FROM co WHERE mk='KR'").fetchone()
+        read = con.execute("SELECT count(*) FROM co WHERE mk='KR' AND why<>?", (qr.WAIT_TXT,)).fetchone()[0]      # 원문까지 읽은 회사
         kinds = con.execute("SELECT count(DISTINCT v.id) FROM val v JOIN co ON co.id=v.id AND co.e=v.e WHERE co.mk='KR' AND v.item IN ('fin','raw','wip')").fetchone()[0]
     finally:
         con.close()
@@ -312,8 +313,8 @@ def quarters(now):
         bad.append(f"주가 등락을 나흘 넘게 못 받은 나라: {', '.join(old)}")
     if kr >= 100 and (blank or 0) > kr * .3:
         bad.append(f"한국 {kr:,}곳 중 {blank:,}곳의 매출·영업이익이 비었습니다(재무제표 응답 모양 확인)")
-    if kr >= 100 and kinds < kr * .15:
-        bad.append(f"한국 {kr:,}곳 중 재고 종류를 읽은 곳이 {kinds:,}곳뿐입니다(보고서 표 모양 확인)")
+    if read >= 100 and kinds < read * .15:
+        bad.append(f"원문까지 읽은 한국 {read:,}곳 중 재고 종류를 읽은 곳이 {kinds:,}곳뿐입니다(보고서 표 모양 확인)")
     return datetime.fromisoformat(at), " · ".join(f"{qr.LAND[k]} {n[k]:,}곳" for k in qr.MKS if n.get(k)) + f" · 재고 종류 {kinds:,}곳", bad
 
 

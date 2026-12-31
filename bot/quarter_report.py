@@ -27,6 +27,7 @@ import re
 import statistics
 import sqlite3
 import sys
+import threading
 import time
 import zipfile
 import zlib
@@ -621,6 +622,37 @@ def rate_of(now: dict[str, float], old: dict[str, float]) -> tuple[float | None,
 CODE = {1: "11013", 2: "11012", 3: "11014", 4: "11011"}
 
 
+_COUNT = threading.Lock()
+
+
+class Ahead:
+    """곧 읽을 회사의 DART 자료를 여러 줄기로 미리 받아 둔다 — 한 곳을 읽는 시간의 대부분이 원문이 오기를 기다리는 시간이다(2026-12-31 서버: 65곳에 90분).
+    `Dart` 처럼 부르고, 미리 받아 둔 것이 없으면 그 자리에서 묻는다. 오류는 쓰는 자리에서 난다."""
+
+    def __init__(self, dart: "Dart", workers: int = 6):
+        from concurrent.futures import ThreadPoolExecutor
+        self.dart, self.pool, self.box = dart, ThreadPoolExecutor(workers), {}
+
+    def _key(self, path: str, kw: dict) -> tuple:
+        return path, *sorted((k, str(v)) for k, v in kw.items())
+
+    def want(self, path: str, **kw) -> None:
+        k = self._key(path, kw)
+        if k not in self.box:
+            self.box[k] = self.pool.submit(self.dart.doc, kw["rcept"]) if path == "doc" else self.pool.submit(self.dart.js, path, **kw)
+
+    def js(self, path: str, **kw) -> dict:
+        f = self.box.pop(self._key(path, kw), None)
+        return f.result() if f else self.dart.js(path, **kw)
+
+    def doc(self, rcept: str) -> str:
+        f = self.box.pop(self._key("doc", {"rcept": rcept}), None)
+        return f.result() if f else self.dart.doc(rcept)
+
+    def close(self) -> None:
+        self.pool.shutdown(wait=True, cancel_futures=True)
+
+
 class Dart:
     """호출 수를 세며 묻는다. 한도·키 오류는 `Stop`."""
 
@@ -635,8 +667,9 @@ class Dart:
             raise Stop("이 화면의 오늘 몫을 다 썼습니다")
         if _budget_today() > self.ceil:
             raise Stop("오늘 DART 호출이 많아 멈춥니다")
-        self.n += 1
-        _budget_add(1)
+        with _COUNT:
+            self.n += 1
+            _budget_add(1)
         self.sleep(.06)
         r = self.get(f"{API}/{path}", params={"crtfc_key": self.key, **kw}, timeout=timeout)
         r.raise_for_status()
@@ -763,7 +796,7 @@ def kr_one(dart: Dart, code: str, f: dict, e: str, prev: dict | None, con=None, 
     cid, (y, q) = f"KR:{code}", yq(e)
     vals: dict[tuple[str, str, str], float] = {}
     why: list[str] = []
-    have = {r[0] for r in con.execute("SELECT DISTINCT e FROM val WHERE id=? AND item='rev' AND s<>''", (cid,))} if con else set()
+    have = {r[0] for r in con.execute("SELECT DISTINCT e FROM val WHERE id=? AND item IN ('ocf', 'inv')", (cid,))} if con else set()
     p = back(e, 1)
 
     def fin(yy: int, qq: int) -> int:
@@ -875,6 +908,49 @@ def put(con, code: str, f: dict, e: str, x: tuple | None, capd: str, why: str, t
     con.commit()
 
 
+AHEAD = 5                            # 몇 회사 앞까지 미리 받아 두나
+
+
+def line_up(ah: Ahead, con, c: str, f: dict, e: str, prev: dict | None) -> None:
+    """`kr_one` 이 물을 것을 미리 줄 세운다. 물을지 확실한 것만(연결이 없을 때의 별도 재무제표처럼 답을 보고 정하는 것은 뺀다)."""
+    cid, p = f"KR:{c}", back(e, 1)
+    y, q = yq(e)
+    ah.want("doc", rcept=f["rcept"])
+    ah.want("fnlttSinglAcntAll.json", corp_code=f["corp"], bsns_year=y, reprt_code=CODE[q], fs_div="CFS")
+    if prev and not con.execute("SELECT 1 FROM doc WHERE id=? AND e=?", (cid, p)).fetchone():
+        ah.want("doc", rcept=prev["rcept"])
+    if not con.execute("SELECT 1 FROM val WHERE id=? AND e=? AND item IN ('ocf', 'inv')", (cid, p)).fetchone():
+        yy, qq = yq(p)
+        ah.want("fnlttSinglAcntAll.json", corp_code=f["corp"], bsns_year=yy, reprt_code=CODE[qq], fs_div="CFS")
+    for t in {e, p, back(e, 4)}:
+        if not con.execute("SELECT 1 FROM val WHERE id=? AND item='emp' AND e=?", (cid, t)).fetchone():
+            yy, qq = yq(t)
+            ah.want("empSttus.json", corp_code=f["corp"], bsns_year=yy, reprt_code=CODE[qq])
+
+
+def quick_kr(con, dart, xs: list[tuple], capd: str, now: datetime) -> int:
+    """처음 보는 보고서의 매출·영업이익·순이익을 백 곳씩 한 번에. 재고·현금·원문은 `kr_one` 이 회사마다 채운다."""
+    n = 0
+    for e in sorted({x[2] for x in xs}):
+        y, q = yq(e)
+        part = [x for x in xs if x[2] == e]
+        for a in range(0, len(part), 100):
+            by = {str(f["corp"]): (c, f, x) for c, f, _e, x in part[a:a + 100]}
+            got: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
+            for r in dart.js("fnlttMultiAcnt.json", corp_code=",".join(by), bsns_year=y, reprt_code=CODE[q]).get("list") or []:
+                if str(r.get("corp_code")) in by:
+                    got[str(r["corp_code"])][str(r.get("fs_div"))].append(r)
+            for k, d in got.items():
+                c, f, x = by[k]
+                v = {k_: v_ for k_, v_ in fin_vals(d.get("CFS") or d.get("OFS") or [], y, q).items() if k_[0] in ("rev", "op", "ni")}
+                if not any(t == e for _i, _s, t in v):
+                    continue
+                con.executemany("INSERT OR IGNORE INTO val VALUES(?,?,?,?,?)", [(f"KR:{c}", *k_, v_) for k_, v_ in v.items()])
+                put(con, c, f, e, x, capd if x else "", WAIT_TXT, 0, now)
+                n += 1
+    return n
+
+
 def sync_kr(con, *, dart: Dart | None = None, day=krx_day, now: datetime | None = None, out=print, budget: float = RUN_SEC) -> str:
     """새로 나온 정기보고서를 시가총액이 큰 회사부터 읽는다. 다 못 읽으면 다음 실행이 잇는다."""
     now, t0 = now or datetime.now(KST), time.time()
@@ -883,7 +959,8 @@ def sync_kr(con, *, dart: Dart | None = None, day=krx_day, now: datetime | None 
         if not (key := env_key("DART_API_KEY")):
             return "DART 키가 없습니다"
         dart = Dart(key)
-    today, n, bad, why = now.date(), 0, 0, ""
+    today, n, bad, why, fast = now.date(), 0, 0, "", 0
+    ah: Ahead | None = None
     try:
         fl = filings(dart, today - timedelta(days=88), today)
         cur: dict[str, str] = {}
@@ -895,7 +972,7 @@ def sync_kr(con, *, dart: Dart | None = None, day=krx_day, now: datetime | None 
         if not todo:
             return f"새 보고서 없음(보고서 {len(cur):,}곳은 이미 읽었습니다)"
         prev = {}
-        if any(c not in done for c in todo):                         # 처음 보는 회사 — 직전 보고서를 찾는다(석 달 넘게 거슬러 두 번 나눠 묻는다)
+        if any(c not in done or done[c][1] == WAIT_TXT for c in todo):                       # 처음 보는 회사 — 직전 보고서를 찾는다(석 달 넘게 거슬러 두 번 나눠 묻는다)
             for a, b in ((176, 89), (264, 177)):
                 prev = {**filings(dart, today - timedelta(days=a), today - timedelta(days=b)), **prev}
         prev = {**prev, **fl}
@@ -911,13 +988,20 @@ def sync_kr(con, *, dart: Dart | None = None, day=krx_day, now: datetime | None 
             return days[d]
         last = px(today.isoformat())
         todo.sort(key=lambda c: -(last.get(c) or ("", "", "", 0))[3])
+        fast = quick_kr(con, dart, [(c, fl[(c, cur[c])], cur[c], last.get(c)) for c in todo if c not in done or done[c][0] < cur[c]], today.isoformat(), now)
+        if fast:
+            fill_kr(con, dart=dart, corp={c: f["corp"] for (c, _e), f in fl.items()}.get, now=now)      # 1년 전·직전 분기도 같이 있어야 견줄 수 있다
+            build(con, ("KR",))                                      # 매출·이익은 몇 분이면 전부 — 원문은 큰 회사부터 며칠에 나눠
+        ah = Ahead(dart)
         for i, c in enumerate(todo):
+            for d in todo[i:i + AHEAD]:
+                line_up(ah, con, d, fl[(d, cur[d])], cur[d], prev.get((d, back(cur[d], 1))))
             if time.time() - t0 > budget:
                 why = f"시간이 다 돼 {len(todo) - i:,}곳은 다음 실행이 잇습니다"
                 break
             f, e = fl[(c, cur[c])], cur[c]
             try:
-                res = kr_one(dart, c, f, e, prev.get((c, back(e, 1))), con)
+                res = kr_one(ah, c, f, e, prev.get((c, back(e, 1))), con)
                 errs = "; ".join(res["why"])
                 save(con, f"KR:{c}", res, e)
                 n += 1
@@ -933,7 +1017,10 @@ def sync_kr(con, *, dart: Dart | None = None, day=krx_day, now: datetime | None 
                 build(con, ("KR",))                                  # 첫 며칠은 한 번에 한 시간 넘게 돈다 — 읽은 만큼 먼저 보이게
     except Stop as exc:
         why = str(exc)
-    return f"{n:,}곳 읽음 · 실패 {bad} · DART {dart.n:,}번" + (f" · {why}" if why else "")
+    finally:
+        if ah:
+            ah.close()
+    return (f"숫자 먼저 {fast:,}곳 · " if fast else "") + f"원문까지 {n:,}곳 읽음 · 실패 {bad} · DART {dart.n:,}번" + (f" · {why}" if why else "")
 
 
 def fill_kr(con, *, dart: Dart | None = None, corp=None, now: datetime | None = None) -> str:
@@ -1842,7 +1929,7 @@ def check(out=print) -> int:
             n, w = con.execute("SELECT count(*), sum(num IS NULL OR txt IS NULL) FROM live").fetchone()
             out(f"⚡ 실시간: 마지막 반영 {meta(con, 'live') or '없음'} · 받은 보고서 {n:,}건 · 남은 것 {w or 0:,}건")
             for f, got, a, b in rs:
-                out(f"   {json.loads(f)['name']}: 접수 확인 {got[5:16]} → 숫자 {(a or '아직')[-5:]} · 원문 {(b or '아직')[-5:]}")
+                out(f"   {json.loads(f)['name']}: 접수 확인 {got[5:16]} → 숫자 {(a or '')[11:16] or '아직'} · 원문 {(b or '')[11:16] or '아직'}")
         except sqlite3.OperationalError:
             out("⚡ 실시간: 아직 돈 적이 없습니다")
         bad = con.execute("SELECT why, count(*) FROM co WHERE why<>'' GROUP BY why ORDER BY 2 DESC LIMIT 6").fetchall()

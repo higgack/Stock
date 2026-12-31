@@ -347,7 +347,7 @@ def warnings(st: dict) -> list[str]:
         if said.startswith("실패"):
             out.append(f"{name}: 지난 수집이 실패해 그 전 자료를 보여 줍니다.")
         elif "다음 실행이 잇습니다" in said or "오늘 몫을 다" in said or "호출이 많아" in said:
-            out.append(f"{name}: 회사가 많아 며칠에 나눠 읽는 중입니다. 시가총액이 큰 회사부터 채웁니다." if name == "한국" else f"{name}: 나눠 받는 중입니다.")
+            out.append(f"{name}: 매출과 이익을 먼저 싣고, 재고·현금흐름·직원 수·새로 적힌 문장은 보고서를 한 곳씩 읽어 시가총액이 큰 회사부터 며칠에 나눠 채웁니다." if name == "한국" else f"{name}: 나눠 받는 중입니다.")
     return out
 
 
@@ -357,7 +357,7 @@ def render(st: dict | None = None) -> str:
     n = st["n"]
     data = {"signs": {k: list(v) for k, v in qr.SIGNS.items()}, "lands": [[k, qr.LAND[k]] for k in qr.MKS], "themes": [n for n, _rx in qr.THEMES], "ix": index_members.order()}
     sub = "분기보고서가 나올 때마다 회사마다 무엇이 달라졌나 · " + (" · ".join(f"{qr.LAND[k]} {n[k]:,}곳" for k in qr.MKS if n.get(k)) or "첫 수집 전입니다")
-    foot = "한국 DART·KRX · 미국 SEC · 중국 거래소 공시 집계(동방재부) · 일본·대만·홍콩·유럽 야후 · 한국은 DART 에 올라오면 몇 분 안에(2분마다 확인), 나머지 나라는 매일 20:40" + (f" · 마지막 {st['at'].replace('T', ' ')[:16]} KST" if st["at"] else "")
+    foot = "한국 DART·KRX · 미국 SEC · 중국 거래소 공시 집계(동방재부) · 일본·대만·홍콩·유럽 야후 · 한국은 DART 에 올라오면 몇 분 안에(2분마다 확인), 나머지 나라는 매일 20:40(밀린 회사는 02:40에 이어서)" + (f" · 마지막 {st['at'].replace('T', ' ')[:16]} KST" if st["at"] else "")
     return cp.shell("📑 분기실적분석", (
         f"<h1>📑 분기실적분석</h1><p class='sub'>{html.escape(sub)}</p>" + "".join(f"<p class='warn'>{html.escape(x)}</p>" for x in warnings(st)) + GUIDE
         + "<div id='ctl' class='qr-f'></div><div class='qr-f'><input id='q' type='search' placeholder='회사·업종·내용 찾기 (예: 삼성전기, 반도체, 로봇)' aria-label='회사·업종·내용 찾기'></div>"
