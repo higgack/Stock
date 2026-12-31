@@ -1378,8 +1378,18 @@ TOP = {"JP": 450, "TW": 300, "HK": 230, "EU": 600}
 
 def _yahoo(tk: str) -> tuple[dict, str]:
     import yfinance as yf
-    t = yf.Ticker(tk)
-    d = {"i": t.quarterly_income_stmt, "c": t.quarterly_cashflow, "b": t.quarterly_balance_sheet}
+
+    from bot.abroad_quarters import loud
+    from bot.finviz_client import is_rate_limit_error
+    t, d = yf.Ticker(tk), {"c": None, "b": None}
+    with loud():                                                     # 요청 제한이 빈 표로 오면 멀쩡한 회사가 한 달 동안 '자료 없음' 이 된다
+        d["i"] = t.quarterly_income_stmt
+        for k, name in (("c", "quarterly_cashflow"), ("b", "quarterly_balance_sheet")):
+            try:
+                d[k] = getattr(t, name)
+            except Exception as exc:                                 # noqa: BLE001 — 현금흐름·재고 표가 없어도 손익은 싣는다
+                if is_rate_limit_error(exc):
+                    raise
     try:
         cur = str((t.info or {}).get("financialCurrency") or "")
     except Exception:                                                # noqa: BLE001 — 통화 이름을 못 받아도 비율은 맞다

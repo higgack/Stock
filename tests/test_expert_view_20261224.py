@@ -1447,3 +1447,42 @@ def test_unreachable_video_says_so_in_words(ev, yoon, monkeypatch):
     monkeypatch.setattr(ev, "_ask_video", lambda *a: ("", "AI 거절(ClientError: 403 PERMISSION_DENIED. {'error': 1})"))
     r = ev.read_video(yoon, {"id": "z" * 11, "said": "2026-12-20"}, ev.Meter())
     assert r["status"] == "fail" and "열 수 없다" in r["why"] and "PERMISSION" not in r["why"]
+
+
+def test_a_restated_remark_is_dated_when_it_was_said(ev, monkeypatch, capsys):
+    """2026-12-31 실측 — 10월 국정감사의 '원점 재검토' 를 12월 말 기사가 다시 옮겨, 총재가 태도를 바꾼 것처럼 정리됐다."""
+    ex = next(x for x in ev.EXPERTS if x["name"] == "신현송")
+    st = ev.load(ex["key"])
+    st["views"] = [{"at": "2026-12-01T07:00"}]
+    ev.add_evidence(st, [{"date": "2026-12-20", "src": "뉴스", "title": "국감 수상", "text": "원점에서 재검토하겠다", "url": "https://n1", "undated": True},
+                         {"date": "2026-12-15", "src": "유튜브", "title": "기자설명회", "text": "확신이 들 때까지 대응", "url": f"https://www.youtube.com/watch?v={'z' * 11}"},
+                         {"date": "2026-12-21", "src": "뉴스", "title": "인터뷰", "text": "새로 한 말", "url": "https://n2"}], TODAY)
+    for e in st["evidence"]:
+        e["era"] = 1                                           # 옛 판이 이미 본 줄
+    seen = []
+
+    def ai(p, **_k):
+        seen.append(p)
+        k, new = (int(re.search(rf"\[(\d+)\] {w}", p)[1]) for w in ("원점", "새로"))
+        return json.dumps({"old": [{"i": k, "when": "2026-10-12", "why": "10월 국정감사 답변"}, {"i": new, "when": "2026-12-20", "why": "하루 전"}]}), ""
+    monkeypatch.setattr(ev, "call_ai", ai)
+    assert "말한 날로" in ev.check_era(ex, st, TODAY, [], ev.Meter())
+    got = {e["text"]: e for e in st["evidence"]}
+    e = got["원점에서 재검토하겠다"]
+    assert (e["date"], e["posted"]) == ("2026-10-12", "2026-12-20") and "undated" not in e and got["새로 한 말"]["date"] == "2026-12-21"
+    assert st["views"][-1]["tainted"] and "2026-12-15 · 기자설명회" in seen[0] and "[0] 확신" not in seen[0]
+    assert ev.check_era(ex, st, TODAY, [], ev.Meter()) == "" and len(seen) == 1
+    ev.save(ex["key"], st)
+    assert ev.main(["--find", "원점"]) == 0
+    out = capsys.readouterr().out
+    assert "게시 2026-12-20 → 옮김: 10월 국정감사 답변" in out and "'원점' 1줄" in out
+
+
+def test_a_news_line_without_a_date_says_so(ev, yoon, monkeypatch):
+    items = [{"url": "https://n/9", "date": "2026-12-20", "source": "신문", "title": "기사", "summary": "요약", "body_url": ""}]
+    for said, tag in (("", True), ("2026-12-19", False)):
+        monkeypatch.setattr(ev, "call_ai", lambda p, said=said, **k: (json.dumps({"points": [{"i": 0, "said": said, "kind": "전망", "text": "말"}]}), ""))
+        st = ev.load(yoon["key"])
+        rows, _w = ev.news_points(yoon, items, st, ev.Meter())
+        ev.add_evidence(st, rows, TODAY)
+        assert ("말한 날 모름" in ev.ev_line(st["evidence"][0])) is tag

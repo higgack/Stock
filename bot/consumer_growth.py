@@ -337,8 +337,11 @@ def pull(tk: str) -> tuple[str, list[tuple[str, float]]]:
         rs = recent(tk)
         return rs[-1][5], [(r[0], float(r[2])) for r in rs]
     import yfinance as yf
+
+    from bot.abroad_quarters import loud
     t = yf.Ticker(tk)
-    df = t.quarterly_income_stmt
+    with loud():
+        df = t.quarterly_income_stmt
     if df is None or df.empty or "Total Revenue" not in df.index:
         raise LookupError("야후에 분기 매출이 없습니다")
     rs = [(d.date().isoformat(), float(v)) for d, v in df.loc["Total Revenue"].items() if v == v]
