@@ -172,6 +172,9 @@ def fake(calls):
         if p == "empSttus.json":
             n = {("2026", "11014"): 1200, ("2026", "11012"): 1100, ("2025", "11014"): 1000}[(str(params["bsns_year"]), params["reprt_code"])]
             return R({"status": "000", "list": [{"fo_bbm": "전자", "sm": f"{n // 2:,}"}, {"fo_bbm": "전자", "sm": f"{n - n // 2:,}"}, {"fo_bbm": "성별합계", "sm": f"{n:,}"}]})
+        if p == "fnlttMultiAcnt.json":
+            t = {("2026", "11014"): 300, ("2026", "11012"): 250, ("2025", "11014"): 200}.get((str(params["bsns_year"]), params["reprt_code"]))
+            return R({"status": "000", "list": [{"corp_code": c, "fs_div": "CFS", **acct("", "매출액", "IS", thstrm_amount=str(int(t * 1e9)))} for c in params["corp_code"].split(",")]} if t else {"status": "013"})
         assert p == "fnlttSinglAcntAll.json"
         return R({"status": "000", "list": fin(int(params["bsns_year"]), {"11014": 3, "11012": 2}[params["reprt_code"]])})
     return get
@@ -185,7 +188,7 @@ def test_a_korean_report_is_read_from_list_to_screen(db, monkeypatch):
     con = qr.connect()
     day = lambda d: {"000010": ("가나전기", "코스피", "전기·전자", 2.5e12 if d == "2026-11-13" else 9e12)}      # noqa: E731
     dart = qr.Dart("k", get=fake(calls), sleep=lambda s: None)
-    assert qr.sync_kr(con, dart=dart, day=day, now=NOW).startswith("1곳 읽음 · 실패 0")
+    assert qr.sync_kr(con, dart=dart, day=day, now=NOW).startswith("숫자 먼저 1곳 · 원문까지 1곳 읽음 · 실패 0")
     r = {a["tk"]: a for a in qr.rows(con, "KR")}
     assert list(r) == ["000010"]                                                    # 12월 결산이 아닌 회사의 반기보고서(2026.09)는 다루지 않는다
     a = r["000010"]
@@ -202,13 +205,58 @@ def test_a_korean_report_is_read_from_list_to_screen(db, monkeypatch):
     assert not qr.api({"id": "KR:999999"})["ok"] and not qr.api({"id": "../x"})["ok"]
 
 
+def test_numbers_come_first_and_the_text_still_reads_the_quarter_before(db, monkeypatch):
+    """2026-12-31 서버: 한 곳에 1분 넘게 걸려 65곳만 읽고 2,543곳이 남았다 — 매출·이익은 백 곳씩 먼저, 원문은 미리 받아 둔다."""
+    from bot import dart_feed
+    monkeypatch.setattr(dart_feed, "_budget_today", lambda: 0)
+    monkeypatch.setattr(dart_feed, "_budget_add", lambda n=1: 0)
+    calls: list = []
+    con = qr.connect()
+    day = lambda d: {"000010": ("가나전기", "코스피", "전기·전자", 9e12)}                  # noqa: E731
+    dart = qr.Dart("k", get=fake(calls), sleep=lambda s: None)
+    s = qr.sync_kr(con, dart=dart, day=day, now=NOW, budget=-1)                        # 원문을 읽을 시간이 없는 날
+    a = qr.rows(con, "KR")[0]
+    assert "숫자 먼저 1곳 · 원문까지 0곳" in s and a["rev"] == [300e9, 250e9, 200e9] and a["inv"][0] is None and a["why"] == qr.WAIT_TXT and a["cap"] == 9e12
+    calls.clear()
+    assert "원문까지 1곳" in qr.sync_kr(con, dart=dart, day=day, now=NOW)
+    a = qr.rows(con, "KR")[0]
+    assert a["fcf"] == [25e9, None, 0] and a["inv"][:2] == [50e9, 48e9] and a["new"] == 2 and not a["why"], "숫자를 먼저 채웠다고 직전 분기의 현금·재고를 건너뛰지 않는다"
+    k = [(p, *sorted((a, str(v)) for a, v in q.items() if a != "crtfc_key")) for p, q in calls]
+    assert len(k) == len(set(k)) and not any(p[0] == "fnlttMultiAcnt.json" for p in k), "미리 받은 것을 또 묻지 않는다"
+    con.close()
+
+
+def test_what_was_fetched_ahead_is_used_once_and_errors_surface_where_used():
+    asked = []
+
+    class D:
+        def js(self, path, **kw):
+            asked.append((path, kw))
+            if path == "bad":
+                raise qr.Stop("한도")
+            return kw
+
+        def doc(self, rcept):
+            asked.append(rcept)
+            return "원문"
+    ah = qr.Ahead(D())
+    ah.want("doc", rcept="7")
+    ah.want("doc", rcept="7")
+    ah.want("bad", a=1)
+    assert ah.doc("7") == "원문" and asked.count("7") == 1 and ah.doc("7") == "원문" and asked.count("7") == 2
+    with pytest.raises(qr.Stop):
+        ah.js("bad", a=1)
+    assert ah.js("x", bsns_year=2026) == {"bsns_year": 2026}
+    ah.close()
+
+
 def test_the_limit_stops_the_run_and_the_rest_waits(db, monkeypatch):
     from bot import dart_feed
     monkeypatch.setattr(dart_feed, "_budget_today", lambda: 0)
     monkeypatch.setattr(dart_feed, "_budget_add", lambda n=1: 0)
     con = qr.connect()
     s = qr.sync_kr(con, dart=qr.Dart("k", get=fake([]), sleep=lambda s: None, cap=9), day=lambda d: {}, now=NOW)
-    assert s.startswith("0곳 읽음") and "오늘 몫을 다 썼습니다" in s and not con.execute("SELECT count(*) FROM co").fetchone()[0]
+    assert "원문까지 0곳 읽음" in s and "오늘 몫을 다 썼습니다" in s and [r[0] for r in con.execute("SELECT why FROM co")] == [qr.WAIT_TXT]
     con.close()
 
 
@@ -282,7 +330,7 @@ def test_the_screen_draws_filters_and_opens_a_company(tmp_path):
     us = {"ok": True, "k": list(qr.KEYS), "r": [[{**ROW, "tk": "AAA", "name": "Acme", "seg": "", "cur": "USD", "emp": [None] * 3, "util": [None] * 3, "sig": ["sales"], "new": 0, "top": []}[k] for k in qr.KEYS]]}
     one = {"ok": True, "news": [["신사업", "1. 사업의 개요", "유리기판 <b>신규</b> 사업"]], "seen": 3, "rate": [["MLCC", 91.0, 85.0]]}
     h = page.render({"at": "2026-12-31T21:00+09:00", "runs": [("한국", "x", "300곳 읽음 · 시간이 다 돼 2,000곳은 다음 실행이 잇습니다")], "n": {"KR": 2, "US": 1}})
-    assert "며칠에 나눠 읽는 중" in h and "한국 2곳" in h
+    assert "며칠에 나눠 채웁니다" in h and "한국 2곳" in h
     data = re.search(r"<script id='data' type='application/json'>(.*?)</script>", h, re.S)[1]
 
     def run(js):
