@@ -409,6 +409,16 @@ def alerts(now):
     return now, "자동 요약 기준점 " + ", ".join(k for k in dd.KINDS if st.get(k)) + (f" · 꺼 둔 것 {off}" if off else ""), []
 
 
+def calendars(now):
+    """거래일 달력이 언제까지 아나 — 해가 바뀌면 중국 휴장일은 거래소 공지(12월 하순)를 보고 `market_calendar.CLOSED` 에 적어야 한다."""
+    from bot import market_calendar as mc
+    last = {m: c.last_session.date() for m in mc._MARKET_TO_XCAL if (c := mc._calendar(m))}
+    if not last:
+        raise FileNotFoundError
+    bad = [f"{m} 달력이 {d} 까지만 있습니다 — 다음 해 휴장일을 bot/market_calendar.py 의 CLOSED 에 적어야 합니다" for m, d in last.items() if (d - now.date()).days < 10]
+    return now, f"{len(last)}개 시장 · 가장 짧은 것 {min(last.values())} 까지", bad
+
+
 BOARDS = (
     Board("🗣 전문가뷰", "expert-view", "expert_view.html", 200, expert),
     Board("🛡 공급망·정책 트래커", "supply-chain-tracker", "supply_chain.html", 110, supply),
@@ -429,6 +439,7 @@ BOARDS = (
     Board("🇪🇺 유럽 급등락·신고저", "highlow-scan", "", 110, europe),
     Board("🧪 실험실", "", "lab.html", 1e9, static),
     Board("💬 자료 질문", "", "ask.html", 1e9, questions),
+    Board("🗓 거래일 달력", "", "", 1e9, calendars),
     Board("🔔 조건 알림·자동 요약", "watchlist-check", "", 1e9, alerts),
     Board("📰 Daily Byte 한국", "daily-byte", "daily_byte.html", 80, _brief("daily_byte_kr")),
     Board("📰 Daily Byte 미국", "us-market-daily", "daily_byte.html", 80, _brief("daily_byte_us")),

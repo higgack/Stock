@@ -4170,21 +4170,24 @@ def _day_lazy(rec: dict) -> str:
             f"{_day_summary(rec)}<div class='hn-lazy'>펼치면 불러옵니다…</div></details>")
 
 
-def _month_groups(recs: list[dict], open_month: str) -> str:
+def _month_groups(recs: list[dict], open_month: str, now: datetime | None = None) -> str:
     """최신일 뒤의 날들을 달마다 접는다(사용자 2026-12-06 "일별말고 월별로도 나눠줘. 너무 길어지는것 같아").
     최신일과 같은 달만 펼쳐 두고 지난 달은 접는다 — 날 칸 자체는 그대로(본문은 펼칠 때 조각에서, `_day_lazy`)."""
     groups: dict[str, list[dict]] = {}
     for r in recs:                                     # 최신 → 과거 순서 유지
         groups.setdefault(r["date"][:7], []).append(r)
+    from bot.year_fold import Years
+    years = Years({ym: len(rs) for ym, rs in groups.items()}, unit="일", now=now)
     out = []
     for ym, rs in groups.items():
+        out.append(years.at(ym))
         y, m = ym.split("-")
         op = ym == open_month
         span = rs[-1]["date"][5:] + (f" ~ {rs[0]['date'][5:]}" if len(rs) > 1 else "")
         out.append(f"<details class='hn-month' data-hnmonth='1' data-open='{1 if op else 0}'{' open' if op else ''}>"
                    f"<summary>🗓️ {y}년 {int(m)}월 <span class='hn-meta'>기록 {len(rs)}일 · {span}</span></summary>"
                    + "".join(_day_lazy(r) for r in rs) + "</details>")
-    return "".join(out)
+    return "".join(out) + years.end()
 
 
 def day_fragments(records: list[dict], now: datetime) -> dict[str, str]:
@@ -4351,7 +4354,7 @@ def render_page(records: list[dict], state: dict | None = None,
         f"{_h.escape(_cost_line(now))}</div></div>"
         "</div>")
     days = ((_day_html(recs[0], open_=True, final=recs[0]["date"] not in live, now=now, latest=True, values=pos_vals,
-                       fx=fx, pnl=pnl_ctx) + _month_groups(recs[1:], recs[0]["date"][:7])) if recs else "") or (
+                       fx=fx, pnl=pnl_ctx) + _month_groups(recs[1:], recs[0]["date"][:7], now)) if recs else "") or (
         f"<div class='hn-status'>아직 기록이 없습니다 — 매일 {RUN_HOUR:02d}:{RUN_MIN:02d} KST 이후 "
         "자동으로 모읍니다.</div>")
     shown = (f"총 {n_total}일 기록" if n_total <= RENDER_DAYS else

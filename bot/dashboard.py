@@ -2202,7 +2202,10 @@ def _render_index(records: list[dict]) -> tuple[str, dict[str, str]]:
             """)
         # 최신 달(또는 이번 달)만 인라인+open, 과거 달은 <details data-lazy> —
         # 클라 JS 가 펼침/검색 시 fetch. 프래그먼트는 regenerate_index 가 기록.
+        from bot.year_fold import Years
+        _years = Years(_month_counts_idx)
         for _i, _ym in enumerate(_month_order):
+            sections.append(_years.at(_ym))
             _head = (f'<summary class="month-head">'
                      f'<span>📆 {_month_kr(_ym)}</span>'
                      f'<span class="count">{_month_counts_idx.get(_ym, 0)} 건</span>'
@@ -2220,6 +2223,7 @@ def _render_index(records: list[dict]) -> tuple[str, dict[str, str]]:
                     f'style="color:var(--fg-soft);padding:10px 4px">펼치면 '
                     f'불러옵니다… ({_month_counts_idx.get(_ym, 0)} 건)</div>'
                     f'</div></details>')
+        sections.append(_years.end())
         # Orphan resolved entries: in the memory log but with no matching
         # archive record (typically analyses that predate the archive
         # system rollout). Surface them in a small footer so the
@@ -10806,7 +10810,7 @@ def _feed_latest_ts(runs: list[dict]) -> str:
 def _month_transition(
     parts: list[str], prev_month: str | None, date: str,
     this_month: str, month_counts: dict[str, int],
-    force_open: bool = False,
+    force_open: bool = False, years=None,
 ) -> str:
     """Emit month-group <details> open/close transitions into `parts` as a
     date loop iterates newest-first. Call once at the top of each iteration
@@ -10824,6 +10828,8 @@ def _month_transition(
     if cur_month != prev_month:
         if prev_month is not None:
             parts.append("</div></details>")  # close previous month
+        if years is not None:
+            parts.append(years.at(cur_month))
         m_open = " open" if (cur_month == this_month or force_open) else ""
         parts.append(
             f'<details class="month"{m_open}>'
@@ -10836,10 +10842,10 @@ def _month_transition(
     return cur_month
 
 
-def _month_close(parts: list[str], prev_month: str | None) -> None:
+def _month_close(parts: list[str], prev_month: str | None, years=None) -> None:
     """Close the final open month group (no-op if none was opened)."""
     if prev_month is not None:
-        parts.append("</div></details>")
+        parts.append("</div></details>" + (years.end() if years is not None else ""))
 
 
 def _render_screen_manual() -> str:
@@ -10999,10 +11005,12 @@ def _render_screener_page(runs: list[dict], outcomes: dict, screen_archives: lis
     _month_counts: dict[str, int] = defaultdict(int)
     for d in by_date:
         _month_counts[(d or "")[:7]] += len(by_date[d])
+    from bot.year_fold import Years
+    _years = Years(_month_counts)
     _prev_month: str | None = None
     for date in sorted(by_date.keys(), reverse=True):
         _prev_month = _month_transition(
-            parts, _prev_month, date, _this_month, _month_counts)
+            parts, _prev_month, date, _this_month, _month_counts, years=_years)
         day_open = ""  # 날짜 접힘 기본(사용자 2026-06-11) — 월만 펼침
         day_count = len(by_date[date])
         parts.append(
@@ -11215,7 +11223,7 @@ def _render_screener_page(runs: list[dict], outcomes: dict, screen_archives: lis
             parts.append('  </div></details>\n')
         # Close the date's details + body wrapper
         parts.append('</div></details>')
-    _month_close(parts, _prev_month)
+    _month_close(parts, _prev_month, _years)
 
     # ── 조건부 스크리너 section (date-grouped, search, same pattern as Bottleneck) ──
     # 헤더·설명서·검색바·실행 버튼은 기록 0건이어도 항상 렌더 — 첫 실행을
@@ -11256,6 +11264,8 @@ def _render_screener_page(runs: list[dict], outcomes: dict, screen_archives: lis
             _cs_by_date[_sa.get("_date", "")].append(_sa)
         _cs_dates = sorted(_cs_by_date.keys(), reverse=True)
 
+        from bot.year_fold import Years
+        _cs_years = Years({d: len(v) for d, v in _cs_by_date.items()})
         _cs_prev_month = ""
         def _cs_month_open(p, month_str, count, is_open):
             p.append(
@@ -11273,6 +11283,7 @@ def _render_screener_page(runs: list[dict], outcomes: dict, screen_archives: lis
             if _cs_month != _cs_prev_month:
                 _cs_month_close(parts, _cs_prev_month)
                 _cs_month_count = sum(len(_cs_by_date[d]) for d in _cs_dates if d.startswith(_cs_month))
+                parts.append(_cs_years.at(_cs_month))
                 _cs_month_open(parts, _cs_month, _cs_month_count, _cs_month == _today_kst_str[:7])
                 _cs_prev_month = _cs_month
 
@@ -11362,6 +11373,7 @@ def _render_screener_page(runs: list[dict], outcomes: dict, screen_archives: lis
                 )
             parts.append('</details>')  # close day
         _cs_month_close(parts, _cs_prev_month)
+        parts.append(_cs_years.end())
 
     parts.append("</div>")
     # JS — delete button POSTs to /api/screener_delete (mirror of NOAH
@@ -13308,7 +13320,10 @@ def _render_daily_byte_page(runs: list[dict]) -> str:
         except Exception:
             return ym
 
+    from bot.year_fold import Years
+    _years = Years({m: sum(len(by_date[d]) for d in ds) for m, ds in months.items()})
     for month in sorted(months.keys(), reverse=True):
+        parts.append(_years.at(month))
         month_dates = months[month]
         month_open = " open" if month == _this_month else ""
         month_count = sum(len(by_date[d]) for d in month_dates)
@@ -13421,6 +13436,7 @@ def _render_daily_byte_page(runs: list[dict]) -> str:
     """)
             parts.append('</div></details>')  # close day
         parts.append('</div></details>')  # close month
+    parts.append(_years.end())
 
     parts.append("</div>")
     parts.append(_imp_cfg("daily_byte"))
@@ -13543,13 +13559,15 @@ def _render_realestate_page(runs: list[dict]) -> str:
     _month_counts: dict[str, int] = defaultdict(int)
     for d in by_date:
         _month_counts[(d or "")[:7]] += len(by_date[d])
+    from bot.year_fold import Years
+    _years = Years(_month_counts)
     _prev_month: str | None = None
     _first_day = True
     _first_card = False
     for date in sorted(by_date.keys(), reverse=True):
         _prev_month = _month_transition(
             parts, _prev_month, date, _this_month, _month_counts,
-            force_open=_first_day)
+            force_open=_first_day, years=_years)
         day_open = ""  # 부동산 날짜 접힘 기본(사용자 2026-06-11) — 월만 펼침
         _first_day = False
         parts.append(
@@ -13601,7 +13619,7 @@ def _render_realestate_page(runs: list[dict]) -> str:
 """)
             _first_card = False
         parts.append('</div></details>')
-    _month_close(parts, _prev_month)
+    _month_close(parts, _prev_month, _years)
     parts.append("</div>")
     parts.append(_imp_cfg("realestate"))
     parts.append(_REALESTATE_JS)
@@ -13777,7 +13795,10 @@ def _render_reddit_insider_page(runs: list[dict]) -> str:
             return ym
 
     _sorted_months_ri = sorted(months.keys(), reverse=True)
+    from bot.year_fold import Years
+    _years = Years({m: sum(len(by_date[d]) for d in ds) for m, ds in months.items()})
     for _mi_ri, month in enumerate(_sorted_months_ri):
+        parts.append(_years.at(month))
         month_dates = months[month]
         month_count = sum(len(by_date[d]) for d in month_dates)
         # 최신 달(또는 이번 달)만 인라인 — 과거 달은 프래그먼트 lazy(성능
@@ -13861,6 +13882,7 @@ def _render_reddit_insider_page(runs: list[dict]) -> str:
                 f'<div class="month-body"><div style="color:var(--fg-soft);'
                 f'padding:10px 4px">펼치면 불러옵니다… ({month_count} 건)</div>'
                 f'</div></details>')
+    parts.append(_years.end())
 
     parts.append("</div>")
     parts.append(_imp_cfg("reddit"))
@@ -14026,8 +14048,11 @@ def _render_daju_section(runs: list[dict]) -> str:
         except Exception:
             return ym
 
+    from bot.year_fold import Years
+    _years = Years({m: sum(len(by_date[d]) for d in ds) for m, ds in months.items()})
     body: list[str] = []
     for month in sorted(months.keys(), reverse=True):
+        body.append(_years.at(month))
         month_dates = months[month]
         month_count = sum(len(by_date[d]) for d in month_dates)
         month_open = " open" if month == this_month else ""
@@ -14046,6 +14071,7 @@ def _render_daju_section(runs: list[dict]) -> str:
                 body.append(_render_daju_card(r, open_=(date == today_kst and i == 0)))
             body.append('</div></details>')
         body.append('</div></details>')
+    body.append(_years.end())
     return (_DAJU_CSS + '<div class="dj-wrap"><div class="dj-title">📣 실적 발표 예정 '
             f'<span class="dj-note">· 출처 DAJU(다주) 텔레그램 · 총 {len(runs)}건 · '
             '데이터 기반 추정이며 <b>투자 권유가 아닙니다</b></span></div>'
@@ -14392,7 +14418,10 @@ def _render_blog_page(runs: list[dict]) -> str:
             return ym
 
     _sorted_months_bl = sorted(months.keys(), reverse=True)
+    from bot.year_fold import Years
+    _years = Years({m: sum(len(by_date[d]) for d in ds) for m, ds in months.items()})
     for _mi_bl, month in enumerate(_sorted_months_bl):
+        parts.append(_years.at(month))
         month_dates = months[month]
         month_count = sum(len(by_date[d]) for d in month_dates)
         _inline_bl = (_mi_bl == 0 or month == _this_month_bl)
@@ -14478,6 +14507,7 @@ def _render_blog_page(runs: list[dict]) -> str:
                 f'<div class="month-body"><div style="color:var(--fg-soft);'
                 f'padding:10px 4px">펼치면 불러옵니다… ({month_count} 건)</div>'
                 f'</div></details>')
+    parts.append(_years.end())
 
     parts.append("</div>")
     parts.append(_imp_cfg("blog"))
@@ -17537,8 +17567,11 @@ def _render_dart_feed_page(by_date: dict[str, list[dict]], *,
     for date_str in sorted(_vis.keys(), reverse=True):   # 표시 대상만(_vis)
         _months.setdefault(date_str[:7], []).append(date_str)
 
+    from bot.year_fold import Years
+    _years = Years({ym: sum(len(_vis[d]) for d in ds) for ym, ds in _months.items()})
     _date_idx = 0  # 전체 날짜 순번 — 최신 1개만 기본 펼침
     for mi, (ym, dates) in enumerate(_months.items()):
+        parts.append(_years.at(ym))
         try:
             _my, _mm = ym.split("-")
             month_label = f"{_my}년 {int(_mm)}월"
@@ -17683,6 +17716,7 @@ def _render_dart_feed_page(by_date: dict[str, list[dict]], *,
     <div class="df-month-body"><div style="color:var(--muted,#888);padding:8px 2px">펼치면 불러옵니다… ({month_total}건)</div></div>
   </div>
 """)
+    parts.append(_years.end())
 
     # JS for filtering, search, view toggle — CSS 는 위(컨텐츠 앞) _DART_FEED_CSS.
     # ⚠️ raw 문자열(r-prefix) 필수 — CSV out.join('\r\n') 의 \r\n 이 비-raw 면 실제
@@ -17992,6 +18026,7 @@ _MARKET_CSS = (
     "color:var(--text);padding-bottom:6px;border-bottom:1px solid var(--border)}"
     ".mcard table{width:100%;border-collapse:collapse;font-size:13px}"
     ".mcard td{padding:3px 0}"
+    ".mk-src{display:block;font-size:10px;line-height:1.3;color:var(--muted);opacity:.8}"
     ".mcard td:first-child{color:var(--muted);padding-right:8px}"
     ".mcard td:nth-child(2){text-align:right;font-weight:600;"
     "font-variant-numeric:tabular-nums}"
@@ -18202,6 +18237,8 @@ def _chg_cell(chg: float | None, pct: float | None) -> str:
     """Render a change cell with ▲/▼ and color."""
     if chg is None and pct is None:
         return '<td class="up">—</td>'
+    if (pct if pct is not None else chg) == 0:            # 움직이지 않은 값에 ▲ 를 붙이면 오른 것으로 읽힌다
+        return f'<td class="neu">{"0.00%" if pct is not None else "0.00"}</td>'
     parts = []
     if pct is not None:
         arrow = "▲" if pct >= 0 else "▼"
@@ -18233,8 +18270,9 @@ def _render_market_card(title: str, items: list, yf: dict) -> str:
             continue
         if d.get("src"):
             # 1순위(네이버 실시간)가 아닌 원천으로 채운 값 — 실시간이 아님을 밝힌다(#43).
-            lab += (f' <span style="font-size:10px;color:var(--muted)" '
-                    f'title="{_html.escape(str(d["src"]))}">({_html.escape(str(d["src"]).split("(")[0])})</span>')
+            # 이름 아랫줄 — 옆에 붙이면 괄호가 접혀 줄이 들쭉날쭉하다(사용자 2027-01-01).
+            lab += (f'<span class="mk-src" title="{_html.escape(str(d["src"]))}">'
+                    f'{_html.escape(str(d["src"]).split("(")[0])}</span>')
         val_str = _fmt_price(d.get("close"), label)
         rows.append(f'<tr><td>{lab}</td>'
                     f'<td>{val_str}</td>'
@@ -18290,13 +18328,13 @@ def _render_fred_card(fred_data: list, dollar_idx: dict | None) -> str:
         if chg is not None:
             arrow = "▲" if chg >= 0 else "▼"
             cls = "up" if chg >= 0 else "dn"
-            chg_str = f'{arrow}{abs(chg):.2f}'
+            chg_str = f'{arrow}{abs(chg):,.0f}' if unit not in ("M", "K", "%") else f'{arrow}{abs(chg):.2f}'
             chg_cell = f'<td class="{cls}">{chg_str}</td>'
         else:
             chg_cell = '<td class="neu">—</td>'
         # 기준월 라벨 — 헤드라인이 어느 관측월 값인지(FRED 발표지표, 사용자 2026-06-24).
         # 일별 series 는 월 잘림 없이 정확한 날짜(macro_snapshot 과 동일 규칙).
-        _full = item.get("series_id") in _DAILY_SIDS
+        _full = item.get("series_id") in _DAILY_SIDS or item.get("series_id") == "ICSA"      # 실업수당은 주마다 — 달만 적으면 어느 주인지 모른다
         # 분기 계열은 분기로 — FRED 는 분기를 **분기 첫날**로 찍어 와 월로 자르면 미국 GDP 가
         # '(2026-04)' 가 된다. 같은 화면의 매크로 카드는 '2026 Q2' 라 두 표면이 한 값을 다른
         # 기간으로 말했다(리뷰 M2 · #38 — 규칙은 `macro_snapshot` 한 벌을 쓴다).
@@ -18738,7 +18776,7 @@ def _macro_fmt_change_pct(pct) -> str:
     up = pct > 0
     color = "var(--pos)" if up else "var(--neg)"
     arrow = "▲" if up else "▼"
-    return f'<span class="mc" style="color:{color}">{arrow} {abs(pct):.2f}%</span>'
+    return f'<span class="mc" style="color:{color};white-space:nowrap">{arrow} {abs(pct):.2f}%</span>'
 
 
 def _render_macro_card(ind: dict) -> str:

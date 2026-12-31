@@ -335,12 +335,15 @@ def render_html(conn: sqlite3.Connection, *, media_url_prefix: str = "../") -> s
     by_month: dict[str, list] = {}
     for p in posts:                       # list_posts 가 달 내림차순이다
         by_month.setdefault(p["month"], []).append(p)
+    from bot.year_fold import Years
+    years = Years({mo: len(ps) for mo, ps in by_month.items()})
     body = ""
     for mo, ps in by_month.items():
-        body += (f'<details class="cn-month"{" open" if mo == latest else ""}>'
+        body += years.at(mo) + (f'<details class="cn-month"{" open" if mo == latest else ""}>'
                  f'<summary>📁 {_html.escape(mo)} · 업종 {len(ps)}건</summary>'
                  + "".join(_post_html(p, media_url_prefix) for p in ps)
                  + "</details>")
+    body += years.end()
     return (head + "<div class='wrap'>" + nav + f"<h1>{TITLE}</h1>"
             f"<div class='sub'>{_SUB}</div>" + body
             + asof_footer(len(posts), "포스트", latest, max_ingest_iso(conn, TABLE))

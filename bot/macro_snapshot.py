@@ -1104,16 +1104,29 @@ _MACRO_NAVER = {
 }
 
 
+# 네이버에 없는 둘 — 야후 일봉은 한 시간 묵으므로 트레이딩뷰 값을 먼저 쓴다(사용자 2027-01-01 "우선순위대로").
+_MACRO_CME = {"PA=F": "PA", "DX-Y.NYB": "DXY"}
+
+
 def _fetch_macro_naver_values(sids: list) -> dict:
     """{sid: {value, change}} — 매핑된 sid 의 현재값만 네이버에서. 소스별 1회 fetch,
     실패/미반환 sid 는 제외(호출부가 yf 값으로 폴백). 순수-ish(네트워크는 네이버 모듈)."""
     need = [(s, _MACRO_NAVER[s]) for s in sids if s in _MACRO_NAVER]
+    out: dict = {}
+    if any(s in _MACRO_CME for s in sids):
+        try:
+            from bot.cme_quotes import quotes
+            got = quotes()
+            out.update({s: {"value": r["close"], "change": r["change"], "_at": r.get("_at"), "src": r["src"]}
+                        for s in sids if (r := got.get(_MACRO_CME.get(s, "")))})
+        except Exception as exc:                                     # noqa: BLE001 — 못 받으면 야후 일봉으로 간다
+            log.warning("macro: 팔라듐·달러지수 시세 실패(%s: %s)", type(exc).__name__, exc)
     if not need:
-        return {}
+        return out
     try:
         from bot import naver_marketindex as _nm
     except Exception:
-        return {}
+        return out
     idx_codes = tuple(c for _, (k, c) in need if k == "idx")
     pools = {
         "idx": (_nm.fetch_world_indices(idx_codes) if idx_codes else {}),
@@ -1121,7 +1134,6 @@ def _fetch_macro_naver_values(sids: list) -> dict:
         "coin": (_nm.fetch_naver_coins() if any(k == "coin" for _, (k, _) in need) else {}),
         "fx": (_nm.fetch_kr_fx() if any(k == "fx" for _, (k, _) in need) else {}),
     }
-    out: dict = {}
     for sid, (k, code) in need:
         rec = (pools.get(k) or {}).get(code)
         if rec and rec.get("close") is not None:

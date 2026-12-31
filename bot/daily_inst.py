@@ -1356,15 +1356,17 @@ def render_page(records: list[dict], state: dict | None = None,
     by_month: dict[str, list[dict]] = {}
     for r in recs:
         by_month.setdefault(r["date"][:7], []).append(r)
+    from bot.year_fold import Years
+    years = Years({ym: len(rs) for ym, rs in by_month.items()}, unit="거래일", now=now)
     blocks = []
     for i, (ym, rs) in enumerate(by_month.items()):
         y, m = ym.split("-")
         days = "".join(_day_html(r, open_=(r["date"] == latest)) for r in rs)
-        blocks.append(
+        blocks.append(years.at(ym) +
             f"<details class='di-month' data-open='{1 if i == 0 else 0}'"
             f"{' open' if i == 0 else ''}><summary>📆 {int(y)}년 {int(m)}월 "
             f"<span class='di-n'>{len(rs)}거래일</span></summary>{days}</details>")
-    body = "".join(blocks) or (
+    body = "".join(blocks) + years.end() or (
         "<div class='di-status'>아직 기록이 없습니다 — 매 거래일 "
         f"{bh:02d}:{bm:02d} 이후 자동으로 수집합니다.</div>")
     shown = (f"총 {len(allrecs)}거래일 기록" if len(allrecs) <= RENDER_DAYS else

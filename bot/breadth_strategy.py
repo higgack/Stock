@@ -935,7 +935,7 @@ def _market_section(d: dict) -> str:
     # 문구·라벨은 `sentiment_text` 가 만들고 여기선 escape 만 한다(#38).
     sent = d.get("sentiment") or {}
     sent_s = f"· {_h.escape(sentiment_text(sent))}" if sent or sentiment_kind(mkt) else ""
-    hist = "".join(
+    hist = [(str(r.get("month") or ""),
         f"<tr><td>{_h.escape(str(r.get('month', '')))}"
         # ⚠️ **어느 종가로 확정했는지**를 적는다 — 원천이 늦으면 월말이 며칠
         # 이르게 굳을 수 있고(2026-09-07 실측: 2026-08 이 08-28 로 굳었는데
@@ -952,8 +952,8 @@ def _market_section(d: dict) -> str:
         f"<td class='num'>{_pct_s(r.get('dd_pct'))}</td>"
         f"<td class='num'>{(r.get('index_w') or 0) * 100:.0f}%</td>"
         f"<td class='num'>{(r.get('total_w') or 0) * 100:.0f}%</td>"
-        f"<td class='num'>{(r.get('cash_w') or 0) * 100:.0f}%</td></tr>"
-        for r in reversed(load_signals(mkt, limit=24)))
+        f"<td class='num'>{(r.get('cash_w') or 0) * 100:.0f}%</td></tr>")
+        for r in reversed(load_signals(mkt, limit=60))]
     # ⚠️ 기준일은 **stat-grid 바로 아래 자기 줄**로 뺀다 — 옛 판은 투자대상·RS·
     # F&G 뒤에 묻혀 있어 사용자가 "언제기준인지 명시해줘" 를 물어야 했다
     # (2026-09-11, 시장타이밍 보드의 `기준 … · 최근 종가 …` 와 같은 규약).
@@ -962,11 +962,17 @@ def _market_section(d: dict) -> str:
     live_cash_why = _live_cash_why(d)
     # ⚠️ 숫자 컬럼은 **헤더도** 우측정렬(class="num") — 셀만 우측이고 헤더가
     # 좌측이면 제목과 값이 어긋나 보인다(사용자 2026-08-16 스크린샷).
-    hist_html = (f"<div class='bs-wide'><table class='bs-tbl'><thead><tr><th>월</th><th>구간</th><th>상태</th>"
+    from itertools import groupby
+
+    from bot.year_fold import Years
+    years = Years(dict.fromkeys((m for m, _r in hist), 1), unit="개월")
+    hist_html = ("".join(years.at(y) + (
+                 f"<div class='bs-wide'><table class='bs-tbl'><thead><tr><th>월</th><th>구간</th><th>상태</th>"
                  f"<th class='num'>Breadth</th><th class='num'>지수 DD</th>"
                  f"<th class='num'>지수비중</th><th class='num'>최종비중</th>"
-                 f"<th class='num'>현금</th></tr></thead><tbody>{hist}"
-                 f"</tbody></table></div>"
+                 f"<th class='num'>현금</th></tr></thead><tbody>{''.join(r for _m, r in rs)}"
+                 f"</tbody></table></div>")
+                 for y, rs in groupby(hist, key=lambda x: x[0][:4])) + years.end()
                  if hist else
                  "<div class='sub'>아직 확정 신호 이력이 없습니다 — "
                  "첫 월말 종가에 기록됩니다.</div>")

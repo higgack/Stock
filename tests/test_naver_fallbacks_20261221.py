@@ -140,7 +140,7 @@ def test_futures_fall_back_to_yahoo_and_card_says_so(tmp_path, monkeypatch):
     assert res["nvf:EScv1"]["close"] == 6000.0 and res["nvf:EScv1"]["src"]
     import bot.dashboard as db
     html = db._render_market_card("선물", mo.CARD_FUTURES, res)
-    assert "(야후 일봉)" in html
+    assert ">야후 일봉<" in html
     assert "⚠️ 값을 못 받은 행" in html and "다우" in html
     ok = db._render_market_card("선물", mo.CARD_FUTURES[:1], res)
     assert "못 받은 행" not in ok                             # 다 받은 카드는 조용하다(#25)

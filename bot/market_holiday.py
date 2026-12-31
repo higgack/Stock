@@ -65,8 +65,8 @@ def _calendar(code: str):
         if code in _CAL:
             return _CAL[code]
     try:
-        import exchange_calendars as xc
-        cal = xc.get_calendar(code)
+        from bot.market_calendar import open_calendar
+        cal = open_calendar(code)
     except Exception as exc:                                   # noqa: BLE001
         log.info("market_holiday: %s 달력 없음(%s) — 휴장 표시 생략", code, exc)
         cal = None

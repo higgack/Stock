@@ -145,7 +145,7 @@ function exdraw(){var X=D.ex,A=$('#pxa'),S=$('#pxs');if(!A)return;var r=X.rows.f
  g.put(A,230,q[0]+g.bars(u,q[1]),1);g.put(S,150,p[0]+g.line(w,p[1],'pxl'),2);
  g.read([A,S],function(i){return (r.imp?'수입':'수출')+' <b>'+usd(u[i])+'</b>백만달러 · 1kg '+usd(w[i])+'달러'})}
 function capview(){var A=D.cap;return '<div class="card"><div class="hd"><h2>'+esc(A.head[1])+'</h2></div><div class="scroll"><table><thead><tr><th>'+esc(A.head[2])+'</th><th>'+esc(A.head[3])+'</th><th class="l">상태</th></tr></thead><tbody>'+A.rows.map(function(r){return '<tr'+(r[2]?' class="pick" data-c="'+esc(r[2])+'"':'')+'><td class="nm"><b>'+esc(r[1])+'</b> <span class="ph">'+esc(r[4])+'</span><small>'+esc(r[0])+' · '+esc(r[5])+'</small></td><td>'+(r[3]==null?'<span class="flat">미정</span>':typeof r[3]==='string'?esc(r[3]):dif(r[3]))+'</td><td class="l">'+esc(r[4])+'</td></tr>'}).join('')+'</tbody></table></div><p class="note">'+esc(A.note)+'</p></div>'}
-function home(){var h=tabs();
+function home(){var h=(D.pxsay?'<p class="note"><b>주가</b> '+esc(D.pxsay)+'</p>':'')+tabs();
  if(F.t==='px')h+=pxview();
  else if(F.t==='ex')h+=exview();
  else if(F.t==='cap')h+=capview();
