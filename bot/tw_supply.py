@@ -22,7 +22,7 @@ def _s(key: str, group: str, name: str, desc: str, codes: str, kr: tuple[str, ..
     return Stage(key, group, name, desc, kr, tuple(codes.split()))
 
 
-STAGES: tuple[Stage, ...] = (
+_STAGES: tuple[Stage, ...] = (
     _s("fab", "반도체", "파운드리", "위탁생산", "2330 2303 5347 6770 2342"),
     _s("fabless", "반도체", "팹리스", "모바일·네트워크·디스플레이 칩",
        "2454 3034 2379 5274 6415 4966 2388 5269 6526 8016 3529 4961 3227 6202 2458 5471 4919 6462 3014 2401 6237 8081 6138 3545 6485 6719 8261 3438 4952 6756 6695"),
@@ -62,7 +62,20 @@ KO: dict[str, str] = dict(x.split(" ", 1) for x in (
     "2615 완하이|2610 중화항공|2618 에바항공|9904 바오청(포우첸)|1476 에클라|1477 마칼롯|9910 펑타이|9921 자이언트|9914 메리다|1216 퉁이(유니프레지던트)|2912 프레지던트체인(세븐일레븐)|2207 허타이자동차|2201 위룽자동차|3045 타이완모바일|4904 파이스톤"
 ).split("|"))
 
-OF: dict[str, Stage] = {c: s for s in STAGES for c in s.codes}
+STAGES: list[Stage] = []
+OF: dict[str, Stage] = {}
+
+
+def refresh() -> None:
+    """화면에서 단계에 넣은 회사를 이 프로세스의 표에 맞춘다."""
+    from bot.ideas import more
+    new = [d for d in more("tw")[0] if "stage" in d]
+    STAGES[:] = [s._replace(codes=(*s.codes, *(d["code"] for d in new if d["stage"] == s.key))) for s in _STAGES]
+    OF.clear()
+    OF.update({c: s for s in STAGES for c in s.codes})
+
+
+refresh()
 GROUPS: tuple[str, ...] = tuple(dict.fromkeys(s.group for s in STAGES))
 
 # 공식 업종(중국어) → 한글. 없는 업종은 원문 그대로 보여 준다.

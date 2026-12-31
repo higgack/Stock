@@ -244,10 +244,13 @@ def asks(now):
     d = ideas.load()
     if not d.get("tried"):
         raise FileNotFoundError
-    at = min((datetime.fromisoformat(v) for v in d["at"].values()), default=None) if len(d["at"]) == 2 else None
+    two = [d["at"].get(k) for k in ("ideas_text", "ideas_new")]
+    at = min(map(datetime.fromisoformat, two)) if all(two) else None
+    from bot.ideas_more import BOARDS, EVERY
+    slow = [b.name for k, b in BOARDS.items() if (v := d["at"].get(f"ideas_{k}")) and now - datetime.fromisoformat(v) > EVERY * 2 or not v and k in str(d.get("miss")) and at and now - at > timedelta(days=6)]
     n = sum(r["st"] == "open" for r in d["rows"])
     late = at is None and now - datetime.fromisoformat(d["tried"]) < timedelta(hours=30)          # 한쪽 질문이 아직 한 번도 안 됐다 — 다음 실행이 다시 묻는다
-    return at or (now if late else None), f"정할 것 {n}건 · {d['said']}", []
+    return at or (now if late else None), f"정할 것 {n}건 · {d['said']}", [f"두 주에 한 번 하는 찾기가 밀린 화면: {', '.join(slow)}"] if slow else []
 
 
 def _ag():

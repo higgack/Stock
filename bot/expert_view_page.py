@@ -318,6 +318,8 @@ def cost_line(now: datetime) -> str:
 def render_page(stores: dict[str, dict], now: datetime, gen: str = "") -> str:
     from bot.feed_health import note as _note
     from bot.fred_boards import _BOARD_CSS, _theme_head
+    from bot.ideas import CSS as BOX
+    from bot.ideas import panel
 
     def tab(ex: dict) -> str:
         v = (stores[ex["key"]]["views"] or [None])[-1]
@@ -334,13 +336,14 @@ def render_page(stores: dict[str, dict], now: datetime, gen: str = "") -> str:
             body += f'<h2 class="xv-h2">{title}</h2><div class="xv-cmp">{"".join(map(tab, xs))}</div>' + "".join(card(x, stores[x["key"]], now) for x in xs)
     return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>전문가뷰</title>{_BOARD_CSS}{CSS}
+<title>전문가뷰</title>{_BOARD_CSS}{CSS}<style>{BOX}#ideas{{--text:var(--fg)}}</style>
 {_theme_head()}
 </head><body><div class="wrap">
 <div class="nav"><a href="market.html">🌍 홈</a> · <a href="index.html">🦉 종목분석</a> · <a href="daily_byte.html">📰 Daily Byte</a> · <a href="market_timing.html">🚦 시장타이밍</a></div>
 <h1>👁️ 전문가뷰</h1>
 <div class="sub">전문가의 눈으로 본 지금 시장 · 최근 {ev.WINDOW_DAYS}일 공개 발언과 공시를 AI 가 정리 · {ev.schedule(now)} 갱신 ·
 {_e(_note(ev.FEED))} · 비용 오늘/이번 달/누적 <span id="xv-cost">{_e(cost_line(now))}</span></div>
+{panel("expert")}
 {_GUIDE}
 {body}
 <div class="footer">전문가뷰 — 공개 발언을 AI 가 정리한 참고 자료이며 본인이 확인한 내용도, 투자 권유도 아닙니다 · 생성 {gen}</div>
@@ -353,6 +356,7 @@ def regenerate(now: datetime | None = None) -> bool:
         import re
 
         from bot.dashboard import ARCHIVE_ROOT, _inject_update_banner
+        ev.refresh()
         now = now or ev.now_kst()
         body = _inject_update_banner(render_page({x["key"]: ev.load(x["key"]) for x in ev.EXPERTS}, now, _GEN))
         core = re.sub(r'<span id="xv-cost">.*?</span>', "", body)

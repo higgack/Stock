@@ -27,8 +27,19 @@ STALE = timedelta(days=6)                 # 회사 실적을 다시 묻는 간�
 RETRY = timedelta(hours=5)               # 못 받은 회사는 다음 실행(6시간 간격)에 다시
 PHASES = ("확장", "둔화", "위축", "회복")
 EXPORTS = (("D램", "D램"), ("플래시메모리", "낸드"), ("메모리 복합칩(MCP)", "복합칩(MCP)"), ("D램 모듈", "D램 모듈"), ("SSD 등 보조기억장치", "SSD"))
-FIRMS = (("000660.KS", "SK하이닉스", ""), ("005930.KS", "삼성전자", "휴대폰·가전까지 합친 회사 전체 숫자"), ("MU", "마이크론", "8월 결산"), ("SNDK", "샌디스크", "낸드"),
+_FIRMS = (("000660.KS", "SK하이닉스", ""), ("005930.KS", "삼성전자", "휴대폰·가전까지 합친 회사 전체 숫자"), ("MU", "마이크론", "8월 결산"), ("SNDK", "샌디스크", "낸드"),
          ("2408.TW", "난야테크", "범용 D램"), ("2344.TW", "윈본드", "특수 D램·노어"))
+FIRMS: list[tuple[str, str, str]] = []
+
+
+def refresh() -> None:
+    """화면에서 넣고 뺀 회사를 이 프로세스의 목록에 맞춘다."""
+    from bot.ideas import more
+    adds, no = more("memory")
+    FIRMS[:] = [f for f in (*_FIRMS, *((d["t"], d["n"], d["w"]) for d in adds)) if f[0] not in no]
+
+
+refresh()
 VOTES = 8                                 # 판정에 쓰는 신호 — D램·낸드 단가, D램·낸드·SSD 수출액, 대만 메모리, SK하이닉스·마이크론
 TW_FIRMS = ("2408", "2344", "2337", "8299", "3260")
 TSMC = "TSMC 월매출"                       # 비메모리(파운드리) — 판정에는 넣지 않고 메모리와 견주는 데만 쓴다
@@ -286,6 +297,7 @@ def read(name: str, f, empty):
 
 
 def payload(now: datetime | None = None) -> dict:
+    refresh()
     now = now or datetime.now(KST)
     ex, w1 = read("한국 수출", exports, {})
     pl, w2 = read("D램 수출 나라", places, [])

@@ -35237,7 +35237,10 @@ class TestBandRowHonesty20260822:
         return int(_dt.datetime(y, m, dd,
                                 tzinfo=_dt.timezone.utc).timestamp() * 1000)
 
-    def _band(self, mult=(24.5, 16.3, 8.2, 6.0), last="2026-12-31"):
+    def _band(self, mult=(24.5, 16.3, 8.2, 6.0), last=None):
+        if last is None:        # 아직 오지 않은 날 — 날짜를 박으면 그날이 지나는 순간 깨진다(2027-01-01 새해 자정에 배포를 막았다)
+            import datetime as _dt
+            last = (_dt.datetime.now(_dt.timezone(_dt.timedelta(hours=9))) + _dt.timedelta(days=40)).strftime("%Y-%m-%d")
         ts = [self._ms(d) for d in
               ("2026-05-31", "2026-06-30", "2026-07-31", last)]
         return {"per": {"mult": list(mult),

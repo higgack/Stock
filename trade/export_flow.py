@@ -32,7 +32,7 @@ from pathlib import Path
 
 from bot.env_keys import env_key
 from trade import customs
-from trade.export_catalog import BY_KEY, ITEMS, Item
+from trade.export_catalog import BY_KEY, ITEMS, Item, refresh
 from trade.export_regions import region_id
 
 log = logging.getLogger("trade.export_flow")
@@ -433,6 +433,8 @@ def latest(con: sqlite3.Connection) -> str:
 
 def item_of(key: str) -> Item:
     """목록의 품목, 없으면 HS 코드 하나짜리 즉석 품목(이름은 공식 HS 표)."""
+    if key not in BY_KEY:                                        # 화면에서 방금 넣은 품목 — 이 서버는 켜질 때의 목록을 들고 있다
+        refresh()
     if key in BY_KEY:
         return BY_KEY[key]
     from trade.hs_names import load_hs_names

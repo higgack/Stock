@@ -38,7 +38,7 @@ def rosters() -> dict[str, tuple[str, set[str]]]:
             put(tk, consumer_growth.KO.get(tk, tk), "소비재 부문")
     for x in tw_links.LINKS:
         put(x.tk, x.name, "대만 연결")
-    for n, s in compare_sets.SETS:
+    for s in (t for _g, xs in compare_sets.groups() for _n, t in xs):
         for tk in s.split():
             put(tk, tk, "종목 비교")
     return out

@@ -5,7 +5,9 @@ import json
 
 from bot import chain_page as cp
 from bot.compare import MAX
-from bot.compare_sets import GROUPS, SETS
+from bot.compare_sets import SETS, groups                       # noqa: F401 — SETS 는 회귀가 본다
+from bot.ideas import CSS as BOX
+from bot.ideas import panel
 
 PAGE = "compare.html"
 
@@ -174,16 +176,18 @@ JS = r"""
 def render() -> str:
     from bot.earn_results_page import bar
     d = lambda x: json.dumps(x, ensure_ascii=False).replace("</", "<\\/")                          # noqa: E731
-    js = JS.replace("/*MAX*/", str(MAX)).replace("/*SETS*/", d(SETS)).replace("/*ROWS*/", d(ROWS)).replace("/*LINES*/", d(LINES))
+    gs = groups()
+    sets = [x for _g, xs in gs for x in xs]
+    js = JS.replace("/*MAX*/", str(MAX)).replace("/*SETS*/", d(sets)).replace("/*ROWS*/", d(ROWS)).replace("/*LINES*/", d(LINES))
     return cp.shell("⚖️ 종목 비교", (
-        f"{bar(PAGE)}<h1>⚖️ 종목 비교</h1><p class='sub'>나라가 달라도 같은 식으로 · 최대 {MAX}곳</p>{GUIDE}<div id='cos' class='cx'></div>"
+        f"{bar(PAGE)}<h1>⚖️ 종목 비교</h1><p class='sub'>나라가 달라도 같은 식으로 · 최대 {MAX}곳</p>{panel('compare')}{GUIDE}<div id='cos' class='cx'></div>"
         "<div class='find'><input id='q' type='search' autocomplete='off' placeholder='회사 이름이나 티커를 넣고 엔터 (예: 한미반도체, NVDA)' aria-label='견줄 회사 찾기'><div id='hits' class='hits' hidden></div></div>"
-        "<div class='pre pg'>묶음 " + "".join(f"<button type='button' data-gt='{i}' aria-pressed='{str(not i).lower()}'>{g}</button>" for i, (g, _x) in enumerate(GROUPS)) + "</div>"
-        + "".join(f"<div class='pre' data-gs='{i}'{' hidden' if i else ''}>" + "".join(f"<button type='button' data-sets='{SETS.index(x)}'>{x[0]}</button>" for x in xs) + "</div>" for i, (_g, xs) in enumerate(GROUPS))
+        "<div class='pre pg'>묶음 " + "".join(f"<button type='button' data-gt='{i}' aria-pressed='{str(not i).lower()}'>{g}</button>" for i, (g, _x) in enumerate(gs)) + "</div>"
+        + "".join(f"<div class='pre' data-gs='{i}'{' hidden' if i else ''}>" + "".join(f"<button type='button' data-sets='{sets.index(x)}'>{x[0]}</button>" for x in xs) + "</div>" for i, (_g, xs) in enumerate(gs))
         + "<div id='msg' role='status' class='nt'></div>"
         "<div class='two'><div class='card'><div class='hd'><h2>주가</h2><span id='pxs' class='segs'></span></div><div id='pxr' class='rd'></div><div id='px'></div><p id='pxn' class='nt'></p></div>"
         "<div class='card'><div class='hd'><h2>추이</h2><span id='trs' class='segs'></span></div><div id='trr' class='rd'></div><div id='tr'></div><p id='trn' class='nt'></p></div></div>"
-        f"<div class='card'><div class='scroll' id='tbl'></div><p id='note' class='nt'></p></div><script>{js}</script>"), CSS)
+        f"<div class='card'><div class='scroll' id='tbl'></div><p id='note' class='nt'></p></div><script>{js}</script>"), CSS + BOX)
 
 
 def regenerate() -> bool:
