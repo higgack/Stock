@@ -132,6 +132,16 @@ def quarters(tk: str) -> tuple:
 ALL: dict[str, IndustryChain] = {y.key: IndustryChain(y) for y in industries()}
 
 
+def refresh() -> None:
+    """화면에서 새로 넣거나 뺀 업종을 이 프로세스의 목록에 맞춘다."""
+    now = {y.key: y for y in industries()}
+    for k in [k for k in ALL if k not in now]:
+        del ALL[k]
+    for k, y in now.items():
+        if k not in ALL or k not in ORDER and ALL[k].Y != y:
+            ALL[k] = IndustryChain(y)
+
+
 # ── 마진 ─────────────────────────────────────────────────────────────
 def _months(a: str, b: str) -> list[str]:
     out, (y, m) = [], (int(a[:4]), int(a[5:]))
@@ -294,9 +304,10 @@ def news(d: dict, n: int = 4) -> list[dict]:
 
 # ── 실행 ─────────────────────────────────────────────────────────────
 def scan_day(c: Chain) -> int:
-    ks = sorted(ALL, key=lambda k: ORDER.index(k) if k in ORDER else len(ORDER))
-    per = -(-len(ks) // len(SCAN_DAYS))                          # 하루 몫(24개면 넷)
-    return SCAN_DAYS[(ks.index(c.Y.key) if c.Y.key in ks else 0) // per]
+    if c.Y.key in ORDER:
+        return SCAN_DAYS[ORDER.index(c.Y.key) * len(SCAN_DAYS) // len(ORDER)]      # 하루 넷
+    more = [k for k in ALL if k not in ORDER]                    # 화면에서 넣은 업종 — 정해 둔 요일을 흔들지 않고 화요일부터 하나씩
+    return SCAN_DAYS[(more.index(c.Y.key) if c.Y.key in more else 0) % len(SCAN_DAYS)]
 
 
 def due(c: Chain, now: datetime) -> bool:
@@ -410,7 +421,9 @@ def main(argv: list[str] | None = None) -> int:
     from bot.env_keys import env_key
     from bot.industry_page import regenerate
     env_key("DART_API_KEY")
+    refresh()
     regenerate()
+    t0 = time.time()
     n = sync(out=lambda s: print(s, flush=True), redraw=regenerate)
     from bot.feed_health import mark
     mark("industry")
@@ -420,6 +433,14 @@ def main(argv: list[str] | None = None) -> int:
             deliver("ind", digest)
         except Exception:                                        # noqa: BLE001 — 알림이 막혀도 화면은 그린다
             log.exception("industry: 알림 실패")
+    if time.time() - t0 < 9000:                                  # 조사가 길어진 날은 서비스 시간 상한에 걸리지 않게 다음 실행으로 미룬다
+        try:
+            from bot import ideas
+            from bot.data_digest import deliver
+            ideas.find(out=lambda s: print(s, flush=True))
+            deliver("id", ideas.digest)
+        except Exception:                                        # noqa: BLE001 — 제안을 못 찾아도 화면은 그린다
+            log.exception("industry: 넣을 것 찾기 실패")
     from bot.agents_page import regenerate as agents             # 이 화면들의 회사 매출도 방금 채웠다
     from bot.ai_stack_page import regenerate as stack
     from bot.humanoid_page import regenerate as humanoid

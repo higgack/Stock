@@ -238,6 +238,18 @@ def industry(now):
     return at, info, bad
 
 
+def asks(now):
+    """'넣을까요?' — 주 한 번 찾기가 돌고 있나. 물어볼 것이 쌓여 있는지도 적는다."""
+    from bot import ideas
+    d = ideas.load()
+    if not d.get("tried"):
+        raise FileNotFoundError
+    at = min((datetime.fromisoformat(v) for v in d["at"].values()), default=None) if len(d["at"]) == 2 else None
+    n = sum(r["st"] == "open" for r in d["rows"])
+    late = at is None and now - datetime.fromisoformat(d["tried"]) < timedelta(hours=30)          # 한쪽 질문이 아직 한 번도 안 됐다 — 다음 실행이 다시 묻는다
+    return at or (now if late else None), f"정할 것 {n}건 · {d['said']}", []
+
+
 def _ag():
     from bot.agents import MAP
     return [("", MAP)]
@@ -404,6 +416,7 @@ BOARDS = (
     Board("🎂 AI 5단", "humanoid", "ai_stack.html", 200, _chain("ai_stack", _st)),
     Board("🕸 에이전트 겹침", "humanoid", "agents.html", 200, _chain("agents", _ag)),
     Board("🏭 산업분석", "industry", "industry.html", 26, industry),
+    Board("🆕 넣을까요?(새 업종·설명 갱신)", "industry", "industry.html", 24 * 9, asks),
     Board("🎙 컨콜", "calls", "calls.html", 50, calls),
     Board("📊 실적 발표 결과", "earn-results", "earnings_results.html", 26, results),
     Board("📑 분기실적분석", "quarter-report", "quarter_report.html", 30, quarters),

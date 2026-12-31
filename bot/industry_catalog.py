@@ -61,6 +61,7 @@ def side(code: str) -> tuple[str, str]:
 
 
 def industries() -> tuple[Industry, ...]:
+    from bot.ideas import industries as ideas
     from bot.industry_agri import AGRI
     from bot.industry_auto import AUTO
     from bot.industry_bio import BIO
@@ -85,7 +86,7 @@ def industries() -> tuple[Industry, ...]:
     from bot.industry_ship import SHIP
     from bot.industry_shop import SHOP
     from bot.industry_wear import WEAR
-    return (SEMI, CHIP, PARTSCO, NETCO, AUTO, CELL, SHIP, LOGI, DEF, POWER, ENERGY, BIO, MED, FIN, BUILD, METAL, PETRO, ENV, COSM, FOOD, AGRI, WEAR, SHOP, PLAY)
+    return (SEMI, CHIP, PARTSCO, NETCO, AUTO, CELL, SHIP, LOGI, DEF, POWER, ENERGY, BIO, MED, FIN, BUILD, METAL, PETRO, ENV, COSM, FOOD, AGRI, WEAR, SHOP, PLAY, *ideas())      # 뒤의 것은 화면에서 넣은 업종
 
 
 # 미국에 상장했지만 다른 나라 회사 — 코드에 나라 표시가 없어 화면이 '미국' 으로 적는다

@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 
 from bot import chain_page as cp
+from bot import ideas
 from bot import industry as ind
 from bot.feed_health import last, note
 from bot.industry_catalog import HOME, SOON
@@ -65,23 +66,25 @@ def render_one(c: ind.IndustryChain, d: dict, px: dict | None, ex: dict | None =
         d["ex"] = {**ex, "note": y.export_note}
     if y.plants:
         d["cap"] = {"head": y.plant_head, "note": y.plant_note, "rows": [[p.site, p.name, p.tk, p.delta, p.state, p.note] for p in y.plants]}
-    return cp.render(d, c.T, sub=y.fact, market=y.market, hint=y.hint, nav=nav(y.page), lead=y.lead, bands=y.bands, guide=guide)
+    return cp.render(d, c.T, sub=y.fact, market=y.market, hint=y.hint, nav=nav(y.page), lead=ideas.fix(ideas.fixes(), c.T.key, "lead", y.lead), bands=y.bands, guide=guide)
 
 
 def render_hub(xs: list[tuple]) -> str:
     cards = rows = ""
+    fx, fresh = ideas.fixes(), [{"uid": c.T.key, "key": p["k"], "n": f"{c.T.title} › {p['n']}", "w": p["w"]} for c, d, _px, _ex in xs for p in d["new"]]
     for c, d, px, ex in xs:
         p, y = ind.pulse(d), c.Y
         rows += (f"<tr><td class='nm'><a class='link' href='{y.page}'>{c.T.emoji} {e(c.T.title)}</a><small>상장사 {p['n']}곳{' · ' + p['when'] if p['when'] else ''}</small></td><td>{_p(p['rev'])}{'<small>순이익</small>' if y.net else ''}</td><td>{'—' if p['op'] is None else str(p['op']) + '%'}</td>"
                  f"<td>{_p(round(p['op'] - p['op0'], 1) if p['op'] is not None and p['op0'] is not None else None, '%p')}</td><td>{p['red']}/{p['m']}곳</td></tr>")
         say = "".join(f"<p class='note'><b>{w}</b> {e(x['say'])}</p>" for w, x in (("제품 마진", px), ("수출", ex)) if x)     # 언제 숫자인지는 문장이 말한다
         nw = "".join(f"<div class='nw'><span class='vd {x['s']}'>{e(c.LABELS[x['s']])}</span> <a class='link' href='{y.page}#c={e(x['t'])}'>{e(x['n'])}</a> <small>{x['ym'][2:4]}년 {int(x['ym'][5:])}월</small><p>{e(x['x'])} <a class='link' target='_blank' rel='noopener noreferrer' href='{e(x['u'])}'>원문</a></p></div>" for x in ind.news(d, 2))
-        cards += (f"<div class='card'><div class='hd'><h2>{c.T.emoji} {e(c.T.title)}</h2><a class='link' href='{y.page}'>자세히 →</a></div><p class='lead'>{e(y.lead)}</p>{say}" + nw + "</div>")
+        cards += (f"<div class='card'><div class='hd'><h2>{c.T.emoji} {e(c.T.title)}</h2><a class='link' href='{y.page}'>자세히 →</a></div><p class='lead'>{e(ideas.fix(fx, c.T.key, 'lead', y.lead))}</p>{say}" + nw + "</div>")
     soon = "".join(f"<span>{e(s)}</span>" for s in SOON)
-    return cp.shell("🏭 산업분석", f"<h1>🏭 산업분석</h1><p class='sub'>산업마다 돈이 어디서 남고 판이 어떻게 바뀌나 · {e(note('industry') if last('industry') else '첫 자동 갱신은 07:30')}</p>{nav(PAGE)}{GUIDE}<div class='card'><div class='hd'><h2>한눈에 비교</h2><small class='flat'>회사들을 줄 세운 가운데값 · 회사별 최근 분기를 1년 전 같은 분기와 비교</small></div><div class='scroll'><table><thead><tr><th>산업</th><th>매출 전년비<small>1년 전 같은 분기 대비</small></th><th>영업이익률<small>최근 분기</small></th><th>1년 전보다<small>같은 분기 대비</small></th><th>적자 회사</th></tr></thead><tbody>{rows}</tbody></table></div></div><div class='ig'>{cards}</div>"
-                    + (f"<h2>준비 중</h2><div class='soon'>{soon}</div>" if soon else ""), CSS)
+    return cp.shell("🏭 산업분석", f"<h1>🏭 산업분석</h1><p class='sub'>산업마다 돈이 어디서 남고 판이 어떻게 바뀌나 · {e(note('industry') if last('industry') else '첫 자동 갱신은 07:30')}</p>{nav(PAGE)}{ideas.panel('industry', fresh)}{GUIDE}<div class='card'><div class='hd'><h2>한눈에 비교</h2><small class='flat'>회사들을 줄 세운 가운데값 · 회사별 최근 분기를 1년 전 같은 분기와 비교</small></div><div class='scroll'><table><thead><tr><th>산업</th><th>매출 전년비<small>1년 전 같은 분기 대비</small></th><th>영업이익률<small>최근 분기</small></th><th>1년 전보다<small>같은 분기 대비</small></th><th>적자 회사</th></tr></thead><tbody>{rows}</tbody></table></div></div><div class='ig'>{cards}</div>"
+                    + (f"<h2>준비 중</h2><div class='soon'>{soon}</div>" if soon else ""), CSS + ideas.CSS)
 
 
 def regenerate() -> int:
+    ind.refresh()
     xs = [(c, c.payload(), ind.prices(c.Y), ind.exports(c.Y)) for c in ind.ALL.values()]
     return cp.save(PAGE, render_hub(xs)) + sum(cp.save(c.Y.page, render_one(c, d, px, ex)) for c, d, px, ex in xs)

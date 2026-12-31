@@ -171,7 +171,8 @@ def sources() -> dict[str, tuple]:
     """자료 이름 → (공급망 지도, 화면 파일). 1~5 = AI 5단, h = 휴머노이드, 나머지 = 산업분석."""
     from bot.ai_stack import CHAINS
     from bot.humanoid import MAP
-    from bot.industry import ALL
+    from bot.industry import ALL, refresh
+    refresh()
     return {**{str(n): (c, f"ai_layer{n}.html") for n, c in CHAINS.items()}, "h": (MAP, "humanoid.html"), **{k: (c, c.Y.page) for k, c in ALL.items()}}
 
 
@@ -219,18 +220,28 @@ def load() -> dict[str, tuple]:
 
 def find_new(mk: str, k: str) -> dict | None:
     """새 분야 하나(`unseen` 의 꼴) — 화면이 보낸 이름을 그대로 믿지 않고 자료에서 찾는다."""
+    if mk == "idea":
+        return next((x for x in _ideas() if x["k"] == k), None)
     src = sources()
     return next((x for x in unseen(maps_of({mk: src[mk]}), made=()) if x["k"] == k), None) if mk in src else None
 
 
+def _ideas() -> list[dict]:
+    """새로 만들자고 제안된 모형(`bot.ideas`) — `unseen` 의 꼴."""
+    from bot import ideas
+    return [{"mk": "idea", "k": r["id"], "n": r["n"], "w": r["w"], "in": "새 제안", "u": r["url"], "cos": [c["n"] for c in r["cos"]]} for r in ideas.models()]
+
+
 def unseen(maps: dict[str, tuple], made=None) -> list[dict]:
     """조사가 찾았지만 어느 모형에도 없는 새 분야 — 회사가 많은 것부터. `made` = 화면에서 만든 모형이 이미 쓰는 분야."""
-    if made is None:
-        from bot import lab_custom
-        made = {r.partition("=")[0] for s in lab_custom.scenes() for p in s["parts"].values() for r in p[2]}
     out = []
+    if made is None:
+        from bot import ideas, lab_custom
+        done = lab_custom.scenes()
+        made = {r.partition("=")[0] for s in done for p in s["parts"].values() for r in p[2]} | ideas.lab_no()
+        out = [x for x in _ideas() if lab_custom.ident("idea", x["k"]) not in {s["id"] for s in done}]
     for mk, (d, _s, page, T) in maps.items():
-        for p in d.get("new") or ():
+        for p in (*(d.get("new") or ()), *(p for p in d["parts"] if p["k"].startswith("new:"))):       # 정식 분야로 넣은 것도 모형은 아직 없다
             if f"{mk}:{p['k']}" in made:
                 continue
             cs = [c for c in d["cos"] if p["k"] in c["p"]]
@@ -240,14 +251,16 @@ def unseen(maps: dict[str, tuple], made=None) -> list[dict]:
 
 def payload(maps: dict[str, tuple] | None = None) -> list[dict]:
     """화면에 넣을 장면들. `maps` 는 `load()` 의 꼴."""
-    from bot import lab_custom
-    maps = load() if maps is None else maps
+    from bot import ideas, lab_custom
+    maps, fx = load() if maps is None else maps, ideas.fixes()
     out, mine_ai = [], []
     for s in lab_custom.scenes():      # 화면에서 만든 모형 — 조사 자료가 바뀌어 사라진 분야는 빼고 그린다
         mine_ai.append(s | {"parts": {k: (p[0], p[1], [r for r in (lab_custom.ref_ok(q, maps) for q in p[2]) if r], *p[3:]) for k, p in s["parts"].items()}})
     for s in (f() for f in (grouped((*SCENES, *((lambda s=s: s) for s in mine_ai))) if mine_ai else SCENES)):
-        parts = []
+        parts, uid = [], f"lab:{s['id']}"
+        s = s | {"lead": ideas.fix(fx, uid, "lead", s["lead"])} | ({"steps": [(x[0], ideas.fix(fx, uid, f"step{i}", x[1]), *x[2:]) for i, x in enumerate(s["steps"])]} if s.get("steps") else {})
         for k, (name, what, refs, *own) in s["parts"].items():
+            what, own = ideas.fix(fx, uid, f"{k}.w", what), [ideas.fix(fx, uid, f"{k}.t", x) for x in own]
             cos, info, add, home, nw = {}, [], {}, set(), []
             for ref in refs:
                 mk, pk, only = split(ref)

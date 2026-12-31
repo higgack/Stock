@@ -5,6 +5,7 @@ import html
 
 from bot import ai_stack as st
 from bot import chain_page as cp
+from bot.ideas import CSS as IDEA_CSS
 from bot.ai_layers import LAYERS
 from bot.feed_health import last, note
 from bot.period import span
@@ -79,7 +80,7 @@ def _ym(m: str) -> str:
     return f"{m[2:4]}년 {int(m[5:])}월"
 
 
-def render(d: dict) -> str:
+def render(d: dict, box: str = "") -> str:
     rows = sorted(d["rows"], key=lambda r: -r["no"])             # 5층이 위
     top = max((r["all"]["med"] or 0 for r in rows), default=0)
     wide = lambda v: v / top * 100 if v and v > 0 else 0         # noqa: E731 — 준 층은 비운다(는 층과 같은 막대면 는 것으로 읽힌다)
@@ -97,14 +98,22 @@ def render(d: dict) -> str:
     news = "".join(f"<div class='card'><div class='hd'><h2>{r['emoji']} {r['no']}층 {e(r['name'])}</h2><a class='link' href='ai_layer{r['no']}.html'>자세히 →</a></div>"
                    + "".join(f"<div class='nw'><span class='vd {x['s']}'>{e(st.STAGES[x['s']])}</span> <a class='link' href='ai_layer{r['no']}.html#c={e(x['t'])}'>{e(x['n'])}</a> <small>{x['ym'][2:4]}년 {int(x['ym'][5:])}월</small><p>{e(x['x'])} <a class='link' target='_blank' rel='noopener noreferrer' href='{e(x['u'])}'>원문</a></p></div>" for x in r["news"])
                    + "</div>" for r in rows)
-    return cp.shell("🎂 AI 5단", (f"<h1>🎂 AI 5단 케이크</h1><p class='sub'>에너지부터 에이전트까지, 돈이 어느 층에서 늘고 있나 · {e(note('ai_stack') if last('ai_stack') else '첫 자동 갱신은 월요일 07:30')}</p>{nav(0)}<p class='lead'><b>{e(_verdict(d['rows']))}</b></p>{GUIDE}<div class='cake'>{cake}</div><p class='sub'>막대 = 매출이 느는 속도 비교(가장 빠른 층이 가득) · 오른쪽 % = 그 층 상장사의 최근 분기 매출을 1년 전 같은 분기와 견준 가운데값(층마다 언제 분기인지는 아래 표)</p>"
+    return cp.shell("🎂 AI 5단", (f"<h1>🎂 AI 5단 케이크</h1><p class='sub'>에너지부터 에이전트까지, 돈이 어느 층에서 늘고 있나 · {e(note('ai_stack') if last('ai_stack') else '첫 자동 갱신은 월요일 07:30')}</p>{nav(0)}<p class='lead'><b>{e(_verdict(d['rows']))}</b></p>{box}{GUIDE}<div class='cake'>{cake}</div><p class='sub'>막대 = 매출이 느는 속도 비교(가장 빠른 층이 가득) · 오른쪽 % = 그 층 상장사의 최근 분기 매출을 1년 전 같은 분기와 견준 가운데값(층마다 언제 분기인지는 아래 표)</p>"
                                  f"<div class='card'><div class='hd'><h2>층별 매출 성장</h2><small class='flat'>상장사 매출 전년비의 가운데값 · 회사별 최근 분기를 1년 전 같은 분기와 비교</small></div><div class='scroll'><table><thead><tr><th>층</th><th>전체</th><th>+20% 넘는 비중</th><th>한국</th><th>미국</th><th class='l'>4주 전 대비</th></tr></thead><tbody>{table}</tbody></table></div></div>"
-                                 f"{cap}<h2>한국·미국 최근 근거</h2>{news}<details class='guide'><summary>이번 주 AI 조사 결과</summary><ul>{scans}</ul></details>"), CSS)
+                                 f"{cap}<h2>한국·미국 최근 근거</h2>{news}<details class='guide'><summary>이번 주 AI 조사 결과</summary><ul>{scans}</ul></details>"), CSS + IDEA_CSS)
+
+
+def _box(pay: dict) -> str:
+    """'넣을까요?' — 다섯 층과 휴머노이드·에이전트의 새 분야를 한곳에서 정한다."""
+    from bot import agents, humanoid
+    from bot.ideas import panel
+    ds = [(st.CHAINS[no].T, p) for no, p in pay.items()] + [(m.T, m.payload()) for m in (humanoid.MAP, agents.MAP)]
+    return panel("ai", [{"uid": t.key, "key": p["k"], "n": f"{t.title} › {p['n']}", "w": p["w"]} for t, d in ds for p in d["new"]])
 
 
 def regenerate(save: bool = False) -> int:
     d, pay = st.overview(save=save)
-    n = cp.save("ai_stack.html", render(d))
+    n = cp.save("ai_stack.html", render(d, _box(pay)))
     for y in LAYERS:
         n += cp.save(f"ai_layer{y.no}.html", cp.render(pay[y.no], y.topic, sub="누가 무엇을 맡고, 계약과 매출이 어디까지 왔나", market=y.market, hint=HINT[y.no], nav=nav(y.no), lead=y.lead, bands=y.bands))
     return n
