@@ -298,3 +298,23 @@ def test_a_failed_cash_flow_question_is_not_counted_as_asked(tmp_path, monkeypat
 
 def test_no_minus_zero_percent():
     assert [qr._pct0(v) for v in (-0.2, 0.4, -12.6, 26)] == ["0%", "0%", "-13%", "+26%"]
+
+
+def test_the_quarter_before_is_shown_everywhere(tmp_path):
+    """사용자 2026-12-31 — 영업이익·순이익·업종·신호에도 직전 분기 비교."""
+    r = []
+    for k in range(6):
+        for i in range(4):
+            r.append({**ROW, "tk": f"{k}{i:05d}", "name": f"회사{k}{i}", "ind": f"업종{k}", "filed": "", "rev": [100 + k, 80, 100], "op": [30 + k, 20, -5], "ni": [12, 10, 6]})
+    n = _run(tmp_path, r, "F.t='num';F.sort='oq';draw()")["#tbl"]
+    row = re.search(r'<tr class="pick" data-i="500000">.*?</tr>', n)[0]
+    c = [re.sub("<.*?>", "", x) for x in re.findall(r"<td[^>]*>(.*?)</td>", row)][1:]
+    assert c[3:10] == ["35", "흑자전환", "+75.0%", "33.3%", "+38.3%p", "+8.3%p", "12"] and c[10:12] == ["+100.0%", "+20.0%"], c
+    assert n.index("회사50") < n.index("회사00"), "직전 대비로 줄 세운다"
+    a = _run(tmp_path, r, "F.t='all';draw()")["#tbl"]
+    assert "+31.3%" in a and "+75.0%" in a and "보고서 낸 날" not in a, "낸 날을 모르는 나라에서는 빈 칸을 만들지 않는다"
+    for vs, first in (("", "1년 전과 같음"), ("q", "직전 분기와 같음")):
+        g = _run(tmp_path, r, f"F.t='ind';F.vs='{vs}';draw()")["#tbl"]
+        row = re.search(r'<tr class="pick" data-g="업종5">.*?</tr>', g)[0]
+        c = [re.sub("<.*?>", "", x) for x in re.findall(r"<td>(.*?)</td>", row)]
+        assert first in g and c == ["업종5", "4", "+5.0%", "+31.3%", "+5.0%", "+31.3%", "흑자전환", "+75.0%", "100%", "100%", "+38.3%p", "+8.3%p", c[-1]], c
