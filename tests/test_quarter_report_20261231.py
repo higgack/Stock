@@ -272,7 +272,7 @@ def test_yahoo_countries_and_a_company_without_data(db):
 ROW = dict(tk="000010", name="가나<전기>", seg="코스피", ind="전기·전자", cap=2.5e12, capd="2026-11-13", e="2026-09-30", filed="2026-11-13", url="https://dart.fss.or.kr/x", cur="KRW", n=3, es=["2026-09-30", "2026-06-30", "2025-09-30"],
            rev=[300e9, 250e9, 200e9], op=[30e9, 10e9, -5e9], ni=[20e9, 5e9, 4e9], fcf=[25e9, None, 0], inv=[50e9, 48e9, None], fin=[13e9, 12e9, None], wip=[19e9, 18e9, None], raw=[16e9, 15e9, None], etc=[2e9, 3e9, None],
            emp=[1200, 1100, 1000], util=[91.0, 85.0, None], sig=["black", "sales", "busy", "new"], new=2, top=["신사업", "유리기판 신규 사업에 진출"], why="",
-           ocf=[28e9, None, 3e9], was=[240e9, 5e9], high=[0, 0], say="매출이 1년 전보다 50% 늘고 영업이익은 흑자로 돌아섰습니다.", th=[3], org="")
+           ocf=[28e9, None, 3e9], was=[240e9, 5e9], high=[0, 0], say="매출이 1년 전보다 50% 늘고 영업이익은 흑자로 돌아섰습니다.", th=[3], org="", idx=[])
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="node 없음")
@@ -339,7 +339,15 @@ const wait=()=>new Promise(r=>setTimeout(r,5));
     assert r["분기"] == "26년 2분기" and r["좋은 신호"].count(",") == 2 and r["나쁜 신호"] is None and r["재고 직전 대비(%)"] == 4.2
     wb = openpyxl.load_workbook(io.BytesIO(base64.b64decode(x["two"][1])))
     assert len(list(wb["회사"].values)) == 10 and list(wb["업종별"].values)[1][:2] == ("전기·전자", 9)
-    assert wb["회사"].freeze_panes == "B2" and wb["회사"]["F2"].number_format == "#,##0"
+    assert wb["회사"].freeze_panes == "B2" and wb["회사"]["G2"].number_format == "#,##0"
+    head = [re.sub("<.*?>", "", x) for x in re.findall(r"<th>(.*?)</th>", d["#det"])][:6]
+    assert head == ["원", "25년 3분기", "26년 2분기", "26년 3분기", "직전 대비", "1년 전 대비"], "최근 분기가 오른쪽"
+    assert re.search(r"<td>매출</td><td>2,000억</td><td>2,500억</td><td><b>3,000억</b></td>", d["#det"])
+    pick = "var B=D[0];D=[['나스닥',['S&P 500','나스닥 100'],'USD'],['뉴욕증권거래소',['S&P 500'],'USD'],['나스닥',[],'CNY']].map(function(v,i){return Object.assign({},B,{tk:'u'+i,name:'회사'+i,seg:v[0],idx:v[1],cur:v[2]})});F.mk='US';"
+    v = run(pick + "F.at='i나스닥 100';draw()")
+    assert re.findall(r"회사\d", v["#tbl"]) == ["회사0"] and "S&amp;P 500 2곳" in v["#ctl"] and "나스닥 2곳" in v["#ctl"] and "S&amp;P 500 · 나스닥 100" in v["#tbl"]
+    v = run(pick + "F.at='s나스닥';draw()")["#tbl"]
+    assert re.findall(r"회사\d", v) == ["회사0", "회사2"] and v.count('<span class="tag">위안</span>') == 1
     u = run("tap('data-f','x');F.mk='US';load()")
     assert "Acme" in u["#tbl"] and "직원 수" not in u["#tabs"] and "코스닥" not in u["#ctl"]
 
@@ -402,3 +410,54 @@ def test_the_size_is_the_latest_close_not_the_filing_day(db, monkeypatch):
     assert qr.recap(con, now=at + timedelta(hours=3), day=day) == ["US"]
     assert json.loads(qr.out_path("US").read_text())["r"][0][qr.KEYS.index("cap")] == 4e9
     con.close()
+
+
+def snap(rows):
+    from bot import world_sectors as ws
+    return {"rows": [[f"{x}", n, "", "Chips", 0, 0, cap, 0, 0, fx] for x, n, cap, fx in rows]}, ws
+
+
+def test_a_big_company_marked_as_not_primary_is_still_listed(db, monkeypatch):
+    """AMAT 가 화면에 없었다 — 등락 화면용 표시(가중 제외)가 붙은 종목을 통째로 뺐다."""
+    d, ws = snap([("NASDAQ:AMAT", "Applied Materials", 2e11, 1), ("NASDAQ:GOOGL", "Alphabet Class A", 3e12, 0), ("NASDAQ:GOOG", "Alphabet Class C", 3e12, 1), ("NYSE:SHEL", "Shell ADR", 2e11, 1), ("NASDAQ:TINY", "Tiny", 1e8, 0)])
+    monkeypatch.setattr(ws, "stored_dates", lambda m: ["2026-12-30"])
+    monkeypatch.setattr(ws, "load_snapshot", lambda m, _d: d if m == "US" else None)
+    from bot import index_members as im
+    monkeypatch.setattr(im, "of", lambda mk: {"NEE": ["S&P 500"], "GOOG": ["S&P 500"], "AMAT": ["나스닥 100"]} if mk == "US" else {})
+    cik = {"AMAT": "6951", "GOOGL": "1", "GOOG": "1", "NEE": "753308", "TINY": "5"}
+    u = qr.us_all(cik)
+    assert set(u) == {"AMAT", "GOOGL", "SHEL", "NEE", "TINY"} and u["AMAT"][2] == 2e11 and u["NEE"][2] is None
+    monkeypatch.setattr(qr, "ciks", lambda: cik)
+    con = qr.connect()
+    Q = {("2026-07-27", "2026-10-25"): 100., ("2026-04-27", "2026-07-26"): 90.}
+    con.execute("INSERT INTO co VALUES('US:AMAT','US','AMAT','A','','',2e11,'','2026-10-25','','https://www.sec.gov/x','USD','2026-12-31T20:40:00+09:00','',0)")
+    con.execute("INSERT INTO co VALUES('US:GOOGL','US','GOOGL','G','','',3e12,'','2026-06-30','','https://www.sec.gov/x','USD','2026-12-31T20:40:00+09:00','',0)")
+    con.executemany("INSERT INTO val VALUES('US:AMAT','rev',?,?,?)", [(*k, v) for k, v in Q.items()])
+    con.commit()
+    monkeypatch.setattr(qr, "universe", lambda mk: {})
+    asked = []
+    qr.sync_yahoo(con, now=NOW + timedelta(days=50), get=lambda t: asked.append(t) or ({"i": None, "b": None, "c": None}, "USD"), paused=lambda: False, sleep=lambda s: None)
+    assert sorted(asked) == ["GOOGL", "NEE", "SHEL"], "옛 분기에 멈춘 회사 · 해외 회사 · 표에 없는 지수 회사만 묻는다"
+    qr.sync_yahoo(con, now=NOW + timedelta(days=52), get=lambda t: asked.append(t) or ({"i": None, "b": None, "c": None}, "USD"), paused=lambda: False, sleep=lambda s: None)
+    assert len(asked) == 3, "닷새 안에는 다시 묻지 않는다"
+    r = qr.rows(con, "US")[0]
+    assert (r["tk"], r["seg"], r["idx"]) == ("AMAT", "나스닥", ["나스닥 100"])
+    out = []
+    qr.find(["amat"], out=out.append)
+    assert "시총 200,000,000,000 가중 제외 1" in out[1] and "대상 예" in out[1] and "2026-10-25" in out[1]
+    con.close()
+
+
+def test_index_members_are_kept_when_the_page_changes(tmp_path, monkeypatch):
+    from bot import index_members as im
+    monkeypatch.setenv("TRADINGAGENTS_IDX_FILE", str(tmp_path / "i.json"))
+    seed = im.load()
+    assert len(seed["US"]["S&P 500"]["t"]) == 503 and "AMAT" in im.of("US") and "S&P 500" in im.of("US")["AMAT"] and "BRK-B" in im.of("US")
+    assert "CSI 300" in im.of("CN")["600519.SS"] and "닛케이 225" in im.of("JP")["7203.T"] and "항셍" in im.of("HK")["0700.HK"] and "KOSPI 200" in im.of("KR")["005930"] and "스톡스 600" in im.of("EU")["ROG.SW"]
+    table = lambda n: "<table><tr><th>Ticker</th><th>Company</th></tr>" + "".join(f"<tr><td>A{i}.X[1]</td><td>c</td></tr>" for i in range(n)) + "</table>"      # noqa: E731
+    now = datetime(2027, 1, 20, tzinfo=qr.KST)
+    bad = im.pull(now=now, wiki=lambda t, raw=False: table(30 if "Dow" in t else 7), em=lambda k: 1 / 0, kr=lambda: 1 / 0, only=("US", "CN", "KR"))
+    assert set(bad) == {"S&P 500", "나스닥 100", "S&P 중형 400", "S&P 소형 600", "CSI 300", "상하이 50", "CSI 500", "과창 50", "KOSPI 200"}
+    now_ = im.load()["US"]
+    assert now_["다우 30"]["d"] == "2027-01-20" and "A0-X" in now_["다우 30"]["t"] and len(now_["S&P 500"]["t"]) == 503
+    assert [im.exchange(*x) for x in (("US", "AMAT", "NASDAQ"), ("CN", "688981.SS"), ("CN", "300750.SZ"), ("CN", "600519.SS"), ("TW", "3105.TWO"), ("EU", "SAP.DE"), ("KR", "005930"))] == ["나스닥", "과창판", "창업판", "상하이", "상궤(TPEx)", "독일 증시", ""]
