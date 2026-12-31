@@ -298,6 +298,7 @@ def quarters(now):
     con = _ro(qr.db_path())
     try:
         at, runs = qr.meta(con, "at"), dict((k[4:], v.partition("|")[2]) for k, v in con.execute("SELECT k, v FROM kv WHERE k LIKE 'run:%'"))
+        perf = dict((k[5:], v) for k, v in con.execute("SELECT k, v FROM kv WHERE k LIKE 'perf:%'"))
         n = dict(con.execute("SELECT mk, count(*) FROM co WHERE e>=? GROUP BY mk", ("2026-08-16",)))
         kr, blank = con.execute("SELECT count(*), sum(NOT EXISTS(SELECT 1 FROM val v WHERE v.id=co.id AND v.item IN ('rev','op') AND v.e=co.e)) FROM co WHERE mk='KR'").fetchone()
         kinds = con.execute("SELECT count(DISTINCT v.id) FROM val v JOIN co ON co.id=v.id AND co.e=v.e WHERE co.mk='KR' AND v.item IN ('fin','raw','wip')").fetchone()[0]
@@ -306,6 +307,9 @@ def quarters(now):
     if not at:
         raise FileNotFoundError
     bad = [f"{k}: {v}" for k, v in runs.items() if v.startswith("실패") or "못 읽었습니다" in v or "키가 없습니다" in v or "거절" in v]
+    old = [qr.LAND[m] for m in ("KR", "US", "CN", "JP", "TW", "HK") if n.get(m, 0) >= 100 and perf.get(m, "") < f"{now - timedelta(days=4):%Y-%m-%d}"]
+    if old and at >= "2027-01-02":                                   # 주가를 붙인 뒤 첫 수집이 끝난 다음부터
+        bad.append(f"주가 등락을 나흘 넘게 못 받은 나라: {', '.join(old)}")
     if kr >= 100 and (blank or 0) > kr * .3:
         bad.append(f"한국 {kr:,}곳 중 {blank:,}곳의 매출·영업이익이 비었습니다(재무제표 응답 모양 확인)")
     if kr >= 100 and kinds < kr * .15:

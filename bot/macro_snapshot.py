@@ -1129,7 +1129,7 @@ def _fetch_macro_naver_values(sids: list) -> dict:
             # 그대로 들고 온다) — 파일 mtime 만 보면 원천이 빠뜨린 코드까지
             # '방금 받은 것'이 된다(독립 리뷰 실측).
             out[sid] = {"value": rec["close"], "change": rec.get("change", 0.0),
-                        "_at": rec.get("_at")}
+                        "_at": rec.get("_at"), "src": rec.get("src") or ""}
     return out
 
 
@@ -1311,7 +1311,7 @@ def fetch_macro_snapshot() -> dict[str, Any]:
                         if one_mo and value is not None:
                             card_spark = list(one_mo)
                             card_spark[-1] = value
-                            _spark_src = "야후 일봉(네이버 이력 못 받음)"
+                            _spark_src = "야후 일봉"
                         elif len(_fred_d) >= 2 and value is not None:
                             # 야후까지 비면 FRED 일별(공식·무료, 하루 늦게 올라온다) — 사용자
                             # 2026-12-21 "FRED 예비 원천으로". 끝점은 현재값(네이버)이라 FRED
@@ -1507,7 +1507,7 @@ def fetch_macro_snapshot() -> dict[str, Any]:
                 "value_age_why": _live_why,
                 # 원천 라벨 — 형제 카드끼리 수집 시각이 다른 이유를 화면이
                 # 스스로 말한다(규칙 10b · #34 · 실수 #367).
-                "value_src": value_src_label(_val_tag) if src == "yf" else "",
+                "value_src": ((_val_tag[:3] == "nv:" and (nv or {}).get("src")) or value_src_label(_val_tag)) if src == "yf" else "",
                 "spark_src": _spark_src,
                 "asof_lag": None if _is_daily_card else _asof_lag_months(asof_raw),
                 # 통상 공표 일정 대비 뒤처졌는지 — 경과 개월만으론 정상 지연과

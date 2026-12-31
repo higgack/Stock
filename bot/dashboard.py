@@ -18234,7 +18234,7 @@ def _render_market_card(title: str, items: list, yf: dict) -> str:
         if d.get("src"):
             # 1순위(네이버 실시간)가 아닌 원천으로 채운 값 — 실시간이 아님을 밝힌다(#43).
             lab += (f' <span style="font-size:10px;color:var(--muted)" '
-                    f'title="{_html.escape(str(d["src"]))}">(야후 일봉)</span>')
+                    f'title="{_html.escape(str(d["src"]))}">({_html.escape(str(d["src"]).split("(")[0])})</span>')
         val_str = _fmt_price(d.get("close"), label)
         rows.append(f'<tr><td>{lab}</td>'
                     f'<td>{val_str}</td>'
