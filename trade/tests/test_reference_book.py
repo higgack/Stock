@@ -4,6 +4,7 @@
 mti_companies monkeypatch."""
 
 import contextlib
+import datetime
 import tempfile
 import unittest
 from pathlib import Path
@@ -524,7 +525,7 @@ class CatalogGuardTests(unittest.TestCase):
             "reinforce_orphan": ["2nm공정"], "reinforce_orphan_repo": [],
             "reinforce_orphan_overlay": ["2nm공정"],
             "pin_orphan": [], "theme_orphan": [],
-            "hs_names_effective": "20260101", "hs_names_rows": "17072"})
+            "hs_names_effective": f"{datetime.date.today().year}0101", "hs_names_rows": "17072"})
         b = self._bullet(msg, "2nm공정")               # 머리줄 말고 그 불릿만(#55)
         self.assertIn("'반영' 적재분", b)
         self.assertNotIn("큐레이션 CSV", b)
@@ -544,7 +545,7 @@ class CatalogGuardTests(unittest.TestCase):
             "reinforce_orphan": ["옛품목명"], "reinforce_orphan_repo": ["옛품목명"],
             "reinforce_orphan_overlay": [],
             "pin_orphan": [], "theme_orphan": [],
-            "hs_names_effective": "20260101", "hs_names_rows": "17072"})
+            "hs_names_effective": f"{datetime.date.today().year}0101", "hs_names_rows": "17072"})
         b = self._bullet(msg, "옛품목명")
         self.assertIn("큐레이션 CSV", b)
         self.assertNotIn("반영", b)
@@ -561,7 +562,7 @@ class CatalogGuardTests(unittest.TestCase):
             "reinforce_orphan": ["2nm공정"], "reinforce_orphan_repo": [],
             "reinforce_orphan_overlay": [],
             "pin_orphan": [], "theme_orphan": [],
-            "hs_names_effective": "20260101", "hs_names_rows": "17072"})
+            "hs_names_effective": f"{datetime.date.today().year}0101", "hs_names_rows": "17072"})
         b = self._bullet(msg, "2nm공정")
         self.assertIn("출처 판정 불가", b)
         self.assertNotIn("'반영' 적재분", b)
@@ -576,7 +577,7 @@ class CatalogGuardTests(unittest.TestCase):
             "reinforce_orphan": repo + overlay, "reinforce_orphan_repo": repo if known else [],
             "reinforce_orphan_overlay": overlay if known else [],
             "pin_orphan": [], "theme_orphan": [],
-            "hs_names_effective": "20260101", "hs_names_rows": "17072"})
+            "hs_names_effective": f"{datetime.date.today().year}0101", "hs_names_rows": "17072"})
 
     def test_overlay_only_orphans_are_not_counted_as_drop_risk(self):
         """2026-11-18 월례 DM: 476개 전부 '반영' 적재분인데 머리줄이 'silent drop
@@ -628,7 +629,7 @@ class CatalogGuardTests(unittest.TestCase):
             "reinforce_orphan": keys, "reinforce_orphan_repo": [],
             "reinforce_orphan_overlay": keys,
             "pin_orphan": [], "theme_orphan": [],
-            "hs_names_effective": "20260101", "hs_names_rows": "17072"})
+            "hs_names_effective": f"{datetime.date.today().year}0101", "hs_names_rows": "17072"})
         b = self._bullet(msg, "품목00")
         self.assertIn("외 6", b)                       # 36개 중 30개만 실었다
         self.assertNotIn("품목34", b)

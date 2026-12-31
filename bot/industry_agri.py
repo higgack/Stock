@@ -115,6 +115,8 @@ whe|수입|밀 수입|<1001|gra
 PLANTS = (
     Plant("인도", "요소 150만톤 입찰 결과", "", "2026년 12월", "확인 필요", "세계 요소값의 기준이 됩니다. 결과는 아직 확인하지 못했습니다"),
     Plant("중국", "2027년 비료 수출 허용량", "", "2027년 초", "발표 대기", "허용량이 줄면 요소값이 바로 뜁니다"),
+    Plant("유럽", "탄소국경세 인증서 판매 시작", "", "2027년 2월 1일", "예정", "비료를 유럽에 파는 회사가 내는 돈이 정해지기 시작합니다", "https://taxation-customs.ec.europa.eu/news/cbam-call-tender-establish-common-central-platform-ccp-2026-03-02_en"),
+    Plant("유럽", "2026년 수입분 탄소국경세 인증서 제출", "", "2027년 9월 30일", "예정", "2026년에 들여온 비료의 첫 정산입니다. 비료를 뺄지는 아직 다툽니다", "https://carbonherald.com/eu-sets-timetable-for-cbam-certificate-trading-and-annual-compliance/"),
 )
 
 _W = r"비료|요소|칼륨|인산|농약|제초제|종자|씨앗|종묘|사료|곡물|옥수수|대두|농기계|트랙터|스마트팜|온실|농업|농가|fertili[sz]er|urea|potash|phosphate|nitrogen|ammonia|crop|pesticide|herbicide|seed|feed|grain|corn|soybean|tractor|farm|agri|化肥|肥料|尿素|钾肥|鉀肥|磷肥|农药|農藥|農薬|种子|饲料|飼料"
@@ -134,5 +136,5 @@ AGRI = Industry(
           "test": r"시험|등록|입찰|협의|양해각서|trial|registration|bid|negotiat|\bMOU\b"},
     labels={"sales": "실적·판매", "order": "계약·수주", "test": "입찰·등록", "plan": "계획·정책", "": "근거 없음"},
     steps="sales=분기 실적이 나왔거나 팔고 있다, order=공급·수주 계약을 맺었다, test=입찰·등록·시험 중, plan=계획·정책·값 전망",
-    plants=PLANTS, plant_note="2026-12-30에 보도로 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("일정", "지켜볼 일정", "일정", "시기"),
+    plants=PLANTS, plant_note="2027-01-01에 보도로 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("일정", "지켜볼 일정", "일정", "시기"),
     exports=EXPORTS, export_note="비료 원료와 곡물은 거의 다 사 옵니다. 수입액이 줄었다면 양이 준 것인지 값이 내린 것인지 단가를 같이 보십시오.", fact="요소값이 바닥인가, 중국이 수출을 다시 막나, 원료값을 판매값에 옮겼나")

@@ -63,3 +63,36 @@ def test_palladium_and_the_dollar_index_come_from_the_same_pool(monkeypatch):
     assert r["PA=F"]["value"] == 953.5 and r["DX-Y.NYB"]["value"] == 107.4 and "트레이딩뷰" in r["PA=F"]["src"]
     monkeypatch.setattr(cq, "quotes", lambda: 1 / 0)
     assert ms._fetch_macro_naver_values(["PA=F"]) == {}                      # 막히면 야후 일봉으로 간다
+
+
+def _snap(monkeypatch, tmp_path, nv, hist, daily):
+    from bot import macro_snapshot as ms
+    monkeypatch.setattr(ms, "_CACHE_DIR", tmp_path)
+    monkeypatch.setattr(ms, "DOMESTIC", [])
+    monkeypatch.setattr(ms, "GLOBAL", [g for g in ms.GLOBAL if g[0] in ("btc", "corn", "palladium")])
+    monkeypatch.setattr(ms, "_yf_monthly_batch", lambda t: {})
+    monkeypatch.setattr(ms, "_yf_daily_1mo_batch", lambda t: daily)
+    monkeypatch.setattr(ms, "_fetch_macro_naver_values", lambda s: nv)
+    monkeypatch.setattr(ms, "_fred_daily_fallback", lambda s: [])
+    from bot import naver_marketindex as nm
+    for f in ("fetch_commodity_spark", "fetch_coin_spark", "fetch_index_spark", "fetch_fx_spark"):
+        monkeypatch.setattr(nm, f, lambda *a, _f=f, **k: hist if _f == "fetch_coin_spark" else [], raising=False)
+    return {c["key"]: c for c in ms.fetch_macro_snapshot()["global"]}
+
+
+def test_won_coins_and_cent_grains_carry_their_own_unit(monkeypatch, tmp_path):
+    v = lambda x: {"value": x, "change": 1.0, "_at": None, "src": "트레이딩뷰, 10분 지연"}
+    c = _snap(monkeypatch, tmp_path, {"BTC-USD": v(66374000.), "ZC=F": v(443.), "PA=F": v(953.5)}, [], {"BTC-USD": [50000., 51000.], "ZC=F": [440., 441.], "PA=F": [876., 973.]})
+    assert c["btc"]["unit"] == "₩" and 50000. not in c["btc"]["spark"]                         # 달러 이력에 원화 값을 붙이지 않는다
+    assert c["corn"]["unit"] == "¢" and c["palladium"]["spark"][-1] == 953.5                    # 그래프 끝 = 카드 값
+    assert "₩66,374,000" in d._render_macro_card(c["btc"]) and "443¢" in d._render_macro_card(c["corn"])
+
+
+def test_a_coin_priced_by_yahoo_stays_in_dollars(monkeypatch, tmp_path):
+    c = _snap(monkeypatch, tmp_path, {}, [], {"BTC-USD": [50000., 51000.]})
+    assert c["btc"]["unit"] == "$" and c["btc"]["value"] == 51000
+
+
+def test_the_market_card_marks_won_coins():
+    h = d._render_market_card("코인", [("비트코인", "nvc:BTC"), ("VIX", "nvi:.VIX")], {"nvc:BTC": {"close": 66374000, "change": 1, "pct": .1}, "nvi:.VIX": {"close": 18.5, "change": 1, "pct": .1}})
+    assert "₩66,374,000" in h and ">18.50<" in h

@@ -71,7 +71,7 @@ def render_one(c: ind.IndustryChain, d: dict, px: dict | None, ex: dict | None =
     if ex:
         d["ex"] = {**ex, "note": y.export_note}
     if y.plants:
-        d["cap"] = {"head": y.plant_head, "note": y.plant_note, "rows": [[p.site, p.name, p.tk, p.delta, p.state, p.note] for p in y.plants]}
+        d["cap"] = {"head": y.plant_head, "note": y.plant_note, "rows": [[p.site, p.name, p.tk, p.delta, p.state, p.note, p.u] for p in y.plants]}
     return cp.render(d, c.T, sub=y.fact, market=y.market, hint=y.hint, nav=nav(y.page), lead=ideas.fix(ideas.fixes(), c.T.key, "lead", y.lead), bands=y.bands, guide=guide)
 
 

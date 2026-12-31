@@ -18273,7 +18273,7 @@ def _render_market_card(title: str, items: list, yf: dict) -> str:
             # 이름 아랫줄 — 옆에 붙이면 괄호가 접혀 줄이 들쭉날쭉하다(사용자 2027-01-01).
             lab += (f'<span class="mk-src" title="{_html.escape(str(d["src"]))}">'
                     f'{_html.escape(str(d["src"]).split("(")[0])}</span>')
-        val_str = _fmt_price(d.get("close"), label)
+        val_str = ("₩" if tk.startswith("nvc:") and d.get("close") is not None else "") + _fmt_price(d.get("close"), label)      # 코인은 업비트 원화 시세
         rows.append(f'<tr><td>{lab}</td>'
                     f'<td>{val_str}</td>'
                     f'{_chg_cell(d.get("change"), d.get("pct"))}</tr>')
@@ -18740,8 +18740,10 @@ def _macro_fmt_value(v, dec: int, unit: str) -> str:
     if v is None:
         return "—"
     num = f"{v:,.0f}" if dec == 0 else f"{v:,.{dec}f}"
-    if unit == "$":
-        return f"${num}"
+    if unit in ("$", "₩"):
+        return f"{unit}{num}"
+    if unit == "¢":
+        return f"{num}¢"
     if unit == "%":
         return f"{num}%"
     if unit == "억$":

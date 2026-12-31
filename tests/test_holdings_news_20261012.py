@@ -2042,6 +2042,8 @@ def test_retry_promise_is_rendered_only_where_it_can_be_kept(hn):
 def test_kr_stock_with_a_dart_name_also_searches_its_own_name(hn, monkeypatch):
     """M2 — DART 한글명이 음역('케이티')인 회사는 기사가 영문('KT')으로 쓴다. 같은 원천으로 두 이름 다 묻고,
     링크로 중복을 빼고, 최근 순으로."""
+    from bot import naver_news_client as nn
+    monkeypatch.setattr(nn, "SIM_FROM", nn.SIM_FROM.replace(year=2100))      # 최신순이 있던 때의 규칙 — 그 뒤는 test_requests_20261230 이 잰다
     a = _it("케이티 a", "2026-10-12T05:00:00+09:00", link="https://n/a")
     b = _it("KT b", "2026-10-12T03:00:00+09:00", link="https://n/b")
     c = _it("KT c", "2026-10-12T06:00:00+09:00", link="https://n/c")

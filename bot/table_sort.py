@@ -20,7 +20,7 @@ function tsVal(s){s=String(s==null?'':s).replace(/\s+/g,' ').trim();if(!s||/^([�
 function tsCur(s){var m=/HK\$|NT\$|C\$|A\$|[$₩€£¥]|\d ?(원|달러|엔|위안|유로|홍콩달러|대만달러)/.exec(s);return m?(m[1]||m[0]):''}
 // 한 열의 값들 → {t:'n'|'s', v:[…]} 또는 null(정렬할 뜻이 없는 열)
 function tsKeys(a){var v=a.map(tsVal),k=v.filter(function(x){return x!==null}),ok=k.filter(function(x){return x===x}).length;if(!k.length)return null;
- if(ok<k.length*.6)return {t:'s',v:a.map(function(s,i){return v[i]===null?null:s.trim()})};
+ if(ok<k.length*.6)return {t:'s',v:a.map(function(s,i){return v[i]===null?null:s.trim().replace(/^[^\p{L}\d]+/u,'')})};
  var f=a.filter(function(s,i){return v[i]===v[i]&&v[i]!==null}),p=f.filter(function(s){return /^[^\p{L}]*%/u.test(s)||/^[^\d]*[\d.,]+ ?%/.test(s)}).length;
  if(f.length>=4&&p>=f.length*.2&&p<=f.length*.8&&!f.some(function(s){return /[상하]위|최[고저]|전환|적자/.test(s)}))return null;
  var c={},cs=a.map(tsCur);cs.forEach(function(x){if(x)c[x]=1});return {t:'n',v:v.map(function(x){return x===x?x:null}),c:Object.keys(c).length>1?cs:null}}

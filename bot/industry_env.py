@@ -107,6 +107,7 @@ scr|재활용|고철|7204|rec
 PLANTS = (
     Plant("수도권", "생활쓰레기 직매립 금지 시행 2년째", "060150.KQ", "2027년", "시행 중", "공공 소각장이 모자란 곳은 민간에 맡깁니다"),
     Plant("프랑스", "베올리아 2026년 실적 발표", "VIE.PA", "2027년 2월 17일", "예정", "회사가 밝힌 날짜입니다"),
+    Plant("한국", "페트병 재생원료 의무 15%로 올리기", "", "2027년", "예고", "2026년은 10%입니다. 고시 개정안을 예고했고 확정됐는지는 확인하지 못했습니다", "https://www.vegannews.co.kr/news/article.html?no=386168"),
 )
 
 _W = r"폐기물|쓰레기|매립|소각|재활용|고철|수처리|하수|상수도|정수|폐수|초순수|담수화|분리막|여과|필터|집진|대기오염|탈황|환경|waste|landfill|recycl|incinerat|water|sewage|desalin|filtration|membrane|environment|emission|sanitation|垃圾|固废|廢棄物|废弃物|環保|环保|水务|水務|污水|廃棄物|水処理|超純水"
@@ -126,5 +127,5 @@ ENV = Industry(
           "test": r"입찰|우선협상|인허가|협의|양해각서|실증|bid|permit|negotiat|pilot|\bMOU\b"},
     labels={"sales": "실적·가동", "order": "계약·인수", "test": "입찰·허가", "plan": "계획·정책", "": "근거 없음"},
     steps="sales=분기 실적이 나왔거나 시설이 돌고 있다, order=계약·인수를 확정했다, test=입찰·우선협상·허가 중, plan=계획·정책",
-    plants=PLANTS, plant_note="2026-12-30에 보도로 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("일정", "지켜볼 일정", "일정", "시기"),
+    plants=PLANTS, plant_note="2027-01-01에 보도로 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("일정", "지켜볼 일정", "일정", "시기"),
     exports=EXPORTS, export_note="쓰레기를 치우고 물을 대는 일은 수출 통계에 잡히지 않아 기계와 재료만 보입니다.", fact="처리값이 오르나, 남은 매립 자리가 얼마나 되나, 물 설비 주문이 나오나")

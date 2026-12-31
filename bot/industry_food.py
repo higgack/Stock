@@ -143,6 +143,7 @@ cig|마시고 피우는 것|담배|240220|tob
 PLANTS = (
     Plant("중국 자싱", "삼양식품 첫 해외 공장 가동", "003230.KS", "1월", "준공", "2026년 12월 23일 준공, 연 11억 개. 중국에서만 팝니다"),
     Plant("한국", "K-푸드 연간 수출 실적 발표", "", "1월", "예정", "2026년 11월 중순까지 122억 9,000만 달러로 이미 최대"),
+    Plant("미국 사우스다코타", "CJ제일제당 만두 공장 완공", "097950.KS", "2027년", "건설 중", "헝가리 공장과 함께 8,000억원을 들입니다. 2024년 11월 발표 기준입니다", "https://magazine.hankyung.com/business/article/202411214931b"),
 )
 
 _W = r"식품|라면|과자|음료|주류|소주|맥주|담배|김\b|만두|외식|급식|닭고기|사료|아이스크림|유제품|식자재|food|snack|beverage|noodle|tobacco|cigarette|beer|spirits|drink|dairy|restaurant|chicken|食品|饮料|啤酒|白酒|たばこ|飲料"
@@ -162,5 +163,5 @@ FOOD = Industry(
           "test": r"협의|검토|심사|시험 ?판매|허가|negotiat|review|trial|pilot|\bMOU\b"},
     labels={"sales": "판매·실적", "order": "공장·계약", "test": "협의·심사", "plan": "계획", "": "근거 없음"},
     steps="sales=팔렸거나 분기 실적·수출 통계로 나왔다, order=공장 착공·인수·입점·값 인상이 정해졌다, test=협의·심사 중, plan=계획·전망",
-    plants=PLANTS, plant_note="2026-12-26에 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("일정", "지켜볼 일정", "일정", "시기"),
+    plants=PLANTS, plant_note="2027-01-01에 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("일정", "지켜볼 일정", "일정", "시기"),
     exports=EXPORTS, export_note="오리온·농심의 해외 공장 판매는 여기 잡히지 않습니다. 지역별로는 소비재 화면과 한국 수출 화면을 함께 보십시오.", fact="해외에서 얼마나 팔고, 한 제품에 기대지 않는가")

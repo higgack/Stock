@@ -149,6 +149,46 @@ def _my_names() -> dict[str, str]:
 
 
 # ── 홈 ───────────────────────────────────────────────────────────────
+def cash(v: float, m: str) -> str:
+    """돈 — 한국은 조·억원, 그 밖은 달러."""
+    if m == "kr":
+        return f"{v / 1e12:,.2f}조원" if abs(v) >= 1e12 else f"{v / 1e8:,.0f}억원" if abs(v) >= 1e8 else f"{v:,.0f}원"
+    return f"${v / 1e9:,.2f}B" if abs(v) >= 1e9 else f"${v / 1e6:,.0f}M" if abs(v) >= 1e6 else f"${v:,.2f}"
+
+
+def _expect(con, r) -> list[str]:
+    """곧 발표하는 회사의 증권사 예상과 지난번 결과."""
+    m, out = r["m"], []
+    e = [f"{n} {cash(r[k], m)}" for n, k in (("EPS", "eps_e"), ("매출", "rev_e")) if r[k] is not None]
+    out.append("예상 " + " · ".join(e) if e else "증권사 예상을 받지 못했습니다")
+    if p := con.execute("SELECT * FROM rep WHERE tk=? AND d<? ORDER BY d DESC LIMIT 1", (r["tk"], r["d"])).fetchone():
+        v, g = er.judge(p)
+        if v:
+            out.append(f"지난번({md(p['d'])}) {v}" + (f" {pct(g)}" if g is not None else "") + (f" · 주가 {pct(x)}" if (x := er.react(p)) is not None else ""))
+    return out
+
+
+def _gist(j: str | None) -> list[str]:
+    """컨콜 정리에서 결론과 회사가 말한 전망 하나."""
+    if not j:
+        return ["정리는 아직 없습니다. 종목 화면의 컨콜 탭에서 만들 수 있습니다"]
+    d = json.loads(j)
+    cut = lambda s, n: s if len(s) <= n else s[:n].rsplit(" ", 1)[0] + "…"      # noqa: E731
+    out = [cut(str(d.get("lead") or ""), 160)]
+    if g := (d.get("guide") or []):
+        out.append("전망: " + cut(str(g[0].get("t") or ""), 110))
+    if k := (d.get("mood") or {}).get("k"):
+        out.append(f"말투: {k}")
+    return [x for x in out if x]
+
+
+def _moves(new: list[dict], m: str) -> list[str]:
+    """증권사마다 '얼마에서 얼마로(몇 %)'. 가장 최근 셋."""
+    won = lambda v: f"{v:,.0f}원" if m == "kr" else f"${v:,.0f}" if m == "us" else f"{v:,.0f}"      # noqa: E731
+    xs = sorted((r for r in new if r["t"] and r["p"]), key=lambda r: r["d"], reverse=True)
+    return [f"{r['firm']} {won(r['p'])} → {won(r['t'])} ({(r['t'] / r['p'] - 1) * 100:+.1f}%)" for r in xs[:3]] + ([f"외 {len(xs) - 3}곳"] if len(xs) > 3 else [])
+
+
 def my_day(now: datetime | None = None, own: set[str] | None = None) -> dict:
     """관심·보유 종목에 생긴 일 — 곧 발표 · 나온 발표 · 목표가 변화 · 새 컨콜 · 손볼 노트."""
     from bot.calls import db_path as calls_db
@@ -170,13 +210,15 @@ def my_day(now: datetime | None = None, own: set[str] | None = None) -> dict:
             bad.append(label_)
 
     def earn():
+        if er.db_path().exists():
+            er.connect().close()                                 # 옛 DB 에 예상치 칸이 없으면 더한다
         with closing(_ro(er.db_path())) as con:
             names.update((r["tk"], r["name"]) for r in con.execute("SELECT tk, name FROM rep WHERE name<>'' ORDER BY d"))
             fresh.update(r["tk"] for r in con.execute("SELECT tk FROM rep WHERE d>=?", ((today - timedelta(days=14)).isoformat(),)))
-            for r in con.execute("SELECT DISTINCT tk, d, name FROM due WHERE d BETWEEN ? AND ? ORDER BY d", (today.isoformat(), hi)):
+            for r in con.execute("SELECT m, tk, d, name, eps_e, rev_e FROM due WHERE d BETWEEN ? AND ? ORDER BY d", (today.isoformat(), hi)):
                 if r["tk"] in own:
                     n = (date.fromisoformat(r["d"]) - today).days
-                    out["soon"].append({"tk": r["tk"], "name": r["name"], "t": "오늘 발표" if not n else f"{md(r['d'])} 발표({n}일 뒤)", "h": "earnings"})
+                    out["soon"].append({"tk": r["tk"], "name": r["name"], "t": "오늘 발표" if not n else f"{md(r['d'])} 발표({n}일 뒤)", "h": "earnings", "s": _expect(con, r)})
             for r in con.execute("SELECT * FROM rep WHERE d>=? ORDER BY d DESC", (lo,)):
                 if r["tk"] in own:
                     v, g = er.judge(r)
@@ -186,21 +228,21 @@ def my_day(now: datetime | None = None, own: set[str] | None = None) -> dict:
     def goals():
         with closing(_ro(tg.db_path())) as con:
             names.update((r["tk"], r["name"]) for r in con.execute("SELECT DISTINCT tk, name FROM rep WHERE name<>''"))
-            for (_m, tk), rs in tg.groups(con, lo).items():
+            for (mk, tk), rs in tg.groups(con, lo).items():
                 if tk in own or tk.replace("-", ".") in own:
                     new = [r for r in rs if r["d"] >= lo and r["v"] in ("상향", "하향")]
                     up, dn = sum(r["v"] == "상향" for r in new), sum(r["v"] == "하향" for r in new)
                     if new:
-                        out["goal"].append({"tk": tk, "t": "목표가 " + " · ".join([f"상향 {up}곳"] * bool(up) + [f"하향 {dn}곳"] * bool(dn)), "c": "up" if up > dn else "down" if dn > up else "", "h": "#research"})
+                        out["goal"].append({"tk": tk, "t": "목표가 " + " · ".join([f"상향 {up}곳"] * bool(up) + [f"하향 {dn}곳"] * bool(dn)), "c": "up" if up > dn else "down" if dn > up else "", "h": "#research", "s": _moves(new, mk)})
 
     def calls():
         with closing(_ro(calls_db())) as con:
             t0 = (now or datetime.now(notes.KST)).timestamp() - 4 * 86400
-            for r in con.execute("SELECT tk, q, src, fin FROM call c WHERE n>0 AND src='av' AND at>=? AND fin>=? AND q=(SELECT max(q) FROM call WHERE tk=c.tk AND src='av' AND n>0)",
+            for r in con.execute("SELECT tk, q, src, fin, (SELECT j FROM brief b WHERE b.tk=c.tk AND b.q=c.q AND b.src=c.src) j FROM call c WHERE n>0 AND src='av' AND at>=? AND fin>=? AND q=(SELECT max(q) FROM call WHERE tk=c.tk AND src='av' AND n>0)",
                                  (t0, (today - timedelta(days=110)).isoformat())):
                 # 원문에 날짜가 없다 — 분기가 끝난 지 50일 안이거나 최근 2주에 발표한 회사만. 나머지는 지난 컨콜을 이제 채워 넣은 것이다
                 if notes.code(r["tk"]) in own and (r["fin"] >= (today - timedelta(days=50)).isoformat() or notes.code(r["tk"]) in fresh):
-                    out["call"].append({"tk": r["tk"], "t": f"새 컨콜 {label(r['q'], is_us(r['tk']))}", "h": "#calls"})
+                    out["call"].append({"tk": r["tk"], "t": f"새 컨콜 {label(r['q'], is_us(r['tk']))}", "h": "#calls", "s": _gist(r["j"])})
 
     def mine():
         for x in notes.listing(today=today.isoformat()):

@@ -12804,20 +12804,22 @@ class TestEquityFundNaver:
 
     def test_equity_fund_parse_and_merge(self, monkeypatch):
         import bot.naver_sector_client as ns
+        from datetime import date, timedelta
+        d0, d1 = (f"{date.today() - timedelta(days=k):%Y%m%d}" for k in (2, 1))      # 고정 날짜면 220일 창을 벗어나는 날 깨진다
 
         class R:
             status_code = 200
 
             def json(self):
                 return [
-                    {"bizdate": "20260609", "beneficiaryCertificateStock": "3500000"},
-                    {"bizdate": "20260610", "beneficiaryCertificateStock": "3567731"}]
+                    {"bizdate": d0, "beneficiaryCertificateStock": "3500000"},
+                    {"bizdate": d1, "beneficiaryCertificateStock": "3567731"}]
         import requests
         import bot.finviz_client as fv
         monkeypatch.setattr(requests, "get", lambda *a, **k: R())
         monkeypatch.setattr(fv, "naver_paused", lambda: False)
         ser = ns._fetch_equity_fund_naver()
-        assert ser[-1] == ("20260610", 3567731.0)
+        assert ser[-1] == (d1, 3567731.0)
         # fetch_deposit 병합
         monkeypatch.setattr(ns, "_fetch_deposit_fsc", lambda: {
             "date": "06.10", "deposit": 1276066.0, "credit": 361901.0,

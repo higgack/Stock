@@ -129,12 +129,13 @@ HOME_CSS = """
 #myday{border:1px solid var(--border);border-radius:12px;background:var(--card);margin:0 0 16px;padding:0 14px}
 #myday summary{cursor:pointer;padding:11px 0;font-size:14px;font-weight:650}
 #myday summary small{font-weight:400;font-size:12px;color:var(--muted);margin-left:8px}
-.md-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(178px,1fr));gap:4px 22px;padding:0 0 12px}
+.md-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:4px 22px;padding:0 0 12px}
 .md-c h3{font-size:12.5px;font-weight:600;color:var(--muted);margin:4px 0 2px}
 .md-c a{display:block;padding:5px 0;font-size:13px;line-height:1.45;color:var(--text);text-decoration:none}
 .md-c a b{font-weight:600}
 .md-c a:hover b{color:var(--accent)}
 .md-c span{display:block;font-size:12px;color:var(--muted)}
+.md-c small{display:block;font-size:12px;line-height:1.5;color:var(--muted)}
 .md-c .md-u{color:var(--pos)}
 .md-c .md-dn{color:var(--neg)}
 .md-w{margin:0;padding:0 0 9px;font-size:12px;line-height:1.55;color:var(--muted)}
@@ -146,7 +147,7 @@ HOME_JS = r"""
 (function(){var b=document.getElementById('md-b'),s=document.getElementById('md-s');if(!b)return;var G=[['soon','곧 발표'],['said','나온 발표'],['goal','목표가 변화'],['call','새 컨콜'],['note','손볼 노트']];
  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
  function link(x){return x.h&&x.h.charAt(0)!=='#'?x.h:'lookup/'+encodeURIComponent(x.tk)+(x.h||'')}
- function load(){fetch('api/my_day',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(!j.ok)throw 0;var n=0;var h=G.map(function(g){var L=j[g[0]];n+=L.length+(j.more[g[0]]||0);return L.length?'<div class="md-c"><h3>'+g[1]+'</h3>'+L.map(function(x){return '<a href="'+esc(link(x))+'"><b>'+esc(x.name)+'</b><span'+(x.c==='up'?' class="md-u"':x.c==='down'?' class="md-dn"':'')+'>'+esc(x.t)+'</span></a>'}).join('')+(j.more[g[0]]?'<span>외 '+j.more[g[0]]+'건</span>':'')+'</div>':''}).join('');
+ function load(){fetch('api/my_day',{cache:'no-store'}).then(function(r){return r.json()}).then(function(j){if(!j.ok)throw 0;var n=0;var h=G.map(function(g){var L=j[g[0]];n+=L.length+(j.more[g[0]]||0);return L.length?'<div class="md-c"><h3>'+g[1]+'</h3>'+L.map(function(x){return '<a href="'+esc(link(x))+'"><b>'+esc(x.name)+'</b><span'+(x.c==='up'?' class="md-u"':x.c==='down'?' class="md-dn"':'')+'>'+esc(x.t)+'</span>'+(x.s||[]).map(function(t){return '<small>'+esc(t)+'</small>'}).join('')+'</a>'}).join('')+(j.more[g[0]]?'<span>외 '+j.more[g[0]]+'건</span>':'')+'</div>':''}).join('');
    s.textContent=(n?n+'건':'없음')+' · 관심·보유 종목 기준'+(j.bad.length?' · 못 읽은 것: '+j.bad.join(', '):'');b.innerHTML=h||'<p class="md-l">관심·보유 종목에 새로 챙길 일이 없습니다.</p>'}).catch(function(){s.textContent='불러오지 못했습니다'})}
  load();setInterval(function(){if(!document.hidden)load()},600000)})();
 """

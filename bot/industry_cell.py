@@ -130,6 +130,7 @@ ces|배터리|저장장치용 배터리|8507603000|cel
 PLANTS = (
     Plant("포항", "포스코퓨처엠 LFP 양극재 양산 공급", "003670.KS", "2026년 말", "시작", "하이니켈 줄 일부를 LFP로 바꿨습니다"),
     Plant("대구", "엘앤에프 LFP 양극재 연 6만톤 체제", "066970.KS", "2027년 상반기", "계획", "연 3만톤 공장부터 돌립니다"),
+    Plant("충북 오창", "LG에너지솔루션 전력저장용 LFP 전지 생산", "373220.KS", "2027년", "예정", "처음에는 한 해 1GWh입니다. 2025년 11월 발표 기준입니다", "https://www.koreajoongangdaily.com/business/lg-energy-to-mass-produce-lfp-batteries-for-ess-in-korea/12001206"),
 )
 
 _W = r"2차전지|이차전지|배터리|양극재|음극재|전구체|분리막|전해액|전해질|동박|리튬|니켈|코발트|흑연|도전재|전고체|\bLFP\b|\bNCM\b|batter|cathode|anode|precursor|separator|electrolyte|copper foil|lithium|nickel|cobalt|graphite|solid-state|正极|正極|负极|隔膜|电解液|锂|鋰|电池|電池|前驱体|リチウム"
@@ -149,5 +150,5 @@ CELL = Industry(
           "test": r"시험|샘플|인증|협의|양해각서|평가|개발|sample|qualif|pilot|negotiat|\bMOU\b"},
     labels={"sales": "판매·양산", "order": "공급 계약", "test": "시험·인증", "plan": "계획·정책", "": "근거 없음"},
     steps="sales=분기 실적이 나왔거나 양산해 팔고 있다, order=공급 계약을 맺었다, test=샘플·인증·협의 중, plan=계획·정책·전망",
-    plants=PLANTS, plant_note="2026-12-30에 보도로 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("일정", "지켜볼 일정", "일정", "시기"),
+    plants=PLANTS, plant_note="2027-01-01에 보도로 확인했고 바뀔 수 있습니다. 결과는 '최근 소식'에 쌓입니다.", plant_head=("일정", "지켜볼 일정", "일정", "시기"),
     exports=EXPORTS, export_note="LFP 양극재와 분리막은 따로 떼어 낸 품목번호가 없어 여기 없습니다. 해외 공장에서 만들어 파는 것도 잡히지 않습니다.", fact="LFP를 실제로 얼마나 찍어 내나, 리튬값이 멈췄나, 장비 주문이 다시 나오나")

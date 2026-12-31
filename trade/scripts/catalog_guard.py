@@ -143,7 +143,7 @@ def _build_message(r: dict) -> str:
     _stale = bool(r.get("hs_names_effective")) and r["hs_names_effective"][:4] != str(_cur_y)
     _jan = _dt.date.today().month in (1, 2)
     hs_line = (f"\nHS품목명 사전: 발효 <b>{_eff}</b> · {_hsrow}개")
-    if _stale or _jan:
+    if _stale or (_jan and not r.get("hs_names_effective")):      # 올해 판을 이미 넣었으면 1~2월에도 조용히
         hs_line += ("\n⚠️ <b>HS품목명 신규본 확인</b>: data.go.kr '관세청_HS부호 단위별 "
                     "품목명'(매년 1.1자 발효) 받아 build_hs_names 재적재 권장 "
                     f"(보유 {_eff[:4] if _eff != '미적재' else '없음'} → 올해 {_cur_y}).")
