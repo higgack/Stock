@@ -310,7 +310,8 @@ class TestHsReferenceFreshness(unittest.TestCase):
         self._file(2026, 5, 31)
         out = io.StringIO()
         with contextlib.redirect_stdout(out), \
-                mock.patch.object(customs_alert.sys, "argv", ["x", "--hs-check"]):
+                mock.patch.object(customs_alert.sys, "argv", ["x", "--hs-check"]), \
+                mock.patch.object(customs_alert, "time", mock.Mock(time=lambda: self.now)):      # the year is part of the case
             rc = customs_alert.main()
         text = out.getvalue()
         self.assertEqual(rc, 0)
