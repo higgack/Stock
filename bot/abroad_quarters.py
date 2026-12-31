@@ -1,0 +1,156 @@
+"""일본·유럽·중국·홍콩 회사의 최근 분기와 한 해 전 같은 분기 — 산업분석·AI 5단·휴머노이드·에이전트 화면이 같이 쓴다(무료, AI 0).
+
+야후는 이 나라들의 분기 손익을 최근 네댓 칸만 줘서 한 해 전 칸이 비는 회사가 많았다(감사 2026-12-31: 산업마다 중국·홍콩 4~14곳, 일본 4~11곳,
+유럽 1~8곳). 중국·홍콩은 동방재부가 모은 공시 집계를 먼저 쓴다. 야후에 한 해 전 칸이 없으면 야후가 따로 주는 '분기 매출 전년비'를 쓴다.
+
+  · 공시 집계는 회계연도 첫날부터의 누적이다. 석 달 값은 같은 해 앞 분기를 빼서 만들고, 앞 분기를 안 낸 회사(반기 보고)는 여섯 달 값 그대로 쓴다.
+    여섯 달 값의 이름표에는 H 를 붙인다('2026-06H') — 석 달로 읽히지 않게.
+  · 한 해 전 값은 **같은 길이**일 때만 짝짓는다. 없으면 비운다.
+  · 홍콩은 손익계산서 표에서 읽는다. 한 줄로 모아 주는 지표 표는 홍콩 달러·미국 달러로 보고하는 회사도 위안으로 바꿔 줘 전년비가 환율만큼
+    틀어진다(샌즈차이나 상반기 실측: 보고 통화 +11.1%, 지표 표 +5.7%).
+
+  cd ~/stock && .venv/bin/python -m bot.abroad_quarters 0700.HK 600519.SS 7203.T MC.PA     # 읽기 전용
+"""
+from __future__ import annotations
+
+import logging
+import sys
+from datetime import date
+
+log = logging.getLogger("bot.abroad_quarters")
+Row = tuple            # (이름표, 매출 또는 순이익, 영업이익, 통화, 출처, 전년비 — 옛 칸 없이 증가율만 받았을 때)
+# 홍콩 손익계산서의 줄 이름 — 일반 회사의 매출은 '营运收入', 보험·은행은 '经营收入总额'
+HK = {"营运收入": "rev", "经营收入总额": "rev", "经营溢利": "op", "股东应占溢利": "ni"}
+CN = {"TOTAL_OPERATE_INCOME": "rev", "OPERATE_PROFIT": "op", "PARENT_NETPROFIT": "ni"}
+
+
+def _em(report: str, where: str, columns: str, n: int) -> list[dict]:
+    import requests
+    r = requests.get("https://datacenter.eastmoney.com/securities/api/data/v1/get", timeout=25, params={
+        "reportName": report, "columns": columns, "pageSize": n, "sortColumns": "REPORT_DATE", "sortTypes": -1, "filter": where})
+    r.raise_for_status()
+    return ((r.json() or {}).get("result") or {}).get("data") or []
+
+
+def _yh(tk: str):
+    """(분기 손익표, 야후 요약 칸들)."""
+    import yfinance as yf
+    t = yf.Ticker(tk)
+    df = t.quarterly_income_stmt
+    try:
+        js = t._analysis._fetch(["financialData", "defaultKeyStatistics"])
+        d = (((js or {}).get("quoteSummary") or {}).get("result") or [{}])[0]
+        info = {**(d.get("defaultKeyStatistics") or {}), **(d.get("financialData") or {})}
+    except Exception as exc:                                     # noqa: BLE001 — 곁들이가 본 숫자를 막지 않는다
+        log.info("abroad_quarters: %s 요약 칸을 못 받음(%s)", tk, type(exc).__name__)
+        info = {}
+    return df, info
+
+
+def _days(a: str, b: str) -> int:
+    return (date.fromisoformat(b) - date.fromisoformat(a)).days
+
+
+def single(cum: dict[str, dict], a: str, b: str = "") -> dict[str, tuple[int, float, float | None]]:
+    """누적 {끝난 날: {s 시작, 항목: 값}} → {끝난 날: (석 달이면 3·여섯 달이면 6, a, b)}. 석 달·여섯 달로 안 떨어지는 기간은 뺀다."""
+    out = {}
+    for e, v in cum.items():
+        if a not in v:
+            continue
+        prev = max((x for x, p in cum.items() if p["s"] == v["s"] and x < e and a in p), default="")
+        n = _days(prev or v["s"], e)
+        m = 3 if 80 <= n <= 100 else 6 if 170 <= n <= 195 else 0
+        if m:
+            p = cum[prev] if prev else {a: 0.0, b: 0.0}
+            out[e] = (m, v[a] - p[a], v[b] - p[b] if b in v and b in p else None)
+    return out
+
+
+def _pick(q: dict[str, tuple[int, float, float | None]], cur: str, src: str) -> tuple[Row, Row | None]:
+    e = max(q)
+    old = next((d for d in q if 350 <= _days(d, e) <= 380 and q[d][0] == q[e][0]), None)
+
+    def row(d):
+        m, a, b = q[d]
+        return d[:7] + ("H" if m == 6 else ""), a, b, cur, src, None
+    return row(e), row(old) if old else None
+
+
+def filed(tk: str, *, net: bool = False, get=_em) -> tuple[Row, Row | None]:
+    """중국 본토·홍콩 — 공시 집계."""
+    cum: dict[str, dict] = {}
+    cur = "CNY"
+    if tk.endswith(".HK"):
+        names = ",".join(f'"{x}"' for x in HK)
+        for r in get("RPT_HKF10_FN_INCOME", f'(SECUCODE="{tk[:-3].zfill(5)}.HK")(ITEM_NAME in ({names}))', "REPORT_DATE,START_DATE,ITEM_NAME,AMOUNT,CURRENCY_CODE", 40):
+            if isinstance(r.get("AMOUNT"), (int, float)) and r.get("START_DATE"):
+                c = str(r.get("CURRENCY_CODE") or "")
+                cur = cur if cum else c                          # 최신 보고서부터 온다
+                if c == cur:                                     # 보고 통화를 바꾼 회사 — 다른 통화끼리 빼거나 견주지 않는다
+                    cum.setdefault(r["REPORT_DATE"][:10], {"s": r["START_DATE"][:10]})[HK[r["ITEM_NAME"]]] = float(r["AMOUNT"])
+    else:
+        for r in get("RPT_DMSK_FN_INCOME", f'(SECUCODE="{tk.replace(".SS", ".SH")}")', ",".join(["REPORT_DATE", *CN]), 10):
+            e = str(r["REPORT_DATE"])[:10]
+            cum[e] = {"s": f"{e[:4]}-01-01"} | {k: float(r[c]) for c, k in CN.items() if isinstance(r.get(c), (int, float))}
+    q = single(cum, "ni") if net else {e: v for e, v in single(cum, "rev", "op").items() if v[1] > 0}
+    if not q:
+        raise LookupError("공시 집계에 분기 자료 없음")
+    return _pick(q, cur, "동방재부 공시 집계")
+
+
+def yahoo(tk: str, *, net: bool = False, get=_yh) -> tuple[Row, Row | None]:
+    df, info = get(tk)
+    name = "Net Income" if net else "Total Revenue"
+    if df is None or df.empty or name not in df.index:
+        raise LookupError(f"분기 {'순이익' if net else '매출'} 없음")
+    a = {str(d.date()): float(v) for d, v in df.loc[name].items() if v == v}
+    if not a:
+        raise LookupError(f"분기 {'순이익' if net else '매출'} 없음")
+    b = {str(d.date()): float(v) for d, v in df.loc["Operating Income"].items() if v == v} if not net and "Operating Income" in df.index else {}
+    es = sorted(str(d.date()) for d in df.columns)
+    half = len(es) > 1 and min(_days(x, y) for x, y in zip(es, es[1:])) >= 170      # 칸 사이가 여섯 달이면 반기 보고 회사다
+    now, old = _pick({e: (6 if half else 3, v, b.get(e)) for e, v in a.items()}, str(info.get("financialCurrency") or ""), "Yahoo")
+    g, at = info.get("revenueGrowth"), info.get("mostRecentQuarter")
+    if old is None and not net and isinstance(g, (int, float)) and isinstance(at, (int, float)):
+        from datetime import datetime, timezone
+        if abs(_days(max(a), str(datetime.fromtimestamp(at, timezone.utc).date()))) <= 10:      # 다른 분기의 증가율을 이 매출 옆에 놓지 않는다
+            now = (*now[:5], round(g * 100, 1))
+    return now, old
+
+
+def latest(tk: str, *, net: bool = False) -> tuple[Row, Row | None]:
+    """(최근 분기, 한 해 전 같은 분기 또는 None). 못 받으면 LookupError·원천 예외."""
+    if tk.endswith((".HK", ".SS", ".SZ")):
+        try:
+            return filed(tk, net=net)
+        except Exception as exc:                                 # noqa: BLE001 — 막히면 야후로
+            log.info("abroad_quarters: %s 공시 집계를 못 씀(%s) — 야후로", tk, exc if isinstance(exc, LookupError) else type(exc).__name__)
+    return yahoo(tk, net=net)
+
+
+def growth(now: Row, old: Row | None) -> float | None:
+    from bot.consumer_growth import pct
+    return pct(now[1], old[1]) if old else now[5]
+
+
+def main(argv: list[str]) -> int:
+    from bot.chain_map import market
+    print(f"# abroad_quarters · {sys.executable}")
+    bad = 0
+    for tk in argv:
+        if market(tk) not in ("JP", "EU", "CN"):
+            print(f"❓ {tk}: 한국·미국·대만 회사는 이 원천을 쓰지 않습니다")
+            continue
+        try:
+            a, b = latest(tk)
+            y = growth(a, b)
+            bad += y is None
+            print(f"{'✅' if y is not None else '❌'} {tk}: {a[0]} 매출 {a[1]:,.0f} {a[3]} · 한 해 전 {f'{b[1]:,.0f}' if b else '칸 없음'} · 전년비 {f'{y:+.1f}%' if y is not None else '없음'} · {a[4]}")
+        except Exception as exc:                                 # noqa: BLE001
+            bad += 1
+            print(f"❌ {tk}: {type(exc).__name__}: {str(exc)[:120]}")
+    return int(bad > 0)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:] or ["0700.HK", "600519.SS", "7203.T", "MC.PA"]))

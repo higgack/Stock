@@ -51,15 +51,16 @@ def _shares_of(tk: str) -> float | None:
     return float(v) if v else None
 
 
-def shares(tks: list[str], *, get=_shares_of, sleep=time.sleep, now: float | None = None) -> dict[str, float]:
-    """{종목: 주식 수}. 모르거나 석 달이 지난 것만 새로 받고, 받은 만큼 저장한다. 실패해도 옛 값을 쓴다."""
+def shares(tks: list[str], *, get=_shares_of, sleep=time.sleep, now: float | None = None, say: list | None = None) -> dict[str, float]:
+    """{종목: 주식 수}. 모르거나 석 달이 지난 것만 새로 받고, 받은 만큼 저장한다. 실패해도 옛 값을 쓴다. `say` 에 (이번에 받은 수, 사유)를 적는다."""
     now, p = now or time.time(), _path()
     try:
         have = json.loads(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         have = {}
     todo = sorted((t for t in tks if now - (have.get(t) or [0, 0])[1] > KEEP), key=lambda t: (have.get(t) or [0, 0])[1])
-    bad = 0
+    bad = new = none = 0
+    why = ""
     for i, t in enumerate(todo[:FILL]):
         if i:
             sleep(.4)
@@ -67,17 +68,23 @@ def shares(tks: list[str], *, get=_shares_of, sleep=time.sleep, now: float | Non
             v = get(t)
         except Exception as exc:                                 # noqa: BLE001 — 한 종목이 나머지를 막지 않는다
             bad += 1
+            why = f"못 받음 {bad}곳, 마지막 사유 {type(exc).__name__}: {str(exc)[:60]}"
             if bad >= 8 and bad > i / 2:
                 log.warning("eu_sectors: 주식 수 받기를 멈춥니다(%s)", type(exc).__name__)
                 break
             continue
         if v:
             have[t] = [v, now]
+            new += 1
+        else:
+            none += 1
     if todo:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(f"{p.name}.{os.getpid()}")
         tmp.write_text(json.dumps(have), encoding="utf-8")
         os.replace(tmp, p)
+    if say is not None:
+        say += [new, " · ".join(x for x in (why, f"야후에 주식 수가 없는 곳 {none}" if none else "") if x)]
     return {t: have[t][0] for t in tks if t in have}
 
 
@@ -94,9 +101,11 @@ def scan(day: str, *, px=None, sh=None, rate=None) -> dict:
     today = {t: x for t, x in px.items() if str(x.index[-1])[:10] == day}
     if len(today) < len(px) * .7:
         raise ScanError(f"{day} 봉이 있는 종목이 {len(today)}/{len(px)} — 야후가 아직 그날을 싣지 않음", "stale")
-    n = shares(list(today)) if sh is None else sh
+    got: list = []
+    n = shares(list(today), say=got) if sh is None else sh
     if len(n) < len(today) * NEED:
-        raise ScanError(f"주식 수를 모으는 중({len(n)}/{len(today)}) — 다음 시도에서 잇습니다", "partial")
+        new, why = got or (0, "")
+        raise ScanError(f"주식 수 {len(n)}/{len(today)}곳 — 이번에 {new}곳을 새로 받았고 {len(today) * NEED:.0f}곳이 차면 싣습니다" + (f"({why})" if why else ""), "fill" if new else "partial")
     rates: dict[str, float | None] = {}
 
     def fx(cur: str) -> float | None:

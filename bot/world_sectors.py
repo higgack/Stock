@@ -880,7 +880,7 @@ def _fill_eu(d: str, got: dict, now: datetime) -> int:
 
 def _fail_market(market: str, ms: dict, d: str, n: int, now: datetime, reason: str,
                  kind: str) -> None:
-    wait = RETRY_MIN[min(n, len(RETRY_MIN)) - 1]
+    wait = RETRY_MIN[0 if kind == "fill" else min(n, len(RETRY_MIN)) - 1]       # 채우는 중(유럽 주식 수)이면 간격을 늘리지 않고 이어 받는다
     ms.update({"date": d, "n": n, "kind": kind, "reason": reason,
                "next_try": _iso(now + timedelta(minutes=wait))})
     log.warning("world_sectors: %s %s 수집 실패(%s) — %s · %d분 뒤 다시(연속 %d회)",
@@ -974,6 +974,8 @@ def _market_verdict(market: str, state: dict, now: datetime | None = None) -> tu
     if ms.get("date") == due and ms.get("kind") not in (None, "ok"):
         nt = _parse(ms.get("next_try"))
         when = f" · 다음 시도 {nt.strftime('%m-%d %H:%M')}" if nt else ""
+        if ms.get("kind") == "fill":
+            return "wait", f"{due} 채우는 중 — {ms.get('reason')}{when}" + tail
         kind = "stale" if ms.get("kind") == "stale" else "fail"
         return kind, f"{due} 수집 실패 {ms.get('n') or 1}회 — {ms.get('reason') or ms.get('kind')}{when}" + tail
     return "wait", f"{due} 세션 수집 대기(다음 주기)" + tail

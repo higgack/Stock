@@ -12,8 +12,17 @@ def span(e: str, back: int = 0) -> str:
     return f"{z % 100:02d}년 {a}" + (f"월~{y % 100:02d}년 {m}월" if z < y else f"~{m}월")
 
 
+def half(e: str, back: int = 0) -> str:
+    """반기만 보고하는 회사의 여섯 달 — '26년 1~6월'."""
+    y, m = int(e[:4]) - back, int(e[5:7])
+    a, z = (m - 5, y) if m > 5 else (m + 7, y - 1)
+    return f"{z % 100:02d}년 {a}" + (f"월~{y % 100:02d}년 {m}월" if z < y else f"~{m}월")
+
+
 def quarter(label: str, back: int = 0) -> str:
-    """회사 분기 이름표 — '2026-09'(끝난 달)는 석 달로, DART '26.3Q'는 그대로."""
+    """회사 분기 이름표 — '2026-09'(끝난 달)는 석 달로, '2026-06H'(반기 보고)는 여섯 달로, DART '26.3Q'는 그대로."""
+    if re.fullmatch(r"\d{4}-\d\dH", label):
+        return half(label[:7], back)
     if re.fullmatch(r"\d{4}-\d\d", label):
         return span(label, back)
     m = re.fullmatch(r"(\d\d)\.(\dQ)", label)
@@ -33,6 +42,6 @@ def mostly(labels: list[str]) -> str:
 
 
 # 같은 말을 화면 스크립트에서도 — 회귀가 두 벌의 결과를 맞춰 본다
-JS = r"""function sp(e,b){if(!e)return '';var y=+e.slice(0,4)-(b||0),m=+e.slice(5,7),a=m-2,z=y,t=function(v){return ('0'+v%100).slice(-2)};if(a<1){a+=12;z--}return t(z)+'년 '+a+(z<y?'월~'+t(y)+'년 '+m+'월':'~'+m+'월')}
-function ql(l,b){if(/^\d{4}-\d\d$/.test(l))return sp(l,b);var m=/^(\d\d)(\.\dQ)$/.exec(l);return m?('0'+(m[1]-(b||0))).slice(-2)+m[2]:l}
+JS = r"""function sp(e,b,h){if(!e)return '';var y=+e.slice(0,4)-(b||0),m=+e.slice(5,7),a=m-(h?5:2),z=y,t=function(v){return ('0'+v%100).slice(-2)};if(a<1){a+=12;z--}return t(z)+'년 '+a+(z<y?'월~'+t(y)+'년 '+m+'월':'~'+m+'월')}
+function ql(l,b){if(/^\d{4}-\d\dH$/.test(l))return sp(l.slice(0,7),b,1);if(/^\d{4}-\d\d$/.test(l))return sp(l,b);var m=/^(\d\d)(\.\dQ)$/.exec(l);return m?('0'+(m[1]-(b||0))).slice(-2)+m[2]:l}
 """

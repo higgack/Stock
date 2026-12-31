@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from collections import Counter, deque
@@ -20,7 +21,7 @@ from typing import Callable, NamedTuple
 from bot.claude_sub import limited
 
 KST = timezone(timedelta(hours=9))
-VER = 4
+VER = 5
 
 
 class Board(NamedTuple):
@@ -110,11 +111,14 @@ def exports(now):
     from trade import factory_sites as fs
     sites, cos = fs.load(), fs.companies()
     left = [n for n in cos if n not in sites]
-    if cos and len(left) > len(cos) * .3:
-        bad.append(f"공장 위치를 한 번도 못 읽은 회사가 {len(left)}/{len(cos)}곳입니다({', '.join(left[:3])} 등)")
+    moving = max((str(sites[n].get("at") or "") for n in cos if n in sites), default="") > (now - timedelta(hours=30)).isoformat()
+    if cos and len(left) > len(cos) * .3 and not moving:         # 하루 세 번 이어서 읽는다 — 목록이 늘어난 직후와 멈춘 것을 가른다
+        bad.append(f"공장 위치를 한 번도 못 읽은 회사가 {len(left)}/{len(cos)}곳인데 하루 넘게 새로 읽은 곳이 없습니다({', '.join(left[:3])} 등)")
     if new:
         bad += [f"품목 {new}/{len(pre)}개가 아직 첫 수집 전입니다"] if new > len(pre) * .5 else []
         ym += f"(첫 수집 전 품목 {new}개)"
+    if left and moving:
+        ym += f"(공장 위치 {len(left)}곳은 이어서 읽는 중)"
     got["공장 위치"] = 1 - len(left) / len(cos) if cos else 0
     names["공장 위치"] = "공장 위치"
     return _when(r[0]) if r else None, f"{ym} 확정치 · " + " · ".join(f"{names[k]} {v:.0%}" for k, v in got.items()), bad
@@ -176,12 +180,22 @@ def _chain(feed: str, maps: Callable):
             finally:
                 con.close()
             d = c.payload(now)
+            nc = _ro(c.num_path())
+            try:
+                asked = dict(nc.execute("SELECT tk, at FROM num"))
+            finally:
+                nc.close()
             own = [x for x in d["cos"] if x["t"] in c.BY_TK]           # 판정은 우리 목록의 회사로만 — 공시·소식으로 저절로 들어온 회사는 세기만 한다
             ok = lambda xs: sum(bool(x["num"] and x["num"][3] is not None) for x in xs)      # noqa: E731
             n = ok(own)
             seen.append(f"{name}{n}/{len(own)}곳" + (f"(더해진 회사 {ok(d['cos']) - n}/{len(d['cos']) - len(own)}곳)" if len(d["cos"]) > len(own) else ""))
-            if n < len(own) * .7:
-                miss = Counter(x["m"] for x in own if not x["num"] or x["num"][3] is None)
+            wait = [x for x in own if x["t"] not in asked and not x["num"]]          # 목록에 새로 넣어 아직 묻지 않은 회사 — 채우기가 돌고 있으면 기다린다
+            if wait and max(asked.values(), default="") > (now - timedelta(hours=30)).isoformat():
+                seen[-1] += f"(첫 수집 전 {len(wait)}곳)"
+            else:
+                wait = []
+            if n < (len(own) - len(wait)) * .7:
+                miss = Counter(x["m"] for x in own if x not in wait and (not x["num"] or x["num"][3] is None))
                 bad.append(f"{name}회사 매출 전년비가 {n}/{len(own)}곳뿐입니다(없는 곳: {' · '.join(f'{NATION.get(k, k)} {v}' for k, v in miss.most_common())})")
             if "못했습니다" in scan and not limited(scan):               # 한도는 날짜가 되면 풀리고 자동으로 다시 한다 — 아래 'Claude 구독' 줄이 한 번 말한다
                 bad.append(f"{name}{scan}")
@@ -498,7 +512,11 @@ def claude_line(now_ts: float | None = None) -> tuple[str, str]:
     till = next((t for r in reversed(rows) if (t := cs.limited(r.get("why") or ""))), "")
     if till and not rows[-1].get("ok"):
         return "❌", f"Claude 구독 — 주간 한도가 찼습니다(풀리는 때 {till}). 그때까지 요약·질문은 Gemini(유료)가 대신하고, 산업분석의 새 소식 찾기는 쉬었다가 저절로 다시 합니다 · 최근 이틀 {len(rows)}번 가운데 {ok}번 성공 · 많이 쓴 작업: " + " / ".join(x.split(" · 입력")[0] for x in cs.usage_lines(7)[:3])
-    return ("✅" if ok * 2 >= len(rows) else "❌"), f"Claude 구독 — 최근 이틀 {len(rows)}번 가운데 {ok}번 성공" + ("" if ok * 2 >= len(rows) else " (나머지는 Gemini 가 대신했습니다 — 유료)")
+    cap = sum(bool(cs.limited(r.get("why") or "")) for r in rows if not r.get("ok"))
+    why = Counter(re.sub(r"\s+", " ", str(r.get("why") or "사유 기록 없음"))[:80] for r in rows if not r.get("ok") and not cs.limited(r.get("why") or ""))
+    said = f"Claude 구독 — 최근 이틀 {len(rows)}번 가운데 {ok}번 성공" + (f" · 한도가 찼을 때 {cap}번(지금은 풀렸습니다. 그동안은 Gemini 가 대신했습니다 — 유료)" if cap else "")
+    said += f" · 그 밖의 실패 {sum(why.values())}번: " + " / ".join(f"{k} {v}번" for k, v in why.most_common(2)) if why else ""
+    return ("✅" if ok * 2 >= len(rows) - cap else "❌"), said
 
 
 def listed_line() -> tuple[str, str]:
