@@ -131,4 +131,4 @@ def test_the_probe_asks_yahoo_for_europe(monkeypatch, capsys):
     monkeypatch.setattr(es, "scan", lambda d: real(d, px=bars(d), sh=SH, rate=lambda c: 1.0))
     monkeypatch.setattr(ws, "_scanner", lambda: __import__("bot.tv_scanner", fromlist=["x"]))
     ws.probe("EU")
-    assert "✅ EU: 원천 totalCount 512 · 받은 행 512" in capsys.readouterr().out
+    assert f"✅ EU: 원천 totalCount {len(eu.ALL)} · 받은 행 {len(eu.ALL)}" in capsys.readouterr().out

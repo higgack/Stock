@@ -133,16 +133,16 @@ def _eu(extra=()):
 
 def test_europe_finds_the_big_ones_we_miss_and_the_ones_that_left(home):
     gone = list(eu.ALL)[5]
-    xs = dt.eu_auto(NOW, rows=lambda: _eu([("LSE:EXPN", "Experian PLC", "Miscellaneous Commercial Services"), ("OMXSTO:VOLV_A", "Volvo AB Class A", "Major Banks"), ("EURONEXT:HAL", "HAL Holding N.V.", "Financial Conglomerates"), ("LSE:ODD", "Odd PLC", "모르는 업종")]),
-                    alive=lambda ts: {t: ("Volvo AB Class B" if t == "VOLV-B.ST" else eu.ALL[t][0]) for t in ts if t != gone}, tail=lambda s: f"{s}.AS", names=lambda p: {"EXPN.L": "익스페리언"})
-    assert [(r["op"], r["key"]) for r in xs] == [("drop", gone), ("add", "EXPN.L"), ("add", "HAL.AS")]
-    assert xs[1]["data"] == {"tk": "EXPN.L", "n": "익스페리언", "i": "전문 서비스"} and "300억 달러" in xs[1]["w"]
+    xs = dt.eu_auto(NOW, rows=lambda: _eu([("LSE:ZZQ", "Zzq PLC", "Miscellaneous Commercial Services"), ("OMXSTO:VOLV_A", "Volvo AB Class A", "Major Banks"), ("EURONEXT:HQQ", "Hqq Holding N.V.", "Financial Conglomerates"), ("LSE:ODD", "Odd PLC", "모르는 업종")]),
+                    alive=lambda ts: {t: ("Volvo AB Class B" if t == "VOLV-B.ST" else eu.ALL[t][0]) for t in ts if t != gone}, tail=lambda s: f"{s}.AS", names=lambda p: {"ZZQ.L": "제트"})
+    assert [(r["op"], r["key"]) for r in xs] == [("drop", gone), ("add", "ZZQ.L"), ("add", "HQQ.AS")]
+    assert xs[1]["data"] == {"tk": "ZZQ.L", "n": "제트", "i": "전문 서비스"} and "300억 달러" in xs[1]["w"]
     with pytest.raises(LookupError):
         dt.eu_auto(NOW, rows=_eu, alive=lambda ts: {})
-    put("eu", "add", "EXPN.L", xs[1]["data"])
+    put("eu", "add", "ZZQ.L", xs[1]["data"])
     put("eu", "drop", gone)
     eu.refresh()
-    assert eu.BIG["EXPN.L"] == eu.ALL["EXPN.L"] == ("익스페리언", "전문 서비스") and gone not in eu.ALL and gone not in eu.BIG
+    assert eu.BIG["ZZQ.L"] == eu.ALL["ZZQ.L"] == ("제트", "전문 서비스") and gone not in eu.ALL and gone not in eu.BIG
     assert all(i in es.MAP for _n, i in eu.ALL.values())
 
 
