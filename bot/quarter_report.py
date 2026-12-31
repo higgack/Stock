@@ -44,7 +44,7 @@ DART_ALL = 13000                     # 다른 수집까지 합쳐 오늘 이만�
 LIVE_DAY = 9000                      # 실시간 수집이 하루에 쓰는 DART 호출(마감날 천 곳 넘게 한꺼번에 낸다)
 LIVE_ALL = 16500                     # 다른 수집까지 합쳐 오늘 이만큼이면 실시간도 멈춘다(키 한도 2만)
 LIVE_SEC = 540                       # 실시간 한 번에 쓰는 시간
-YAHOO_RUN = 260                      # 한 번에 야후에 묻는 회사
+YAHOO_RUN = 340                      # 한 번에 야후에 묻는 회사
 CASH_RUN = 600                       # 한 번에 SEC 에 현금흐름을 묻는 회사
 MKS = ("KR", "US", "CN", "JP", "TW", "HK", "EU")
 LAND = {"KR": "한국", "US": "미국", "CN": "중국", "JP": "일본", "TW": "대만", "HK": "홍콩", "EU": "유럽"}
@@ -1143,8 +1143,8 @@ def _hk_ind() -> dict[str, str]:
     return {t: v[0] for t, v in _hk_rows().items()}
 
 
-def _hk_rows() -> dict[str, tuple[str, float | None, str]]:
-    """{0700.HK: (업종, 시가총액, 그날)} — 저장된 홍콩 전 종목 표에서."""
+def _hk_rows() -> dict[str, tuple[str, float | None, str, str]]:
+    """{0700.HK: (업종, 시가총액, 그날, 이름)} — 저장된 홍콩 전 종목 표에서. 같은 회사의 다른 주식은 뺀다."""
     from bot import world_sectors as ws
     ds = ws.stored_dates("HK")
     rs = (ws.load_snapshot("HK", max(ds)) or {}).get("rows") if ds else []
@@ -1152,8 +1152,8 @@ def _hk_rows() -> dict[str, tuple[str, float | None, str]]:
     for r in rs or []:
         x = dict(zip(ws.ROW, r))
         c = str(x["sym"]).rpartition(":")[2]
-        if c.isdigit():
-            out[f"{int(c):04d}.HK"] = (x["industry"] or x["sector"] or "", x["cap"], max(ds))
+        if c.isdigit() and not x["fx"]:
+            out[f"{int(c):04d}.HK"] = (x["industry"] or x["sector"] or "", x["cap"], max(ds), str(x["name"]))
     return out
 
 
@@ -1161,16 +1161,19 @@ def universe(mk: str) -> dict[str, tuple[str, str, float | None, str]]:
     """{야후 표기: (이름, 업종, 시가총액, 그날)} — 이미 받아 둔 나라별 전 종목 표에서. 유럽은 정해 둔 대형주."""
     if mk == "EU":
         from bot.eu_universe import ALL
+        from bot.index_members import load
+        more = {t: tuple(v) for t, v in (load().get("EU", {}).get("스톡스 600", {}).get("nm") or {}).items() if t not in ALL}
         from bot import world_sectors as ws
         d = next(iter(sorted(ws.stored_dates("EU"), reverse=True)), None)
         snap = ws.load_snapshot("EU", d) if d else None              # 시가총액(유로) — 유럽 전 종목 표가 채워진 뒤부터 있다
         cap = {str(x["sym"]).partition(":")[2]: x["cap"] for x in (dict(zip(ws.ROW, r)) for r in (snap or {}).get("rows") or [])}
-        return {t: (n, ind, cap.get(t), d if cap.get(t) else "") for t, (n, ind) in ALL.items()}
+        return {t: (n, ind, cap.get(t), d if cap.get(t) else "") for t, (n, ind) in {**ALL, **more}.items()}
     if mk == "HK":
-        from bot.bollinger_board import _universe
-        u, _m = _universe("HK")
         hk = _hk_rows()
-        return {t: (str(x.get("name") or t), hk[t][0], hk[t][1], hk[t][2]) if t in hk else (str(x.get("name") or t), "", x.get("mcap"), "") for t, x in u.items()}
+        if hk:
+            return {t: (x[3], *x[:3]) for t, x in hk.items()}
+        from bot.bollinger_board import _universe                    # 전 종목 표가 아직 없는 날
+        return {t: (str(x.get("name") or t), "", x.get("mcap"), "") for t, x in _universe("HK")[0].items()}
     from bot import world_sectors as ws
     key = {"CN": "CN_A"}.get(mk, mk)
     d = next(iter(sorted(ws.stored_dates(key), reverse=True)), None)
@@ -1190,6 +1193,37 @@ def universe(mk: str) -> dict[str, tuple[str, str, float | None, str]]:
 FLOOR = {"US": 3e8, "CN": 5e9, "JP": 1e11, "TW": 1e10}              # 이보다 작은 회사는 싣지 않는다(그 나라 돈)
 
 
+def _us_rows() -> tuple[list[dict], str]:
+    from bot import world_sectors as ws
+    d = max(ws.stored_dates("US"), default="")
+    return [dict(zip(ws.ROW, r)) for r in ((ws.load_snapshot("US", d) or {}).get("rows") if d else []) or []], d
+
+
+def _us_ex() -> dict[str, str]:
+    """{AMAT: NASDAQ}"""
+    return {str(x["sym"]).rpartition(":")[2].replace(".", "-"): str(x["sym"]).partition(":")[0] for x in _us_rows()[0]}
+
+
+def us_all(cik: dict[str, str]) -> dict[str, tuple[str, str, float | None, str]]:
+    """미국에 상장된 회사 전부 — ADR 과 '주 상장이 아님' 으로 표시된 회사도 넣고, 같은 회사는 SEC 회사 번호로 하나만 남긴다. `universe("US")` 는 등락 화면용이라
+    그 표시가 붙은 종목을 빼는데, 그대로 쓰면 큰 회사가 말없이 빠진다(사용자 2026-12-31 "AMAT 가 안 보인다"). 지수에 드는데 표에 없는 회사도 넣는다."""
+    from bot.index_members import of
+    xs, d = _us_rows()
+    out: dict = {}
+    seen: set = set()
+    for x in sorted(xs, key=lambda x: (x["fx"] or 0, -(x["cap"] or 0))):
+        t = str(x["sym"]).rpartition(":")[2].replace(".", "-")
+        k = cik.get(t) or re.sub(r"\W|class [a-c]\b|adr$", "", str(x["name"]).lower())
+        if k not in seen:
+            seen.add(k)
+            out[t] = (x["name"], x["industry"] or x["sector"] or "", x["cap"], d)
+    for t in of("US"):
+        if t in cik and t not in out and cik[t] not in seen:
+            seen.add(cik[t])
+            out[t] = (t, "", None, "")
+    return out
+
+
 def frame(tag: str, per: str, get=_sec) -> list[dict]:
     return (get(f"https://data.sec.gov/api/xbrl/frames/us-gaap/{tag}/USD/{per}.json") or {}).get("data") or []
 
@@ -1202,8 +1236,8 @@ def ciks() -> dict[str, str]:
 
 def sync_us(con, *, now: datetime | None = None, get=_sec, uni=None, cik=None, out=print) -> str:
     now = now or datetime.now(KST)
-    uni = uni if uni is not None else {t: x for t, x in universe("US").items() if (x[2] or 0) >= FLOOR["US"]}
     cik = cik if cik is not None else ciks()
+    uni = uni if uni is not None else {t: x for t, x in us_all(cik).items() if x[2] is None or x[2] >= FLOOR["US"]}
     if not uni or not cik:
         return "미국 종목표나 SEC 회사 번호를 못 읽었습니다"
     who: dict[int, str] = {}
@@ -1387,7 +1421,7 @@ def sync_cn(con, *, now: datetime | None = None, get=_em, uni=None, out=print) -
 # ── 일본·대만·홍콩·유럽: 야후 ────────────────────────────────────────────
 YH = {"rev": ("i", "Total Revenue"), "op": ("i", "Operating Income"), "ni": ("i", "Net Income Common Stockholders"), "ocf": ("c", "Operating Cash Flow"), "ppe": ("c", "Purchase Of PPE", "Capital Expenditure"),
       "inv": ("b", "Inventory"), "fin": ("b", "Finished Goods"), "wip": ("b", "Work In Process"), "raw": ("b", "Raw Materials")}
-TOP = {"JP": 450, "TW": 300, "HK": 230, "EU": 600}
+TOP = {"JP": 450, "TW": 300, "HK": 300, "EU": 700, "US": 900}
 
 
 def _yahoo(tk: str) -> tuple[dict, str]:
@@ -1440,16 +1474,22 @@ def sync_yahoo(con, *, now: datetime | None = None, get=_yahoo, unis=None, pause
         return "야후 일시정지"
     now = now or datetime.now(KST)
     todo = []
-    for mk in ("JP", "TW", "HK", "EU"):
-        u = (unis or {}).get(mk) if unis is not None else universe(mk)
+    from bot.index_members import of
+    for mk in ("US", "JP", "TW", "HK", "EU"):
+        u = (unis or {}).get(mk) if unis is not None else universe(mk) if mk != "US" else us_all(ciks())
+        if mk == "US":                                               # SEC 묶음표에 새 분기가 없는 회사만 — 해외 회사(ASML·알리바바)와 SEC 자료에 구멍이 난 회사(씨티·듀크에너지, 2026-12-31 실측)
+            ok_ = {r[0][3:] for r in con.execute("SELECT id, e FROM co WHERE mk='US' AND url LIKE '%sec.gov%'") if (now.date() - _d(r[1])).days < 150}
+            u = {t: x for t, x in (u or {}).items() if t not in ok_ and (meta(con, f"yus:{t}") or "0") < (now - timedelta(days=5)).isoformat()}
+        must = of(mk)
         con.executemany("UPDATE co SET cap=?, cap_d=? WHERE id=? AND cap IS NULL", [(x[2], x[3], f"{mk}:{t}") for t, x in (u or {}).items() if x[2]])      # 숫자를 먼저 받고 시가총액이 나중에 온 회사
-        big = sorted(((t, x) for t, x in (u or {}).items() if x[2] is None or x[2] >= FLOOR.get(mk, 0)), key=lambda x: -(x[1][2] or 0))[:TOP[mk]]
+        big = sorted(((t, x) for t, x in (u or {}).items() if x[2] is None or x[2] >= FLOOR.get(mk, 0)), key=lambda x: -(x[1][2] or 0))
+        big = [b for i, b in enumerate(big) if i < TOP[mk] or b[0] in must]      # 지수에 드는 회사는 순위와 상관없이
         for i, (t, x) in enumerate(big):
-            r = con.execute("SELECT e, at, why FROM co WHERE id=?", (f"{mk}:{t}",)).fetchone()
-            e, a, w = r or ("", "", "")
+            r = con.execute("SELECT e, at, why, url LIKE '%sec.gov%' FROM co WHERE id=?", (f"{mk}:{t}",)).fetchone()
+            e, a, w, sec = r or ("", "", "", 0)
             rev = {(s, z): v for s, z, v in con.execute("SELECT s, e, v FROM val WHERE id=? AND item='rev'", (f"{mk}:{t}",))} if e else {}
             n = step({"rev": rev}) if e else 3
-            if a and (now - datetime.fromisoformat(a) < timedelta(days=30 if w else 5) or rev and max(z for _s, z in rev) == e and (now.date() - _d(e)).days < n * 30 + 15):
+            if a and not sec and (now - datetime.fromisoformat(a) < timedelta(days=30 if w else 5) or rev and max(z for _s, z in rev) == e and (now.date() - _d(e)).days < n * 30 + 15):
                 continue
             todo.append((bool(a), i, mk, t, x))
     todo.sort(key=lambda x: x[:2])
@@ -1459,6 +1499,8 @@ def sync_yahoo(con, *, now: datetime | None = None, get=_yahoo, unis=None, pause
         if i:
             sleep(1.2)
         cid, err, vals, cur = f"{mk}:{t}", "", {}, ""
+        if mk == "US":
+            meta(con, f"yus:{t}", now.isoformat())
         try:
             raw, cur = get(t)
             vals = of_yahoo(raw)
@@ -1482,7 +1524,7 @@ def sync_yahoo(con, *, now: datetime | None = None, get=_yahoo, unis=None, pause
 
 
 # ── 화면이 읽는 자료 ────────────────────────────────────────────────────
-KEYS = ("tk", "name", "seg", "ind", "cap", "capd", "e", "filed", "url", "cur", "n", "es", "rev", "op", "ni", "fcf", "inv", "fin", "wip", "raw", "etc", "emp", "util", "sig", "new", "top", "why", "ocf", "was", "high", "say", "th", "org")
+KEYS = ("tk", "name", "seg", "ind", "cap", "capd", "e", "filed", "url", "cur", "n", "es", "rev", "op", "ni", "fcf", "inv", "fin", "wip", "raw", "etc", "emp", "util", "sig", "new", "top", "why", "ocf", "was", "high", "say", "th", "org", "idx")
 
 
 def _slim(v):
@@ -1516,7 +1558,7 @@ def caps(mk: str) -> dict[str, tuple[float, str]]:
         d, m = _kr_caps()
         return {t: (v, d) for t, v in m.items()}
     try:
-        return {t: (x[2], x[3]) for t, x in universe(mk).items() if x[2] and x[3]}
+        return {t: (x[2], x[3]) for t, x in (us_all(ciks()) if mk == "US" else universe(mk)).items() if x[2] and x[3]}
     except Exception as exc:                                         # noqa: BLE001 — 시총을 못 고쳐도 숫자는 싣는다
         log.warning("quarter_report: %s 시가총액 표를 못 읽었습니다: %s", mk, exc)
         return {}
@@ -1562,6 +1604,8 @@ def rows(con, mk: str) -> list[dict]:
     ind, kor = _ko(mk), _names(con, mk)
     hk = _hk_ind() if mk == "HK" else {}
     fresh = caps(mk)
+    from bot import index_members
+    idx, ex = index_members.of(mk), _us_ex() if mk == "US" else {}
     out = []
     for i, tk, name, d, seg, cap, capd, e, filed, url, cur, why in con.execute("SELECT id, tk, name, ind, seg, cap, cap_d, e, filed, url, cur, why FROM co WHERE mk=? ORDER BY cap DESC", (mk,)):
         if not e or label(e) < label(FIRST):
@@ -1576,7 +1620,7 @@ def rows(con, mk: str) -> list[dict]:
         sig = signals(x)
         if any(t[0] in ("신사업", "신제품·개발") for t in ns):
             sig.append("new")
-        x.update(tk=tk, name=kor.get(tk) or name, seg=seg, ind=ind.get(d, d), cap=cap, capd=capd, e=e, filed=filed, url=url, cur=cur, why=why or "", sig=sig, new=len(ns), top=list(ns[0][::2]) if ns else [], say=say(x, sig), th=themes(ns), org=name if kor.get(tk, name) != name else "")
+        x.update(tk=tk, name=kor.get(tk) or name, seg=seg or index_members.exchange(mk, tk, ex.get(tk, "")), idx=idx.get(tk, []), ind=ind.get(d, d), cap=cap, capd=capd, e=e, filed=filed, url=url, cur=cur, why=why or "", sig=sig, new=len(ns), top=list(ns[0][::2]) if ns else [], say=say(x, sig), th=themes(ns), org=name if kor.get(tk, name) != name else "")
         out.append({k: _slim(x.get(k)) for k in KEYS})
     return sorted(out, key=lambda x: -(x["cap"] or 0))
 
@@ -1665,7 +1709,12 @@ def sync(now: datetime | None = None, out=print, only: tuple = ()) -> int:
             recap(con, now=now)
         except Exception:                                            # noqa: BLE001 — 시총 때문에 새 보고서를 못 읽으면 안 된다
             log.exception("quarter_report: 시가총액을 못 고쳤습니다")
-        for name, fn, mks in (("미국", sync_us, ("US",)), ("중국", sync_cn, ("CN",)), ("한국", sync_kr, ("KR",)), ("일본·대만·홍콩·유럽", sync_yahoo, ("JP", "TW", "HK", "EU"))):
+        try:
+            from bot.index_members import pull
+            pull(now=now)
+        except Exception:                                            # noqa: BLE001 — 지수 이름 때문에 보고서를 못 읽으면 안 된다
+            log.exception("quarter_report: 지수 구성종목을 못 받았습니다")
+        for name, fn, mks in (("미국", sync_us, ("US",)), ("중국", sync_cn, ("CN",)), ("한국", sync_kr, ("KR",)), ("일본·대만·홍콩·유럽", sync_yahoo, ("JP", "TW", "HK", "EU", "US"))):
             if only and name not in only:
                 continue
             try:
@@ -1679,6 +1728,19 @@ def sync(now: datetime | None = None, out=print, only: tuple = ()) -> int:
         meta(con, "at", datetime.now(KST).isoformat(timespec="minutes"))
     from bot.quarter_report_page import regenerate
     regenerate()
+    return 0
+
+
+def find(tks: list[str], out=print) -> int:
+    """미국 회사가 왜 안 보이나 — 종목표·SEC 번호·받은 숫자·화면 순서로 짚는다. 읽기만 한다."""
+    xs, d = _us_rows()
+    raw_, cik = {str(x["sym"]).rpartition(":")[2].replace(".", "-"): x for x in xs}, ciks()
+    uni = us_all(cik)
+    out(f"미국 종목표 {d or '없음'} {len(xs):,}줄 · 골라낸 회사 {len(uni):,}곳")
+    with closing(sqlite3.connect(f"file:{db_path()}?mode=ro", uri=True)) as con:
+        for t in (t.upper().replace(".", "-") for t in tks):
+            x, r = raw_.get(t), con.execute("SELECT e, url, at, why FROM co WHERE id=?", (f"US:{t}",)).fetchone()
+            out(f"{t}: 종목표 " + (f"{x['sym']} 시총 {x['cap'] or 0:,.0f} 가중 제외 {x['fx']}" if x else "없음") + f" · SEC 번호 {cik.get(t, '없음')} · 대상 {'예' if t in uni else '아니오'} · 받은 분기 {f'{r[0]} ({r[1][:28]} · {r[2]}) {r[3]}' if r else '없음'}")
     return 0
 
 
@@ -1752,13 +1814,14 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--live", action="store_true")
     g.add_argument("--check", action="store_true")
     g.add_argument("--why", metavar="종목코드")
+    g.add_argument("--find", metavar="AMAT", nargs="+")
     a = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
         sys.stdout.reconfigure(line_buffering=True)
     except AttributeError:
         pass
-    return why(a.why) if a.why else check() if a.check else live() if a.live else sync()
+    return find(a.find) if a.find else why(a.why) if a.why else check() if a.check else live() if a.live else sync()
 
 
 if __name__ == "__main__":
