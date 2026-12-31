@@ -68,7 +68,7 @@ class IndustryChain(Chain):
         finally:
             con.close()
         from bot.consumer_growth import pct
-        return cur[0], cur[1], cur[3], pct(cur[1], old[1]) if old else None, cur[4]
+        return cur[0], cur[1], cur[3], pct(cur[1], old[1]) if old else cur[5] if len(cur) > 5 else None, cur[4]
 
     def payload(self, now: datetime | None = None) -> dict:
         d = super().payload(now)
@@ -99,22 +99,12 @@ def nets(tk: str) -> tuple:
         two = [x for x in (q, old) if x]
         k = "지배주주순이익" if all(x["financials"].get("지배주주순이익") is not None for x in two) else "당기순이익"
         return tuple((x["label"], float(x["financials"][k]), None, "KRW", "DART") if x else None for x in (q, old))
-    import yfinance as yf
-    t = yf.Ticker(tk)
-    df = t.quarterly_income_stmt
-    if df is None or df.empty or "Net Income" not in df.index:
-        raise LookupError("분기 순이익 없음")
-    ni = {d.date(): float(v) for d, v in df.loc["Net Income"].items() if v == v}
-    if not ni:
-        raise LookupError("분기 순이익 없음")
-    e = max(ni)
-    o = next((d for d in ni if 350 <= (e - d).days <= 380), None)
-    cur = str((t.fast_info or {}).get("currency") or "")
-    return (e.strftime("%Y-%m"), ni[e], None, cur, "Yahoo"), (o.strftime("%Y-%m"), ni[o], None, cur, "Yahoo") if o else None
+    from bot.abroad_quarters import latest
+    return latest(tk, net=True)
 
 
 def quarters(tk: str) -> tuple:
-    """(최근 분기, 한 해 전 같은 분기 또는 None) — 각각 (기간, 매출, 영업이익, 통화, 출처)."""
+    """(최근 분기, 한 해 전 같은 분기 또는 None) — 각각 (기간, 매출, 영업이익, 통화, 출처[, 옛 칸 없이 증가율만 받은 나라의 전년비])."""
     if tk.endswith((".KS", ".KQ")):
         from bot.dart_client import dart_ready, get_dart
         from bot.dart_quarterly import get_quarterly_series
@@ -135,19 +125,8 @@ def quarters(tk: str) -> tuple:
         from bot.longfin import pair
         a, b = pair(tk)
         return tuple((r[0][:7], r[2], r[3], r[5], r[6]) if r else None for r in (a, b))
-    import yfinance as yf
-    t = yf.Ticker(tk)
-    df = t.quarterly_income_stmt
-    if df is None or df.empty or "Total Revenue" not in df.index:
-        raise LookupError("분기 매출 없음")
-    rev = {d.date(): float(v) for d, v in df.loc["Total Revenue"].items() if v == v}
-    ops = {d.date(): float(v) for d, v in df.loc["Operating Income"].items() if v == v} if "Operating Income" in df.index else {}
-    if not rev:
-        raise LookupError("분기 매출 없음")
-    e = max(rev)
-    o = next((d for d in rev if 350 <= (e - d).days <= 380), None)
-    cur = str((t.fast_info or {}).get("currency") or "")
-    return (e.strftime("%Y-%m"), rev[e], ops.get(e), cur, "Yahoo"), (o.strftime("%Y-%m"), rev[o], ops.get(o), cur, "Yahoo") if o else None
+    from bot.abroad_quarters import latest
+    return latest(tk)
 
 
 ALL: dict[str, IndustryChain] = {y.key: IndustryChain(y) for y in industries()}
@@ -348,6 +327,8 @@ def _seen(c: Chain) -> str:
 def sync(*, out=print, now: datetime | None = None, redraw=lambda: None, ask=None, get=None, num=None, items=None) -> int:
     """오늘 조사할 산업만. 돌린 산업 수."""
     now, n = now or datetime.now(KST), 0
+    fill(out=out, now=now, num=num)                              # AI 조사(몇 시간)보다 먼저 — 새로 넣은 산업의 매출이 조사가 끝날 때까지 비어 있었다(감사 2026-12-31)
+    redraw()
     todo = sorted((c for c in ALL.values() if due(c, now)), key=lambda c: (scan_day(c) != now.weekday(), _last(c)))[:MAX_RUN]      # 오늘 차례 먼저, 그다음 오래 밀린 것 — 남은 것은 다음 날 이어서 한다
     if todo and items is None:                                   # 공시 보관함은 한 번만 읽는다
         from bot.dart_feed import load_all_archives
@@ -366,18 +347,23 @@ def sync(*, out=print, now: datetime | None = None, redraw=lambda: None, ask=Non
         redraw()
     if not todo:
         out("오늘은 조사하는 날이 아닙니다 — 매출만 채우고 화면을 다시 그립니다")
-    fill(out=out, now=now, num=num)
     return n
+
+
+def others() -> list[Chain]:
+    """휴머노이드·AI 5단·에이전트 — 조사는 월요일뿐이지만 매출은 날마다 같이 채운다."""
+    from bot import agents, ai_stack, humanoid
+    return [humanoid.MAP, *ai_stack.CHAINS.values(), agents.MAP]
 
 
 def fill(*, out=print, now: datetime, num=None, budget_sec: float = FILL_SEC) -> int:
     """매출이 비었거나 엿새 넘은 회사를 날마다 이어서 채운다 — 조사하는 날엔 AI 조사가 시간을 다 써서 뒤쪽 회사가 못 받았다(감사 2026-12-28 82/152곳)."""
     end, n = time.time() + budget_sec, 0
-    for c in ALL.values():
+    for c in (*ALL.values(), *others()):
         if time.time() > end:
             break
         try:
-            n += c.fill_numbers(now=now, num=num or c.numbers, until=end)
+            n += c.fill_numbers(now=now, num=num or getattr(c, "numbers", None), until=end)
         except Exception:                                        # noqa: BLE001 — 한 산업의 오류가 다른 산업을 막지 않게
             log.exception("industry: %s 매출 채우기 실패", c.T.title)
     out(f"회사 매출 {n}곳 채움")
@@ -433,8 +419,12 @@ def main(argv: list[str] | None = None) -> int:
             deliver("ind", digest)
         except Exception:                                        # noqa: BLE001 — 알림이 막혀도 화면은 그린다
             log.exception("industry: 알림 실패")
-    from bot.lab_page import regenerate as lab                   # 실험실의 회사 매출도 이 자료다
-    lab()
+    from bot.agents_page import regenerate as agents             # 이 화면들의 회사 매출도 방금 채웠다
+    from bot.ai_stack_page import regenerate as stack
+    from bot.humanoid_page import regenerate as humanoid
+    from bot.lab_page import regenerate as lab
+    for draw in (humanoid, stack, agents, lab):
+        draw()
     print(f"화면 {regenerate()}장을 다시 그렸습니다", flush=True)
     return 0
 

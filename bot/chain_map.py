@@ -193,17 +193,9 @@ def revenue(tk: str) -> tuple[str, float, str, float | None, str]:
         from bot.longfin import pair
         a, b = pair(tk)
         return a[0][:7], a[2], a[5], pct(a[2], b[2]) if b else None, a[6]
-    import yfinance as yf
-    t = yf.Ticker(tk)
-    df = t.quarterly_income_stmt
-    if df is None or df.empty or "Total Revenue" not in df.index:
-        raise LookupError("분기 매출 없음")
-    s = {d.date(): float(v) for d, v in df.loc["Total Revenue"].items() if v == v}
-    if not s:
-        raise LookupError("분기 매출 없음")
-    e = max(s)
-    old = next((v for d, v in s.items() if 350 <= (e - d).days <= 380), None)
-    return e.strftime("%Y-%m"), s[e], str((t.fast_info or {}).get("currency") or ""), pct(s[e], old), "Yahoo"
+    from bot.abroad_quarters import growth, latest
+    a, b = latest(tk)
+    return a[0], a[1], a[3], growth(a, b), a[4]
 
 
 def market(tk: str) -> str:
@@ -624,11 +616,12 @@ class Chain:
         return out
 
     def pull_numbers(self, con: sqlite3.Connection, own: sqlite3.Connection, *, now: datetime, get=revenue, until: float, gap: timedelta = GAP) -> int:
-        lo, n = (now - gap).isoformat(), 0
-        have = dict(con.execute("SELECT tk, at FROM num"))
+        # 전년비가 빈 회사는 하루 만에 다시 묻는다 — 자료를 받는 길을 고쳐도 엿새 동안 빈칸이 남지 않게
+        lo, soon, n = (now - gap).isoformat(), (now - min(gap, timedelta(hours=20))).isoformat(), 0
+        have = {t for t, a, y in con.execute("SELECT tk, at, y FROM num") if a > (soon if y is None else lo)}
         want = [*self.BY_TK, *(c.tk for _c, _q, _a, c in self.claims(own)), *(x["tk"] for x in self.contracts(own))]      # 공급계약 공시로 들어온 회사도 화면에 나온다
         for co in dict.fromkeys(want):
-            if co.endswith((".TW", ".TWO")) and co in self.BY_TK or have.get(co, "") > lo:
+            if co.endswith((".TW", ".TWO")) and co in self.BY_TK or co in have:
                 continue
             if time.time() > until:
                 break

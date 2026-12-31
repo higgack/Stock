@@ -32,7 +32,6 @@ COS = _cos("""
 097870.KQ|효성오앤비|Hyosung ONB|npk|유기질 비료
 332290.KQ|누보|Nousbo|npk|천천히 녹는 비료 수출
 007590.KS|동방아그로|Dongbang Agro|pes|농약
-290380.KQ|대유|Dae Yu|npk pes|영양제·농약
 352940.KQ|인바이오|Enbio|pes|친환경 농약
 054050.KQ|농우바이오|Nongwoo Bio;NH농우바이오|see|채소 씨앗 1위
 154030.KQ|아시아종묘|Asia Seed|see|채소 씨앗

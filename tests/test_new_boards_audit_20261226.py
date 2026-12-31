@@ -113,7 +113,7 @@ def test_claude_line(tmp_path, monkeypatch):
     t = 1_000_000
     rows = [{"ts": t - 3 * 86400, "ok": False}] * 5 + [{"ts": t - 5, "ok": False}, {"ts": t - 4, "ok": True}]
     (tmp_path / "l.jsonl").write_text("깨진 줄\n" + "\n".join(map(json.dumps, rows)), encoding="utf-8")
-    assert A.claude_line(t) == ("✅", "Claude 구독 — 최근 이틀 2번 가운데 1번 성공")
+    assert A.claude_line(t) == ("✅", "Claude 구독 — 최근 이틀 2번 가운데 1번 성공 · 그 밖의 실패 1번: 사유 기록 없음 1번")
     with (tmp_path / "l.jsonl").open("a") as f:
         f.write("\n" + json.dumps({"ts": t, "ok": False}))
     assert A.claude_line(t)[0] == "❌"
