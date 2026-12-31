@@ -34,6 +34,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from bot.year_fold import YEAR_FOLD
 from trade.archive_template import asof_footer, back_nav_html, max_ingest_iso
 from trade.cn_stock_flow import _CSS as _BASE_CSS, _THEME_JS
 
@@ -344,7 +345,7 @@ def render_html(conn: sqlite3.Connection, *, media_url_prefix: str = "../") -> s
     return (head + "<div class='wrap'>" + nav + f"<h1>{TITLE}</h1>"
             f"<div class='sub'>{_SUB}</div>" + body
             + asof_footer(len(posts), "포스트", latest, max_ingest_iso(conn, TABLE))
-            + "</div></body></html>")
+            + "</div>" + YEAR_FOLD + "</body></html>")
 
 
 def regenerate(db_path: Path | str, out_path: Path | str, *,

@@ -109,7 +109,7 @@ def _cal(market: str):
 def session_times(market: str, d: str) -> tuple[datetime, datetime] | None:
     """그 시장 날짜 `d` 가 세션이면 (개장, 마감) UTC, 아니면 None.
 
-    거래소 달력(exchange_calendars)을 쓰고, 달력이 그 날짜를 모르면(XSHG 는 2026-12-31 까지)
+    거래소 달력(exchange_calendars)을 쓰고, 달력이 그 날짜를 모르면(보충분 밖의 해 — `bot/xcal_extra.py`)
     평일로 가정한다 — 그때 놓치는 휴장은 '직전 세션과 값이 같다' 검사가 막는다."""
     cal = _cal(market)
     if cal is not None:

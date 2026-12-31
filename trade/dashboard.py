@@ -47,6 +47,7 @@ _KST = timezone(timedelta(hours=9))
 # `--why` 가 inbox 캡션을 파싱하는 상한 — 진단이 오래 걸리면 안 되고, 넘으면
 # 넘었다고 말한다(#45 자른 사실을 말할 것). 실측 inbox 16,182줄에 여유.
 _INBOX_PARSE_CAP = 40000
+from bot.year_fold import YEAR_FOLD
 from trade.archive_template import SCROLL_RESTORE_JS  # 뒤로가기 스크롤 위치 복원(공용)
 from trade.store import latest_per_dedup_key, list_all_alerts, open_db, stats
 
@@ -1096,7 +1097,7 @@ def _build_html(
         # 충돌해 우측 디폴트를 도로 좌측으로 밀던 케이스 발생(사용자 2026-06-20 일부 표
         # 2026.2 노출) → 제거. _scrollRaw 는 호출부(_lazyFetchView·탭·펼침) 안전용 no-op.
         + ("\n;(function(){window._scrollRaw=function(){};})();")
-        + '</script>' + SCROLL_RESTORE_JS + '</body></html>'
+        + '</script>' + YEAR_FOLD + SCROLL_RESTORE_JS + '</body></html>'
     )
 
 

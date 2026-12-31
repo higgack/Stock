@@ -46,6 +46,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from bot.year_fold import YEAR_FOLD
 from bot.krx_code import is_krx_code  # KRX 단축코드 단일 판정(영문 혼합 0015G0 포함)
 
 log = logging.getLogger("bot.holdings_news")
@@ -4484,7 +4485,7 @@ Pros·Cons·텔레그램은 '그리고'(고른 표식을 모두 가진 카드만
 {days}
 <div class="footer">보유종목 News — 뉴스 정리(교육·정보), 투자 권유 아님 · NOAH</div>
 </div>
-<script>{_HN_JS}</script><script>{_PNL_JS}</script>
+<script>{_HN_JS}</script><script>{_PNL_JS}</script>{YEAR_FOLD}
 </body></html>"""
 
 
