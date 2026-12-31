@@ -69,8 +69,10 @@ def render(d: dict) -> str:
     best = max((len(c["a"]) for c in cos), default=0)
     lead = f"둘 이상의 에이전트가 함께 쓰는 상장사는 {len(top)}곳입니다. 가장 많이 겹치는 곳은 {', '.join(c['n'] for c in cos if len(c['a']) == best)}({best}개)입니다." if best >= 2 else "아직 겹치는 회사를 찾지 못했습니다."
     nav = cp.tabs(PAGE)
+    from bot.humanoid_page import box
+    from bot.ideas import CSS as idea_css
     return cp.shell("🕸️ AI 에이전트 겹침", (f"<h1>🕸️ AI 에이전트 겹침</h1><p class='sub'>누가 이겨도 쓰이는 회사 — 에이전트 {len(n)}개, 상장사 {len(cos)}곳 · {e(note('agents') if last('agents') else '첫 자동 갱신은 월요일 07:30')}</p>{nav}<p class='lead'><b>{e(lead)}</b></p>"
-                                          f"<p class='note'>{e(d['scan'] or '새 연결 조사는 월요일에 합니다.')}</p>{GUIDE}<div id='main'></div><script id='data' type='application/json'>{cp.blob(data)}</script><script>{JS}</script>"), CSS)
+                                          f"<p class='note'>{e(d['scan'] or '새 연결 조사는 월요일에 합니다.')}</p>{GUIDE}{box(d, ag.MAP.T)}<div id='main'></div><script id='data' type='application/json'>{cp.blob(data)}</script><script>{JS}</script>"), CSS + idea_css)
 
 
 def regenerate() -> bool:

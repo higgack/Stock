@@ -175,11 +175,13 @@ def test_two_boards_a_run_and_a_blocked_one_does_not_starve_the_rest(home, monke
     def ask(p, label):
         asked.append(label)
         return ("", "한도", "") if label == "ideas_compare" else ("[]", "", "Claude")
-    for i in range(5):
+    monkeypatch.setattr(im, "autos", lambda st, now: [])          # AI 없이 재는 점검은 test_ideas_data 가 본다
+    for i in range(6):
         ideas.find(now=NOW + timedelta(days=i), ask=ask, draw=drew.append, out=lambda s: None)
     more = [a for a in asked if a not in ("ideas_text", "ideas_new")]
-    assert set(more) == {f"ideas_{k}" for k in im.BOARDS} and more[:2] == ["ideas_compare", "ideas_trend"] and more.count("ideas_trend") == 1 and 2 <= more.count("ideas_compare") <= 4
-    assert {k for ks in drew for k in ks} == set(im.BOARDS) and "다시 합니다" not in ideas.panel("tw") and NOW.strftime("%Y-%m-%d") in ideas.panel("trend")
+    ai = {k for k, b in im.BOARDS.items() if b.rule}
+    assert set(more) == {f"ideas_{k}" for k in ai} and "eu" not in ai and more[:2] == ["ideas_compare", "ideas_trend"] and more.count("ideas_trend") == 1 and 2 <= more.count("ideas_compare") <= 4
+    assert {k for ks in drew for k in ks} == ai and "다시 합니다" not in ideas.panel("tw") and NOW.strftime("%Y-%m-%d") in ideas.panel("trend")
     n = len(asked)
     ideas.find(now=NOW + timedelta(days=15), ask=ask, draw=lambda ks: None, out=lambda s: None)
     assert "ideas_trend" in asked[n:]
@@ -215,6 +217,7 @@ def test_every_board_page_carries_the_box(home, monkeypatch):
              "memory": mp.render(mc.payload()), "trend": cg.render({"rows": [], "T": {"cand": []}, "lands": {}}), "export": ep.render(con),
              "tw": tp.render({"ym": "", "at": "", "ln": [], "bad": []})}
     con.close()
-    assert set(pages) == set(im.BOARDS)
+    from bot import ideas_data
+    assert set(pages) | set(ideas_data.PAGES) == set(im.BOARDS)     # 나머지 아홉 화면은 test_ideas_data 가 본다
     for k, h in pages.items():
         assert h.count("id='ideas'") == 1 and ".idea button" in h and im.BOARDS[k].note in h, k

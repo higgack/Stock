@@ -359,6 +359,11 @@ def _live_js() -> str:
     return LIVE_JS
 
 
+def _ideas(key: str) -> str:
+    from bot.ideas_data import box
+    return box(key)
+
+
 def _head(title: str) -> str:
     from bot.fred_boards import _BOARD_CSS, _theme_head
     return (f'<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8">'
@@ -533,6 +538,7 @@ def render_mix(records: list[dict], state: dict, now: datetime, *, gen: str | No
 <div class="sub">TradingView 업종 분류(FactSet) · 업종 등락 − 그 나라 시장 등락(%p) · 두 나라 이상에 있는 업종만 ·
 매일 갱신 · 내용이 바뀐 시각 {_h.escape(gen_s)}</div>
 <div class="ws-status">{st}</div>
+{_ideas('eu')}
 <details class="guide"><summary>ℹ️ 이 보드 읽는 법</summary>
 <b>값</b> — 그 업종의 등락에서 <b>그 나라 시장 전체의 등락</b>을 뺀 값(%p)입니다. 업종 등락과 시장 등락은
 둘 다 종목 등락률을 <b>전일 시가총액으로 가중 평균</b>한 것(업종 지수와 같은 방식)이고, 여러 날이면 날마다
@@ -715,6 +721,7 @@ def render_map(payloads: dict[str, dict], state: dict, now: datetime, *,
 내용이 바뀐 시각 {_h.escape(gen_s)}</div>
 <div class="ws-status">{st}</div>
 {_legend()}
+{_ideas('eu')}
 <details class="guide"><summary>ℹ️ 이 보드 읽는 법</summary>
 <b>칸</b> — 그날 그 업종의 <b>시장 대비 등락(%p)</b>과 <b>상대 거래대금</b>으로 여섯 갈래로 나눴습니다.
 상대 거래대금 = (업종 거래대금 ÷ 업종의 직전 20거래일 평균) ÷ (같은 비율의 시장 값). 하루 칸은 시장 대비
@@ -774,18 +781,21 @@ def render_stocks(payloads: dict[str, dict], state: dict, now: datetime, *,
                 f"<span class='ws-meta'>{_h.escape(e['meta'])}</span></summary>"
                 f"{''.join(inner)}</details>")
         if not blocks:
-            blocks.append("<div class='ws-status'>섹터 ETF 목록이 없습니다.</div>")
+            blocks.append(f"<div class='ws-status'>아직 이 나라의 하루치를 받지 못해 표가 비어 있습니다 — {_h.escape(ws.market_verdict(m, state, now)[1])}</div>")
         bar = f"<div class='ws-tabs' data-tabs='{g}'>{wtabs}</div>" if len(weeks) > 1 else ""
         panes.append(f"<div class='ws-pane{act}' data-group='mkt' data-tab='{m}'>"
                      f"<div class='ws-sub'>{_h.escape(p.get('head') or '')}</div>{bar}{''.join(blocks)}</div>")
     gen_s = now.strftime("%Y-%m-%d %H:%M KST") if gen is None else gen
     st = "<br>".join(_h.escape(x) for x in status_lines(state, now, STOCK_MARKETS))
+    from bot.etf_holdings import etf_label, etfs
+    etf_n = f"🇰🇷 {etf_label('KR').split()[0]} {len(etfs('KR'))} · 🇺🇸 {etf_label('US').split()[0]} {len(etfs('US'))}"
     return f"""{_head('국가별 섹터종목')}
 {_NAV}
 <h1>📑 <em>국가별 섹터종목</em> — 섹터마다 큰 종목 15곳의 한 주</h1>
-<div class="sub">🇰🇷 KODEX 13 · 🇺🇸 SPDR 11 섹터 ETF의 보유 상위 15종목 · 🇯🇵🇹🇼🇨🇳🇪🇺 섹터별 시가총액 상위 15종목 · 매일 갱신 ·
+<div class="sub">{etf_n} 섹터 ETF의 보유 상위 15종목 · 🇯🇵🇹🇼🇨🇳🇪🇺 섹터별 시가총액 상위 15종목 · 매일 갱신 ·
 내용이 바뀐 시각 {_h.escape(gen_s)}</div>
 <div class="ws-status">{st}</div>
+{_ideas('etf')}
 <details class="guide"><summary>ℹ️ 이 보드 읽는 법</summary>
 <b>종목</b> — 운용사가 공개한 ETF 보유 종목(🇺🇸 State Street 일일 보유 엑셀 · 🇰🇷 KRX ETF 구성종목) 중 비중
 상위 15개입니다. 보유 목록은 하루 한 번 받고, 받지 못한 날은 마지막으로 받은 목록을 그 기준일과 함께 씁니다.

@@ -24,7 +24,7 @@ EVERY = timedelta(days=6.5)            # 찾기는 주 한 번
 UNITS = 16                             # 한 번에 훑는 화면 수 — 130여 개를 여덟 주쯤에 한 바퀴 돈다
 STALE = timedelta(minutes=45)
 KEEP = 400
-BOARD = {"industry": "산업분석", "lab": "실험실", "ai": "AI 5단·로봇·에이전트", "compare": "종목 비교", "trend": "소비 트렌드", "tw": "대만 월매출", "expert": "전문가뷰", "supply": "공급망 트래커", "export": "한국 수출", "memory": "메모리 사이클"}
+BOARD = {"industry": "산업분석", "lab": "실험실", "ai": "AI 5단·로봇·에이전트", "compare": "종목 비교", "trend": "소비 트렌드", "tw": "대만 월매출", "expert": "전문가뷰", "supply": "공급망 트래커", "export": "한국 수출", "memory": "메모리 사이클", "fred": "PPI·CPI·유동성", "etf": "섹터 ETF(Breadth·시장타이밍·섹터종목)", "eu": "유럽 대형주(볼린저·심리지도)"}
 
 
 # ── 저장 ─────────────────────────────────────────────────────────────
@@ -347,7 +347,8 @@ def find(*, now: datetime | None = None, out=print, ask=None, get=None, draw=Non
     owed = [k for k in ("ideas_text", "ideas_new") if not last.get(k) or now - datetime.fromisoformat(last[k]) >= EVERY]      # 한쪽만 막혔으면 그쪽만 다시 묻는다
     from bot import ideas_more
     extra = ideas_more.jobs(st, now, get)
-    if not owed and not extra:
+    autos = ideas_more.autos(st, now)
+    if not owed and not extra and not autos:
         return 0
     ask = ask or (lambda p, label: ask_ai(p, system=SYSTEM, label=label, backup=now.hour >= 13))
     us, seen, day = units(), dict(st.get("seen") or {}), now.strftime("%Y-%m-%d")
@@ -362,6 +363,19 @@ def find(*, now: datetime | None = None, out=print, ask=None, get=None, draw=Non
     jobs = (("설명", "ideas_text", TEXTS.format(today=day, texts=texts), lambda x: text_row(x, {u: us[u] for u in pick}, get, fx)),
             ("새것", "ideas_new", NEWS.format(today=day, have=" / ".join(f"{c.T.title}({', '.join(p.name for p in c.PARTS)})" for c in chains), models=", ".join(f()["n"] for f in SCENES), no=", ".join(names) or "없음"), lambda x: news_row(x, have, get)))
     got, said, miss = [], [], dict(st.get("miss") or {})
+    for title, label, fn in autos:                               # AI 없이 우리가 재는 것 — 한도와 상관없이 돈다
+        try:
+            xs = [r for r in fn() if r["id"] not in ids]
+        except Exception as exc:                                 # noqa: BLE001 — 원천 하나가 막혀도 나머지는 찾는다
+            log.warning("ideas: %s 점검 실패 — %s: %s", title, type(exc).__name__, exc)
+            miss[label] = now.isoformat()
+            said.append(f"{title} 점검 못 함({str(exc)[:60]})")
+            continue
+        ids |= {r["id"] for r in xs}
+        got += [r | {"st": "open", "at": now.isoformat(timespec="minutes")} for r in xs]
+        said.append(f"{title} 점검 {len(xs)}건")
+        last = last | {label: now.isoformat()}
+        miss.pop(label, None)
     for title, label, prompt, make in (*(j for j in jobs if j[1] in owed), *extra):
         text, why, _by = ask(prompt, label)
         xs = rows_of(text)
@@ -392,7 +406,7 @@ def find(*, now: datetime | None = None, out=print, ask=None, get=None, draw=Non
         d["seen"], d["said"], d["at"], d["tried"] = {u: v for u, v in seen.items() if u in us}, f"{now:%m-%d} " + " · ".join(said), last, now.isoformat()
         d["miss"] = miss
     out(f"넣을 것 찾기 — {' · '.join(said)}")
-    for k in dict.fromkeys((*(j[1].removeprefix("ideas_") for j in extra), *(_board(r) for r in got))):       # 이 화면들은 자기 일정이 드물어(또는 없어) 여기서 그려야 물음이 보인다
+    for k in dict.fromkeys((*(j[1].removeprefix("ideas_") for j in extra), *(j[1].removeprefix("auto_") for j in autos), *(_board(r) for r in got))):       # 이 화면들은 자기 일정이 드물어(또는 없어) 여기서 그려야 물음이 보인다
         try:
             (draw or redraw)((k,))
         except Exception:                                       # noqa: BLE001 — 한 화면이 나머지를 막지 않게
@@ -562,10 +576,10 @@ def _row(r: dict) -> str:
 INTRO = {"industry": " 새 업종은 Claude 구독 한도를 쓰고, 막혀 있으면 유료인 Gemini가 대신합니다. 나머지는 요금이 없습니다.", "lab": "", "ai": ""}
 
 
-def panel(board: str, fresh: list[dict] = (), up: str = "") -> str:
-    """화면 위의 상자. `up` = API 까지의 상대 경로(하위 폴더의 화면). `fresh` = 조사가 찾은 새 분야 가운데 아직 정하지 않은 것({uid, key, n, w})."""
+def panel(board: str, fresh: list[dict] = (), up: str = "", only=None) -> str:
+    """화면 위의 상자. `up` = API 까지의 상대 경로(하위 폴더의 화면). `fresh` = 조사가 찾은 새 분야 가운데 아직 정하지 않은 것({uid, key, n, w}). `only` = 이 화면 것만 고르는 함수."""
     e, xs = html.escape, rows()
-    mine = [r for r in xs if _board(r) == board]
+    mine = [r for r in xs if _board(r) == board and (only is None or only(r))]
     had = {r["id"] for r in mine if r["st"] != "open"}
     ask = [r for r in mine if r["st"] in ("open", "running") and r["k"] in ("industry", "text", "add")] + [{"k": "part", "st": "open", **x} for x in fresh if _fid(x) not in had]
     done = [r for r in mine if r["st"] in ("yes", "no")][-20:][::-1]
@@ -573,8 +587,8 @@ def panel(board: str, fresh: list[dict] = (), up: str = "") -> str:
         st = load()
         said = st.get("said") or "첫 찾기는 다음 07:30 실행에서 합니다"
         if board not in INTRO:                                  # 화면마다 도는 날이 달라 그 화면의 날을 적는다
-            at, miss = ((st.get(k) or {}).get(f"ideas_{board}", "") for k in ("at", "miss"))
-            said = (f"{at[:10]}" if at else "아직 하지 않았습니다(며칠 안에 차례가 옵니다)") + (f" · {miss[:10]} 에는 AI가 답하지 못해 다시 합니다" if miss else "")
+            at, miss = (max((st.get(k) or {}).get(f"{p}_{board}", "") for p in ("ideas", "auto")) for k in ("at", "miss"))
+            said = (f"{at[:10]}" if at else "아직 하지 않았습니다(며칠 안에 차례가 옵니다)") + (f" · {miss[:10]} 에는 답을 받지 못해 다시 합니다" if miss else "")
     except (OSError, ValueError):
         said = "제안 기록을 읽지 못했습니다"
     log_ = "".join(f"<div class='idea' data-id='{e(r['id'])}'><b>{e(r['n'])}</b> <small>{_tag(r)} · {'필요 없음' if r['st'] == 'no' else '뺌' if r.get('op') == 'drop' else '넣음'} {r.get('on', '')[5:10]}{' · ' + e(r['say']) if r.get('say') and r['st'] == 'yes' else ''}</small><div class='bt'><button type='button' data-do='undo'>되돌리기</button><small role='status'></small></div></div>" for r in done)
@@ -583,7 +597,7 @@ def panel(board: str, fresh: list[dict] = (), up: str = "") -> str:
         how = "AI가 매주 새로 생긴 것과 낡은 설명을 찾아 여기에 묻습니다. 누르기 전에는 화면이 바뀌지 않습니다." + INTRO[board]
     else:
         from bot.ideas_more import BOARDS
-        how = "AI가 두 주에 한 번 새로 넣을 것과 이제 틀린 것을 찾아 여기에 묻습니다. 누르기 전에는 화면이 바뀌지 않고, 나중에 되돌릴 수 있습니다. " + BOARDS[board].note
+        how = BOARDS[board].how or "AI가 두 주에 한 번 새로 넣을 것과 이제 틀린 것을 찾아 여기에 묻습니다. 누르기 전에는 화면이 바뀌지 않고, 나중에 되돌릴 수 있습니다. " + BOARDS[board].note
     return (f"<details class='guide' id='ideas'{' open' if any(r['st'] == 'running' for r in ask) else ''}><summary>{head}</summary><p>{how}</p>"
             + "".join(map(_row, ask)) + (f"<details><summary>지난 결정 {len(done)}건</summary>{log_}</details>" if log_ else "") + f"<p class='note'>마지막 찾기: {e(said)}</p></details>" + JS.replace("'api/'", f"'{up}api/'"))
 

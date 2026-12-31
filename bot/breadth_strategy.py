@@ -1074,6 +1074,7 @@ def render_page(data: dict, now=None) -> str:
     import html as _h
 
     from bot.fred_boards import _BOARD_CSS, _NAV, _theme_head
+    from bot.ideas_data import box
     ts = (now or datetime.now(_KST)).strftime("%Y-%m-%d %H:%M KST")
     sections = _tabs(data)
     if sections:
@@ -1090,6 +1091,7 @@ def render_page(data: dict, now=None) -> str:
 <h1>🧭 <em>Breadth</em> 4구간 전략</h1>
 <div class="sub">시장 내부 확산도(Breadth = 섹터 ETF 중 MA120 상회 비율)로 구간을 나눠
 투자 대상과 비중을 정합니다 · 갱신 {_h.escape(ts)}</div>
+{box('etf')}
 <details class="guide"><summary>ℹ️ 이 보드 읽는 법</summary>
 <b>Breadth</b> — 섹터 ETF 중 120일 이평선 위에 있는 비율. 낮으면 소수만 버티는 장,
 높으면 전반적 참여.<br>

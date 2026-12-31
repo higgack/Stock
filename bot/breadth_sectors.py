@@ -41,15 +41,26 @@ EXTRA["HK"] = {f"HKB:{k}": k for k in HK}
 
 
 def sectors(market: str) -> dict[str, str]:
+    """{티커: 섹터} — 기본 표본에 화면의 '넣을까요?' 에서 넣고 뺀 것을 겹친다."""
     from bot import market_timing as mt
-    m = market.upper()
-    return dict(mt._BREADTH_SECTORS.get(m) or EXTRA.get(m) or {})
+    from bot.ideas import more
+    m, (adds, no) = market.upper(), more("etf")
+    base = mt._BREADTH_SECTORS.get(m) or EXTRA.get(m) or {}
+    return {t: n for t, n in {**base, **{d["tk"]: d["name"] for d in adds if d["land"] == m and base}}.items() if f"{m}:{t}" not in no}
+
+
+def hongkong() -> dict[str, str]:
+    """{섹터: '종목코드 …'} — 화면에서 넣은 회사까지."""
+    from bot.ideas import more
+    adds, _no = more("etf")
+    return {g: " ".join([cs, *(d["code"] for d in adds if d["land"] == "HK" and d["group"] == g)]) for g, cs in HK.items()}
 
 
 def source_label(market: str) -> str:
     from bot import market_timing as mt
     m = market.upper()
-    return mt._BREADTH_SOURCE_LABEL.get(m) or LABEL.get(m, "섹터 ETF")
+    s = mt._BREADTH_SOURCE_LABEL.get(m) or LABEL.get(m, "섹터 ETF")
+    return s.replace("KODEX", "국내") if m == "KR" and set(sectors(m)) - set(mt._BREADTH_SECTORS.get(m) or {}) else s          # 다른 운용사 것이 섞이면
 
 
 def taiwan(name: str, start: str) -> list[dict]:
@@ -144,7 +155,7 @@ def fetch(market: str, series, *, closes=_closes, tw=taiwan, jp=japan, exp: str 
         return (old["bench"], old["rows"], old["miss"]) if old else ([], {}, list(names.values()))
     # 같은 날 이미 받은 섹터는 두고 못 받은 것만 다시 묻는다(대만은 무료 한도에 걸릴 때가 있다)
     rows: dict[str, list] = {k: v for k, v in old["rows"].items() if v[-1]["date"] >= exp} if keep else {}
-    group = {k: [f"{c}.HK" for c in v.split()] for k, v in HK.items()} if market == "HK" else {}
+    group = {k: [f"{c}.HK" for c in v.split()] for k, v in hongkong().items()} if market == "HK" else {}
     if market == "JP":
         try:
             group = jp()

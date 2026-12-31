@@ -71,7 +71,7 @@ _ROWS_KEEP = 5
 # 사실상 그 지수의 크기이고, JP/HK/TW 는 그 시장에 검증된 지수 구성종목 원천이
 # 없어 시총/거래대금 상위로 자른 값이다(계획서 §3.2).
 _DEFAULT_CAP = {"KR": 400, "US": 600, "JP": 225, "HK": 225, "CN_A": 320,
-                "TW": 225, "EU": 400}
+                "TW": 225, "EU": 600}                # 유럽은 우리 목록 전부(화면에서 넣은 회사까지)
 
 
 def _now_kst() -> datetime:
@@ -766,7 +766,8 @@ def _universe(market: str) -> tuple[dict, dict]:
             # 시총이 아니라 **거래대금** 상위다 — 라벨이 그렇게 말해야 한다(#34).
             meta["label"] = "거래대금 상위 (TWSE/TPEx)"
         elif m == "EU":
-            from bot.eu_universe import BIG
+            from bot.eu_universe import BIG, refresh
+            refresh()
             tickers, names = list(BIG), {t: n for t, (n, _i) in BIG.items()}
             meta["label"] = "유럽 대형주"
         else:
@@ -792,6 +793,15 @@ def _universe(market: str) -> tuple[dict, dict]:
     meta["count"] = len(tickers)
     return ({t: {"name": names.get(t) or t, "mcap": None, "index": ""}
              for t in tickers}, meta)
+
+
+def left_note(uni: dict, scan: dict) -> str:
+    """세지 못한 종목의 이름 — 목록이 낡아 상장이 끝난 종목을 붙들고 있는지 눈으로 보이게."""
+    xs = scan.get("left") or []
+    if not xs:
+        return ""
+    names = [f"{(uni.get(t) or {}).get('name') or t}({t.partition('.')[0]})" for t in xs[:8]]
+    return f"세지 못한 종목 {len(xs)}곳(시세 없음·거래정지·상장 20거래일 미만): {', '.join(names)}{' …' if len(xs) > 8 else ''}"
 
 
 def universe_label(market: str, meta: dict, scanned=None) -> str:
@@ -898,6 +908,7 @@ def _download_closes(tickers: list, period: str) -> tuple[dict, dict]:
             continue
         out[tk] = s
     stats["kept"] = len(out)
+    stats["left"] = [t for t in tickers if t not in out]
     stats["ratio"] = (len(out) / len(tickers)) if tickers else 0.0
     return out, stats
 
@@ -1388,7 +1399,7 @@ def build_market(market: str, *, write: bool = True,
         "partial": partial, "scan": scan, "closed": closed,
         "expected": expected,
         "universe_label": universe_label(m, umeta, scanned=scan.get("kept")),
-        "universe_meta": umeta,
+        "universe_meta": umeta, "left_note": left_note(uni, scan),
     }
 
 
@@ -1882,6 +1893,8 @@ def _market_section(d: dict) -> str:
     sub = (f"기준일 {_h.escape(str(d.get('asof') or '—'))}"
            f"{' ' + badge if badge else ''}"
            f" · {_h.escape(d.get('universe_label') or '')}")
+    if d.get("left_note"):
+        sub += f"<br>{_h.escape(d['left_note'])}"
     lvl = LEVEL_LABEL.get(d.get("level") or "", "판정 불가")
     dirl = DIR_LABEL.get((d.get("trend") or {}).get("dir") or "", "판정 불가")
     rank = (f"{_n(d.get('pct_rank'), 0)}%" if d.get("pct_rank") is not None
@@ -2033,6 +2046,7 @@ def render_page(data: dict, now=None) -> str:
     import html as _h
 
     from bot.fred_boards import _BOARD_CSS, _CHARTJS_NAME, _NAV, _theme_head
+    from bot.ideas_data import box
     ts = (now or _now_kst()).strftime("%Y-%m-%d %H:%M KST")
     have = [m for m in MARKETS if data.get(m)]
     sections = _overview(data) + _tabs(data) if have else ""
@@ -2054,6 +2068,7 @@ def render_page(data: dict, now=None) -> str:
 <div class="sub">각 종목에 볼린저 밴드(20일, 2σ)를 씌워 <b>종가가 상단밴드 위에서
 마감한 종목 수</b>를 매 거래일 셉니다 · 갱신 {_h.escape(ts)} · 6시간 주기 재계산
 (값은 거래일당 한 번, 종가가 확정된 뒤 바뀝니다)</div>
+{box('eu')}
 <details class="guide"><summary>ℹ️ 이 보드 읽는 법</summary>
 <b>선행 지표가 아닙니다</b> — 상단 돌파 종목수는 <b>지금 시장의 에너지</b>를
 나타내는 지표입니다(원문 주의사항). 앞날을 맞히는 값이 아닙니다.<br>
@@ -2086,6 +2101,10 @@ def render_page(data: dict, now=None) -> str:
 <b>국면 이름</b> — 수준(행) × 추이(열)로 정해지는 <b>현재 상태의 이름</b>입니다
 (예측이 아닙니다). 약세에서 횡보·하락은 둘 다 "에너지 소진" 입니다.
 {_phase_table_html()}
+<b>종목 목록은 어떻게 최신으로 두나</b> — 한국(코스피200·코스닥150)·미국(S&amp;P 500)·중국(CSI 300)은 지수 구성종목을, 일본·홍콩은
+거래소 상장 목록과 시가총액을 한 주에 한 번 다시 받고, 대만은 그날 거래대금 순서로 고릅니다. 유럽만 우리가 정한 대형주 목록이라
+한 주에 한 번 전 종목과 견줘 위의 "넣을까요?" 에서 묻습니다. 상장이 끝났거나 거래가 멈춘 종목은 시세가 오지 않아 세지 않으며
+카드에 이름을 적습니다.<br>
 <b>세션</b> — 이 보드의 "세션"은 <b>그 시장의 거래일 하나</b>입니다(달력일이
 아닙니다). 주말·휴장일은 세지 않으므로 "5세션 전"은 대략 1주 전, "20세션 전"은
 대략 1개월 전입니다.<br>
