@@ -317,4 +317,4 @@ def test_the_quarter_before_is_shown_everywhere(tmp_path):
         g = _run(tmp_path, r, f"F.t='ind';F.vs='{vs}';draw()")["#tbl"]
         row = re.search(r'<tr class="pick" data-g="업종5">.*?</tr>', g)[0]
         c = [re.sub("<.*?>", "", x) for x in re.findall(r"<td>(.*?)</td>", row)]
-        assert first in g and c == ["업종5", "4", "+5.0%", "+31.3%", "+5.0%", "+31.3%", "흑자전환", "+75.0%", "100%", "100%", "+38.3%p", "+8.3%p", c[-1]], c
+        assert first in g and c == ["업종5", "4", "+5.0%", "+31.3%", "+5.0%", "+31.3%", "흑자전환", "+75.0%", "100%", "100%", "+38.3%p", "+8.3%p", "+4.2%", "+12.0%", "-3.0%"], c

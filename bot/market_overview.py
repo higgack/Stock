@@ -435,7 +435,7 @@ def _fetch_yf_batch() -> dict[str, dict]:
                 _rec = _nvc.get(_tk[3:])
                 if _rec and _rec.get("close") is not None:
                     result[_tk] = {"close": _rec["close"], "prev_close": _rec["prev"],
-                                   "change": _rec["change"], "pct": _rec["pct"]}
+                                   "change": _rec["change"], "pct": _rec["pct"], **({"src": _rec["src"]} if _rec.get("src") else {})}
         except Exception as exc:
             log.warning("market_overview: naver 원자재/운임 병합 실패: %s", exc)
     if _nvi_codes:
@@ -499,7 +499,7 @@ def _fetch_yf_batch() -> dict[str, dict]:
                 _rec = _nvf.get(_tk[4:])
                 if _rec and _rec.get("close") is not None:
                     result[_tk] = {"close": _rec["close"], "prev_close": _rec["prev"],
-                                   "change": _rec["change"], "pct": _rec["pct"]}
+                                   "change": _rec["change"], "pct": _rec["pct"], **({"src": _rec["src"]} if _rec.get("src") else {})}
         except Exception as exc:
             log.warning("market_overview: naver 선물 병합 실패: %s", exc)
         # 네이버 선물이 빈 코드는 야후 일봉으로 받친다(2026-12-21 4종 전부 '—').

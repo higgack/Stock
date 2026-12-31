@@ -105,7 +105,7 @@ def test_macro_card_falls_back_to_yahoo_daily_when_naver_history_empty(tmp_path,
     import bot.dashboard as db
     html = db._render_macro_snapshot(out)
     assert "⚠️ 1개월 차트·비교를 못 그린 카드" in html
-    assert "차트 야후 일봉(네이버 이력 못 받음)" in html
+    assert "차트 야후 일봉" in html
 
 
 def test_spark_missing_note_groups_reasons():

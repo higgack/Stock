@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import re
+import statistics
 import sqlite3
 import sys
 import time
@@ -48,6 +49,7 @@ YAHOO_RUN = 340                      # 한 번에 야후에 묻는 회사
 CASH_RUN = 600                       # 한 번에 SEC 에 현금흐름을 묻는 회사
 MKS = ("KR", "US", "CN", "JP", "TW", "HK", "EU")
 LAND = {"KR": "한국", "US": "미국", "CN": "중국", "JP": "일본", "TW": "대만", "HK": "홍콩", "EU": "유럽"}
+HOME = {"KR": "KRW", "US": "USD", "CN": "CNY", "JP": "JPY", "TW": "TWD", "HK": "HKD", "EU": "EUR"}      # 시가총액의 돈
 FLOW = ("rev", "op", "ni", "ocf", "ppe")
 STOCK = ("inv", "fin", "wip", "raw", "etc", "emp", "util")
 API = "https://opendart.fss.or.kr/api"
@@ -260,21 +262,24 @@ def signals(x: dict) -> list[str]:
     big = x["inv"][0] is not None and rev[0] and x["inv"][0] >= rev[0] * .1            # 재고가 매출의 1할도 안 되면 의미가 없다
     if fin is not None and big and rq is not None:
         if fin >= 15 and fin - rq >= 15:
-            out.append("pile")
+            iy = grow(x["inv"][0], x["inv"][2])                       # 1년 전과 견줘 재고가 매출보다 천천히 늘었으면 커지는 회사의 준비일 수 있다
+            out.append("pilen" if ry is not None and ry >= 15 and iy is not None and iy <= ry else "pile")
         elif fin <= -10 and rq >= 0:
             out.append("sold")
     raw = grow(*x["raw"][:2])
     if raw is not None and big and raw >= 20 and (x["raw"][0] or 0) >= (x["inv"][0] or 0) * .15:
-        out.append("raw")
+        t = [v for v in (ry, rq) if v is not None]
+        out.append("raw" if t and max(t) >= 5 and min(t) > -3 else "rawx" if t and max(t) <= -3 else "rawn")
     u = x["util"]
     if u[0] is not None and u[1] is not None and abs(u[0] - u[1]) >= 5:
         out.append("busy" if u[0] > u[1] else "idle")
     q, y = grow(*x["emp"][:2]), grow(x["emp"][0], x["emp"][2])
     if (x["emp"][0] or 0) >= 50:
+        g, better = y if y is not None else q, None if op[0] is None or op[2] is None else op[0] > op[2]
         if (q is not None and q >= 5) or (y is not None and y >= 10):
-            out.append("hire")
+            out.append("hiren" if ry is None or better is None else "hire" if ry >= g and better else "hirex" if ry < g and not better else "hiren")
         elif (q is not None and q <= -5) or (y is not None and y <= -10):
-            out.append("cut")
+            out.append("cutn" if ry is None or better is None else "lean" if ry >= 0 and better else "cut" if ry < 0 and not better else "cutn")
     return out
 
 
@@ -290,9 +295,10 @@ SIGNS = {
     "margin": ("이익률 개선", 1, "영업이익률이 1년 전보다 5%p 넘게 높고 직전 분기보다도 높다"),
     "cash": ("현금 흑자전환", 1, "잉여현금흐름이 1년 전 마이너스에서 플러스로"),
     "sold": ("재고 감소", 1, "매출은 줄지 않았는데 완제품 재고(따로 모르면 전체 재고)가 10% 넘게 줄었다"),
-    "raw": ("원재료 쌓는 중", 1, "원재료·부품 재고가 직전 분기보다 20% 넘게 늘었다. 생산을 늘릴 준비일 수 있다"),
+    "raw": ("원재료 쌓는 중", 1, "매출이 느는 가운데 원재료·부품 재고가 직전 분기보다 20% 넘게 늘었다. 생산을 늘릴 준비일 수 있다"),
     "busy": ("가동률 상승", 1, "직전 보고서보다 5%p 넘게 올랐다"),
-    "hire": ("직원 증가", 1, "직전 분기보다 5% 또는 1년 전보다 10% 넘게 늘었다"),
+    "hire": ("성장하며 채용", 1, "직원이 직전 분기보다 5% 또는 1년 전보다 10% 넘게 늘었고, 매출은 그보다 빨리, 영업이익도 함께 늘었다"),
+    "lean": ("적은 인원으로 더 벌기", 1, "직원은 직전 분기보다 5% 또는 1년 전보다 10% 넘게 줄었는데 매출은 줄지 않고 영업이익은 늘었다"),
     "new": ("새 사업", 1, "직전 보고서에 없던 신사업·신제품 문장이 있다"),
     "red": ("영업 적자전환", -1, "1년 전은 영업흑자, 이번은 적자"),
     "thin": ("이익률 악화", -1, "영업이익률이 1년 전보다 5%p 넘게 낮고 직전 분기보다도 낮다"),
@@ -301,7 +307,13 @@ SIGNS = {
     "paper": ("현금이 안 들어옴", -1, "순이익은 났는데 영업에서 현금이 빠져나갔고, 1년 전에는 그렇지 않았다. 외상값이나 재고가 늘었을 수 있다"),
     "pile": ("재고 쌓임", -1, "완제품 재고(따로 모르면 전체 재고)가 매출보다 15%p 넘게 빨리 늘었다"),
     "idle": ("가동률 하락", -1, "직전 보고서보다 5%p 넘게 내렸다"),
-    "cut": ("직원 감소", -1, "직전 분기보다 5% 또는 1년 전보다 10% 넘게 줄었다"),
+    "cut": ("실적과 함께 감원", -1, "직원이 직전 분기보다 5% 또는 1년 전보다 10% 넘게 줄었고 매출과 영업이익도 줄었다"),
+    "hirex": ("사람만 늘어남", -1, "직원이 5~10% 넘게 늘었는데 매출은 그만큼 늘지 않았고 영업이익은 줄었다"),
+    "rawx": ("원재료만 쌓임", -1, "매출이 줄고 있는데 원재료·부품 재고가 직전 분기보다 20% 넘게 늘었다"),
+    "pilen": ("재고 늘림(성장 중)", 0, "완제품이 직전 분기보다 크게 늘었지만, 1년으로 보면 매출이 재고보다 빨리 늘었다. 팔 준비인지 안 팔린 것인지 다음 분기를 봐야 한다"),
+    "rawn": ("원재료 늘림", 0, "원재료·부품 재고가 20% 넘게 늘었는데 매출은 거의 그대로다. 생산 준비인지 남은 것인지 이것만으로는 모른다"),
+    "hiren": ("직원 증가", 0, "직원이 크게 늘었지만 매출이나 이익 가운데 하나만 따라왔다. 앞날을 위한 투자일 수도 비용일 수도 있다"),
+    "cutn": ("직원 감소", 0, "직원이 크게 줄었지만 매출과 이익이 엇갈린다. 효율이 좋아진 것인지 사업이 준 것인지 함께 봐야 한다"),
 }
 
 
@@ -350,7 +362,8 @@ def say(x: dict, sig: list[str]) -> str:
         ("raw", "원재료를 늘려 생산을 늘릴 준비를 하는 것일 수 있습니다"),
         ("busy", "" if "sold" in s else "가동률이 올랐습니다"), ("idle", "가동률이 떨어졌습니다"),
         ("high", ("매출과 영업이익이" if all(x.get("high") or [0]) else "매출이" if (x.get("high") or [0])[0] else "영업이익이") + " 우리가 가진 기간에서 가장 큽니다"),
-        ("hire", "사람을 늘리고 있습니다"), ("cut", "직원이 줄었습니다"),
+        ("hirex", "사람은 늘었는데 매출과 이익이 따라오지 못했습니다"), ("lean", "더 적은 인원으로 더 벌었습니다"), ("hire", "매출과 이익이 느는 가운데 사람을 늘리고 있습니다"), ("cut", "매출과 이익이 주는 가운데 직원도 줄었습니다"),
+        ("rawx", "매출은 주는데 원재료가 쌓였습니다"), ("pilen", "완제품이 크게 늘었는데 매출도 빨리 늘고 있어 다음 분기 판매를 볼 만합니다"),
     ]
     return ". ".join(out + [t for k, t in more if k in s and t][:2]) + "." if out or s & {k for k, _ in more} else ""
 
@@ -923,6 +936,44 @@ def sync_kr(con, *, dart: Dart | None = None, day=krx_day, now: datetime | None 
     return f"{n:,}곳 읽음 · 실패 {bad} · DART {dart.n:,}번" + (f" · {why}" if why else "")
 
 
+def fill_kr(con, *, dart: Dart | None = None, corp=None, now: datetime | None = None) -> str:
+    """지난 2년의 매출·영업이익·순이익. 한 번에 백 곳씩 물어 분기마다 스물댓 번이면 끝난다. 이미 있는 값은 그대로 두고 빈 곳만 채운다."""
+    if dart is None:
+        from bot.env_keys import env_key
+        if not (key := env_key("DART_API_KEY")):
+            return "DART 키가 없습니다"
+        dart = Dart(key, cap=400)
+    if corp is None:
+        from bot.dart_client import get_dart
+        corp = get_dart().stock_code_to_corp_code
+    now = now or datetime.now(KST)
+    codes = [r[0] for r in con.execute("SELECT tk FROM co WHERE mk='KR' ORDER BY cap DESC")]
+    last, n, why = back(qend(*yq((now.date() - timedelta(days=50)).isoformat())), 1), 0, ""
+    try:
+        for i in range(7):
+            y, q = yq(back(last, i))
+            done = set(json.loads(meta(con, f"krm:{y}Q{q}") or "[]"))
+            todo = [c for c in codes if c not in done]
+            if not todo:
+                continue
+            ids = {k: c for c in todo if (k := corp(c))}
+            ks = list(ids)
+            for a in range(0, len(ks), 100):
+                got: dict[str, dict[str, list]] = defaultdict(lambda: defaultdict(list))
+                for x in dart.js("fnlttMultiAcnt.json", corp_code=",".join(ks[a:a + 100]), bsns_year=y, reprt_code=CODE[q]).get("list") or []:
+                    if c := ids.get(str(x.get("corp_code"))):
+                        got[c][str(x.get("fs_div"))].append(x)
+                for c, d in got.items():
+                    con.executemany("INSERT OR IGNORE INTO val VALUES(?,?,?,?,?)", [(f"KR:{c}", k, s, e, v) for (k, s, e), v in fin_vals(d.get("CFS") or d.get("OFS") or [], y, q).items() if k in ("rev", "op", "ni")])
+                n += len(got)
+                done.update(ids[k] for k in ks[a:a + 100])
+                meta(con, f"krm:{y}Q{q}", json.dumps(sorted(done)))
+            meta(con, f"krm:{y}Q{q}", json.dumps(sorted(done | set(todo))))
+    except Stop as exc:
+        why = f" · {exc}"
+    return f"{n:,}건 채움 · DART {dart.n:,}번{why}"
+
+
 # ── 한국: 방금 올라온 보고서 ───────────────────────────────────────────
 def _new(con, dart: Dart, today: date) -> int:
     """오늘 목록에서 처음 보는 접수를 줄에 세운다(정정도 새 접수다). 보통 한 번 묻는다."""
@@ -1190,7 +1241,10 @@ def universe(mk: str) -> dict[str, tuple[str, str, float | None, str]]:
     return out
 
 
-FLOOR = {"US": 3e8, "CN": 5e9, "JP": 1e11, "TW": 1e10}              # 이보다 작은 회사는 싣지 않는다(그 나라 돈)
+FLOOR = {"US": 0, "CN": 5e9, "JP": 1e11, "TW": 1e10}              # 이보다 작은 회사는 싣지 않는다(그 나라 돈)
+
+
+_SHELL = re.compile(r"\bAcquisitions? (Corp|Co\b|Inc|Ltd|Limited|Holdings|Company|Group)|\bBlank Check", re.I)      # 합병 상대를 찾는 빈 회사(스팩)
 
 
 def _us_rows() -> tuple[list[dict], str]:
@@ -1246,7 +1300,7 @@ def sync_us(con, *, now: datetime | None = None, get=_sec, uni=None, cik=None, o
             who.setdefault(int(cik[t]), t)
     lastq = yq((now.date() - timedelta(days=20)).isoformat())
     qs = [back(qend(*lastq), i) for i in range(11)]             # 이번 달력 분기부터 — 11월에 분기를 닫는 회사(코스트코·마이크론)는 벌써 냈다
-    full = (meta(con, "us_from") or "9") > qs[-1]              # 처음이거나 더 옛 분기가 필요해졌으면 전부
+    full = (meta(con, "us_from") or "9") > qs[-1] or meta(con, "us_uni") != "all"              # 처음이거나 더 옛 분기가 필요해졌으면 전부
     got: dict[tuple[str, str, str, str], float] = {}
     filed: dict[str, tuple[str, str]] = {}
     acc: dict[str, dict[str, str]] = defaultdict(dict)
@@ -1286,6 +1340,7 @@ def sync_us(con, *, now: datetime | None = None, get=_sec, uni=None, cik=None, o
                         cid, "US", t, nm, ind, "", cap, d, a["e"], "", f"https://www.sec.gov/Archives/edgar/data/{a['cik']}/{a['accn'].replace('-', '')}/", "USD", now.isoformat(timespec="minutes"), "", 0))
     if not cut:
         meta(con, "us_from", qs[-1])
+        meta(con, "us_uni", "all")                                   # 2026-12-31 작은 회사까지 넓혔다 — 새로 든 회사의 옛 분기를 한 번 받는다
     con.commit()
     if cut:
         return f"{cut} · {len(acc):,}곳 · 새 분기 {new:,}곳"
@@ -1482,7 +1537,7 @@ def sync_yahoo(con, *, now: datetime | None = None, get=_yahoo, unis=None, pause
             u = {t: x for t, x in (u or {}).items() if t not in ok_ and (meta(con, f"yus:{t}") or "0") < (now - timedelta(days=5)).isoformat()}
         must = of(mk)
         con.executemany("UPDATE co SET cap=?, cap_d=? WHERE id=? AND cap IS NULL", [(x[2], x[3], f"{mk}:{t}") for t, x in (u or {}).items() if x[2]])      # 숫자를 먼저 받고 시가총액이 나중에 온 회사
-        big = sorted(((t, x) for t, x in (u or {}).items() if x[2] is None or x[2] >= FLOOR.get(mk, 0)), key=lambda x: -(x[1][2] or 0))
+        big = sorted(((t, x) for t, x in (u or {}).items() if x[2] is None or x[2] >= (3e8 if mk == "US" else FLOOR.get(mk, 0))), key=lambda x: -(x[1][2] or 0))
         big = [b for i, b in enumerate(big) if i < TOP[mk] or b[0] in must]      # 지수에 드는 회사는 순위와 상관없이
         for i, (t, x) in enumerate(big):
             r = con.execute("SELECT e, at, why, url LIKE '%sec.gov%' FROM co WHERE id=?", (f"{mk}:{t}",)).fetchone()
@@ -1524,7 +1579,7 @@ def sync_yahoo(con, *, now: datetime | None = None, get=_yahoo, unis=None, pause
 
 
 # ── 화면이 읽는 자료 ────────────────────────────────────────────────────
-KEYS = ("tk", "name", "seg", "ind", "cap", "capd", "e", "filed", "url", "cur", "n", "es", "rev", "op", "ni", "fcf", "inv", "fin", "wip", "raw", "etc", "emp", "util", "sig", "new", "top", "why", "ocf", "was", "high", "say", "th", "org", "idx")
+KEYS = ("tk", "name", "seg", "ind", "cap", "capd", "e", "filed", "url", "cur", "n", "es", "rev", "op", "ni", "fcf", "inv", "fin", "wip", "raw", "etc", "emp", "util", "sig", "new", "top", "why", "ocf", "was", "high", "say", "th", "org", "idx", "p", "mat", "per")
 
 
 def _slim(v):
@@ -1604,7 +1659,9 @@ def rows(con, mk: str) -> list[dict]:
     ind, kor = _ko(mk), _names(con, mk)
     hk = _hk_ind() if mk == "HK" else {}
     fresh = caps(mk)
-    from bot import index_members
+    from bot import index_members, quarter_price
+    px = quarter_price.paths(con, mk)
+    pr = quarter_price.recent(con, mk, px)
     idx, ex = index_members.of(mk), _us_ex() if mk == "US" else {}
     out = []
     for i, tk, name, d, seg, cap, capd, e, filed, url, cur, why in con.execute("SELECT id, tk, name, ind, seg, cap, cap_d, e, filed, url, cur, why FROM co WHERE mk=? ORDER BY cap DESC", (mk,)):
@@ -1613,6 +1670,8 @@ def rows(con, mk: str) -> list[dict]:
         d = d or hk.get(tk, "")
         cap, capd = fresh.get(tk) or (cap, capd)
         x = row(vals[i], e)
+        if mk == "US" and x["rev"][0] is None and _SHELL.search(name):
+            continue
         if all(x[k][0] is None for k in ("rev", "op", "ni")) and not news.get(f"{i}|{e}") and mk != "KR":
             continue
         ns = news.get(f"{i}|{e}") or []
@@ -1621,8 +1680,13 @@ def rows(con, mk: str) -> list[dict]:
         if any(t[0] in ("신사업", "신제품·개발") for t in ns):
             sig.append("new")
         x.update(tk=tk, name=kor.get(tk) or name, seg=seg or index_members.exchange(mk, tk, ex.get(tk, "")), idx=idx.get(tk, []), ind=ind.get(d, d), cap=cap, capd=capd, e=e, filed=filed, url=url, cur=cur, why=why or "", sig=sig, new=len(ns), top=list(ns[0][::2]) if ns else [], say=say(x, sig), th=themes(ns), org=name if kor.get(tk, name) != name else "")
-        out.append({k: _slim(x.get(k)) for k in KEYS})
-    return sorted(out, key=lambda x: -(x["cap"] or 0))
+        x["p"], x["mat"] = pr.get(tk) or [None] * 5, quarter_price.match(vals[i], e, px.get(tk) or {})
+        x["per"] = quarter_price.price_tag(vals[i], e, cap, x["p"][0]) if (cur or "") == HOME[mk] else None
+        out.append(x)
+    mid = [statistics.median(v) if len(v := [x["p"][j] for x in out if x["p"][j] is not None]) >= 20 else None for j in range(5)]
+    for x in out:
+        x["say"] = " ".join(s for s in (x["say"], quarter_price.talk(x, mid)) if s)
+    return sorted(({k: _slim(x.get(k)) for k in KEYS} for x in out), key=lambda x: -(x["cap"] or 0))
 
 
 def _ko(mk: str) -> dict[str, str]:
@@ -1658,13 +1722,14 @@ def out_path(mk: str) -> Path:
 
 def build(con, mks=MKS) -> dict[str, int]:
     """나라마다 한 파일 — 화면이 요청할 때 다시 계산하지 않게 미리 구워 둔다."""
+    from bot.quarter_price import scores
     n = {}
     for mk in mks:
         d = cap_day(mk)
         rs = rows(con, mk)
         p = out_path(mk)
         tmp = p.with_name(p.name + f".{os.getpid()}")
-        tmp.write_text(json.dumps({"k": KEYS, "r": [[x[k] for k in KEYS] for x in rs]}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        tmp.write_text(json.dumps({"k": KEYS, "r": [[x[k] for k in KEYS] for x in rs], "f": scores(mk)}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         os.replace(tmp, p)
         meta(con, f"cap:{mk}", d)
         n[mk] = len(rs)
@@ -1693,7 +1758,8 @@ def api(q: dict) -> dict:
         e = r[0]
         seen = con.execute("SELECT n FROM seen WHERE id=? AND e=?", (cid, e)).fetchone()
         old = dict(con.execute("SELECT name, v FROM rate WHERE id=? AND e=?", (cid, back(e, 1)))) if cid[:2] == "KR" else {}
-        return {"ok": True, "news": con.execute("SELECT tag, sec, t FROM news WHERE id=? AND e=? ORDER BY n", (cid, e)).fetchall(), "seen": seen[0] if seen else None,
+        from bot.quarter_price import chart
+        return {"ok": True, **chart(con, cid, e), "news": con.execute("SELECT tag, sec, t FROM news WHERE id=? AND e=? ORDER BY n", (cid, e)).fetchall(), "seen": seen[0] if seen else None,
                 "rate": [[n, v, old.get(n)] for n, v in con.execute("SELECT name, v FROM rate WHERE id=? AND e=?", (cid, e))]}
 
 
@@ -1714,6 +1780,11 @@ def sync(now: datetime | None = None, out=print, only: tuple = ()) -> int:
             pull(now=now)
         except Exception:                                            # noqa: BLE001 — 지수 이름 때문에 보고서를 못 읽으면 안 된다
             log.exception("quarter_report: 지수 구성종목을 못 받았습니다")
+        from bot import quarter_price
+        try:
+            out("주가 등락: " + quarter_price.pull_perf(con, now=now))
+        except Exception:                                            # noqa: BLE001 — 주가를 못 받아도 실적은 싣는다
+            log.exception("quarter_report: 주가 등락을 못 받았습니다")
         for name, fn, mks in (("미국", sync_us, ("US",)), ("중국", sync_cn, ("CN",)), ("한국", sync_kr, ("KR",)), ("일본·대만·홍콩·유럽", sync_yahoo, ("JP", "TW", "HK", "EU", "US"))):
             if only and name not in only:
                 continue
@@ -1725,6 +1796,13 @@ def sync(now: datetime | None = None, out=print, only: tuple = ()) -> int:
             con.commit()
             meta(con, f"run:{name}", f"{datetime.now(KST).isoformat(timespec='minutes')}|{s}")
             out(f"{name}: {s} → 화면 " + " · ".join(f"{LAND[k]} {n:,}곳" for k, n in build(con, mks).items()))
+        if not only:
+            try:
+                out("한국 지난 분기: " + fill_kr(con, now=now))
+            except Exception:                                        # noqa: BLE001
+                log.exception("quarter_report: 한국 지난 분기를 못 채웠습니다")
+            quarter_price.sync(con, now=now, out=out)
+            build(con)
         meta(con, "at", datetime.now(KST).isoformat(timespec="minutes"))
     from bot.quarter_report_page import regenerate
     regenerate()

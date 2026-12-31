@@ -78,6 +78,8 @@ def fetch_commodities() -> dict:
             if sc and rec:
                 out.setdefault(sc, rec)    # 중복 symbolCode 첫 값
     if out:
+        from bot.cme_quotes import patch    # 네이버가 갱신을 멈춘 CME 상품(금·WTI·구리…)
+        patch(out)
         _cache_write(_CACHE, out)
     else:                                  # 전 카테고리 실패 → 스테일 캐시
         return _cached(_CACHE, ttl=86400) or {}
@@ -813,7 +815,7 @@ def fetch_world_futures(codes: tuple) -> dict:
         raw = r.json() if r.status_code == 200 else {}
     except Exception as exc:
         log.warning("naver worldfutures fetch error: %s", exc)
-        return _cached(_FUT_CACHE, ttl=86400) or {}
+        raw = {}
     datas = raw.get("datas") if isinstance(raw, dict) else raw
     for it in datas if isinstance(datas, list) else []:
         rc = str(it.get("reutersCode") or "").strip()
@@ -827,6 +829,8 @@ def fetch_world_futures(codes: tuple) -> dict:
         pct = (sign * abs(chg) / prev * 100.0) if (chg is not None and prev) else 0.0
         out[rc] = {"close": close, "prev": prev,
                    "change": (sign * abs(chg)) if chg is not None else 0.0, "pct": pct}
+    from bot.cme_quotes import patch
+    patch(out, codes)                      # 네이버는 2026-12 중순부터 CME 지수선물을 주지 않는다
     if out:
         _cache_write(_FUT_CACHE, out)
     else:
