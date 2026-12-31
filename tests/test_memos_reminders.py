@@ -36,11 +36,13 @@ def test_memo_invalid_and_truncate():
         assert big["ok"] and len(m.get("blog", "b1")) <= M._MAX_TEXT
 
 
-def test_reminder_set_due_sent_confirm():
+def test_reminder_set_due_sent_confirm(monkeypatch):
     from datetime import datetime, timezone, timedelta
     KST = timezone(timedelta(hours=9))
     with tempfile.TemporaryDirectory() as d:
         r = _fresh_rem(d)
+        # 지정일의 연도는 **지정한 날** 기준으로 정해진다(2027-01-01) — 시계를 그때로 둔다
+        monkeypatch.setattr(r, "_now_kst", lambda: datetime(2026, 6, 25, 9, 0, tzinfo=KST))
         # 지정 날짜+시각 (MM.DD.HH:MM, KST) — 6/26 09:30
         assert r.set_reminder("blog", "b1", "06.26.09:30", True, memo="m", card="c")["active"]
         assert r.set_reminder("blog", "b1", "6.26.9:30", True)["time"] == "06.26.09:30"  # 0패딩 정규화

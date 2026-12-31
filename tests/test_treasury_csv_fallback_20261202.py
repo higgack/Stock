@@ -143,6 +143,11 @@ def test_real_archive_csv_parses_to_fred_matching_values():
 
 def test_real_shape_pulls_one_day_ahead_of_fred(monkeypatch):
     """화면 경로 판정: FRED 11-30 → 재무부 12-01 로 당긴다(ok)."""
+    class _D(ty.date):                                        # 조회 달은 '오늘' 에서 정해진다 — 자료의 날에 묶는다
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 2)
+    monkeypatch.setattr(ty, "date", _D)
     _stub(monkeypatch, 404, by_tag={
         "current-month": (200, _REAL.split("11/30")[0]),
         "par-yield-curve-rates-2026.csv": (200, _REAL)})

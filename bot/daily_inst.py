@@ -50,6 +50,8 @@ import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from bot.year_fold import YEAR_FOLD
+
 log = logging.getLogger("bot.daily_inst")
 
 _KST = timezone(timedelta(hours=9))
@@ -1416,7 +1418,7 @@ KRX 가 정확히 언제 집계를 끝내는지는 재지 않았으므로, <b>�
 {body}
 <div class="footer">Daily 기관매수 — KRX 수급 관찰(교육·정보), 투자 권유 아님 · NOAH</div>
 </div>
-<script>{_DI_JS}</script>
+<script>{_DI_JS}</script>{YEAR_FOLD}
 </body></html>"""
 
 

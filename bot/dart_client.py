@@ -56,6 +56,20 @@ _SHARE_TOT_PROBE_N = 4
 # 이력 조회 예산 — 리터럴로 못박는다(자기 상수로 자기를 검증하면 상한을
 # 올리는 뮤테이션이 통과한다, #66).
 _SHARE_TOT_SERIES_N = 8
+# 보고서 → 그 보고서가 덮는 마지막 분기의 첫 달(12월 결산 기준).
+_REPORT_LAST_Q_START = {"11013": 1, "11012": 4, "11014": 7, "11011": 10}
+
+
+def _report_started(year: int, reprt_code: str, today: date) -> bool:
+    """그 보고서의 마지막 분기가 시작은 했나 — 아니면 공시가 있을 수 없다."""
+    return (year, _REPORT_LAST_Q_START[reprt_code]) <= (today.year, today.month)
+
+
+def annual_pending(today: date) -> bool:
+    """작년 사업보고서가 아직 안 나온 회사가 있는 철인가(1~4월 — 12월 결산 마감 3월 말 + 늦은 제출).
+
+    이 동안엔 '직전 사업연도' 를 물으면 '없음' 이 정답이라, 화면은 그 앞 해로 물러서야 한다."""
+    return today.month <= 4
 
 
 def _share_int(v) -> Optional[int]:
@@ -1607,9 +1621,13 @@ class DartClient:
         today = date.today()
         # 최신 → 과거. 분기보고서까지 훑어야 자사주 취득이 반영된다.
         plan: list = []
+        # 아직 **시작도 안 한 분기**의 보고서는 예산에서 뺀다 — 1월엔 올해 것 넷이
+        # 예산(4)을 다 써서 작년 보고서에 닿지 못했다(BPS 분모가 빈다 · 2027-01-01).
+        # 작년 3분기가 사업보고서보다 앞: 사업보고서는 3월에야 나온다.
         for yr in (today.year, today.year - 1):
             for rc in ("11014", "11012", "11013", "11011"):
-                plan.append((str(yr), rc))
+                if _report_started(yr, rc, today):
+                    plan.append((str(yr), rc))
         for bsns_year, reprt_code in plan[:_SHARE_TOT_PROBE_N]:
             rows = self._fetch_share_totals(corp_code, bsns_year, reprt_code)
             if not rows:
@@ -1639,13 +1657,15 @@ class DartClient:
             return []
         out: list = []
         tried = 0
-        for yr in (date.today().year, date.today().year - 1,
-                   date.today().year - 2):
+        today = date.today()
+        for yr in (today.year, today.year - 1, today.year - 2):
             # 한 해 안에서 **최신 → 과거**(사업보고서 → 3Q → 반기 → 1Q)
             for rc, mm in (("11011", "12"), ("11014", "09"),
                            ("11012", "06"), ("11013", "03")):
                 if len(out) >= n or tried >= _SHARE_TOT_SERIES_N:
                     return out
+                if not _report_started(yr, rc, today):
+                    continue                   # 예산을 없는 보고서에 쓰지 않는다
                 tried += 1
                 got = _pick_share_totals(
                     self._fetch_share_totals(corp_code, str(yr), rc))

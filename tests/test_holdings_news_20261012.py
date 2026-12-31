@@ -2042,6 +2042,7 @@ def test_retry_promise_is_rendered_only_where_it_can_be_kept(hn):
 def test_kr_stock_with_a_dart_name_also_searches_its_own_name(hn, monkeypatch):
     """M2 — DART 한글명이 음역('케이티')인 회사는 기사가 영문('KT')으로 쓴다. 같은 원천으로 두 이름 다 묻고,
     링크로 중복을 빼고, 최근 순으로."""
+    monkeypatch.setattr("bot.naver_news_client.by_date", lambda now=None: True)      # 2027-01-25 전의 길
     a = _it("케이티 a", "2026-10-12T05:00:00+09:00", link="https://n/a")
     b = _it("KT b", "2026-10-12T03:00:00+09:00", link="https://n/b")
     c = _it("KT c", "2026-10-12T06:00:00+09:00", link="https://n/c")

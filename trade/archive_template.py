@@ -59,6 +59,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
+from bot.year_fold import YEAR_FOLD
 from trade.archive_assets import ARCHIVE_CSS as _RAW_CSS, ARCHIVE_JS as _RAW_JS
 
 # The handoff assets bundle a full <!DOCTYPE>…</head><body> preamble (and a
@@ -460,6 +461,7 @@ def render_archive_page(
 
     parts.append('</div>\n')  # close .wrap
     parts.append(ARCHIVE_JS)
+    parts.append(YEAR_FOLD)
     if delete_api:
         # 🗑️ 삭제 — trade 프록시는 GET 만 포워드(POST 미지원)라 GET 으로(다른 trade
         # API 동일). 인증·토큰 뒤라 안전. 성공 시 카드 DOM 제거.

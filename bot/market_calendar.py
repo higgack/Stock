@@ -44,8 +44,8 @@ def _calendar(market: str):
     if code in _CAL_CACHE:
         return _CAL_CACHE[code]
     try:
-        import exchange_calendars as xcals
-        cal = xcals.get_calendar(code)
+        from bot.xcal_extra import get_calendar
+        cal = get_calendar(code)
         _CAL_CACHE[code] = cal
         return cal
     except Exception as exc:

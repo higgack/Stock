@@ -52,6 +52,7 @@ from bot import naver_diag as _naver_diag                   # noqa: E402
 from bot import usage_tracker as _ut                        # noqa: E402
 from bot.krx_code import is_krx_code  # KRX 단축코드 단일 판정(영문 혼합 0015G0 포함)
 from bot.page_health import static_region as _ph_static  # 고정 구역 표식(화면 감사가 건너뜀)
+from bot.year_fold import YEAR_FOLD as _YEAR_FOLD  # 월 묶음을 연도로 한 번 더 접는다
 from bot.update_key import publish as _publish_page  # 페이지 쓰기 + 업데이트 배너의 내용 열쇠
 from bot.update_key import write_text_if_changed as _write_text_if_changed  # noqa: F401 — 다른 보드가 가져다 쓴다
 _KRW_PER_USD = _ut.KRW_PER_USD
@@ -12837,7 +12838,7 @@ html.imp-only .df-month-body,html.imp-only .df-date-body,html.memo-only .df-mont
   });
 })();
 </script>
-"""
+""" + _YEAR_FOLD
 
 
 def _imp_cfg(surface: str, card_sel: str = "", head_sel: str = "",
