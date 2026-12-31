@@ -1568,6 +1568,7 @@ docstring 참조). ⚠️ `ChatVertexAI` 는 langchain-google-vertexai 3.2 에�
 ## 📦 yfinance 1.9.0 하한 (2026-12-31)
 - 야후가 재무 항목을 새 코드로 옮기며 총매출·EPS·주식 수의 옛 이름에 값을 싣지 않는다(yfinance PR #3086·#3102). 1.9.0 미만은 그 줄만 조용히 빈다 — 미국 종목도 같다.
 - 올리는 법: `cd ~/stock && .venv/bin/pip install -U 'yfinance>=1.9.0'` 뒤 `stock-bot`·`stock-bot-dashboard` 재시작. 매일 점검(`new_boards_audit` v6)이 판을 본다.
+- 실측(12-31): 서버는 1.3.0 이었고 올린 뒤 도요타·도쿄일렉트론·SAP 매출이 왔다. 요약 자료(`.info`)는 429·401 로 막힐 수 있어 통화는 `abroad_quarters.money` 가 숫자에 실린 값으로 채운다. LVMH 는 분기 표가 비어 있다 — `python -m bot.abroad_quarters --raw MC.PA` 로 야후가 주는 이름·기간을 본다.
 - 분기보고서: 새 분기의 매출이 비어 있으면 닷새 뒤 다시 묻는다(전에는 다음 분기까지 묻지 않았다).
 
 ## 🧪 실험실 — 3D 모형 (2026-12-26)

@@ -338,14 +338,18 @@ def pull(tk: str) -> tuple[str, list[tuple[str, float]]]:
         return rs[-1][5], [(r[0], float(r[2])) for r in rs]
     import yfinance as yf
 
-    from bot.abroad_quarters import loud
+    from bot.abroad_quarters import loud, money
     t = yf.Ticker(tk)
     with loud():
         df = t.quarterly_income_stmt
     if df is None or df.empty or "Total Revenue" not in df.index:
         raise LookupError("야후에 분기 매출이 없습니다")
     rs = [(d.date().isoformat(), float(v)) for d, v in df.loc["Total Revenue"].items() if v == v]
-    return str((t.info or {}).get("financialCurrency") or ""), rs
+    try:
+        info = t.info or {}
+    except Exception:                                            # noqa: BLE001 — 요약이 막혀도 매출은 받았다
+        info = {}
+    return money(t, info), rs
 
 
 def periods(rs: list[tuple[str, float]]) -> list[tuple[str, str, float, float | None]]:

@@ -1379,7 +1379,7 @@ TOP = {"JP": 450, "TW": 300, "HK": 230, "EU": 600}
 def _yahoo(tk: str) -> tuple[dict, str]:
     import yfinance as yf
 
-    from bot.abroad_quarters import loud
+    from bot.abroad_quarters import loud, money
     from bot.finviz_client import is_rate_limit_error
     t, d = yf.Ticker(tk), {"c": None, "b": None}
     with loud():                                                     # 요청 제한이 빈 표로 오면 멀쩡한 회사가 한 달 동안 '자료 없음' 이 된다
@@ -1391,10 +1391,10 @@ def _yahoo(tk: str) -> tuple[dict, str]:
                 if is_rate_limit_error(exc):
                     raise
     try:
-        cur = str((t.info or {}).get("financialCurrency") or "")
-    except Exception:                                                # noqa: BLE001 — 통화 이름을 못 받아도 비율은 맞다
-        cur = ""
-    return d, cur
+        info = t.info or {}
+    except Exception:                                                # noqa: BLE001 — 요약이 막히면 숫자에 실린 통화를 쓴다
+        info = {}
+    return d, money(t, info)
 
 
 def of_yahoo(d: dict) -> dict[tuple[str, str, str], float]:
@@ -1460,7 +1460,7 @@ def sync_yahoo(con, *, now: datetime | None = None, get=_yahoo, unis=None, pause
         ok += bool(e)
         con.executemany("INSERT OR REPLACE INTO val VALUES(?,?,?,?,?)", [(cid, k, s, x, v) for (k, s, x), v in vals.items()])
         con.execute("INSERT INTO co VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, ind=excluded.ind, cap=excluded.cap, cap_d=excluded.cap_d, e=MAX(co.e, excluded.e), "
-                    "cur=excluded.cur, at=excluded.at, why=excluded.why", (cid, mk, t, nm, ind, "", mc, d, e, "", f"https://finance.yahoo.com/quote/{t}/financials", cur, now.isoformat(timespec="minutes"), err, 0))
+                    "cur=COALESCE(NULLIF(excluded.cur, ''), co.cur), at=excluded.at, why=excluded.why", (cid, mk, t, nm, ind, "", mc, d, e, "", f"https://finance.yahoo.com/quote/{t}/financials", cur, now.isoformat(timespec="minutes"), err, 0))
         con.commit()
     left = max(len(todo) - ok - bad, 0)
     return f"{ok:,}곳 받음 · 실패 {bad}" + (f" · {why}" if why else f" · 남은 {left:,}곳" if left else "")

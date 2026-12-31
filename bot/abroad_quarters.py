@@ -10,6 +10,7 @@
     틀어진다(샌즈차이나 상반기 실측: 보고 통화 +11.1%, 지표 표 +5.7%).
 
   cd ~/stock && .venv/bin/python -m bot.abroad_quarters 0700.HK 600519.SS 7203.T MC.PA     # 읽기 전용
+  cd ~/stock && .venv/bin/python -m bot.abroad_quarters --raw MC.PA                        # 야후가 주는 원자료
 """
 from __future__ import annotations
 
@@ -62,6 +63,40 @@ def _em(report: str, where: str, columns: str, n: int) -> list[dict]:
     return ((r.json() or {}).get("result") or {}).get("data") or []
 
 
+def _series(t, types) -> list[dict]:
+    """야후 재무 시계열 원자료 — 로그인 값(crumb) 없이도 답한다."""
+    import time
+    r = t._data.get(url=f"https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/{t.ticker}",
+                    params={"symbol": t.ticker, "type": ",".join(types), "period1": 1483142400, "period2": int(time.time()) + 86400})
+    return ((r.json() or {}).get("timeseries") or {}).get("result") or []
+
+
+def _cells(rs: list[dict]) -> dict[str, list[dict]]:
+    return {k: [x for x in v if x] for r in rs for k, v in r.items() if k not in ("meta", "timestamp") and isinstance(v, list)}
+
+
+def money(t, info: dict | None = None) -> str:
+    """보고 통화 — 야후 요약 칸, 막혀서 비면 숫자마다 실려 오는 통화(2026-12-31 실측: 요약은 429·401 인데 숫자는 왔다)."""
+    if c := str((info or {}).get("financialCurrency") or ""):
+        return c
+    try:
+        xs = [x for v in _cells(_series(t, ("quarterlyNetIncome", "quarterlyPretaxIncome", "annualNetIncome", "annualPretaxIncome"))).values() for x in v if x.get("currencyCode")]
+        return str(max(xs, key=lambda x: str(x.get("asOfDate")))["currencyCode"]) if xs else ""
+    except Exception as exc:                                     # noqa: BLE001 — 통화 이름을 못 받아도 숫자와 비율은 맞다
+        log.info("abroad_quarters: %s 통화를 못 받음(%s)", t.ticker, type(exc).__name__)
+        return ""
+
+
+def raw(tk: str, out=print) -> None:
+    """야후가 이 회사에 주는 매출·순이익 — 어떤 이름과 기간으로 오는지(읽기 전용)."""
+    import yfinance as yf
+    names = [p + x for x in ("TotalRevenue", "OperatingRevenue", "NetIncome") for p in ("quarterly", "semiAnnual", "annual", "trailing")] + [f"EQ2CG_{x}" for x in ("3M", "6M", "12M", "TTM")]
+    got = _cells(_series(yf.Ticker(tk), names))
+    for n in names:
+        v = got.get(n) or []
+        out(f"  {n}: " + (" · ".join(f"{x.get('asOfDate')} {(x.get('reportedValue') or x.get('restatedValue') or {}).get('raw')} {x.get('currencyCode') or ''}".strip() for x in v[-3:]) or "없음"))
+
+
 def _yh(tk: str):
     """(분기 손익표, 야후 요약 칸들)."""
     import yfinance as yf
@@ -75,6 +110,8 @@ def _yh(tk: str):
     except Exception as exc:                                     # noqa: BLE001 — 곁들이가 본 숫자를 막지 않는다
         log.info("abroad_quarters: %s 요약 칸을 못 받음(%s)", tk, type(exc).__name__)
         info = {}
+    if df is not None and not df.empty:
+        info["financialCurrency"] = money(t, info)
     return df, info
 
 
@@ -169,6 +206,11 @@ def main(argv: list[str]) -> int:
     from importlib.metadata import version
     print(f"# abroad_quarters · yfinance {version('yfinance')} · {sys.executable}")
     bad = 0
+    if argv[:1] == ["--raw"]:
+        for tk in argv[1:]:
+            print(tk)
+            raw(tk)
+        return 0
     for tk in argv:
         if market(tk) not in ("JP", "EU", "CN"):
             print(f"❓ {tk}: 한국·미국·대만 회사는 이 원천을 쓰지 않습니다")

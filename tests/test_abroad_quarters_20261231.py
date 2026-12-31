@@ -289,3 +289,43 @@ def test_a_company_without_revenue_is_asked_again_in_five_days(tmp_path, monkeyp
         qr.sync_yahoo(con, now=now + timedelta(days=days), get=get, unis={"JP": {"1.T": ("하나", "기계", 1e13, "d")}}, paused=lambda: False, sleep=lambda s: None)
         assert len(asked) == n, days
     con.close()
+
+
+class _T:
+    """야후 시계열의 실제 모양 — 요약이 막힌 회사."""
+    ticker = "7203.T"
+
+    def __init__(self, rs=None):
+        import types
+        self.asked = []
+        self._data = types.SimpleNamespace(get=lambda url, params: self.asked.append(params) or types.SimpleNamespace(json=lambda: {"timeseries": {"result": rs}} if rs is not None else 1 / 0))
+
+
+def test_currency_comes_with_the_numbers_when_the_summary_is_blocked(monkeypatch, capsys):
+    """2026-12-31 실측 — 요약은 401 인데 매출은 왔고, 통화가 빈칸이었다."""
+    rs = [{"meta": {"type": ["annualNetIncome"]}, "timestamp": [1], "annualNetIncome": [None, {"asOfDate": "2025-03-31", "currencyCode": "USD"}, {"asOfDate": "2026-03-31", "currencyCode": "JPY", "reportedValue": {"raw": 5}}]}, {"meta": {"type": ["quarterlyNetIncome"]}}]
+    t = _T(rs)
+    assert aq.money(t, {}) == "JPY" and aq.money(t, {"financialCurrency": "EUR"}) == "EUR" and len(t.asked) == 1
+    assert aq.money(_T([]), {}) == "" and aq.money(_T(None), None) == ""
+    monkeypatch.setattr("yfinance.Ticker", lambda _tk: t)
+    assert aq.main(["--raw", "7203.T"]) == 0
+    out = capsys.readouterr().out
+    assert "annualNetIncome: 2025-03-31 None USD · 2026-03-31 5 JPY" in out and "EQ2CG_6M: 없음" in out
+
+
+def test_a_blocked_summary_does_not_lose_the_numbers(monkeypatch):
+    import types
+
+    from bot import consumer_growth, quarter_report
+    df = pd.DataFrame({pd.Timestamp("2026-09-30"): {"Total Revenue": 7.}})
+
+    class Blocked(_T):
+        quarterly_income_stmt = quarterly_cashflow = quarterly_balance_sheet = df
+        _analysis = types.SimpleNamespace(_fetch=lambda _m: 1 / 0)
+
+        @property
+        def info(self):
+            raise RuntimeError("401")
+    t = Blocked([{"annualNetIncome": [{"asOfDate": "2026-03-31", "currencyCode": "JPY"}]}])
+    monkeypatch.setattr("yfinance.Ticker", lambda _tk: t)
+    assert aq.yahoo("7203.T")[0][3] == quarter_report._yahoo("7203.T")[1] == "JPY" and consumer_growth.pull("7203.T") == ("JPY", [("2026-09-30", 7.)])
