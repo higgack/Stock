@@ -30,6 +30,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(cm.Chain, "num_path", lambda s: tmp_path / "num.db")
     monkeypatch.setattr(ind.IndustryChain, "num_path", lambda s: tmp_path / "num.db")
     monkeypatch.setattr(cm.Chain, "taiwan", lambda s: {})
+    from bot import ideas_more
+    monkeypatch.setattr(ideas_more, "jobs", lambda st, now, get: [])        # 목록 화면들의 질문은 test_ideas_more 가 본다
     yield tmp_path
     monkeypatch.undo()
     ind.refresh()
@@ -135,14 +137,14 @@ def test_finding_keeps_only_what_the_source_says(home):
         base = {"uid": uid, "slot": slot, "new": "2026년 매출이 늘었다는 새 설명 글입니다.", "why": "세대가 바뀌었습니다", "quote": QUOTE, "url": "https://e.x/a"}
         return json.dumps([base, base | {"slot": "없는자리"}, base | {"new": "매출이 7777억원으로 늘었다는 설명입니다."}, base | {"new": old}]), "", "Claude"
     out = []
-    assert ideas.find(now=NOW, ask=ask, get=lambda u: PAGE, out=out.append) == 3
+    assert ideas.find(now=NOW, ask=ask, get=lambda u: PAGE, draw=lambda ks: None, out=out.append) == 3
     assert sorted((r["k"], r["n"]) for r in ideas.rows() if r["k"] != "text") == [("industry", "액체냉각"), ("model", "냉각판")] and seen == ["ideas_text", "ideas_new"]
-    assert ideas.find(now=NOW + timedelta(days=1), ask=ask, get=lambda u: PAGE, out=out.append) == 0 and len(seen) == 2       # 주 한 번
+    assert ideas.find(now=NOW + timedelta(days=1), ask=ask, get=lambda u: PAGE, draw=lambda ks: None, out=out.append) == 0 and len(seen) == 2       # 주 한 번
     text, mark = ideas.digest("")
     assert "3건" in text and "산업분석" in text and "실험실" in text and ideas.digest(mark)[0] == ""
     assert len(ideas.load()["seen"]) == ideas.UNITS and [x["n"] for x in lab._ideas()] == ["냉각판"]
     first = set(ideas.load()["seen"])
-    ideas.find(now=NOW + timedelta(days=7), ask=ask, get=lambda u: PAGE, out=out.append)
+    ideas.find(now=NOW + timedelta(days=7), ask=ask, get=lambda u: PAGE, draw=lambda ks: None, out=out.append)
     assert len(set(ideas.load()["seen"]) - first) == ideas.UNITS                                                              # 다음 주에는 안 본 화면부터
 
 
@@ -152,8 +154,8 @@ def test_a_blocked_question_is_asked_again_alone(home):
     def ask(p, label):
         n.append(label)
         return ("[]", "", "Claude") if label == "ideas_new" else ("", "한도", "")
-    ideas.find(now=NOW, ask=ask, out=lambda s: None)
-    ideas.find(now=NOW + timedelta(hours=6), ask=ask, out=lambda s: None)
+    ideas.find(now=NOW, ask=ask, draw=lambda ks: None, out=lambda s: None)
+    ideas.find(now=NOW + timedelta(hours=6), ask=ask, draw=lambda ks: None, out=lambda s: None)
     assert n == ["ideas_text", "ideas_new", "ideas_text"] and "한도" in ideas.load()["said"]
 
 

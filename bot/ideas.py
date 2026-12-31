@@ -1,6 +1,6 @@
 """🆕 넣을까요? — 세상이 바뀌어 화면이 낡는 것을 AI 가 찾아 묻고, 사람이 화면에서 넣거나 뺀다(사용자 2026-12-31 "새로운거 할만한게 있으면 물어보는 방식으로 업데이트 계속").
 
-묻는 것 넷: 새 업종(산업분석) · 새 분야(산업분석·AI 5단·휴머노이드·에이전트의 주간 조사가 찾은 것) · 설명 바꾸기(산업 분야 설명과 실험실 공정 설명) · 새 3D 모형(실험실).
+묻는 것: 새 업종(산업분석) · 새 분야(산업분석·AI 5단·휴머노이드·에이전트의 주간 조사가 찾은 것) · 설명 바꾸기(산업 분야 설명과 실험실 공정 설명) · 새 3D 모형(실험실).
 찾기는 주 한 번 두 질문(Claude 구독, 오후까지 막히면 Gemini)이고, 인용문이 원문에 글자 그대로 있는 것만 싣는다. 사람이 누르기 전에는 화면이 바뀌지 않는다.
 설명은 화면이 고쳐진 글로 바꿔 끼울 뿐이라(`fixes`) 언제든 되돌리고, 그 뒤에 코드의 글이 바뀌면 코드가 이긴다. 저장 `~/.tradingagents/ideas.json`.
 """
@@ -21,10 +21,10 @@ from pathlib import Path
 log = logging.getLogger("bot.ideas")
 
 EVERY = timedelta(days=6.5)            # 찾기는 주 한 번
-UNITS = 12                             # 한 번에 훑는 화면 수 — 70여 개를 여섯 주쯤에 한 바퀴 돈다
+UNITS = 16                             # 한 번에 훑는 화면 수 — 130여 개를 여덟 주쯤에 한 바퀴 돈다
 STALE = timedelta(minutes=45)
 KEEP = 400
-BOARD = {"industry": "산업분석", "lab": "실험실", "ai": "AI 5단·로봇·에이전트"}
+BOARD = {"industry": "산업분석", "lab": "실험실", "ai": "AI 5단·로봇·에이전트", "compare": "종목 비교", "trend": "소비 트렌드", "tw": "대만 월매출", "expert": "전문가뷰", "supply": "공급망 트래커", "export": "한국 수출", "memory": "메모리 사이클"}
 
 
 # ── 저장 ─────────────────────────────────────────────────────────────
@@ -92,6 +92,16 @@ def fields(uid: str) -> tuple[set[str], set[str]]:
     """이 화면의 새 분야 가운데 (정식으로 넣은 것, 필요 없다고 한 것)."""
     xs = [r for r in rows() if r["k"] == "part" and r["uid"] == uid]
     return {r["key"] for r in xs if r["st"] == "yes"}, {r["key"] for r in xs if r["st"] == "no"}
+
+
+def more(b: str) -> tuple[list[dict], set[str]]:
+    """목록으로 도는 화면(`bot.ideas_more`)에서 (넣은 것, 뺀 이름표)."""
+    xs = [r for r in rows() if r["k"] == "add" and r["b"] == b and r["st"] == "yes"]
+    return [r["data"] for r in xs if r["op"] == "add"], {r["key"] for r in xs if r["op"] == "drop"}
+
+
+def decided(b: str) -> set[str]:
+    return {r["key"] for r in rows() if r["k"] == "add" and r["b"] == b and r["st"] != "open"}
 
 
 def lab_no() -> set[str]:
@@ -259,7 +269,10 @@ def units() -> dict[str, tuple[str, dict[str, str]]]:
         if hasattr(c, "Y"):
             t["lead"] = c.Y.lead
         out[c.T.key] = (c.T.title, t)
-    return out
+    from bot.expert_view import _EXPERTS
+    from bot.trend_catalog import _BASE
+    out |= {f"trend:{t.key}": (f"소비 트렌드 {t.name}", {"trait": t.trait, "risk": t.risk}) for t in _BASE}
+    return out | {f"ex:{x['key']}": (f"전문가 {x['name']}", {"role": x["role"]}) for x in _EXPERTS}
 
 
 TEXTS = """오늘은 {today} 입니다. 아래는 투자자가 보는 화면의 설명 글입니다. 이 가운데 **최근 1년 사이 사실이 바뀌어 틀리게 되었거나, 공정·제품 세대가 바뀌어 꼭 더해야 할 것**만 찾으십시오.
@@ -295,18 +308,19 @@ def _proof(x: dict, get) -> tuple[str, str, str]:
     return q[:300], url, page
 
 
-def text_row(x: dict, us: dict, get) -> dict:
+def text_row(x: dict, us: dict, get, fx: dict | None = None) -> dict:
     from bot.chain_map import lost_numbers
     uid, slot, new, why = (" ".join(str(x.get(k) or "").split()) for k in ("uid", "slot", "new", "why"))
     if uid not in us or slot not in us[uid][1]:
         raise ValueError("묻지 않은 자리")
     old = us[uid][1][slot]
-    if not 8 <= len(new) <= 260 or new == old or len(why) < 8:
+    was = fix(fx or {}, uid, slot, old)                         # 앞서 바꿔 끼운 글이 있으면 화면의 지금 글은 그것이다
+    if not 8 <= len(new) <= 260 or new in (old, was) or len(why) < 8:
         raise ValueError("바꿀 글이나 까닭이 없음")
     q, url, page = _proof(x, get)
-    if ns := lost_numbers(new, page + " " + old):
+    if ns := lost_numbers(new, page + " " + was):
         raise ValueError("원문에 없는 숫자: " + ", ".join(ns[:4]))
-    return {"id": rid("text", uid, slot, new), "k": "text", "uid": uid, "slot": slot, "n": us[uid][0], "old": old, "new": new, "w": why[:200], "q": q, "url": url}
+    return {"id": rid("text", uid, slot, new), "k": "text", "uid": uid, "slot": slot, "n": us[uid][0], "old": old, "was": was, "new": new, "w": why[:200], "q": q, "url": url}
 
 
 def news_row(x: dict, have: set[str], get) -> dict:
@@ -323,7 +337,7 @@ def news_row(x: dict, have: set[str], get) -> dict:
     return {"id": rid(kind, squash(name)), "k": kind, "n": name, "w": why[:260], "cos": cos, "q": q, "url": url}
 
 
-def find(*, now: datetime | None = None, out=print, ask=None, get=None) -> int:
+def find(*, now: datetime | None = None, out=print, ask=None, get=None, draw=None) -> int:
     """주 한 번 — 새로 물어볼 것의 수. 막히면 다음 실행이 다시 한다."""
     from bot.chain_map import ask_ai, fetch, rows_of, squash
     from bot.industry import ALL, others
@@ -331,33 +345,35 @@ def find(*, now: datetime | None = None, out=print, ask=None, get=None) -> int:
     now, get, st = now or now_kst(), get or fetch, load()
     last = st.get("at") if isinstance(st.get("at"), dict) else {}
     owed = [k for k in ("ideas_text", "ideas_new") if not last.get(k) or now - datetime.fromisoformat(last[k]) >= EVERY]      # 한쪽만 막혔으면 그쪽만 다시 묻는다
-    if not owed:
+    from bot import ideas_more
+    extra = ideas_more.jobs(st, now, get)
+    if not owed and not extra:
         return 0
     ask = ask or (lambda p, label: ask_ai(p, system=SYSTEM, label=label, backup=now.hour >= 13))
     us, seen, day = units(), dict(st.get("seen") or {}), now.strftime("%Y-%m-%d")
     pick = sorted(us, key=lambda u: seen.get(u, ""))[:UNITS]
     ids = {r["id"] for r in st["rows"]}
     busy = {(r["uid"], r["slot"]) for r in st["rows"] if r["k"] == "text" and r["st"] == "open"}
+    fx = fixes()
     chains = (*ALL.values(), *others())
     names = [r["n"] for r in st["rows"] if r["k"] in ("industry", "model")]
     have = {squash(x) for x in (*(c.T.title for c in chains), *(p.name for c in chains for p in c.PARTS), *(f()["n"] for f in SCENES), *names)}
-    texts = "\n\n".join(f"[{u}] {us[u][0]}\n" + "\n".join(f"- {s}: {t}" for s, t in us[u][1].items()) for u in pick)
-    jobs = (("설명", "ideas_text", TEXTS.format(today=day, texts=texts), lambda x: text_row(x, {u: us[u] for u in pick}, get)),
+    texts = "\n\n".join(f"[{u}] {us[u][0]}\n" + "\n".join(f"- {s}: {fix(fx, u, s, t)}" for s, t in us[u][1].items()) for u in pick)
+    jobs = (("설명", "ideas_text", TEXTS.format(today=day, texts=texts), lambda x: text_row(x, {u: us[u] for u in pick}, get, fx)),
             ("새것", "ideas_new", NEWS.format(today=day, have=" / ".join(f"{c.T.title}({', '.join(p.name for p in c.PARTS)})" for c in chains), models=", ".join(f()["n"] for f in SCENES), no=", ".join(names) or "없음"), lambda x: news_row(x, have, get)))
-    got, said = [], []
-    for title, label, prompt, make in jobs:
-        if label not in owed:
-            continue
+    got, said, miss = [], [], dict(st.get("miss") or {})
+    for title, label, prompt, make in (*(j for j in jobs if j[1] in owed), *extra):
         text, why, _by = ask(prompt, label)
         xs = rows_of(text)
         if xs is None:
+            miss[label] = now.isoformat()
             said.append(f"{title} 못 찾음({(why or '답을 읽지 못함')[:80]})")
             continue
         n = 0
         for x in xs[:8]:
             try:
                 r = make(x if isinstance(x, dict) else {})
-            except (ValueError, TypeError, AttributeError) as exc:
+            except (ValueError, TypeError, AttributeError, KeyError) as exc:
                 log.info("ideas: 버림 — %s · %s", str(x)[:120], exc)
                 continue
             if r["id"] in ids or (r.get("uid"), r.get("slot")) in busy:
@@ -368,12 +384,19 @@ def find(*, now: datetime | None = None, out=print, ask=None, get=None) -> int:
             n += 1
         said.append(f"{title} {n}건(버림 {len(xs[:8]) - n})")
         last = last | {label: now.isoformat()}
+        miss.pop(label, None)
         if label == "ideas_text":
             seen |= {u: day for u in pick}
     with edit() as d:
         d["rows"] += got
         d["seen"], d["said"], d["at"], d["tried"] = {u: v for u, v in seen.items() if u in us}, f"{now:%m-%d} " + " · ".join(said), last, now.isoformat()
+        d["miss"] = miss
     out(f"넣을 것 찾기 — {' · '.join(said)}")
+    for k in dict.fromkeys((*(j[1].removeprefix("ideas_") for j in extra), *(_board(r) for r in got))):       # 이 화면들은 자기 일정이 드물어(또는 없어) 여기서 그려야 물음이 보인다
+        try:
+            (draw or redraw)((k,))
+        except Exception:                                       # noqa: BLE001 — 한 화면이 나머지를 막지 않게
+            log.exception("ideas: %s 화면 그리기 실패", k)
     return len(got)
 
 
@@ -384,18 +407,22 @@ def redraw(kinds=("industry", "lab", "ai")) -> None:
     from bot.humanoid_page import regenerate as humanoid
     from bot.industry_page import regenerate as industry
     from bot.lab_page import regenerate as lab
-    todo = {"industry": (industry,), "lab": (lab,), "ai": (stack, humanoid, agents)}
+    from bot.ideas_more import BOARDS
+    todo = {"industry": (industry,), "lab": (lab,), "ai": (stack, humanoid, agents)} | {k: (b.draw,) for k, b in BOARDS.items()}
     for k in kinds:
         for f in todo[k]:
             f()
 
 
 def board_of(uid: str) -> str:
-    return "lab" if uid.startswith("lab:") else "industry" if uid.startswith("ind_") else "ai"
+    for k, b in (("lab:", "lab"), ("trend:", "trend"), ("ex:", "expert"), ("ind_", "industry")):
+        if uid.startswith(k):
+            return b
+    return "ai"
 
 
 def _board(r: dict) -> str:
-    return "industry" if r["k"] == "industry" else "lab" if r["k"] in ("lab", "model") else board_of(r["uid"])
+    return "industry" if r["k"] == "industry" else "lab" if r["k"] in ("lab", "model") else r["b"] if r["k"] == "add" else board_of(r["uid"])
 
 
 def _candidate(kind: str, uid: str, key: str) -> dict:
@@ -412,6 +439,11 @@ def _candidate(kind: str, uid: str, key: str) -> dict:
         x = find_new(uid, key)
         if x:
             return {"id": rid("lab", uid, key), "k": "lab", "uid": uid, "key": f"{uid}:{key}", "n": f"3D 모형 › {x['n']}", "w": x["w"], "st": "open", "at": now_kst().isoformat(timespec="minutes")}
+    elif kind == "trend":
+        from bot.ideas_more import trend_of
+        x = trend_of(key)
+        if x:
+            return x | {"id": rid("add", "trend", "add", key, ""), "k": "add", "op": "add", "b": "trend", "st": "open", "at": now_kst().isoformat(timespec="minutes")}
     raise ValueError("조사 자료에서 찾지 못했습니다. 화면을 새로 고쳐 주십시오")
 
 
@@ -452,6 +484,9 @@ def decide(p: dict, *, start: bool = True, draw=None) -> dict:
         from bot.archive import ARCHIVE_ROOT
         (ARCHIVE_ROOT / f"ind_{gone}.html").unlink(missing_ok=True)
     draw((_board(row), "lab") if row["k"] == "part" and _board(row) != "lab" else (_board(row),))
+    if row["k"] == "add" and do == "yes":
+        from bot.ideas_more import later
+        later(row["b"])
     return {"ok": True}
 
 
@@ -491,6 +526,7 @@ CSS = """
 .idea{border-top:1px solid var(--row,var(--border));padding:11px 0}.idea p{margin:4px 0;line-height:1.55}.idea small{color:var(--muted)}
 .idea .was{color:var(--muted)}.idea .bt{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:7px}
 .idea button{font:inherit;font-size:13px;padding:6px 13px;border:1px solid var(--border);border-radius:8px;background:var(--card);color:var(--text);cursor:pointer}.idea button.go{border-color:var(--accent);color:var(--accent)}.idea button:disabled{opacity:.5;cursor:default}
+#ideas .link{color:var(--accent);text-decoration:none}#ideas .warn{color:var(--hot,#c98a1b)}#ideas .note{background:none;border:0;padding:0;font-size:12.5px;color:var(--muted);margin:8px 0 0}#ideas summary{cursor:pointer}
 """
 JS = """<script>(function(){var box=document.getElementById('ideas');if(!box)return;var on=0;
 function api(u,b){return fetch('api/'+u,b?{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}:{credentials:'include',cache:'no-store'}).then(function(r){return r.json()}).catch(function(){return{ok:false,error:'서버에 닿지 못했습니다. 잠시 뒤 다시 눌러 주십시오'}})}
@@ -499,42 +535,63 @@ function wait(r,id){say(r,'AI가 회사와 분야를 확인하는 중입니다. 
 box.onclick=function(e){var b=e.target.closest('button[data-do]');if(!b)return;var r=b.closest('.idea');say(r,'화면을 다시 그리는 중…',1);
 api('idea',{id:r.dataset.id||'',kind:r.dataset.kind||'',uid:r.dataset.uid||'',key:r.dataset.key||'',do:b.dataset.do}).then(function(d){if(!d.ok)say(r,d.error);else if(d.wait)wait(r,d.wait);else location.reload()})};
 box.querySelectorAll('.idea[data-run]').forEach(function(r){wait(r,r.dataset.id)})})()</script>"""
-TAG = {"industry": "새 업종", "part": "새 분야", "text": "설명 바꾸기", "model": "새 3D 모형", "lab": "3D 모형"}
+TAG = {"industry": "새 업종", "part": "새 분야", "text": "설명 바꾸기", "model": "새 3D 모형", "lab": "3D 모형", "add": "새로 넣기", "trend": "새 유행"}
+
+
+def _tag(r: dict) -> str:
+    return "빼기" if r.get("op") == "drop" else TAG[r["k"]]
+
+
+def _fid(x: dict) -> str:
+    """조사가 찾은 후보의 기록 이름 — 이미 정했나를 가린다."""
+    return rid("add", "trend", "add", x["key"], "") if x.get("k") == "trend" else rid("part", x["uid"], x["key"])
 
 
 def _row(r: dict) -> str:
     e = html.escape
     run = r["st"] == "running"
-    body = f"<p class='was'>지금: {e(r['old'])}</p><p>바꿀 글: {e(r['new'])}</p><p><small>{e(r['w'])}</small></p>" if r["k"] == "text" else f"<p>{e(r['w'] or '설명이 아직 없습니다')}</p>"
+    body = f"<p class='was'>지금: {e(r.get('was') or r['old'])}</p><p>바꿀 글: {e(r['new'])}</p><p><small>{e(r['w'])}</small></p>" if r["k"] == "text" else f"<p>{e(r['w'] or '설명이 아직 없습니다')}</p>"
     cos = f"<p><small>{e(', '.join(c['n'] for c in r['cos']))}</small></p>" if r.get("cos") else ""
     src = f"<p><small>\u201c{e(r['q'])}\u201d <a class='link' href='{e(r['url'])}' target='_blank' rel='noopener noreferrer'>원문</a></small></p>" if r.get("q") else ""
     why = f"<p class='warn'>넣지 못했습니다: {e(r['why'])}</p>" if r.get("why") else "<p class='warn'>서버가 도중에 다시 시작돼 멈췄습니다. 다시 눌러 주십시오.</p>" if run and not running(r) else ""
     key = f"data-id='{e(r['id'])}'" if "at" in r else f"data-kind='{r['k']}' data-uid='{e(r['uid'])}' data-key='{e(r['key'])}'"
-    return (f"<div class='idea' {key}{' data-run=1' if run and running(r) else ''}><b>{e(r['n'])}</b> <small>{TAG[r['k']]}{' · ' + r['at'][5:10] if r.get('at') else ''}</small>{body}{cos}{src}{why}"
-            f"<div class='bt'><button type='button' class='go' data-do='yes'>{'바꾸기' if r['k'] == 'text' else '넣기'}</button><button type='button' data-do='no'>필요 없음</button><small role='status'></small></div></div>")
+    return (f"<div class='idea' {key}{' data-run=1' if run and running(r) else ''}><b>{e(r['n'])}</b> <small>{_tag(r)}{' · ' + r['at'][5:10] if r.get('at') else ''}</small>{body}{cos}{src}{why}"
+            f"<div class='bt'><button type='button' class='go' data-do='yes'>{'바꾸기' if r['k'] == 'text' else '빼기' if r.get('op') == 'drop' else '넣기'}</button><button type='button' data-do='no'>{'그대로 두기' if r.get('op') == 'drop' else '필요 없음'}</button><small role='status'></small></div></div>")
 
 
-def panel(board: str, fresh: list[dict] = ()) -> str:
-    """화면 위의 상자. `fresh` = 조사가 찾은 새 분야 가운데 아직 정하지 않은 것({uid, key, n, w})."""
+INTRO = {"industry": " 새 업종은 Claude 구독 한도를 쓰고, 막혀 있으면 유료인 Gemini가 대신합니다. 나머지는 요금이 없습니다.", "lab": "", "ai": ""}
+
+
+def panel(board: str, fresh: list[dict] = (), up: str = "") -> str:
+    """화면 위의 상자. `up` = API 까지의 상대 경로(하위 폴더의 화면). `fresh` = 조사가 찾은 새 분야 가운데 아직 정하지 않은 것({uid, key, n, w})."""
     e, xs = html.escape, rows()
     mine = [r for r in xs if _board(r) == board]
     had = {r["id"] for r in mine if r["st"] != "open"}
-    ask = [r for r in mine if r["st"] in ("open", "running") and r["k"] in ("industry", "text")] + [{"k": "part", "st": "open", **x} for x in fresh if rid("part", x["uid"], x["key"]) not in had]
+    ask = [r for r in mine if r["st"] in ("open", "running") and r["k"] in ("industry", "text", "add")] + [{"k": "part", "st": "open", **x} for x in fresh if _fid(x) not in had]
     done = [r for r in mine if r["st"] in ("yes", "no")][-20:][::-1]
     try:
-        said = load().get("said") or "첫 찾기는 다음 07:30 실행에서 합니다"
+        st = load()
+        said = st.get("said") or "첫 찾기는 다음 07:30 실행에서 합니다"
+        if board not in INTRO:                                  # 화면마다 도는 날이 달라 그 화면의 날을 적는다
+            at, miss = ((st.get(k) or {}).get(f"ideas_{board}", "") for k in ("at", "miss"))
+            said = (f"{at[:10]}" if at else "아직 하지 않았습니다(며칠 안에 차례가 옵니다)") + (f" · {miss[:10]} 에는 AI가 답하지 못해 다시 합니다" if miss else "")
     except (OSError, ValueError):
         said = "제안 기록을 읽지 못했습니다"
-    log_ = "".join(f"<div class='idea' data-id='{e(r['id'])}'><b>{e(r['n'])}</b> <small>{TAG[r['k']]} · {'넣음' if r['st'] == 'yes' else '필요 없음'} {r.get('on', '')[5:10]}{' · ' + e(r['say']) if r.get('say') and r['st'] == 'yes' else ''}</small><div class='bt'><button type='button' data-do='undo'>되돌리기</button><small role='status'></small></div></div>" for r in done)
+    log_ = "".join(f"<div class='idea' data-id='{e(r['id'])}'><b>{e(r['n'])}</b> <small>{_tag(r)} · {'필요 없음' if r['st'] == 'no' else '뺌' if r.get('op') == 'drop' else '넣음'} {r.get('on', '')[5:10]}{' · ' + e(r['say']) if r.get('say') and r['st'] == 'yes' else ''}</small><div class='bt'><button type='button' data-do='undo'>되돌리기</button><small role='status'></small></div></div>" for r in done)
     head = f"🆕 넣을까요? {len(ask)}건" + (f" — {e(' · '.join(r['n'] for r in ask[:3]))}{' …' if len(ask) > 3 else ''}" if ask else " — 지금은 물어볼 것이 없습니다")
-    return (f"<details class='guide' id='ideas'{' open' if any(r['st'] == 'running' for r in ask) else ''}><summary>{head}</summary><p>AI가 매주 새로 생긴 것과 낡은 설명을 찾아 여기에 묻습니다. 누르기 전에는 화면이 바뀌지 않습니다. 새 업종은 Claude 구독 한도를 쓰고, 막혀 있으면 유료인 Gemini가 대신합니다. 나머지는 요금이 없습니다.</p>"
-            + "".join(map(_row, ask)) + (f"<details><summary>지난 결정 {len(done)}건</summary>{log_}</details>" if log_ else "") + f"<p class='note'>마지막 찾기: {e(said)}</p></details>" + JS)
+    if board in INTRO:
+        how = "AI가 매주 새로 생긴 것과 낡은 설명을 찾아 여기에 묻습니다. 누르기 전에는 화면이 바뀌지 않습니다." + INTRO[board]
+    else:
+        from bot.ideas_more import BOARDS
+        how = "AI가 두 주에 한 번 새로 넣을 것과 이제 틀린 것을 찾아 여기에 묻습니다. 누르기 전에는 화면이 바뀌지 않고, 나중에 되돌릴 수 있습니다. " + BOARDS[board].note
+    return (f"<details class='guide' id='ideas'{' open' if any(r['st'] == 'running' for r in ask) else ''}><summary>{head}</summary><p>{how}</p>"
+            + "".join(map(_row, ask)) + (f"<details><summary>지난 결정 {len(done)}건</summary>{log_}</details>" if log_ else "") + f"<p class='note'>마지막 찾기: {e(said)}</p></details>" + JS.replace("'api/'", f"'{up}api/'"))
 
 
 def digest(done: str) -> tuple[str, str]:
     """텔레그램 한 통 — 지난번 뒤에 새로 물어볼 것."""
-    xs = [r for r in rows() if r["st"] == "open" and r["k"] in ("industry", "text", "model") and r["at"] > done]
+    xs = [r for r in rows() if r["st"] == "open" and r["k"] in ("industry", "text", "model", "add") and r["at"] > done]
     if not xs:
         return "", done
-    body = "\n".join(f"• [{TAG[r['k']]}] {html.escape(r['n'])} — {html.escape(r['w'][:110])} ({BOARD[_board(r)]})" for r in xs[:12])
+    body = "\n".join(f"• [{_tag(r)}] {html.escape(r['n'])} — {html.escape(r['w'][:110])} ({BOARD[_board(r)]})" for r in xs[:12])
     return f"🆕 <b>화면에 넣을까요? {len(xs)}건</b>\n{body}\n\n각 화면 위쪽 '넣을까요?' 에서 정하시면 됩니다.", max(r["at"] for r in xs)

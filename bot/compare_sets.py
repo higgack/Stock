@@ -121,3 +121,14 @@ GROUPS = (
     )),
 )
 SETS = [x for _g, xs in GROUPS for x in xs]
+
+
+def groups() -> list[tuple[str, list[tuple[str, str]]]]:
+    """화면에서 넣고 바꾸고 뺀 것까지 더한 묶음. 같은 이름으로 넣은 것은 그 자리에서 구성만 바뀐다."""
+    from bot.ideas import more
+    adds, no = more("compare")
+    new = {d["n"]: d for d in adds}
+    out = [(g, [(n, new.pop(n)["t"] if n in new else t) for n, t in xs if n not in no]) for g, xs in GROUPS]
+    for d in new.values():
+        next((xs for g, xs in out if g == d["g"]), out[-1][1]).append((d["n"], d["t"]))
+    return [(g, xs) for g, xs in out if xs]

@@ -137,7 +137,24 @@ _L = f"""
 2912|r|282330.KS|BGF리테일|편의점|
 """
 
-LINKS: tuple[Link, ...] = tuple(Link(s, *r) for s, *r in ((c, *rest) for srcs, *rest in (x.split("|") for x in _L.strip().splitlines()) for c in srcs.split()))
+_BASE: tuple[Link, ...] = tuple(Link(s, *r) for s, *r in ((c, *rest) for srcs, *rest in (x.split("|") for x in _L.strip().splitlines()) for c in srcs.split()))
+
+LINKS: list[Link] = []
+
+
+def key_of(x: Link) -> str:
+    return f"{x.src}|{x.rel}|{x.tk}"
+
+
+def refresh() -> None:
+    """화면에서 넣고 뺀 연결을 이 프로세스의 목록에 맞춘다."""
+    from bot.ideas import rows
+    xs = [r for r in rows() if r["k"] == "add" and r["b"] == "tw" and r["st"] == "yes"]
+    no = {r["key"] for r in xs if r["op"] == "drop"}
+    LINKS[:] = [x for x in (*_BASE, *(Link(*r["data"]["link"], r["url"]) for r in xs if r["op"] == "add" and "link" in r["data"])) if key_of(x) not in no]
+
+
+refresh()
 
 # 대만 단계 옆에 놓고 잴 한국 수출 품목(trade/export_catalog 이름)
 PAIRS: dict[str, tuple[str, ...]] = {

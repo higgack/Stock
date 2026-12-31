@@ -214,9 +214,22 @@ _RAW: tuple[tuple[str, str, str, str], ...] = (
     ("섬유·소비재", "안마·물리치료기", "901910", ""),
 )
 
-ITEMS: tuple[Item, ...] = tuple(
+_BASE: tuple[Item, ...] = tuple(
     Item("+".join(hs.split()), sector, name, tuple(hs.split()), tuple(c for c in cos.split(",") if c))
     for sector, name, hs, cos in _RAW)
-BY_KEY: dict[str, Item] = {i.key: i for i in ITEMS}
-BY_NAME: dict[str, Item] = {i.name: i for i in ITEMS}
-SECTORS: tuple[str, ...] = tuple(dict.fromkeys(i.sector for i in ITEMS))
+ITEMS: list[Item] = []
+BY_KEY: dict[str, Item] = {}
+BY_NAME: dict[str, Item] = {}
+SECTORS: tuple[str, ...] = tuple(dict.fromkeys(i.sector for i in _BASE))
+
+
+def refresh() -> None:
+    """화면에서 넣은 품목(`bot.ideas_more`)을 이 프로세스의 목록에 맞춘다."""
+    from bot.ideas import more
+    ITEMS[:] = [*_BASE, *(Item("+".join(d["hs"]), d["sector"], d["name"], tuple(d["hs"]), tuple(d["companies"])) for d in more("export")[0])]
+    for d, f in ((BY_KEY, "key"), (BY_NAME, "name")):
+        d.clear()
+        d.update((getattr(i, f), i) for i in ITEMS)
+
+
+refresh()

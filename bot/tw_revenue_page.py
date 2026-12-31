@@ -11,6 +11,8 @@ import sqlite3
 
 from bot import tw_revenue as tr
 from bot import tw_links
+from bot.ideas import CSS as BOX
+from bot.ideas import panel
 from bot.tw_supply import IND, KO, OF, STAGES
 
 log = logging.getLogger("bot.tw_revenue_page")
@@ -42,6 +44,9 @@ def _pairs(cos: dict, rev: dict, ym: str) -> list[dict]:
 
 
 def payload(con: sqlite3.Connection) -> dict:
+    from bot import tw_supply
+    tw_supply.refresh()
+    tw_links.refresh()
     new = tr.newest(con)
     if not new:
         return {"ym": "", "rows": [], "stages": [], "inds": []}
@@ -88,8 +93,8 @@ def render(d: dict) -> str:
     warn = f"<p class='warn'>⚠️ {html.escape(' · '.join(d['bad']))} — 지난 값을 보여 드립니다.</p>" if d.get("bad") else ""
     return ("<!DOCTYPE html><html lang='ko'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width, initial-scale=1'><title>💹 대만 월매출</title>"
-            f"<style>{CSS}</style></head><body>{THEME_JS}<div class='wrap'><div class='nav'><a href='market.html'>← 메인</a></div>"
-            f"<h1>💹 대만 월매출</h1><p class='sub'>{html.escape(when)} · 단위 대만달러 · 대만 상장사는 매달 10일까지 전월 매출을 공시합니다{at}</p>{warn}"
+            f"<style>{CSS}{BOX}</style></head><body>{THEME_JS}<div class='wrap'><div class='nav'><a href='market.html'>← 메인</a></div>"
+            f"<h1>💹 대만 월매출</h1><p class='sub'>{html.escape(when)} · 단위 대만달러 · 대만 상장사는 매달 10일까지 전월 매출을 공시합니다{at}</p>{warn}{panel('tw')}"
             "<div class='find'><input id='q' type='search' autocomplete='off' "
             "placeholder='회사 찾기 — 대만 회사, 한국·미국 종목 (예: 2330, 폭스콘, 삼성전기, NVDA)' aria-label='회사 찾기'>"
             f"<div id='hits' class='hits' hidden></div></div>{GUIDE}<div id='main'></div>"

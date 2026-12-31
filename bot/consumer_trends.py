@@ -399,7 +399,9 @@ def payload() -> dict:
             return {"k": key, "g": group, "n": name, "fit": fit, "hs": [[h, BY_HS[h].name if h in BY_HS else ""] for h in hs], "m": m, "s": verdict(m, base), "cos": [firm(c) for c in sorted(cos, key=lambda c: market(c[1]))], "kx": korea_of(ex, hs), "tr": trait, "rk": risk,
                     "w": cg.pct(*iv), "wym": e} | more
         ts = [row(t.key, t.group, t.name, t.fit, t.hs, t.cos, t.trait, t.risk, t.wiki) for t in TRENDS]
-        cs = [row("", "새 후보", x["name"], "~", x["hs"], x["cos"], x["trait"], x["risk"], url=x["url"], at=at) for js, at in con.execute("SELECT js, at FROM cand ORDER BY at DESC, name") for x in [json.loads(js)]]
+        from bot.ideas import decided
+        no = decided("trend")                                    # 정식으로 넣었거나 필요 없다고 한 후보
+        cs = [row("", "새 후보", x["name"], "~", x["hs"], x["cos"], x["trait"], x["risk"], url=x["url"], at=at) for js, at in con.execute("SELECT js, at FROM cand ORDER BY at DESC, name") for x in [json.loads(js)] if x["name"] not in no]
         of = {h: t.name for t in reversed(TRENDS) for h in t.hs}
         ps = [{"hs": p.hs, "n": p.name, "g": p.group, "t": of.get(p.hs, ""), "m": m, "s": verdict(m, base)} for p in PRODUCTS if (m := b.measure([p.hs]))]
         for p in ps:
@@ -414,12 +416,14 @@ SYSTEM = "당신은 소비재 산업 조사원입니다. 웹 검색으로 확인
 
 
 def scan_prompt(ps: list[dict], today: str) -> str:
+    from bot.ideas import decided
+    no = sorted(decided("trend") - {t.name for t in TRENDS})
     hot = ", ".join(f"{p['n']} {p['m']['g']:+.0f}%" for p in sorted(ps, key=lambda p: -p["m"]["g"])[:15])
     return (f"오늘은 {today} 입니다. 지금 여러 나라에서 새로 뜨는 소비재 유행을 웹에서 찾아 최대 6개만 고르십시오.\n"
-            f"이미 다루는 것(제외): {', '.join(t.name for t in TRENDS)}\n참고 — 최근 수입이 빠르게 느는 품목: {hot or '없음'}\n"
+            f"이미 다루는 것(제외): {', '.join((*(t.name for t in TRENDS), *(x for x in no if '/' not in x)))}\n참고 — 최근 수입이 빠르게 느는 품목: {hot or '없음'}\n"
             "조건: ① 최근 6개월 안의 신뢰할 만한 근거(회사 공시·통계 기관·주요 언론·시장조사 회사) 2곳 이상, 서로 다른 사이트 ② 관련 상장사 1곳 이상(한국·미국 상장사가 있으면 반드시 넣을 것) ③ 한 나라의 짧은 유행이 아니라 두 나라 이상. 조건에 맞는 것이 없으면 빈 배열.\n"
             '형식: [{"name":"한국어 이름(20자 이내)","trait":"특징 — 왜·누가 사나(2문장)","risk":"주의할 점(1문장)","hs":["가장 가까운 HS 2022 6자리 코드, 최대 2개, 모르면 빈 배열"],'
-            '"cos":[["회사명","야후 티커(예: 7936.T, 278470.KS)","하는 일(15자)"]],"url":["https://근거","https://근거"]}]')
+            '"cos":[["회사명","야후 티커(예: 7936.T, 278470.KS)","하는 일(15자)","영문 이름"]],"url":["https://근거","https://근거"]}]')
 
 
 def parse_scan(text: str) -> list[dict]:
@@ -434,7 +438,7 @@ def parse_scan(text: str) -> list[dict]:
             continue
         s = {k: str(x.get(k) or "").strip() for k in ("name", "trait", "risk")}
         url = [u for u in x.get("url") or [] if isinstance(u, str) and re.match(r"https://[\w.-]+/\S*$", u)]
-        cos = [[str(v).strip()[:40] for v in c] for c in x.get("cos") or [] if isinstance(c, list) and len(c) == 3 and re.fullmatch(r"[A-Z0-9&-]{1,10}(?:\.[A-Z]{1,3})?", str(c[1]).strip())]
+        cos = [[str(v).strip()[:40] for v in c] for c in x.get("cos") or [] if isinstance(c, list) and len(c) in (3, 4) and re.fullmatch(r"[A-Z0-9&-]{1,10}(?:\.[A-Z]{1,3})?", str(c[1]).strip())]
         if not all(s.values()) or not cos or len({urlparse(u).hostname.removeprefix("www.") for u in url}) < 2 or any(s["name"] == t.name for t in TRENDS):
             continue
         out.append({"name": s["name"][:30], "trait": s["trait"][:300], "risk": s["risk"][:200], "hs": [h for h in x.get("hs") or [] if re.fullmatch(r"(?:0[1-9]|[1-9]\d)\d{4}", str(h))][:2], "cos": cos[:6], "url": url[:4]})

@@ -184,8 +184,30 @@ def _load() -> tuple[Trend, ...]:
     return tuple(out)
 
 
-TRENDS = _load()
-BY_KEY = {t.key: t for t in TRENDS}
+_BASE = _load()
+TRENDS: list[Trend] = []
+BY_KEY: dict[str, Trend] = {}
+
+
+def refresh() -> None:
+    """화면에서 넣은 유행·회사와 고친 설명을 이 프로세스의 목록에 맞춘다."""
+    from bot.ideas import fix, fixes, more
+    adds, no = more("trend")
+    fx, cos = fixes(), {}
+    for d in adds:
+        if "co" in d:
+            cos.setdefault(d["key"], []).append(tuple(d["co"]))
+    new = [Trend(d["k"], "새로 넣은 유행", d["n"], "~" if d["hs"] else "", tuple(d["hs"]), "", tuple(map(tuple, d["cos"])), d["trait"], d["risk"]) for d in adds if "k" in d]
+    out = []
+    for t in (*_BASE, *new):
+        cs = tuple(c for c in (*t.cos, *cos.get(t.key, ())) if f"{t.key}/{c[1]}" not in no)
+        out.append(t._replace(cos=cs, trait=fix(fx, f"trend:{t.key}", "trait", t.trait), risk=fix(fx, f"trend:{t.key}", "risk", t.risk)))
+    TRENDS[:] = out
+    BY_KEY.clear()
+    BY_KEY.update((t.key, t) for t in out)
+
+
+refresh()
 # 한국에서 나온 유행 — 품목 전체가 아니라 각국이 사들인 **한국산**으로 판정한다(스킨케어 전체로 재면 K뷰티가 묻힌다)
 KOREAN = {"kbeauty", "kramen", "kfood", "seaweed"}
 

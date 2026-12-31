@@ -89,7 +89,7 @@ RETRY_WAIT = (45, 120)             # 일시 오류(429·5xx·시간 초과) 뒤 
 _HOSTS = (r"Morgan Stanley|CNBC|Bloomberg|Yahoo Finance|Fox Business|Goldman Sachs|Norges Bank|NBIM|Reuters|Wall Street Journal|\bWSJ\b|"
           r"Financial Times|Economic Club|Hoover|Stanford|\bUSC\b|Universit|Sohn|Invest Like the Best|All-In Podcast|Real Vision|Barron|"
           r"Council on Foreign|World Economic Forum")
-EXPERTS: list[dict] = [
+_EXPERTS: list[dict] = [
     {"key": "yoon_jiho", "region": "KR", "name": "윤지호", "aliases": ["윤지호", "윤쎈"],
      "role": "경제평론가 · 전 LS증권 리서치센터장·리테일사업부 대표",
      "identity": "증권사 리서치센터장(이베스트투자증권·LS증권) 출신 경제평론가. KBS 라디오 '윤지호의 경제쇼' 진행자이기도 하다 — "
@@ -166,6 +166,17 @@ EXPERTS: list[dict] = [
      "web": ["신현송 총재 기자간담회 발언", "신현송 총재 물가 환율 금리 전망", "신현송 총재 인터뷰 대담"],
      "official": r"^한국은행$", "seeds": [], "cik": None},
 ]
+EXPERTS: list[dict] = []
+
+
+def refresh() -> None:
+    """화면에서 넣은 전문가와 고친 직함을 이 프로세스의 목록에 맞춘다."""
+    from bot.ideas import fix, fixes, more
+    fx = fixes()
+    EXPERTS[:] = [x | {"role": fix(fx, f"ex:{x['key']}", "role", x["role"])} for x in (*_EXPERTS, *more("expert")[0])]
+
+
+refresh()
 REGIONS = (("KR", "🇰🇷 국내"), ("GL", "🌍 해외"))
 STANCES = {2: "적극적 위험선호", 1: "조심스러운 낙관", 0: "중립·관망", -1: "방어적", -2: "강한 경계"}
 POLICY_STANCES = {2: "강한 완화", 1: "완화 쪽", 0: "중립·관망", -1: "긴축 쪽", -2: "강한 긴축"}
@@ -1976,6 +1987,7 @@ def run_all(*, push: bool = True, only: str | None = None) -> int:
             print("이미 정리가 돌고 있습니다 — 이번 실행은 건너뜁니다.")
             return 0
         res = []
+        refresh()
         _FAILS["n"] = 0
         for ex in EXPERTS:
             if only and ex["key"] != only:

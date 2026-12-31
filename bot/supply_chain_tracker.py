@@ -37,7 +37,7 @@ THINKING_BUDGET = 4096
 KNOWN_DAYS = 14
 
 TYPES = ("뉴스·보도", "사업·투자", "정책·규제")
-BUCKETS: list[dict] = [
+_BUCKETS: list[dict] = [
     {"key": "minerals", "name": "핵심광물·영구자석", "color": "#c8643c",
      "ko": ["희토류", "영구자석", "네오디뮴", "디스프로슘", "터븀", "사마륨코발트", "갈륨", "게르마늄", "안티모니",
             "흑연", "인조흑연 음극재", "텅스텐", "탄탈룸", "채굴·분리·정제", "수출 통제", "수출 허가", "전략 비축", "가격 하한"],
@@ -106,12 +106,27 @@ BUCKETS: list[dict] = [
      "codes": ["USTR 301 중국 선박 입항 수수료", "OFAC 선박 제재", "IMO 넷제로 프레임워크", "EU ETS 해운 부문"],
      "watch": ["USTR·OFAC·미 해안경비대", "IMO·EU 집행위", "해양수산부·HMM·팬오션", "머스크·MSC·COSCO"]},
 ]
-NB = len(BUCKETS)
+BUCKETS: list[dict] = []
+_COLORS = ("#8a6d3b", "#4d7c8a", "#a05195", "#5b8c5a", "#d45087", "#665191")      # 화면에서 넣은 묶음
 EFFECTS = ("수혜", "부담", "엇갈림")      # 관련 종목에 붙는 AI 의견 — 매매 판단이 아니라 영향의 방향
 IMPACTS = ("상", "중", "하")
-_BKEYS = {b["key"] for b in BUCKETS}
-_BNAME = {b["key"]: b["name"] for b in BUCKETS}
-_BCOLOR = {b["key"]: b["color"] for b in BUCKETS}
+_BNAME: dict[str, str] = {}
+_BCOLOR: dict[str, str] = {}
+
+
+def refresh() -> None:
+    """화면에서 넣은 묶음·검색어를 이 프로세스의 목록에 맞춘다."""
+    from bot.ideas import more
+    adds = more("supply")[0]
+    xs = [*_BUCKETS, *(d | {"color": _COLORS[i % len(_COLORS)]} for i, d in enumerate(d for d in adds if "name" in d))]
+    kw = [d for d in adds if "name" not in d]
+    BUCKETS[:] = [b | {k: [*b[k], *(w for d in kw if d["key"] == b["key"] for w in d[k])] for k in ("ko", "en")} for b in xs]
+    for d, k in ((_BNAME, "name"), (_BCOLOR, "color")):
+        d.clear()
+        d.update((b["key"], b[k]) for b in BUCKETS)
+
+
+refresh()
 
 
 def today_kst() -> _date:
@@ -209,7 +224,7 @@ def parse_ai(raw: str, today: _date, *, oldest: _date) -> dict | None:
             continue
         d = _iso(e.get("date"))
         b = str(e.get("bucket") or "").strip()
-        b = b if b in _BKEYS else next((k for k, nm in _BNAME.items() if nm == b), "")
+        b = b if b in _BNAME else next((k for k, nm in _BNAME.items() if nm == b), "")
         t = str(e.get("type") or "").strip()
         title = _txt(e.get("title"), 160)
         if not (d and b and title) or d > today.isoformat() or d < oldest.isoformat():
@@ -369,14 +384,14 @@ def build_prompt(store: dict, today: _date) -> tuple[str, _date]:
     near = (today - timedelta(days=days + KNOWN_DAYS)).isoformat()
     known = "\n".join([f"- {e['date']} {e['title']}" for e in store["events"]
                        if e.get("date", "") >= near][:80]) or "(없음)"
-    part = "" if not fresh or len(fresh) == NB else (
+    part = "" if not fresh or len(fresh) == len(BUCKETS) else (
         f"\n단, 이 넓은 기간은 기록이 아직 없는 버킷({', '.join(fresh)})에만 씁니다. 나머지 버킷은 "
         f"{(today - timedelta(days=RUN_DAYS)).isoformat()} 이후 것만 찾으세요.")
     buckets = "\n".join(
         f"[{b['key']}] {b['name']}\n  국문: {', '.join(b['ko'])}\n  영문: {', '.join(b['en'])}\n"
         f"  법안·규정: {', '.join(b['codes'])}\n  감시 기관·기업: {', '.join(b['watch'])}" for b in BUCKETS)
     prompt = f"""당신은 전략 공급망·수출통제 정책 리서처입니다. 오늘은 {today.isoformat()}(KST) 입니다.
-아래 {NB}개 버킷의 키워드로 **웹 검색**을 해서 {oldest.isoformat()} ~ {today.isoformat()} 사이에 나온 **실제** 보도·기업 공시·
+아래 {len(BUCKETS)}개 버킷의 키워드로 **웹 검색**을 해서 {oldest.isoformat()} ~ {today.isoformat()} 사이에 나온 **실제** 보도·기업 공시·
 정부 발표를 찾으세요(미국·중국·일본·EU·한국 포함). 각 버킷에서 중요한 것을 고르고, 이미 수록된 기록은 빼세요.{part}
 또한 오늘 이후 시행·만료·마감되는 정책 일정(정책 절벽)을 찾으세요.
 
@@ -414,7 +429,7 @@ def telegram_text(store: dict, added: list[dict], today: _date) -> str:
              f"<i>새 기록 {len(added)}건 · 누적 {len(store['events'])}건 · AI 웹 검색 수집(원문으로 확인)</i>"]
     by = Counter(a["bucket"] for a in added)
     if added:
-        lines.append(" · ".join(f"{_BNAME[k]} {by[k]}" for k in _BKEYS_ORDER if by.get(k)))
+        lines.append(" · ".join(f"{_BNAME[k]} {by[k]}" for k in _BNAME if by.get(k)))
         lines.append("")
         for a in sorted(added, key=lambda x: x.get("impact") != "상")[:15]:
             lines.append(f"• {'🔺 ' if a.get('impact') == '상' else ''}[{e(_BNAME[a['bucket']])}] <b>{e(a['title'])}</b> — {e(a['source'])}")
@@ -432,7 +447,6 @@ def telegram_text(store: dict, added: list[dict], today: _date) -> str:
     return "\n".join(lines)
 
 
-_BKEYS_ORDER = [b["key"] for b in BUCKETS]
 
 
 # ── 렌더 ────────────────────────────────────────────────────────────────────────
@@ -630,7 +644,7 @@ def _mine() -> set[str]:
 def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
                 runs: list[dict] | None = None, mine: set[str] | None = None) -> str:
     from bot.dashboard import _SCREENER_CSS
-    evs = store.get("events") or []
+    evs = [e for e in store.get("events") or [] if e.get("bucket") in _BNAME]          # 넣었다가 되돌린 묶음의 기록은 저장에만 남는다
     mine = mine or set()
     # NEW = 오늘 수록된 기록(저장된 `added` 에서) — 호출부가 넘기지 않아도(자정·목록 재생성) 같은 표시가 나온다(독립 리뷰).
     new_keys = set(new_keys or ()) | {event_key(e) for e in evs if e.get("added") == today.isoformat()}
@@ -639,7 +653,7 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
     total = len(evs)
     span = f"{min(e['date'] for e in evs)} ~ {max(e['date'] for e in evs)}" if evs else "—"
     P = ['<div class="sc-head"><div><h1 style="margin:0">전략 공급망·정책 통제 트래커</h1>'
-         f'<div class="sc-sub">기준 {today.isoformat()}(KST) · 수록 기간 {_e(span)} · {NB}개 버킷</div>'
+         f'<div class="sc-sub">기준 {today.isoformat()}(KST) · 수록 기간 {_e(span)} · {len(BUCKETS)}개 버킷</div>'
          '<div class="sc-sub">AI가 웹 검색으로 찾은 실제 보도·공시·정부 발표를 화·금 08:30 에 누적합니다 — '
          '사실 여부는 각 기록의 원문 링크로 확인하십시오.</div></div>'
          f'<div class="sc-total">{total}건<small>누적</small></div></div>']
@@ -770,11 +784,14 @@ def render_page(store: dict, today: _date, *, new_keys: set[str] | None = None,
     # Daily Byte 목록과 같은 nav(사용자 2026-12-23 "Daily bite 와 같게") + 돌아갈 Daily Byte 링크
     nav = ('<div class="nav"><a href="market.html">🌍 홈</a> · <a href="index.html">🦉 종목분석</a> · '
            '<a href="daily_byte.html">📰 Daily Byte</a> · <a href="daily_inst.html">🏦 Daily 기관매수</a></div>')
-    return head + CSS + f'<div class="sc-wrap">{nav}{"".join(P)}</div><script>{JS}</script></body></html>'
+    from bot.ideas import CSS as BOX
+    from bot.ideas import panel
+    return head + CSS + f'<style>{BOX}.sc-wrap .guide{{font-size:13px;margin:10px 0}}.sc-wrap .guide summary{{cursor:pointer}}</style><div class="sc-wrap">{nav}{P[0]}{panel("supply")}{"".join(P[1:])}</div><script>{JS}</script></body></html>'
 
 
 def regenerate_page(store: dict | None = None, *, new_keys: set[str] | None = None) -> bool:
     from bot.dashboard import ARCHIVE_ROOT, _inject_update_banner, _write_text_if_changed
+    refresh()
     store = store if store is not None else load_store()
     ARCHIVE_ROOT.mkdir(parents=True, exist_ok=True)
     return _write_text_if_changed(ARCHIVE_ROOT / PAGE, _inject_update_banner(render_page(

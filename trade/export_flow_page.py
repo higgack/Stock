@@ -16,7 +16,7 @@ from pathlib import Path
 from trade import export_flow as ef
 from trade import factory_sites
 from trade.archive_template import back_nav_html
-from trade.export_catalog import ITEMS, SECTORS
+from trade.export_catalog import ITEMS, SECTORS, refresh
 
 log = logging.getLogger("trade.export_flow_page")
 KST = timezone(timedelta(hours=9))
@@ -29,6 +29,7 @@ def _ym_kr(ym: str) -> str:
 
 
 def payload(con) -> dict:
+    refresh()
     ym = ef.latest(con)
     items = [s for it in ITEMS if ym and (s := ef.summary(con, it, ym))]
     chk = con.execute("SELECT v FROM meta WHERE k='checked'").fetchone()
@@ -40,6 +41,8 @@ def payload(con) -> dict:
 
 
 def render(con) -> str:
+    from bot.ideas import CSS as BOX
+    from bot.ideas import panel
     d = payload(con)
     now = datetime.now(KST)
     when = f"{_ym_kr(d['ym'])} 확정치" if d["ym"] else "첫 수집을 기다리는 중"
@@ -47,12 +50,12 @@ def render(con) -> str:
     data = json.dumps(d, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
     return ("<!DOCTYPE html><html lang='ko'><head><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width, initial-scale=1'><title>🌏 한국 수출</title>"
-            f"<style>{CSS}</style></head><body>{THEME_JS}<div class='wrap'>{back_nav_html()}"
+            f"<style>{CSS}{BOX}</style></head><body>{THEME_JS}<div class='wrap'>{back_nav_html()}"
             f"<h1>🌏 한국 수출</h1><p class='sub'>{html.escape(when)} · 관세청{html.escape(chk)} · 매월 15일 무렵 전월치가 나옵니다</p>"
             "<div class='find'><input id='q' type='search' autocomplete='off' "
             "placeholder='품목 · 나라 · 회사 · HS코드 (예: 변압기, 미국, 삼양식품, 850423)' aria-label='검색'>"
             "<div id='hits' class='hits' hidden></div></div>"
-            + GUIDE +
+            + panel("export", up="../") + GUIDE +
             "<div class='cols'><aside id='side'></aside><main id='main'></main></div>"
             f"<div class='asof-ftr'>품목 {len(d['items'])}/{d['total']}개 · 공장 위치를 읽은 회사 {d['sites']}곳 · "
             f"페이지 생성 {now:%Y-%m-%d %H:%M} KST</div></div>"
