@@ -273,10 +273,11 @@ def prices(y: Industry) -> dict | None:
 # ── 산업 하나의 요약(모아 보는 화면) ────────────────────────────────────
 def pulse(d: dict) -> dict:
     """매출 전년비·영업이익률의 가운데값, 적자 회사 수. 다섯 곳이 안 되면 비운다."""
-    ys = [c["num"][3] for c in d["cos"] if c["num"] and c["num"][3] is not None]
+    cs = [c["num"] for c in d["cos"] if c["num"] and c["num"][3] is not None and not str(c["num"][0]).endswith("Y")]      # 한 해 매출만 있는 회사는 최근 분기 가운데값에 섞지 않는다
+    ys = [x[3] for x in cs]
     pair = [(c["op"][2], c["op"][3]) for c in d["cos"] if c["op"] and c["op"][3] is not None]
     med = lambda s: round(statistics.median(s), 1) if len(s) >= MIN_N else None          # noqa: E731
-    return {"n": len(d["cos"]), "when": mostly([c["num"][0] for c in d["cos"] if c["num"] and c["num"][3] is not None]), "rev": med(ys), "op": med([a for a, _b in pair]), "op0": med([b for _a, b in pair]), "m": len(pair),
+    return {"n": len(d["cos"]), "when": mostly([x[0] for x in cs]), "rev": med(ys), "op": med([a for a, _b in pair]), "op0": med([b for _a, b in pair]), "m": len(pair),
             "red": sum(a < 0 for a, _b in pair), "red0": sum(b < 0 for _a, b in pair)}
 
 

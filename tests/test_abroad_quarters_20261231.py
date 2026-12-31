@@ -329,3 +329,35 @@ def test_a_blocked_summary_does_not_lose_the_numbers(monkeypatch):
     t = Blocked([{"annualNetIncome": [{"asOfDate": "2026-03-31", "currencyCode": "JPY"}]}])
     monkeypatch.setattr("yfinance.Ticker", lambda _tk: t)
     assert aq.yahoo("7203.T")[0][3] == quarter_report._yahoo("7203.T")[1] == "JPY" and consumer_growth.pull("7203.T") == ("JPY", [("2026-09-30", 7.)])
+
+
+def test_a_company_with_only_yearly_sales_is_shown_as_a_year(monkeypatch):
+    """LVMH 실측: 분기·반기 칸이 없고 연간만 있다."""
+    df = frame({"2025-12-31": 80807., "2024-12-31": 84683., "2023-12-31": 86153.}, [17., 19., 22.])
+    monkeypatch.setattr(aq, "_yr", None)
+    monkeypatch.setattr(aq.yearly, "__kwdefaults__", {"get": lambda _t: (df, "EUR")})
+    monkeypatch.setattr(aq.yahoo, "__kwdefaults__", {"net": False, "get": lambda _t: (None, {})})
+    a, b = aq.latest("MC.PA")
+    assert a == ("2025-12Y", 80807., 17., "EUR", "Yahoo 연간", None) and b[0] == "2024-12Y" and aq.growth(a, b) == -4.6
+    with pytest.raises(LookupError):
+        aq.latest("MC.PA", net=True)
+    monkeypatch.setattr(aq.yearly, "__kwdefaults__", {"get": lambda _t: (None, "")})
+    with pytest.raises(LookupError, match="분기·연간 매출 없음"):
+        aq.latest("MC.PA")
+    monkeypatch.setattr(aq.yahoo, "__kwdefaults__", {"net": False, "get": lambda _t: 1 / 0})
+    with pytest.raises(ZeroDivisionError):
+        aq.latest("MC.PA")
+    monkeypatch.setattr(aq.yearly, "__kwdefaults__", {"get": lambda _t: (df, "EUR")})
+    monkeypatch.setattr(aq.yahoo, "__kwdefaults__", {"net": False, "get": lambda _t: (df.rename(index={"Total Revenue": "Cost"}), {})})
+    with pytest.raises(LookupError, match="비어 있음"):
+        aq.latest("SAP.DE")                                      # 분기를 내는 회사가 고장 난 날 옛 한 해 숫자로 바뀌지 않는다
+
+
+def test_yearly_sales_have_their_own_name_and_stay_out_of_the_middle_value():
+    from bot import ai_stack
+    js = period.JS + ";console.log(JSON.stringify([ql('2025-12Y'),ql('2025-12Y',1),ql('2026-03Y')]))"
+    want = ["25년 한 해", "24년 한 해", "25년 4월~26년 3월"]
+    assert json.loads(subprocess.run(["node", "-e", js], capture_output=True, text=True, check=True).stdout) == want
+    assert [period.quarter("2025-12Y"), period.quarter("2025-12Y", 1), period.quarter("2026-03Y")] == want
+    cos = [{"num": ["2026-09", 1., "EUR", y, ""], "op": None, "m": "EU"} for y in (1., 2., 3., 4., 5.)] + [{"num": ["2025-12Y", 1., "EUR", -90., ""], "op": None, "m": "EU"}]
+    assert ai_stack.pulse(cos)["med"] == 3. and industry.pulse({"cos": cos})["rev"] == 3. and industry.pulse({"cos": cos})["when"] == "26년 7~9월"

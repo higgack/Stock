@@ -5,6 +5,7 @@
 
   · 공시 집계는 회계연도 첫날부터의 누적이다. 석 달 값은 같은 해 앞 분기를 빼서 만들고, 앞 분기를 안 낸 회사(반기 보고)는 여섯 달 값 그대로 쓴다.
     여섯 달 값의 이름표에는 H 를 붙인다('2026-06H') — 석 달로 읽히지 않게.
+  · 야후에 분기도 반기도 없는 유럽 회사(LVMH, 2026-12-31 실측)는 한 해 매출로 견주고 이름표에 Y 를 붙인다('2025-12Y'). 산업 가운데값에는 넣지 않는다.
   · 한 해 전 값은 **같은 길이**일 때만 짝짓는다. 없으면 비운다.
   · 홍콩은 손익계산서 표에서 읽는다. 한 줄로 모아 주는 지표 표는 홍콩 달러·미국 달러로 보고하는 회사도 위안으로 바꿔 줘 전년비가 환율만큼
     틀어진다(샌즈차이나 상반기 실측: 보고 통화 +11.1%, 지표 표 +5.7%).
@@ -40,6 +41,10 @@ def _blank(what: str, df) -> str:
     rows = "빈 표" if df is None or df.empty else f"{len(df.index)}줄 {len(df.columns)}칸이 왔지만 이 줄이 비어 있음"
     old = yf_old()
     return f"분기 {what} 없음({rows}{f' · yfinance {old} 은 야후의 새 항목 이름을 못 읽음 — 1.9.0 이상 필요' if old else ''})"
+
+
+class NoQuarters(LookupError):
+    """야후 분기 표가 통째로 빈 회사. 줄은 왔는데 매출만 빈 것(라이브러리·원천 고장)과 다르다."""
 
 
 @contextmanager
@@ -169,7 +174,9 @@ def filed(tk: str, *, net: bool = False, get=_em) -> tuple[Row, Row | None]:
 def yahoo(tk: str, *, net: bool = False, get=_yh) -> tuple[Row, Row | None]:
     df, info = get(tk)
     name = "Net Income" if net else "Total Revenue"
-    if df is None or df.empty or name not in df.index:
+    if df is None or df.empty:
+        raise NoQuarters(_blank("순이익" if net else "매출", df))
+    if name not in df.index:
         raise LookupError(_blank("순이익" if net else "매출", df))
     a = {str(d.date()): float(v) for d, v in df.loc[name].items() if v == v}
     if not a:
@@ -186,6 +193,28 @@ def yahoo(tk: str, *, net: bool = False, get=_yh) -> tuple[Row, Row | None]:
     return now, old
 
 
+def _yr(tk: str):
+    import yfinance as yf
+    t = yf.Ticker(tk)
+    with loud():
+        df = t.income_stmt
+    return df, money(t) if df is not None and not df.empty else ""
+
+
+def yearly(tk: str, *, get=_yr) -> tuple[Row, Row | None]:
+    """한 해 매출과 그 앞 해."""
+    df, cur = get(tk)
+    if df is None or df.empty or "Total Revenue" not in df.index:
+        raise LookupError(_blank("매출", df).replace("분기", "분기·연간", 1))
+    v = {n: {str(d.date()): float(x) for d, x in df.loc[n].items() if x == x} for n in ("Total Revenue", "Operating Income") if n in df.index}
+    a, b = v["Total Revenue"], v.get("Operating Income") or {}
+    if not a:
+        raise LookupError(_blank("매출", df).replace("분기", "분기·연간", 1))
+    e = max(a)
+    old = next((d for d in a if 350 <= _days(d, e) <= 380), None)
+    return tuple((d[:7] + "Y", a[d], b.get(d), cur, "Yahoo 연간", None) if d else None for d in (e, old))
+
+
 def latest(tk: str, *, net: bool = False) -> tuple[Row, Row | None]:
     """(최근 분기, 한 해 전 같은 분기 또는 None). 못 받으면 LookupError·원천 예외."""
     if tk.endswith((".HK", ".SS", ".SZ")):
@@ -193,7 +222,12 @@ def latest(tk: str, *, net: bool = False) -> tuple[Row, Row | None]:
             return filed(tk, net=net)
         except Exception as exc:                                 # noqa: BLE001 — 막히면 야후로
             log.info("abroad_quarters: %s 공시 집계를 못 씀(%s) — 야후로", tk, exc if isinstance(exc, LookupError) else type(exc).__name__)
-    return yahoo(tk, net=net)
+    try:
+        return yahoo(tk, net=net)
+    except NoQuarters:                                           # 분기 표가 아예 없는 회사만. 요청 제한·매출 줄만 빈 것은 그대로 올려 다음에 다시 묻는다
+        if net:                                                  # 순이익은 분기 값으로 쓰는 자리라 한 해치를 넣지 않는다
+            raise
+        return yearly(tk)
 
 
 def growth(now: Row, old: Row | None) -> float | None:
