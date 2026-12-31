@@ -123,6 +123,10 @@ def fetch_sector_movers_etf(market: str, top_n: int = 10) -> dict:
     """시장(JP/TW/CN_A/HK) 업종 등락 — 섹터 ETF 합성. {up,down,ts,source}.
     캐시(10분) → yfinance 배치 → 랭킹. 실패/미지원 시장 시 빈 dict."""
     etfs = _SECTOR_ETFS.get(market)
+    if market == "EU":                                          # 화면에서 넣고 뺀 유럽 섹터 ETF 를 따른다
+        from bot.breadth_sectors import sectors
+        name = dict(etfs)
+        etfs = [(t, name.get(t, n)) for t, n in sectors("EU").items()]
     if not etfs:
         return {"up": [], "down": [], "ts": "", "source": ""}
     c = _cached(market)

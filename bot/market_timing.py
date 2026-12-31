@@ -914,7 +914,8 @@ def fetch_market_breadth(market: str = "US") -> dict:
     ⚠️ 실패한 섹터를 `sectors_missing` 에 **라벨로** 담아 돌려준다. 옛 코드는
     조용히 분모에서만 빠졌는데, 그러면 ETF 가 상장폐지·티커변경돼도 화면엔
     비율만 멀쩡히 뜬다(수집 실패가 보이지 않는 실패모드)."""
-    sectors = _BREADTH_SECTORS.get(market.upper())
+    from bot.breadth_sectors import sectors as sample, source_label
+    sectors = sample(market) if market.upper() in _BREADTH_SECTORS else {}
     if not sectors:
         return _world_breadth(market.upper())
     sector_closes: dict = {}
@@ -943,7 +944,7 @@ def fetch_market_breadth(market: str = "US") -> dict:
             # (사용자 2026-08-20). 섹터 시계열의 **마지막 봉 날짜**가 답이다.
             "as_of": _last_bar or None,
             "market": market.upper(),
-            "source_label": _BREADTH_SOURCE_LABEL.get(market.upper(), "섹터 ETF"),
+            "source_label": source_label(market),
             "sectors_ok": sorted(sector_closes),
             "sectors_missing": missing}
 
@@ -1902,6 +1903,7 @@ def render_market_timing_page(data: dict, now=None) -> str:
     from datetime import datetime, timedelta, timezone
 
     from bot.fred_boards import _BOARD_CSS, _NAV, _theme_head
+    from bot.ideas_data import box
 
     _KST = timezone(timedelta(hours=9))
     now = now or datetime.now(_KST)
@@ -2178,6 +2180,7 @@ SPY-TLT(주식÷장기국채) · XLY-XLP(경기소비재÷필수소비재) · 10
 <h1>🚦 <em>시장타이밍</em> 보드</h1>
 <p class="sub">분산일(IBD)·팔로우스루데이(O'Neil)·시장폭·변동성·센티먼트·매크로 레짐·크립토·COT — 데이터 적용시각 {ts} ·
 소스 yfinance + FRED + CoinGecko + CFTC + 네이버(VIX) + CNN(센티먼트)(전부 무료, 6시간 주기 자동 갱신)</p>
+{box('etf')}
 <details class="guide"><summary>ℹ️ 사용법 — 처음이면 펼쳐 보세요</summary>
 <b>0) 기준일 옆 배지</b> — 배지가 없으면 그 시장의 <b>마지막 완결 세션</b>(종가 확정)
 기준입니다. <b>🕒 장중(미확정)</b> 은 오늘 봉이 아직 안 끝난 것, <b>⚠️ N거래일 지연</b> 은

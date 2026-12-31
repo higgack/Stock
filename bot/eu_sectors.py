@@ -51,8 +51,51 @@ def _shares_of(tk: str) -> float | None:
     return float(v) if v else None
 
 
-def shares(tks: list[str], *, get=_shares_of, sleep=time.sleep, now: float | None = None, say: list | None = None) -> dict[str, float]:
-    """{종목: 주식 수}. 모르거나 석 달이 지난 것만 새로 받고, 받은 만큼 저장한다. 실패해도 옛 값을 쓴다. `say` 에 (이번에 받은 수, 사유)를 적는다."""
+EX = {"L": "LSE", "DE": "XETR", "SW": "SIX", "ST": "OMXSTO", "MI": "MIL", "MC": "BME", "CO": "OMXCOP", "OL": "OSL", "HE": "OMXHEX", "WA": "GPW", "VI": "VIE"} | dict.fromkeys(("PA", "AS", "BR", "LS", "IR"), "EURONEXT")
+ODD = {"ROG.SW": "SIX:ROP", "BT-A.L": "LSE:BT.A", "KAP.L": "LSIN:KAP"}
+
+
+def tv_symbol(tk: str) -> str:
+    """야후 표기 → 트레이딩뷰 기호. 런던의 두 글자 종목은 끝에 점이 붙는다(LSE:BP.)."""
+    a, _, s = tk.rpartition(".")
+    return ODD.get(tk) or f"{EX[s]}:{a.replace('-', '_')}" + ("." if s == "L" and len(a) == 2 else "")
+
+
+def _shares_tv(tks: list[str], *, post=None) -> dict[str, float]:
+    """한 번에 묻는 주식 수(트레이딩뷰). 회사 전체 시가총액(달러) ÷ 종가라 상장하지 않은 주식(폭스바겐 보통주 같은 것)도 들어간다.
+    환율은 같은 응답에서 낸다 — 통화마다 '시가총액 ÷ 주식 수 ÷ 종가' 의 가운데 값이 곧 그 통화의 달러 값이다."""
+    import statistics
+
+    from bot import tv_scanner as tv
+    if post is None:
+        import requests
+
+        def post(body):
+            r = requests.post("https://scanner.tradingview.com/global/scan", json=body, headers=tv._HEADERS, timeout=tv._TIMEOUT)
+            r.raise_for_status()
+            return r.json()
+    sym = {tv_symbol(t): t for t in tks if t.rpartition(".")[2] in EX}
+    rows = {sym[x["s"]]: x["d"] for x in post({"symbols": {"tickers": list(sym)}, "columns": ["close", "market_cap_basic", "total_shares_outstanding", "currency"]}).get("data") or [] if x.get("s") in sym}
+    by: dict[str, list[float]] = {}
+    for c, cap, n, cur in rows.values():
+        if c and cap and n:
+            by.setdefault(cur, []).append(cap / n / c)
+    fx = {k: statistics.median(v) for k, v in by.items() if len(v) >= 5}
+    out = {}
+    for t, (c, cap, n, cur) in rows.items():
+        v = cap / c / fx[cur] if c and cap and cur in fx else n
+        if v and n and v < n:                                    # 자사주를 뺀 몇 % 차이는 전체 주식 수로 맞춘다
+            v = n
+        if v:
+            out[t] = float(v)
+    return out
+
+
+def shares(tks: list[str], *, get=None, bulk=None, sleep=time.sleep, now: float | None = None, say: list | None = None) -> dict[str, float]:
+    """{종목: 주식 수}. 모르거나 석 달이 지난 것만 새로 받고, 받은 만큼 저장한다. 먼저 한 번에 묻고(트레이딩뷰) 빠진 것만 야후에 하나씩 묻는다.
+    실패해도 옛 값을 쓴다. `say` 에 (이번에 받은 수, 사유)를 적는다."""
+    if get is None:
+        get, bulk = _shares_of, bulk or _shares_tv
     now, p = now or time.time(), _path()
     try:
         have = json.loads(p.read_text(encoding="utf-8"))
@@ -61,6 +104,14 @@ def shares(tks: list[str], *, get=_shares_of, sleep=time.sleep, now: float | Non
     todo = sorted((t for t in tks if now - (have.get(t) or [0, 0])[1] > KEEP), key=lambda t: (have.get(t) or [0, 0])[1])
     bad = new = none = 0
     why = ""
+    if todo and bulk:
+        try:
+            for t, v in bulk(todo).items():
+                have[t] = [v, now]
+                new += 1
+        except Exception as exc:                                 # noqa: BLE001 — 한 번에 묻기가 막혀도 하나씩 받는 길이 남는다
+            log.warning("eu_sectors: 주식 수를 한 번에 받지 못했습니다(%s: %s)", type(exc).__name__, str(exc)[:80])
+        todo = [t for t in todo if (have.get(t) or [0, 0])[1] < now]
     for i, t in enumerate(todo[:FILL]):
         if i:
             sleep(.4)
@@ -78,7 +129,7 @@ def shares(tks: list[str], *, get=_shares_of, sleep=time.sleep, now: float | Non
             new += 1
         else:
             none += 1
-    if todo:
+    if todo or new:
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(f"{p.name}.{os.getpid()}")
         tmp.write_text(json.dumps(have), encoding="utf-8")
@@ -92,13 +143,15 @@ def scan(day: str, *, px=None, sh=None, rate=None) -> dict:
     """그 세션(`day`)의 하루치 — `tv_scanner.scan` 과 같은 모양. 그날 봉이 아직 덜 실렸으면 ScanError('stale')."""
     from bot import eu_universe as eu
     if px is None:
+        eu.refresh()
         from bot.finviz_client import yf_paused
         if yf_paused():
             raise ScanError("야후 일시정지", "network")
         px, _fail = eu._download(list(eu.ALL))
     if len(px) < len(eu.ALL) * .7:
         raise ScanError(f"유럽 {len(eu.ALL)}종목 중 {len(px)}종목만 받음", "partial")
-    today = {t: x for t, x in px.items() if str(x.index[-1])[:10] == day}
+    # 그날까지만 자른다 — 독일이 쉬는 12-31 에 런던·파리는 열려 마지막 봉이 하루 앞서고, 그러면 12-30 을 영영 못 싣는다(2026-12-31)
+    today = {t: b for t, x in px.items() if len(b := x.loc[:day]) >= 2 and str(b.index[-1])[:10] == day}
     if len(today) < len(px) * .7:
         raise ScanError(f"{day} 봉이 있는 종목이 {len(today)}/{len(px)} — 야후가 아직 그날을 싣지 않음", "stale")
     got: list = []

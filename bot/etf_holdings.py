@@ -58,13 +58,15 @@ class HoldingsError(Exception):
 
 def etfs(market: str) -> dict[str, str]:
     """Breadth 전략의 섹터 ETF — {티커: 섹터 이름}. 단일 출처(`market_timing`)를 그대로 읽는다(#38)."""
+    from bot.breadth_sectors import sectors
     from bot.market_timing import _BREADTH_SECTORS
-    return dict(_BREADTH_SECTORS.get(market) or {})
+    return sectors(market) if market in _BREADTH_SECTORS else {}
 
 
 def etf_label(market: str) -> str:
+    from bot.breadth_sectors import source_label
     from bot.market_timing import _BREADTH_SOURCE_LABEL
-    return _BREADTH_SOURCE_LABEL.get(market, "")
+    return source_label(market) if market in _BREADTH_SOURCE_LABEL else ""
 
 
 # ── 미국 SPDR(State Street 엑셀) ─────────────────────────────────────────────

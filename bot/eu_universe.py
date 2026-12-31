@@ -100,6 +100,23 @@ def _parse(text: str) -> dict[str, tuple[str, str]]:
 
 BIG = _parse(_BIG)
 ALL = {**BIG, **_parse(_MORE)}
+_BIG0, _ALL0 = dict(BIG), dict(ALL)
+
+
+def refresh() -> None:
+    """화면의 '넣을까요?' 에서 넣고 뺀 회사를 이 프로세스의 목록에 맞춘다."""
+    from bot.ideas import more
+    adds, no = more("eu")
+    new = {d["tk"]: (d["n"], d["i"]) for d in adds if d["tk"] not in _ALL0}
+    for box, base in ((BIG, _BIG0), (ALL, _ALL0)):
+        want = {t: v for t, v in {**base, **new}.items() if t not in no}
+        if box != want:
+            for t in [t for t in box if t not in want]:
+                box.pop(t)
+            box.update(want)
+
+
+refresh()
 HL_CACHE, MV_CACHE, PX_CACHE = "highlow_eu_v1.json", "eu_movers_v1.json", "eu_px_v1.json"
 TOP = 30
 _lock = threading.Lock()
@@ -202,6 +219,7 @@ def compute() -> dict:
 
 def _compute() -> dict:
     from bot.finviz_client import _cache_write, _cached, _now_label, yf_paused
+    refresh()
     if yf_paused():
         return _cached(HL_CACHE, ttl=7 * 86400) or {}
     px, fail = _download(list(ALL))

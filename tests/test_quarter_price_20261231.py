@@ -81,12 +81,33 @@ def _vals(op, rev=None):
     return vs
 
 
-def test_same_direction_counts_need_four_quarters():
-    vs = _vals([10] * 4 + [12] * 4 + [9] * 3)
-    up = {qp.month(NOW.date(), i): 200.0 - i for i in range(37)}                       # 주가는 늘 1년 전보다 높다
-    assert qp.match(vs, "2026-09-30", up) == [4, 7]
-    assert qp.match(_vals([10] * 4 + [12] * 3), "2026-09-30", up) is None and qp.match(vs, "2026-09-30", {}) is None
+def test_before_and_after_the_quarter_are_counted_apart():
+    """주가가 분기가 끝나기 전에 먼저 움직였는지, 끝난 뒤에 따라갔는지를 섞지 않는다(사용자 2027-01-01)."""
+    op = [10] * 4 + [12, 8, 12, 8, 14, 6, 14]                                             # 1년 전보다 늘고 줄기를 번갈아
+    vs, flat = _vals(op), lambda a, b: 0.0                                                # noqa: E731
+    ups = [op[-1 - i] > op[-5 - i] for i in range(7)]
+    lead, lag = {}, {}
+    for box, off in ((lead, 0), (lag, -3)):
+        v = 100.0
+        for k in range(40, -4, -1):                                                       # k = 분기 말(26년 9월)에서 몇 달 전
+            q = (k - off - 1 + 3) // 3 if k > off else 0
+            box[qp.month(qp.qmonth("2026-09-30"), k)] = v
+            i = (k - 1 - off) // 3
+            v *= 1.05 if 0 <= i < 7 and ups[i] else .95
+    a = qp.match(vs, "2026-09-30", lag, flat)
+    assert a[2:] == [7, 7] and a[0] < 7, "분기가 끝난 뒤 석 달에만 맞는다"
+    assert qp.match(vs, "2026-09-30", lead, flat)[2] < 7
+    one = {m: 100.0 * 1.02 ** i for i, m in enumerate(sorted(lead))}
+    rise = lambda a, b: 1000.0                                                            # noqa: E731 — 시장이 더 올랐으면 오른 주가도 뒤진 것이다
+    assert qp.match(_vals([10] * 4 + [12] * 4), "2026-09-30", one, rise)[0] == 0 and qp.match(_vals([10] * 4 + [12] * 4), "2026-09-30", one, flat)[0] == 4
+    assert qp.match(_vals([10] * 4 + [12] * 3), "2026-09-30", one, flat) is None and qp.match(vs, "2026-09-30", {}, flat) is None
+    assert qp.match(vs, "2026-09-30", one, lambda a, b: None) is None, "견줄 시장이 없으면 세지 않는다"
     assert qp.read_month("2026-09-30") == "2026-11" and qp.read_month("2025-12-31") == "2026-03" and qp.read_month("2026-10-25") == "2026-12"
+
+
+@pytest.mark.parametrize("m,want", [([6, 7, 3, 6], "lead"), ([3, 7, 5, 6], "lag"), ([6, 7, 5, 6], "both"), ([2, 7, 2, 6], "none"), ([4, 7, 3, 6], ""), ([4, 4, 0, 4], ""), ([7, 7, 0, 2], ""), (None, "")])
+def test_the_habit_needs_enough_quarters_and_a_clear_gap(m, want):
+    assert qp.habit(m) == want
 
 
 def test_per_now_and_a_year_ago():
@@ -96,14 +117,46 @@ def test_per_now_and_a_year_ago():
 
 
 def test_the_line_says_last_quarter_and_price():
-    y = {**x(rev=[110, 105, 100], op=[15, 12, 10]), "n": 3, "p": [2.0, -8.0, 0, 0, 0], "mat": [6, 8]}
+    y = {**x(rev=[110, 105, 100], op=[15, 12, 10]), "n": 3, "p": [2.0, -8.0, 0, 0, 0], "mat": [6, 8, 3, 8]}
     s = qp.talk(y, [10.0, 6.0, 1, 1, 0])
-    assert s == ("직전 분기보다는 매출이 5% 늘었고 영업이익은 25% 늘었습니다. 주가는 여섯 달 새 8% 내렸고 같은 나라 가운데 회사(+6%)에 뒤져, 좋아진 실적이 아직 주가에 덜 비쳤을 수 있습니다. "
-                 "지난 8개 분기 가운데 6번 이익과 주가가 같은 방향이었습니다 (실적을 따라가는 편).")
-    s = qp.talk({**x(rev=[90, 105, 100], op=[-5, 12, 10]), "n": 3, "p": [40.0, 30.0, 0, 0, 0], "mat": [2, 8]}, [10.0, 6.0, 1, 1, 0])
-    assert "적자로 돌아섰습니다" in s and "기대가 먼저" in s and "따로 노는 편" in s
+    assert s == ("직전 분기보다는 매출이 5% 늘었고 영업이익은 25% 늘었습니다. 주가는 여섯 달 새 8% 내렸고 같은 나라 가운데 회사(+6%)에 뒤졌습니다. "
+                 "이 회사는 주가가 먼저 움직이는 편이라, 덜 비친 것이기보다 다음 실적이 꺾일 것을 미리 본 것일 수 있습니다. "
+                 "지난 8개 분기에서 이익과 주가(가운데 회사 대비)의 방향이 맞은 것은 분기가 끝나기 전 여섯 달에 6번, 끝난 뒤 석 달에 3번입니다 (주가가 실적보다 먼저 움직이는 편).")
+    assert "아직 덜 비쳤을 수" in qp.talk({**y, "mat": [2, 8, 6, 7]}, [10.0, 6.0, 1, 1, 0]) and "끝난 뒤 석 달에 7번 중 6번" in qp.talk({**y, "mat": [2, 8, 6, 7]}, [10.0, 6.0, 1, 1, 0])
+    assert "가를 수 없습니다." in qp.talk({**y, "mat": None}, [10.0, 6.0, 1, 1, 0]), "버릇을 모르면 한쪽으로 말하지 않는다"
+    s = qp.talk({**x(rev=[90, 105, 100], op=[-5, 12, 10]), "n": 3, "p": [40.0, 30.0, 0, 0, 0], "mat": [2, 8, 1, 7]}, [10.0, 6.0, 1, 1, 0])
+    assert "적자로 돌아섰습니다" in s and "먼저 본 모습" in s and "따로 노는 편" in s
     assert qp.talk({**x(), "n": 3, "p": [None] * 5, "mat": None}, [None] * 5) == ""
     assert "제자리였습니다." in qp.talk({**x(), "n": 3, "p": [1.0, None, 0, 0, 0], "mat": None}, [1.0, None, 0, 0, 0])
+
+
+def test_the_country_table_shows_when_the_gap_opened():
+    """이익이 느는 회사의 주가가 분기가 끝나기 석 달 전~끝에만 오르면, 그 칸에만 차이가 난다."""
+    vals, px, q = {}, {}, qp.qmonth("2026-06-30")
+    for c in range(120):
+        g = c % 2 == 0
+        vals[f"T{c}"] = _vals([10] * 4 + [13 if g else 8] * 4 + [13 if g else 8] * 0)
+        p, v = {}, 100.0
+        for k in range(16, -7, -1):                                                       # 26년 9월 분기 하나만 본다
+            p[qp.month(qp.qmonth("2026-09-30"), k)] = v * (1 + c / 1e5)
+            v *= 1.1 if g and 0 < k <= 3 else 1.0
+        px[f"T{c}"] = p
+    t = qp.timing(vals, px, "2026-09-30", 1)["t"]
+    assert t[3][0] == pytest.approx(33.1, abs=.2) and t[3][1:] == [1, 1] and all(abs(t[i][0]) < .1 for i in (0, 1, 2, 4, 5)), (t, q)
+    assert qp.timing({}, {}, "2026-09-30", 3)["t"] == [None] * 6
+
+
+def test_strong_profit_with_a_weak_price_is_followed_up():
+    """'실적은 좋은데 주가가 뒤진' 회사가 그 뒤 정말 꺾였나를 센다."""
+    vals, px = {}, {}
+    for c in range(160):
+        fall, strong = c < 40, c < 80                                                     # 앞 40곳: 주가가 먼저 빠지고 이익도 곧 준다
+        ops = [10] * 4 + ([13, 8, 8] if fall else [13, 13, 13] if strong else [8, 8, 8])
+        vals[f"T{c}"] = _vals(ops)
+        m0 = qr.date(2026, 5, 1)
+        px[f"T{c}"] = {qp.month(m0, k): (100 + c / 1e4) * ((.8 if fall else 1.3 if strong else 1.0) if k <= 0 else 1.0) for k in range(20, -9, -1)}
+    r = qp.timing(vals, px, "2026-03-31", 1)
+    assert r["late"] == [40, 100, 0.0] and r["led"] == [40, 0, 0.0]
 
 
 def _market(con, n=150):
@@ -125,9 +178,10 @@ def test_the_score_finds_what_was_followed_by_a_rise(con):
     assert r["q"] == ["26년 2분기", "26년 1분기", "25년 4분기", "25년 3분기"], "석 달 뒤 주가가 아직 없는 26년 3분기는 재지 않는다"
     f = {k[0]: k for k in r["f"]}["매출 증가율"]
     assert f[1] > f[2] and f[3:5] == [4, 4]
+    assert [k[1] for k in r["l"]["t"] if k] and all(k[0] > 0 for k in r["l"]["t"] if k)
     assert r["s"]["sales"][3] == 4 and r["s"]["sales"][1] >= 0
     con.execute("DELETE FROM px")
-    assert qp.score(con, "US") == {"s": {}, "f": [], "q": []}
+    assert qp.score(con, "US") == {"s": {}, "f": [], "q": [], "l": {"t": [None] * 6}}
 
 
 def test_yahoo_months_stop_on_a_block_and_are_not_marked_missing(con, monkeypatch):
@@ -148,7 +202,7 @@ def test_korean_month_ends_use_the_last_trading_day(con):
     def day(d):
         days.append(d)
         return {} if d == "20261130" else {f"{i:06d}": (100.0, 10.0) for i in range(1600)}
-    assert "36달" in qp.pull_kr(con, now=NOW, day=day, sleep=lambda s: None)
+    assert "48달" in qp.pull_kr(con, now=NOW, day=day, sleep=lambda s: None)
     assert days[:2] == ["20261130", "20261127"] and qp.pull_kr(con, now=NOW, day=lambda d: 1 / 0) == "빠진 달 없음"
 
 

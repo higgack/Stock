@@ -2,6 +2,8 @@
 
 - 등락: 트레이딩뷰 전 종목 표의 1·3·6개월·1년 등락률과 52주 고점. 유럽은 월말 값에서 만든다.
 - 월말 값: 한국은 KRX 하루치 전 종목(달마다 한 번), 나머지는 야후 월봉. 종목 화면 그래프와 채점에 쓴다.
+- 주가와 실적의 때: 이익이 늘었나 줄었나와 주가(그 나라 가운데 회사 대비)를 **분기가 끝나기 전**과 **끝난 뒤**로 갈라 맞춰 본다. 주가는 대개 실적보다 먼저 움직이므로 한데 섞으면
+  '먼저 움직였다'와 '뒤따랐다'를 못 가른다(사용자 2027-01-01).
 - 채점: 분기가 끝나고 두 달 뒤(12월 결산은 석 달 뒤) 월말을 '보고서를 다 읽은 때'로 보고, 그 뒤 석 달 주가를 그 나라 가운데 회사와 견준다.
 AI 호출 없음. 지금 상장된 회사만 있어 상장폐지된 회사는 채점에 없다.
 """
@@ -20,7 +22,8 @@ log = logging.getLogger("bot.quarter_price")
 PERF = ("Perf.Y", "Perf.6M", "Perf.3M", "Perf.1M")
 COLS = ("name", "close", *PERF, "price_52_week_high")
 AGO = (12, 6, 3, 1)                      # `p` 의 순서 — 몇 달 전보다
-MONTHS = 37
+MONTHS = 49                              # 분기가 끝나기 한 해 전 주가까지 보려고 네 해
+DEPTH = "|5y"                            # 야후 월봉을 받은 길이 — 짧게 받아 둔 회사는 한 번 다시 받는다
 YRUN = 1500                              # 한 번에 야후 월봉을 받는 회사
 FRESH = 28                               # 월봉을 다시 받는 간격(일)
 MIN_N = 20                               # 채점에 쓰는 최소 회사 수(신호 하나, 분기 하나)
@@ -138,7 +141,7 @@ def pull_kr(con, *, now=None, day=_krx, sleep=time.sleep) -> str:
 
 def _bars(tks: list[str]) -> dict[str, dict[str, float]]:
     import yfinance as yf
-    df = yf.download(tks, period="3y", interval="1mo", group_by="ticker", threads=True, progress=False, auto_adjust=False)
+    df = yf.download(tks, period="5y", interval="1mo", group_by="ticker", threads=True, progress=False, auto_adjust=False)
     if df is None or df.empty:
         return {}
     multi, out = getattr(df.columns, "nlevels", 1) > 1, {}
@@ -167,7 +170,7 @@ def pull_yahoo(con, *, now=None, get=_bars, paused=None, cap: int = YRUN, sleep=
         must = of(mk)
         for i, (t,) in enumerate(con.execute("SELECT tk FROM co WHERE mk=? ORDER BY cap DESC", (mk,)).fetchall()):
             a = at.get(f"{mk}:{t}", "")
-            if a < old:
+            if a < old or not a.endswith(DEPTH):
                 todo.append((bool(a), t not in must, i, f"{mk}:{t}", t))
     todo.sort()
     ok = miss = 0
@@ -183,7 +186,7 @@ def pull_yahoo(con, *, now=None, get=_bars, paused=None, cap: int = YRUN, sleep=
         for *_a, cid, t in part:
             for m, v in (got.get(t) or {}).items():
                 con.execute("INSERT OR REPLACE INTO px VALUES(?,?,?,NULL)", (cid, m, v))
-            con.execute("INSERT OR REPLACE INTO pxat VALUES(?,?)", (cid, now.isoformat()))
+            con.execute("INSERT OR REPLACE INTO pxat VALUES(?,?)", (cid, now.isoformat() + DEPTH))
             ok, miss = ok + (t in got), miss + (t not in got)
         con.commit()
         sleep(1.5)
@@ -239,28 +242,71 @@ def read_month(e: str) -> str:
     return month(d, -(3 if d.month == 12 else 2))
 
 
-def match(vs, e: str, p: dict[str, float]) -> list[int] | None:
-    """[같은 방향이었던 횟수, 견준 횟수] — 분기마다 이익(없으면 매출)이 1년 전보다 늘었나와 주가가 1년 전보다 올랐나를 맞춰 본다."""
+def drift(px: dict[str, dict[str, float]]):
+    """그 나라 가운데 회사의 등락(%)을 내는 함수 (달, 달) → 값. 값이 있는 회사가 스물이 안 되면 None."""
+    memo: dict = {}
+
+    def f(a: str, b: str) -> float | None:
+        if (a, b) not in memo:
+            v = [(p[b] / p[a] - 1) * 100 for p in px.values() if p.get(a) and p.get(b)]
+            memo[(a, b)] = statistics.median(v) if len(v) >= MIN_N else None
+        return memo[(a, b)]
+    return f
+
+
+def beat(p: dict[str, float], mid, a: str, b: str) -> float | None:
+    """그 사이 주가가 가운데 회사보다 몇 %p 앞섰나."""
+    m = mid(a, b) if p.get(a) and p.get(b) else None
+    return None if m is None else (p[b] / p[a] - 1) * 100 - m
+
+
+def qmonth(e: str) -> date:
+    return (qr._d(e) - timedelta(days=10)).replace(day=1)
+
+
+def better(vs, x: str, y: str | None) -> bool | None:
+    """이익(없으면 매출)이 1년 전보다 늘었나."""
+    for k in ("op", "ni", "rev"):
+        u, w = qr.flow(vs.get(k, {}), x), qr.flow(vs.get(k, {}), y) if y else None
+        if u is not None and w is not None and u != w:
+            return u > w
+    return None
+
+
+def match(vs, e: str, p: dict[str, float], mid) -> list[int] | None:
+    """[먼저 맞은 횟수, 견준 횟수, 뒤에 맞은 횟수, 견준 횟수] — 분기마다 이익이 1년 전보다 늘었나와 주가가 가운데 회사를 앞섰나.
+    '먼저' = 분기가 끝나기까지 여섯 달(실적을 아무도 모를 때), '뒤에' = 끝난 뒤 석 달(실적이 나오는 때)."""
     if not p or qr.step(vs) != 3:
         return None
     ends = sorted({x for d in vs.values() for (_s, x) in d})
-    same = n = 0
-    for i in range(9):
+    n = [0, 0, 0, 0]
+    for i in range(12):
         x = qr.near(ends, e, 3 * i) if i else e
-        y = x and qr.near(ends, x, 12)
-        if not x or not y:
+        up = better(vs, x, qr.near(ends, x, 12)) if x else None
+        if up is None:
             continue
-        m = min(read_month(x), max(p))
-        a, b = p.get(m), p.get(month(date(int(m[:4]), int(m[5:]), 1), 12))
-        if not a or not b:
-            continue
-        for k in ("op", "ni", "rev"):
-            u, w = qr.flow(vs.get(k, {}), x), qr.flow(vs.get(k, {}), y)
-            if u is not None and w is not None and u != w:
-                n += 1
-                same += (u > w) == (a > b)
-                break
-    return [same, n] if n >= 4 else None
+        q = qmonth(x)
+        for k, a, b in ((0, 6, 0), (2, 0, -3)):
+            g = beat(p, mid, month(q, a), month(q, b))
+            if g:
+                n[k] += up == (g > 0)
+                n[k + 1] += 1
+    return n if n[1] >= 4 else None
+
+
+def habit(m: list[int] | None) -> str:
+    """이 회사 주가의 버릇 — lead 먼저 · lag 뒤따름 · both 앞뒤로 함께 · none 따로 · '' 가를 수 없음(횟수가 적거나 어중간함)."""
+    if not m or m[1] < 5 or m[3] < 4:
+        return ""
+    a, b = m[0] / m[1], m[2] / m[3]
+    if a >= .7 and a - b >= .2:
+        return "lead"
+    if b >= .7 and b - a >= .2:
+        return "lag"
+    return "both" if min(a, b) >= .7 else "none" if max(a, b) <= .4 else ""
+
+
+HABIT = {"lead": "주가가 실적보다 먼저 움직이는 편", "lag": "실적이 나온 뒤에 따라가는 편", "both": "실적 앞뒤로 함께 움직이는 편", "none": "실적과 따로 노는 편"}
 
 
 def ttm(vs, e: str) -> float | None:
@@ -309,6 +355,11 @@ def _word(v: float) -> str:
     return "제자리였습니다" if abs(v) < 3 else f"{qr._pct(v)} {'올랐' if v > 0 else '내렸'}습니다"
 
 
+LATE = {"lead": "이 회사는 주가가 먼저 움직이는 편이라, 덜 비친 것이기보다 다음 실적이 꺾일 것을 미리 본 것일 수 있습니다",
+        "lag": "이 회사는 실적이 나온 뒤에 움직이는 편이라, 좋아진 실적이 아직 덜 비쳤을 수 있습니다",
+        "": "주가는 실적보다 먼저 움직일 때가 많아, 아직 덜 비친 것인지 다음 실적이 꺾일 것을 미리 본 것인지는 이 숫자만으로 가를 수 없습니다"}
+
+
 def talk(x: dict, mid: list) -> str:
     """한 줄 해석에 덧붙이는 말 — 직전 분기와 견준 것, 주가가 실적을 따라갔나, 지난 분기들의 방향."""
     out = []
@@ -326,17 +377,20 @@ def talk(x: dict, mid: list) -> str:
     k = 1 if p[1] is not None and mid[1] is not None else 0
     if p[k] is not None and mid[k] is not None:
         gap, oy = p[k] - mid[k], qr.grow(op[0], op[2])
+        h = habit(x.get("mat"))
         up = op[0] is not None and op[2] is not None and op[0] > op[2] and (x["rev"][0] or 0) >= (x["rev"][2] or 0)
         dn = op[0] is not None and op[2] is not None and op[0] < op[2]
         s = f"주가는 {'여섯 달' if k else '1년'} 새 {_word(p[k])}"
         if up and (oy is None or oy >= 10) and gap <= -5:
-            s = s[:-1 * len("습니다")] + f"고 같은 나라 가운데 회사({mid[k]:+.0f}%)에 뒤져, 좋아진 실적이 아직 주가에 덜 비쳤을 수 있습니다" if s.endswith("습니다") else s
+            s = s[:-1 * len("습니다")] + f"고 같은 나라 가운데 회사({mid[k]:+.0f}%)에 뒤졌습니다. " + LATE.get(h, LATE[""]) if s.endswith("습니다") else s
         elif dn and gap >= 10:
-            s = s[:-1 * len("습니다")] + f"고 가운데 회사({mid[k]:+.0f}%)를 앞서, 실적보다 기대가 먼저 간 모습입니다"
+            s = s[:-1 * len("습니다")] + f"고 가운데 회사({mid[k]:+.0f}%)를 앞서, 다음 실적이 나아질 것을 먼저 본 모습입니다"
         out.append(s)
     if x.get("mat") and x["mat"][1] >= 5:
-        a, n = x["mat"]
-        out.append(f"지난 {n}개 분기 가운데 {a}번 이익과 주가가 같은 방향이었습니다" + (" (실적을 따라가는 편)" if a >= n * .75 else " (실적과 따로 노는 편)" if a <= n * .4 else ""))
+        a, n, b, m = x["mat"]
+        t = f"지난 {n}개 분기에서 이익과 주가(가운데 회사 대비)의 방향이 맞은 것은 분기가 끝나기 전 여섯 달에 {a}번"
+        t += "" if m < 4 else f", 끝난 뒤 석 달에 {b}번" if m == n else f", 끝난 뒤 석 달에 {m}번 중 {b}번"
+        out.append(f"{t}입니다" + (f" ({HABIT[h]})" if (h := habit(x["mat"])) else ""))
     return ". ".join(out) + "." if out else ""
 
 
@@ -349,6 +403,44 @@ FACT = (  # 이름, 값을 내는 함수(클수록 '좋은 쪽'으로 세운 값
     ("opq", "영업이익의 직전 분기 대비", lambda x, m: qr.grow(x["op"][0], x["op"][1])),
     ("inv", "재고가 매출보다 느리게 는 정도", lambda x, m: qr.grow(x["rev"][0], x["rev"][1]) - g if (g := qr.grow(x["inv"][0], x["inv"][1])) is not None and qr.grow(x["rev"][0], x["rev"][1]) is not None else None),
     ("mom", "보고서 앞 여섯 달 주가", lambda x, m: m))
+
+
+WIN = ((12, 9), (9, 6), (6, 3), (3, 0), (0, -3), (-3, -6))      # 분기가 끝난 달에서 몇 달 전 ~ 몇 달 전(음수 = 뒤)
+
+
+def timing(vals: dict, px: dict, lq: str, back: int) -> dict:
+    """주가가 실적보다 얼마나 먼저 움직였나.
+    "t": 석 달 칸마다 [이익이 는 회사 − 준 회사의 주가 차이(%p, 분기 평균), 는 쪽이 앞선 분기, 잰 분기] — 칸이 겹치지 않아 차이가 **언제** 벌어졌는지 보인다.
+    "late"·"led": 이익이 10% 넘게 늘었는데 주가가 여섯 달 동안 가운데 회사에 5%p 넘게 뒤진·앞선 경우의 [횟수, 두 분기 안에 이익이 1년 전보다 준 비율(%), 뒤이은 석 달 주가(가운데 회사 대비 %p)]."""
+    mid, got, seen = drift(px), defaultdict(list), {"late": [], "led": []}
+    for i in range(back):
+        e = qr.back(lq, i)
+        q = qmonth(e)
+        side: dict[bool, list] = {True: [], False: []}
+        for t, vs in vals.items():
+            ends = sorted({x for d in vs.values() for (_s, x) in d})
+            x = min(ends, key=lambda z: abs((qr._d(z) - qr._d(e)).days), default=None)
+            if not x or abs((qr._d(x) - qr._d(e)).days) > 31 or (up := better(vs, x, qr.near(ends, x, 12))) is None:
+                continue
+            side[up].append(px[t])
+            if not up:
+                continue
+            u, w = (qr.flow(vs.get("op", {}), z) for z in (x, qr.near(ends, x, 12)))
+            m0 = read_month(x)
+            d0 = date(int(m0[:4]), int(m0[5:]), 1)
+            g, nxt = beat(px[t], mid, month(d0, 6), m0), beat(px[t], mid, m0, month(d0, -3))
+            later = [better(vs, z, qr.near(ends, z, 12)) if (z := qr.near(ends, x, -3 * k)) else None for k in (1, 2)]
+            if u is None or not w or w <= 0 or u < w * 1.1 or g is None or nxt is None or None in later or abs(g) < 5:
+                continue
+            seen["led" if g > 0 else "late"].append((False in later, nxt))
+        if min(map(len, side.values())) < MIN_N:
+            continue
+        for k, (a, b) in enumerate(WIN):
+            v = [[(p[y] / p[z] - 1) * 100 for p in side[s] if p.get(z := month(q, a)) and p.get(y := month(q, b))] for s in (True, False)]
+            if min(map(len, v)) >= MIN_N:
+                got[k].append(statistics.median(v[0]) - statistics.median(v[1]))
+    out = {"t": [[round(statistics.mean(got[k]), 1), sum(z > 0 for z in got[k]), len(got[k])] if got[k] else None for k in range(len(WIN))]}
+    return out | {k: [len(v), round(sum(a for a, _r in v) / len(v) * 100), round(statistics.median(r for _a, r in v), 1)] for k, v in seen.items() if len(v) >= MIN_N}
 
 
 def score(con, mk: str, px: dict | None = None, *, last: str = "", back: int = 9) -> dict:
@@ -364,7 +456,7 @@ def score(con, mk: str, px: dict | None = None, *, last: str = "", back: int = 9
     fac: dict[str, list] = defaultdict(list)
     used = []
     if not last:
-        return {"s": {}, "f": [], "q": []}
+        return {"s": {}, "f": [], "q": [], "l": {"t": [None] * len(WIN)}}
     lq = qr.back(qr.qend(*qr.yq((qr._d(last) - timedelta(days=45)).isoformat())), 0)
     for i in range(back):
         e = qr.back(lq, i)
@@ -403,7 +495,7 @@ def score(con, mk: str, px: dict | None = None, *, last: str = "", back: int = 9
             if n >= MIN_N:
                 fac[k].append((statistics.median(r for _z, r in v[-n:]), statistics.median(r for _z, r in v[:n]), len(v)))
     f = [[name, round(statistics.mean(a for a, _b, _n in fac[k]), 1), round(statistics.mean(b for _a, b, _n in fac[k]), 1), sum(a > b for a, b, _n in fac[k]), len(fac[k]), sum(n for *_z, n in fac[k])] for k, name, _fn in FACT if fac.get(k)]
-    return {"s": {k: [sum(n for n, _v in v), round(statistics.mean(z for _n, z in v), 1), sum(z > 0 for _n, z in v), len(v)] for k, v in sig.items()}, "f": sorted(f, key=lambda x: x[2] - x[1]), "q": used}
+    return {"s": {k: [sum(n for n, _v in v), round(statistics.mean(z for _n, z in v), 1), sum(z > 0 for _n, z in v), len(v)] for k, v in sig.items()}, "f": sorted(f, key=lambda x: x[2] - x[1]), "q": used, "l": timing(vals, px, lq, back)}
 
 
 def score_path(mk: str):
