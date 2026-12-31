@@ -205,7 +205,8 @@ def blob(d: dict) -> str:
     return json.dumps(d, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
 
 
-def render(d: dict, t: Topic, *, sub: str, market: tuple[str, str], hint: str, nav: str = "", lead: str = "", bands: tuple = (), guide: str = "") -> str:
+def render(d: dict, t: Topic, *, sub: str, market: tuple[str, str], hint: str, nav: str = "", lead: str = "", bands: tuple = (), guide: str = "", box: str = "") -> str:
+    from bot.ideas import CSS as idea_css
     d = {**d, "title": t.title, "short": t.short, "unit": t.unit, "rb": t.weak_word}
     if bands:
         more = [p["k"] for p in d["parts"] if p["k"].startswith("new:")]          # 화면에서 정식으로 넣은 분야
@@ -217,7 +218,7 @@ def render(d: dict, t: Topic, *, sub: str, market: tuple[str, str], hint: str, n
         + f"<p class='note'>{html.escape(market[0])} <a class='link' target='_blank' rel='noopener noreferrer' href='{html.escape(market[1])}'>출처</a></p>"
         f"<div class='find'><input id='q' type='search' autocomplete='off' placeholder='회사·고객 찾기 (예: {html.escape(hint)})' aria-label='회사·고객 찾기'><div id='hits' class='hits' hidden></div></div>"
         + (guide or GUIDE.format(short=t.short, unit=t.unit, rb=t.weak_word, n=len(t.parts), word=t.about_word))
-        + f"<div id='main'></div><script id='data' type='application/json'>{blob(d)}</script><script>{JS}</script>"))
+        + f"{box}<div id='main'></div><script id='data' type='application/json'>{blob(d)}</script><script>{JS}</script>"), idea_css if box else "")
 
 
 def save(page: str, text: str) -> bool:

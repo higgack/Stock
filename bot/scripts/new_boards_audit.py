@@ -246,11 +246,12 @@ def asks(now):
         raise FileNotFoundError
     two = [d["at"].get(k) for k in ("ideas_text", "ideas_new")]
     at = min(map(datetime.fromisoformat, two)) if all(two) else None
-    from bot.ideas_more import BOARDS, EVERY
-    slow = [b.name for k, b in BOARDS.items() if (v := d["at"].get(f"ideas_{k}")) and now - datetime.fromisoformat(v) > EVERY * 2 or not v and k in str(d.get("miss")) and at and now - at > timedelta(days=6)]
+    from bot.ideas_more import AUTO, BOARDS, EVERY
+    slow = [b.name for k, b in BOARDS.items() if (v := d["at"].get(f"ideas_{k}")) and now - datetime.fromisoformat(v) > EVERY * 2 or not v and f"ideas_{k}" in (d.get("miss") or {}) and at and now - at > timedelta(days=6)]
+    slow += [f"{b.name} 숫자 점검" for k, b in BOARDS.items() if b.auto and (v := d["at"].get(f"auto_{k}")) and now - datetime.fromisoformat(v) > AUTO * 2]
     n = sum(r["st"] == "open" for r in d["rows"])
     late = at is None and now - datetime.fromisoformat(d["tried"]) < timedelta(hours=30)          # 한쪽 질문이 아직 한 번도 안 됐다 — 다음 실행이 다시 묻는다
-    return at or (now if late else None), f"정할 것 {n}건 · {d['said']}", [f"두 주에 한 번 하는 찾기가 밀린 화면: {', '.join(slow)}"] if slow else []
+    return at or (now if late else None), f"정할 것 {n}건 · {d['said']}", [f"찾기가 밀린 화면: {', '.join(slow)}"] if slow else []
 
 
 def _ag():

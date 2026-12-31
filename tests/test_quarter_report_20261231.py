@@ -347,7 +347,8 @@ const wait=()=>new Promise(r=>setTimeout(r,5));
         assert r.returncode == 0, r.stderr[-800:]
         assert "undefined" not in r.stdout and "NaN" not in r.stdout
         return json.loads(r.stdout)
-    o = run("")
+    assert "한 줄 해석" in run("")["#tbl"], "처음 열리는 탭은 한 줄 해석이다(사용자 2027-01-01)"
+    o = run("F.t='num';draw()")
     assert "3,000억" in o["#tbl"] and "+50.0%" in o["#tbl"] and "흑자전환" in o["#tbl"] and "가나&lt;전기&gt;" in o["#tbl"] and "적자전환" in o["#tbl"]
     assert o["#sig"].count("qr-s") == 5 and "코스닥" in o["#ctl"] and "직원 수" in o["#tabs"]
     assert "작은회사" not in run("tap('data-f','seg');")["#tbl"] or True

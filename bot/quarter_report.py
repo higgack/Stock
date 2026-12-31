@@ -1669,6 +1669,9 @@ def sync_yahoo(con, *, now: datetime | None = None, get=_yahoo, unis=None, pause
 KEYS = ("tk", "name", "seg", "ind", "cap", "capd", "e", "filed", "url", "cur", "n", "es", "rev", "op", "ni", "fcf", "inv", "fin", "wip", "raw", "etc", "emp", "util", "sig", "new", "top", "why", "ocf", "was", "high", "say", "th", "org", "idx", "p", "mat", "per")
 
 
+SHAPE = "|2"                           # 화면 자료의 모양 — 칸의 뜻을 바꾸면 올린다. 배포 뒤 첫 확인(2분마다)이 새 모양으로 다시 만든다
+
+
 def _slim(v):
     """숫자를 다섯 자리로 줄인다 — 화면은 억·조로 적고 비율은 한 자리까지다."""
     if isinstance(v, list):
@@ -1731,7 +1734,7 @@ def pull_kr_caps(con, *, now: datetime | None = None, day=krx_day) -> str:
 def recap(con, *, now: datetime | None = None, day=krx_day) -> list[str]:
     """새 날의 시가총액이 와 있는 나라만 화면 자료를 다시 만든다."""
     pull_kr_caps(con, now=now, day=day)
-    todo = [mk for mk in MKS if (d := cap_day(mk)) and d != meta(con, f"cap:{mk}") and con.execute("SELECT 1 FROM co WHERE mk=? LIMIT 1", (mk,)).fetchone()]
+    todo = [mk for mk in MKS if (d := cap_day(mk)) and d + SHAPE != meta(con, f"cap:{mk}") and con.execute("SELECT 1 FROM co WHERE mk=? LIMIT 1", (mk,)).fetchone()]
     build(con, todo)
     return todo
 
@@ -1748,7 +1751,7 @@ def rows(con, mk: str) -> list[dict]:
     fresh = caps(mk)
     from bot import index_members, quarter_price
     px = quarter_price.paths(con, mk)
-    pr = quarter_price.recent(con, mk, px)
+    pr, mid0 = quarter_price.recent(con, mk, px), quarter_price.drift(px)
     idx, ex = index_members.of(mk), _us_ex() if mk == "US" else index_members.jp_ex() if mk == "JP" else {}
     out = []
     for i, tk, name, d, seg, cap, capd, e, filed, url, cur, why in con.execute("SELECT id, tk, name, ind, seg, cap, cap_d, e, filed, url, cur, why FROM co WHERE mk=? ORDER BY cap DESC", (mk,)):
@@ -1767,7 +1770,7 @@ def rows(con, mk: str) -> list[dict]:
         if any(t[0] in ("신사업", "신제품·개발") for t in ns):
             sig.append("new")
         x.update(tk=tk, name=kor.get(tk) or name, seg=seg or index_members.exchange(mk, tk, ex.get(tk, "")), idx=idx.get(tk, []), ind=ind.get(d, d), cap=cap, capd=capd, e=e, filed=filed, url=url, cur=cur, why=why or "", sig=sig, new=len(ns), top=list(ns[0][::2]) if ns else [], say=say(x, sig), th=themes(ns), org=name if kor.get(tk, name) != name else "")
-        x["p"], x["mat"] = pr.get(tk) or [None] * 5, quarter_price.match(vals[i], e, px.get(tk) or {})
+        x["p"], x["mat"] = pr.get(tk) or [None] * 5, quarter_price.match(vals[i], e, px.get(tk) or {}, mid0)
         x["per"] = quarter_price.price_tag(vals[i], e, cap, x["p"][0]) if (cur or "") == HOME[mk] else None
         out.append(x)
     mid = [statistics.median(v) if len(v := [x["p"][j] for x in out if x["p"][j] is not None]) >= 20 else None for j in range(5)]
@@ -1818,7 +1821,7 @@ def build(con, mks=MKS) -> dict[str, int]:
         tmp = p.with_name(p.name + f".{os.getpid()}")
         tmp.write_text(json.dumps({"k": KEYS, "r": [[x[k] for k in KEYS] for x in rs], "f": scores(mk)}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         os.replace(tmp, p)
-        meta(con, f"cap:{mk}", d)
+        meta(con, f"cap:{mk}", d + SHAPE)
         n[mk] = len(rs)
     return n
 

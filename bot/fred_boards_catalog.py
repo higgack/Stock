@@ -333,3 +333,19 @@ LIQ_SERIES = [
     # 되살리려면 FRED `observation_end` 를 먼저 재고, `macro_cadence` 항목과 함께 복원할 것.
     {'id': 'ANFCI', 'name': '조정 금융여건지수 (ANFCI)', 'category': '금융환경', 'unit': 'Index', 'desc': '시카고 Fed NFCI에서 성장·인플레 국면과 무관한 순수 금융여건 성분만 분리한 버전(주간, NFCI와 동일 매주 수요일 발표).', 'interpret': 'NFCI는 경기 상황이 좋으면 자동으로 낮아지는 경향이 있어 "진짜 긴축"과 "경기 호조"를 구분하기 어렵다. ANFCI는 이 성분을 제거해 순수한 신용·유동성 긴축도만 남긴다.', 'how_to_read': 'NFCI와 ANFCI가 같은 방향이면 신호 신뢰도↑. 둘이 괴리(NFCI 완화, ANFCI 긴축 등)되면 경기 호조가 금융긴축을 가리고 있다는 뜻 — 실제 유동성 여건은 ANFCI 쪽에 가깝다.', 'kr_impact': 'NFCI와 동일한 글로벌 캐리트레이드·EM 자금흐름 경로. NFCI와 괴리 시 ANFCI를 우선 참고.', 'is_rate': True},
 ]
+
+
+# ── 화면의 '넣을까요?' 에서 넣고 뺀 지표 ─────────────────────────────
+_BASE = {"ppi": (PPI_SERIES, list(PPI_SERIES)), "cpi": (CPI_SERIES, list(CPI_SERIES)), "liq": (LIQ_SERIES, list(LIQ_SERIES))}
+
+
+def refresh() -> None:
+    """넣고 뺀 지표를 이 프로세스의 목록에 맞춘다 — 보드를 그릴 때마다 부른다."""
+    from bot.ideas import more
+    adds, no = more("fred")
+    for b, (box, base) in _BASE.items():
+        had = {s["id"] for s in base}
+        box[:] = [s for s in (*base, *(d["s"] for d in adds if d["b"] == b and d["s"]["id"] not in had)) if s["id"] not in no]
+
+
+refresh()

@@ -25538,7 +25538,7 @@ class TestChronologicalTablesAndVol20260816:
         _hours = int(_re.search(r"^_BOARD_REGEN_HOURS = (\d+)", _tb, _re.M).group(1))
         assert f"{_hours}시간" in badge.group(1), \
             f"배지 주기가 스케줄러({_hours}h)와 다름: {badge.group(1)}"
-        guide = html[html.index("<details"):html.index("</details>")]
+        guide = html.split("ℹ️ 이 보드 읽는 법")[1].split("</details>")[0]      # 그 위에 '넣을까요?' 상자가 있다
         assert f"{_hours}시간" in guide, "가이드 주기가 스케줄러와 다름"
         # ⚠️ 2026-09-11 라벨 변경(#222): `… 기준일 X`(문장 끝) → `기준 <b>X</b>`
         # (stat-grid 바로 아래 자기 줄). 계약은 '기준일이 화면에 있다' 이지

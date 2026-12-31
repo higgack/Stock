@@ -1221,6 +1221,11 @@ def _dropped_note(dropped: list[str] | None) -> str:
     return ""
 
 
+def _ideas(page: str) -> str:
+    from bot.ideas_data import box
+    return box("fred", page)
+
+
 def render_ppi_page(rows: list[dict], margins: list[dict] | None = None,
                     now: datetime | None = None,
                     dropped: list[str] | None = None) -> str:
@@ -1252,6 +1257,7 @@ def render_ppi_page(rows: list[dict], margins: list[dict] | None = None,
 <p class="sub">미 생산자물가(FRED) 산업별 가격 추세 → 관련주 신호 · {len(rows)}개 시리즈(2019-01~) ·
 관련주 US·KR·JP·TW · 데이터 적용시각 {ts} · 소스 FRED API(6시간 주기 자동 갱신)</p>
 {_dropped_note(dropped)}
+{_ideas('ppi.html')}
 <details class="guide"><summary>ℹ️ 사용법 — 처음이면 펼쳐 보세요</summary>
 <b>1) 신호 필터</b> — 상단 알약(전체/🔴/🟠/🟡/🔵/⚪) 클릭 = 그 신호만. 두 번째 줄 = 카테고리 필터.<br>
 <b>2) 신호 의미(룰 기반)</b> — 🔴 <b>강한 상승</b>: YoY≥5% & 3M≥1.5%(가격 전가력↑) ·
@@ -1364,6 +1370,7 @@ def render_cpi_page(rows: list[dict], now: datetime | None = None,
 <p class="sub">미 소비자물가(FRED) 세부항목별 가격 추세 → 관련주 신호 · {len(rows)}개 시리즈(2019-01~) ·
 관련주 US·KR·JP·TW · 데이터 적용시각 {ts} · 소스 FRED API(6시간 주기 자동 갱신)</p>
 {_dropped_note(dropped)}
+{_ideas('cpi.html')}
 <details class="guide"><summary>ℹ️ 사용법 — 처음이면 펼쳐 보세요</summary>
 <b>1) 신호 필터</b> — 상단 알약(전체/🔴/🟠/🟡/🔵/⚪) 클릭 = 그 신호만. 두 번째 줄 = 카테고리 필터.<br>
 <b>2) 신호 의미(룰 기반)</b> — 🔴 <b>강한 상승</b>: YoY≥5% & 3M≥1.5%(물가 압력 가속) ·
@@ -1478,6 +1485,7 @@ def render_liquidity_page(rows: list[dict], derived: dict, score: float | None,
 <p class="sub">Fed 순유동성(WALCL−TGA−RRP)·M2·중앙은행 자산·크레딧 스프레드·스트레스 지표 {len(rows)}종 ·
 데이터 적용시각 {ts} · 소스 FRED + 한국은행 ECOS + 인민은행 LPR + OECD + IMF PortWatch(6시간 주기 자동 갱신)</p>
 {_dropped_note(derived.get("dropped"))}
+{_ideas('liquidity.html')}
 <details class="guide"><summary>ℹ️ 사용법 — 처음이면 펼쳐 보세요</summary>
 <b>1) 종합점수(0~100)</b> — 구성요소 8개 각각의 <b>최근값이 최근 5년 분포에서 어디쯤인지</b>(백분위)를
 평균. 순유동성 13주Δ·지준 13주Δ·M2 YoY·은행신용 YoY 는 높을수록 완화, HY스프레드·NFCI·VIX 는
@@ -1694,6 +1702,8 @@ def regenerate_fred_boards() -> None:
     파일 유지(graceful). ⚠️ 네트워크 ~90콜+ — 반드시 스레드/to_thread 로
     호출(이벤트루프 차단 금지)."""
     from bot.dashboard import ARCHIVE_ROOT, _inject_update_banner, _publish_page
+    from bot.fred_boards_catalog import refresh
+    refresh()
     _ensure_chartjs()
     try:                       # CPI 보드에만 싣는 CPI↔PPI 전가 스프레드(사용자 2026-12-07 "굳이 중복할 필요는 없어") — 실패해도 보드 본체는 그린다(#315)
         passthrough = _load_passthrough()

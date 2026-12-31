@@ -1,6 +1,6 @@
 """🆕 넣을까요? — 사람이 적어 둔 목록으로 도는 나머지 화면(사용자 2026-12-31 "나머지 대시보드들도 같은거 최대한 적용하고").
 
-종목 비교 묶음 · 소비 트렌드 회사 · 대만 연결표와 공급망 단계 · 전문가 · 공급망 트래커 묶음과 검색어 · 한국 수출 품목 · 메모리 사이클 회사.
+PPI·CPI·유동성 지표, 섹터 ETF, 유럽 대형주는 `bot.ideas_data` 에 있다. 종목 비교 묶음 · 소비 트렌드 회사 · 대만 연결표와 공급망 단계 · 전문가 · 공급망 트래커 묶음과 검색어 · 한국 수출 품목 · 메모리 사이클 회사.
 화면마다 두 주에 한 번 한 질문으로 **새로 넣을 것**과 **이제 틀린 것**을 함께 찾는다. 인용문이 원문에 있고 이름과 종목코드(또는 HS 코드·대만 회사코드)가
 함께 맞은 것만 묻고, 누르기 전에는 화면이 바뀌지 않는다. 저장·버튼·되돌리기는 `bot.ideas` 그대로다.
 """
@@ -14,11 +14,13 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import NamedTuple
 
+from bot import ideas_data as dt
 from bot.ideas import _TK, listed
 
 log = logging.getLogger("bot.ideas_more")
 EVERY = timedelta(days=13.5)
-PER_RUN = 2                            # 한 실행에 묻는 화면 수 — 일곱 화면이 나흘에 나뉜다
+PER_RUN = 2                            # 한 실행에 묻는 화면 수 — 아홉 화면이 닷새에 나뉜다
+AUTO = timedelta(days=6.5)             # AI 없이 우리가 재는 점검의 간격
 
 
 class Board(NamedTuple):
@@ -32,6 +34,11 @@ class Board(NamedTuple):
     drop: bool = True                           # 지금 있는 것을 빼자고 물을 수 있나
     note: str = ""                              # 누르기 전에 알 것
     after: Callable[[], object] | None = None   # 넣은 뒤 뒤에서 숫자를 받는 일
+    auto: Callable[[datetime], list[dict]] | None = None      # AI 없이 우리가 재서 찾는 것({op, key, n, w, data})
+    fixed: Callable[[str], bool] = lambda k: k.startswith("단계 ")          # 빼자고 물을 수 없는 이름표
+    word: Callable[[dict], str] | None = None   # 원문에 함께 있어야 하는 글자(종목코드)
+    sub: Callable[[str, dict], str] | None = None              # 한 목록을 여러 화면이 나눠 쓸 때 어느 화면 것인가
+    how: str = ""                               # 상자 첫 줄 — 비우면 기본 문장
 
 
 def _s(x: dict, k: str, lo: int, hi: int) -> str:
@@ -328,6 +335,14 @@ BOARDS: dict[str, Board] = {b.key: b for b in (
           "숫자는 다음 관세청 수집(하루 세 번)에 채워집니다."),
     Board("memory", "메모리 사이클", "memory_cycle.html", _mem_have, "D램·낸드를 만드는 상장사 가운데 빠진 곳(신규 상장 포함). 장비·소재·모듈 회사는 제외. "
           f'빼기는 메모리 사업을 접었거나 합병된 회사. 형식 {{{CO}}} (회사는 하나)', _mem, _memory, after=_memory_pull),
+    Board("fred", "PPI·CPI·유동성", "ppi.html", dt.fred_have, "미국 물가(PPI·CPI)와 세계 유동성을 볼 때 새로 중요해졌는데 목록에 없는 지표. **세인트루이스 연은(FRED)에 번호가 있고 지금도 발표되는 것만**, PPI·CPI 는 달마다 나오는 것만. 이미 있는 지표의 다른 표기(계절조정 전후·하위 품목 중복)는 내지 마십시오. "
+          '빼기는 산업이 사라졌거나 정의가 바뀌어 이제 쓸모가 없는 지표. 형식 {"board":"ppi·cpi·liq 가운데 하나","id":"FRED 번호","name":"이름(30자 안)","cat":"그 보드의 분류 가운데 하나 — {cats}","stocks":"PPI·CPI 만: 이 값이 움직이는 업종과 대표 회사(한국·미국·일본)","desc":"liq 만: 무엇인지","interpret":"liq 만: 왜 보나","read":"liq 만: 오르고 내리면 어떤 뜻인지","kr":"liq 만: 한국 시장에 주는 영향"}',
+          dt.fred_make, lambda: dt.repaint("fred"), note="넣거나 빼면 표는 몇 분 안에(원천이 느리면 다음 3시간 갱신에) 바뀝니다.", after=dt.fred_full, auto=dt.fred_auto, fixed=dt.KEEP_FRED.__contains__, sub=dt.fred_sub),
+    Board("etf", "섹터 ETF(Breadth·시장타이밍·섹터종목)", "breadth_strategy.html", dt.etf_have, "① 최근 2~3년에 새로 커진 업종을 담아 거래가 활발한데 목록에 없는 **섹터 ETF**(레버리지·인버스·배당·테마 혼합·시장 전체 제외, 상장한 지 여섯 달 넘은 것). 한국은 KODEX·TIGER 등(…KS), 중국 본토는 상하이·선전(…SS·…SZ), 유럽은 스톡스 유럽 600 업종 ETF(Xetra, …DE), 미국은 SPDR 업종 ETF(XL…)만. 이미 있는 업종과 담은 회사가 겹치면 두 번 세게 되니 내지 마십시오. ② 홍콩 섹터 묶음에 빠진 큰 회사. 일본·대만은 저절로 바뀌어 묻지 않습니다. "
+          f'빼기는 상장이 끝났거나 다른 지수로 바뀐 ETF. 형식 ① {{"land":"KR·US·CN_A·EU","tk":"야후 티커","name":"업종 이름(한국어 8자 안)"}} ② {{"land":"HK","group":"묶음 이름",{CO}}} (회사는 하나). 원문에는 종목코드가 함께 적혀 있어야 합니다', dt.etf_make, dt.etf_draw,
+          note="넣거나 빼면 Breadth 비율의 분모가 바뀌어 다음 갱신부터 값이 조금 달라집니다. 이미 굳은 지난 기록은 그대로입니다.", auto=dt.etf_auto, fixed=lambda k: k.startswith("HK:"), word=dt.etf_code),
+    Board("eu", "유럽 대형주(볼린저·심리지도·섹터혼합)", "bollinger.html", dt.eu_have, "", lambda x: ("", "", {}, []), dt.eu_draw, auto=dt.eu_auto,
+          how="유럽은 정해 둔 대형주 목록으로 도는데, 한 주에 한 번 트레이딩뷰의 유럽 전 종목과 견줘 새로 커진 회사와 사라진 회사를 여기에 묻습니다(AI 조사 없이 숫자로 찾습니다). 누르기 전에는 화면이 바뀌지 않고, 나중에 되돌릴 수 있습니다. 다른 나라는 지수 구성종목과 거래소 상장 목록을 주기적으로 다시 받아 저절로 바뀝니다. 넣은 회사는 다음 수집부터 들어갑니다."),
 )}
 
 ASK = """오늘은 {today} 입니다. 아래는 투자자용 화면 '{name}' 이 지금 쓰는 목록입니다.
@@ -345,6 +360,8 @@ def prompt(b: Board, today: str, no: list[str]) -> str:
     if b.key == "compare":
         from bot.compare_sets import groups
         rule = rule.replace("{groups}", ", ".join(g for g, _xs in groups()))
+    if b.key == "fred":
+        rule = rule.replace("{cats}", dt.cats())
     if b.key == "export":
         from trade.export_catalog import SECTORS
         rule = rule.replace("{sectors}", ", ".join(SECTORS))
@@ -357,21 +374,34 @@ def row(b: Board, x: dict, get) -> dict:
     why = _s(x, "why", 10, 260)
     if x.get("op") == "drop":
         have, k = b.have(), str(x.get("key") or "")
-        if not b.drop or k not in have or k.startswith("단계 "):
+        if not b.drop or k not in have or b.fixed(k):
             raise ValueError("뺄 수 없는 이름표")
         n, data, cos = have[k][:60], {}, []
     else:
         k, n, data, cos = b.make(x)
-    q, url, _page = _proof(x, get)
+    q, url, page = _proof(x, get)
+    if op_add := b.word and x.get("op") != "drop" and b.word(x):
+        if op_add not in page:
+            raise ValueError(f"원문에 종목코드 {op_add} 가 없음")
     op = "drop" if x.get("op") == "drop" else "add"
     sig = data.get("t", "") if b.key == "compare" else ""       # 같은 묶음을 다른 구성으로 다시 낼 수 있다
-    return {"id": rid("add", b.key, op, k, sig), "k": "add", "op": op, "b": b.key, "key": k, "n": n, "w": why, "data": data, "cos": cos, "q": q, "url": url}
+    return {"id": rid("add", b.key, op, k, sig), "k": "add", "op": op, "b": b.key, "key": k, "n": n, "w": why, "data": data, "cos": cos, "q": q, "url": url} | ({"sub": b.sub(k, data)} if b.sub else {})
+
+
+def autos(st: dict, now: datetime) -> list[tuple]:
+    """AI 없이 재는 점검 가운데 때가 된 것 — [(이름, 표, 줄을 내는 법)]."""
+    from bot.ideas import rid
+    last = st.get("at") if isinstance(st.get("at"), dict) else {}
+
+    def go(b: Board) -> list[dict]:
+        return [{"id": rid("add", b.key, r["op"], r["key"], ""), "k": "add", "b": b.key, "data": {}, "cos": [], "q": "", "url": "", **r} for r in b.auto(now)]
+    return [(b.name, f"auto_{k}", lambda b=b: go(b)) for k, b in BOARDS.items() if b.auto and (not last.get(f"auto_{k}") or now - datetime.fromisoformat(last[f"auto_{k}"]) >= AUTO)]
 
 
 def jobs(st: dict, now: datetime, get) -> list[tuple]:
     """이번에 물을 것 — `bot.ideas.find` 의 꼴 [(이름, 표, 질문, 만드는 법)]."""
     last = st.get("at") if isinstance(st.get("at"), dict) else {}
-    due = sorted((k for k in BOARDS if not last.get(f"ideas_{k}") or now - datetime.fromisoformat(last[f"ideas_{k}"]) >= EVERY), key=lambda k: last.get(f"ideas_{k}", ""))
+    due = sorted((k for k, b in BOARDS.items() if b.rule and (not last.get(f"ideas_{k}") or now - datetime.fromisoformat(last[f"ideas_{k}"]) >= EVERY)), key=lambda k: last.get(f"ideas_{k}", ""))
     tried = st.get("miss") if isinstance(st.get("miss"), dict) else {}
     due.sort(key=lambda k: tried.get(f"ideas_{k}", ""))          # 막힌 질문이 나머지 화면을 굶기지 않게 뒤로 보낸다
     out = []
