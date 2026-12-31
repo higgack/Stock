@@ -21,7 +21,7 @@ from typing import Callable, NamedTuple
 from bot.claude_sub import limited
 
 KST = timezone(timedelta(hours=9))
-VER = 5
+VER = 6
 
 
 class Board(NamedTuple):
@@ -542,10 +542,17 @@ def listed_line() -> tuple[str, str]:
     return "✅", f"상장 여부 — 한국·미국 회사 {n:,}곳 가운데 상장이 끝난 곳 없음(일본·유럽 등은 대조할 표가 없음){kept}"
 
 
+def yahoo_line() -> tuple[str, str]:
+    """서버의 yfinance 가 야후의 새 항목 이름을 읽는 판인가 — 옛 판이면 해외 총매출·EPS 가 오류 없이 빈다(2026-12-31)."""
+    from bot.abroad_quarters import yf_old
+    v = yf_old()
+    return ("❌", f"야후 라이브러리: yfinance {v} 은 총매출·EPS 를 빈칸으로 읽습니다 — `cd ~/stock && .venv/bin/pip install -U 'yfinance>=1.9.0'` 뒤 봇 재시작") if v else ("✅", "야후 라이브러리: 총매출을 읽는 판")
+
+
 def main() -> int:
     now = datetime.now(KST)
     print(f"# new_boards_audit v{VER} · {now:%Y-%m-%d %H:%M} KST · 읽기 전용")
-    got = [judge(b, now) for b in BOARDS] + [listed_line(), claude_line()]
+    got = [judge(b, now) for b in BOARDS] + [listed_line(), claude_line(), yahoo_line()]
     for g, s in got:
         print(g, s)
     n = {g: sum(x == g for x, _s in got) for g in ("✅", "❓", "❌")}

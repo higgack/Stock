@@ -1432,8 +1432,9 @@ def sync_yahoo(con, *, now: datetime | None = None, get=_yahoo, unis=None, pause
         for i, (t, x) in enumerate(big):
             r = con.execute("SELECT e, at, why FROM co WHERE id=?", (f"{mk}:{t}",)).fetchone()
             e, a, w = r or ("", "", "")
-            n = step({"rev": dict(((s, z), v) for s, z, v in con.execute("SELECT s, e, v FROM val WHERE id=? AND item='rev'", (f"{mk}:{t}",)))}) if e else 3
-            if a and (now - datetime.fromisoformat(a) < timedelta(days=30 if w else 5) or e and (now.date() - _d(e)).days < n * 30 + 15):
+            rev = {(s, z): v for s, z, v in con.execute("SELECT s, e, v FROM val WHERE id=? AND item='rev'", (f"{mk}:{t}",))} if e else {}
+            n = step({"rev": rev}) if e else 3
+            if a and (now - datetime.fromisoformat(a) < timedelta(days=30 if w else 5) or rev and max(z for _s, z in rev) == e and (now.date() - _d(e)).days < n * 30 + 15):
                 continue
             todo.append((bool(a), i, mk, t, x))
     todo.sort(key=lambda x: x[:2])
