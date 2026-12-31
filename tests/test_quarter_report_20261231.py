@@ -304,7 +304,12 @@ const wait=()=>new Promise(r=>setTimeout(r,5));
     assert o["#sig"].count("qr-s") == 5 and "코스닥" in o["#ctl"] and "직원 수" in o["#tabs"]
     assert "작은회사" not in run("tap('data-f','seg');")["#tbl"] or True
     assert "작은회사" not in run("F.seg='코스피';draw()")["#tbl"] and "작은회사" not in run("tap('data-k','black')")["#tbl"]
-    assert "가나" not in run("F.cap='4';draw()")["#tbl"]
+    assert "가나" not in run("F.cap='0-100000000000';draw()")["#tbl"]
+    c = run("var B=D[0];D=[2e15,6e13,1.2e13,1e13,5e10,null].map(function(v,i){return Object.assign({},B,{tk:'t'+i,name:'회사'+i,cap:v})});F.cap='10000000000000-20000000000000';draw()")
+    assert re.findall(r"회사\d", c["#tbl"]) == ["회사2", "회사3"], "경계의 회사는 위 구간에 든다"
+    opts = re.findall(r">([^<>]*곳)</option>", c["#ctl"].split("모든 업종")[0])
+    assert opts == ["500조원 이상 1곳", "50조~100조원 1곳", "10조~20조원 2곳", "1천억원 미만 1곳", "50조원 이상 2곳", "10조원 이상 4곳"] and "selected" in c["#ctl"], opts
+    assert "아직 첫 수집 전" in run("D=[];list()")["#tbl"]
     inv = run("tap('data-t','inv')")["#tbl"]
     assert "+6.0%p" in inv and "+8.3%" in inv
     assert "+100명" in run("tap('data-t','emp')")["#tbl"] and "유리기판" in run("tap('data-t','txt')")["#tbl"]
@@ -329,3 +334,19 @@ def test_the_board_sits_next_to_dart():
     from pathlib import Path
     s = Path("bot/dashboard.py").read_text(encoding="utf-8")
     assert len(re.findall(r'dart_feed\.html">📋 DART</a>[^<]{0,40}<a href="quarter_report\.html">📑 분기실적분석</a>', s)) == 2
+
+
+def test_europe_takes_its_size_from_the_daily_table(tmp_path, monkeypatch):
+    from bot import world_sectors as ws
+    monkeypatch.setattr(qr, "db_path", lambda: tmp_path / "q.db")
+    con = qr.connect()
+    con.execute("INSERT INTO co VALUES('EU:SAP.DE','EU','SAP.DE','SAP','','',NULL,'','2026-09-30','','','EUR',?,'',0)", (NOW.isoformat(),))
+    monkeypatch.setattr(ws, "stored_dates", lambda m: [])
+    assert qr.universe("EU")["SAP.DE"][2:] == (None, "")
+    monkeypatch.setattr(ws, "stored_dates", lambda m: ["2026-12-29", "2026-12-30"])
+    monkeypatch.setattr(ws, "load_snapshot", lambda m, d: {"rows": [["EU:SAP.DE", "SAP", "", "", 0, 0, 2.5e11, 0, 0, 0]]} if d == "2026-12-30" else None)
+    u = qr.universe("EU")
+    assert u["SAP.DE"][2:] == (2.5e11, "2026-12-30") and u["MC.PA"][2] is None
+    qr.sync_yahoo(con, now=NOW, get=lambda t: 1 / 0, unis={"EU": {"SAP.DE": u["SAP.DE"]}}, paused=lambda: False, sleep=lambda s: None)
+    assert con.execute("SELECT cap, cap_d FROM co").fetchone() == (2.5e11, "2026-12-30")
+    con.close()
