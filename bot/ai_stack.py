@@ -113,8 +113,9 @@ def _abroad(group: str, xs, have: dict[str, str]) -> dict:
 # ── 층 비교 ──────────────────────────────────────────────────────────
 def pulse(cos: list[dict], mk: str = "") -> dict:
     """그 층 회사들의 매출 전년비 가운데값과 +20% 넘는 비중. 5곳이 안 되면 비운다."""
-    ys = [c["num"][3] for c in cos if c["num"] and c["num"][3] is not None and (not mk or c["m"] == mk)]
-    return {"n": len(ys), "when": mostly([c["num"][0] for c in cos if c["num"] and c["num"][3] is not None and (not mk or c["m"] == mk)]), "med": round(statistics.median(ys), 1) if len(ys) >= MIN_N else None, "hot": round(sum(y >= 20 for y in ys) / len(ys) * 100) if len(ys) >= MIN_N else None}
+    cs = [c["num"] for c in cos if c["num"] and c["num"][3] is not None and (not mk or c["m"] == mk) and not str(c["num"][0]).endswith("Y")]      # 한 해 매출만 있는 회사는 뺀다
+    ys = [x[3] for x in cs]
+    return {"n": len(ys), "when": mostly([x[0] for x in cs]), "med": round(statistics.median(ys), 1) if len(ys) >= MIN_N else None, "hot": round(sum(y >= 20 for y in ys) / len(ys) * 100) if len(ys) >= MIN_N else None}
 
 
 def flow(con: sqlite3.Connection, now: datetime, rows: list[dict], *, save: bool) -> None:

@@ -21,6 +21,9 @@ def half(e: str, back: int = 0) -> str:
 
 def quarter(label: str, back: int = 0) -> str:
     """회사 분기 이름표 — '2026-09'(끝난 달)는 석 달로, '2026-06H'(반기 보고)는 여섯 달로, DART '26.3Q'는 그대로."""
+    if re.fullmatch(r"\d{4}-\d\dY", label):                       # 한 해 매출만 있는 회사
+        y, m = int(label[:4]) - back, int(label[5:7])
+        return f"{y % 100:02d}년 한 해" if m == 12 else f"{(y - 1) % 100:02d}년 {m + 1}월~{y % 100:02d}년 {m}월"
     if re.fullmatch(r"\d{4}-\d\dH", label):
         return half(label[:7], back)
     if re.fullmatch(r"\d{4}-\d\d", label):
@@ -43,5 +46,5 @@ def mostly(labels: list[str]) -> str:
 
 # 같은 말을 화면 스크립트에서도 — 회귀가 두 벌의 결과를 맞춰 본다
 JS = r"""function sp(e,b,h){if(!e)return '';var y=+e.slice(0,4)-(b||0),m=+e.slice(5,7),a=m-(h?5:2),z=y,t=function(v){return ('0'+v%100).slice(-2)};if(a<1){a+=12;z--}return t(z)+'년 '+a+(z<y?'월~'+t(y)+'년 '+m+'월':'~'+m+'월')}
-function ql(l,b){if(/^\d{4}-\d\dH$/.test(l))return sp(l.slice(0,7),b,1);if(/^\d{4}-\d\d$/.test(l))return sp(l,b);var m=/^(\d\d)(\.\dQ)$/.exec(l);return m?('0'+(m[1]-(b||0))).slice(-2)+m[2]:l}
+function ql(l,b){var w=/^(\d{4})-(\d\d)Y$/.exec(l);if(w){var t=function(v){return ('0'+v%100).slice(-2)},y=w[1]-(b||0),k=+w[2];return k===12?t(y)+'년 한 해':t(y-1)+'년 '+(k+1)+'월~'+t(y)+'년 '+k+'월'}if(/^\d{4}-\d\dH$/.test(l))return sp(l.slice(0,7),b,1);if(/^\d{4}-\d\d$/.test(l))return sp(l,b);var m=/^(\d\d)(\.\dQ)$/.exec(l);return m?('0'+(m[1]-(b||0))).slice(-2)+m[2]:l}
 """
