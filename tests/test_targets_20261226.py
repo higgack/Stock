@@ -445,3 +445,14 @@ def test_page_says_what_is_missing_in_plain_words(con):
     k, u, p = page.warnings(d)
     assert k == "한국: 처리 중 오류(X)" and "정상" not in u and "잠시 멈춰" in u and "막고" not in u and p == "현재가: 처리 중 오류(Y)"
     assert page.warnings({"notes": {}, "us_t": True}) == []
+
+
+def test_home_section_links_share_one_visible_style():
+    """제목 옆 바로가기 넷이 같은 모양이다 — 리서치 쪽 둘만 회색이라 안 보였다(사용자 2027-01-01)."""
+    import re
+    from bot import dashboard
+    page = dashboard._render_market_page({})
+    links = re.findall(r'<a class="hd-link" href="([^"]+)"', page)
+    assert links == ["targets.html", "compare.html", "earnings", "earnings_week"]
+    rule = re.search(r"\.hd-link\{([^}]*)\}", page).group(1)
+    assert "color:var(--accent)" in rule and "text-decoration:none" in rule

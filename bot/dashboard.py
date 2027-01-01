@@ -17976,6 +17976,8 @@ _MARKET_CSS = (
     "margin:32px 0 14px}"
     ".section-hd h2{font-size:17px;margin:0}"
     ".section-hd .ts{color:var(--muted);font-size:12px}"
+    ".hd-link{color:var(--accent);font-size:13px;text-decoration:none;margin-left:10px}"
+    ".hd-link:hover{text-decoration:underline}"
     # 접기 섹션(글로벌 시장 스냅샷·Macro 국내/글로벌 지표) — 헤더 클릭 토글,
     # ▾/▸ 표시, 상태는 localStorage(_CSEC_JS) 유지.
     ".csec>summary{cursor:pointer;list-style:none;user-select:none}"
@@ -20218,8 +20220,10 @@ def _render_market_page(data: dict) -> str:
                                 if r.get("date")}, reverse=True))
 
     parts.append(f"""
-  <div class="section-hd" style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap">
-    <h2>최근 리서치 액션</h2> <a class="ts" href="targets.html">🎯 증권사 목표가 변화 보기 →</a> <a class="ts" href="compare.html">⚖️ 종목 비교 →</a>
+  <div class="section-hd" style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap">
+    <h2>최근 리서치 액션</h2>
+    <a class="hd-link" href="targets.html">🎯 증권사 목표가 변화 보기 →</a>
+    <a class="hd-link" href="compare.html">⚖️ 종목 비교 →</a>
     <span class="ts" style="margin-left:auto">{_html.escape(_res_ts)}</span>
   </div>
   <div class="tbl-filter">
@@ -20253,8 +20257,8 @@ def _render_market_page(data: dict) -> str:
 
   <div class="section-hd" style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap">
     <h2>다가오는 실적</h2>
-    <a href="earnings" style="color:var(--accent);font-size:13px;text-decoration:none;margin-left:10px">📅 실적 캘린더(한국 IR·미국·일·홍·대 실적)</a>
-    <a href="earnings_week" style="color:var(--accent);font-size:13px;text-decoration:none;margin-left:10px">🗓️ 주간 어닝 캘린더(미국)</a>
+    <a class="hd-link" href="earnings">📅 실적 캘린더(한국 IR·미국·일·홍·대 실적)</a>
+    <a class="hd-link" href="earnings_week">🗓️ 주간 어닝 캘린더(미국)</a>
     <span class="ts" style="margin-left:auto">{_html.escape(_earn_ts)}</span>
   </div>
   <div class="tbl-filter">
