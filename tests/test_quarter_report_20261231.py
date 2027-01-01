@@ -329,8 +329,8 @@ def test_the_screen_draws_filters_and_opens_a_company(tmp_path):
     kr = {"ok": True, "at": "1", "k": list(qr.KEYS), "r": [[a[k] for k in qr.KEYS] for a in (ROW, small)]}
     us = {"ok": True, "k": list(qr.KEYS), "r": [[{**ROW, "tk": "AAA", "name": "Acme", "seg": "", "cur": "USD", "emp": [None] * 3, "util": [None] * 3, "sig": ["sales"], "new": 0, "top": []}[k] for k in qr.KEYS]]}
     one = {"ok": True, "news": [["신사업", "1. 사업의 개요", "유리기판 <b>신규</b> 사업"]], "seen": 3, "rate": [["MLCC", 91.0, 85.0]]}
-    h = page.render({"at": "2026-12-31T21:00+09:00", "runs": [("한국", "x", "300곳 읽음 · 시간이 다 돼 2,000곳은 다음 실행이 잇습니다")], "n": {"KR": 2, "US": 1}})
-    assert "며칠에 나눠 채웁니다" in h and "한국 2곳" in h
+    h = page.render({"at": "2026-12-31T21:00+09:00", "runs": [("한국", "x", "300곳 읽음 · 시간이 다 돼 2,000곳은 다음 실행이 잇습니다")], "n": {"KR": 2, "US": 1}, "wait": 1})
+    assert "읽은 곳은 1곳, 남은 곳은 1곳" in h and "한국 2곳" in h and "채우는 중" not in page.render({"at": "", "runs": [], "n": {"KR": 2}, "wait": 0})
     data = re.search(r"<script id='data' type='application/json'>(.*?)</script>", h, re.S)[1]
 
     def run(js):
@@ -437,6 +437,7 @@ def test_the_size_is_the_latest_close_not_the_filing_day(db, monkeypatch):
         con.execute("INSERT INTO co VALUES(?,?,?,?,'','',?,'2026-11-13','2026-09-30','','','KRW','','',0)", (f"{mk}:{tk}", mk, tk, tk, cap))
         con.execute("INSERT INTO val VALUES(?,'rev','2026-07-01','2026-09-30',?)", (f"{mk}:{tk}", 100. + i))
     con.commit()
+    qr.meta(con, "n:KR", "2")
     days = {"US": ["2026-12-29"], "HK": ["2026-12-30"]}
     monkeypatch.setattr(ws, "stored_dates", lambda m: days.get(m, []))
     monkeypatch.setattr(ws, "load_snapshot", lambda m, d: {"rows": {"US": [["NASDAQ:AAA", "A", "", "", 0, 0, 3e9 if d < "2026-12-30" else 4e9, 0, 0, 0]], "HK": [["HKEX:700", "T", "", "Banks", 0, 0, 7e12, 0, 0, 0]]}.get(m, [])})
@@ -458,7 +459,18 @@ def test_the_size_is_the_latest_close_not_the_filing_day(db, monkeypatch):
     days["US"].append("2026-12-30")
     assert qr.recap(con, now=at + timedelta(hours=3), day=day) == ["US"]
     assert json.loads(qr.out_path("US").read_text())["r"][0][qr.KEYS.index("cap")] == 4e9
+    con.execute("INSERT INTO co VALUES('KR:000030','KR','000030','새회사','','',1e12,'2026-11-13','2026-09-30','','','KRW','','',0)")      # 수집이 도중에 멈춘 날 — 시총이 그대로여도 다음 확인이 화면에 싣는다
+    con.commit()
+    assert qr.recap(con, now=at + timedelta(hours=3), day=day) == ["KR"] and len(json.loads(qr.out_path("KR").read_text())["r"]) == 3
+    assert qr.recap(con, now=at + timedelta(hours=3), day=day) == []
     con.close()
+
+
+def test_new_rows_refresh_the_pick_lists_too():
+    """KOSPI 200 이 128곳으로 남아 있던 까닭(2027-01-01) — 1분마다 자료를 다시 받을 때 고르는 칸의 수는 그대로 뒀다."""
+    from bot import quarter_report_page as page
+    js = page.JS[page.JS.index("function fresh("):page.JS.index("setInterval(fresh")]
+    assert js.index("take(n)") < js.index("ctl()") < js.index("list()")
 
 
 def snap(rows):

@@ -137,7 +137,7 @@ def test_capex_compares_the_same_quarter_and_companies(box):
     assert st.pull_capex(con, now=NOW, get=get) == 2 and st.pull_capex(con, now=NOW + timedelta(hours=6), get=get) == 0
     c = st.capex(con)
     con.close()
-    assert [(r["t"], r["v"], r["y"]) for r in c["rows"]] == [("MSFT", 15.0, 50.0), ("META", 100.0, None)]
+    assert [(r["t"], r["v"], r["y"]) for r in c["rows"]] == [("META", 100.0, None), ("MSFT", 15.0, 50.0)]
     assert (c["sum"], c["y"], c["n"]) == (15.0, 50.0, 1)                                  # 1년 전이 없는 회사는 합계에서 뺀다
 
 
@@ -146,7 +146,7 @@ def test_one_broken_layer_does_not_stop_the_rest(box, monkeypatch):
     asked, drawn = [], []
     got = _run(box, ask=lambda p, **k: (asked.append(k["label"]), ("[]", "", ""))[1], redraw=lambda: drawn.append(1))
     assert asked == ["ai1_scan", "ai3_scan", "ai4_scan", "ai5_scan"] and len(drawn) == 5
-    assert "2층 — 실패(로그 참고)" in got and got[-1].startswith("설비투자 6곳")
+    assert "2층 — 실패(로그 참고)" in got and got[-1].startswith("설비투자 20곳")
 
 
 def test_shared_companies_are_asked_once(box):

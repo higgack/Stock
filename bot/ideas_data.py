@@ -1,6 +1,7 @@
 """🆕 넣을까요? — 숫자로 도는 화면이 쓰는 목록(사용자 2027-01-01 "CPI, PPI, 유동성보드도 적용되는거지? … ETF 들 새로 생기는것들도 … 볼린저밴드도 유효한 종목들 기반인가도").
 
   · fred  PPI·CPI·유동성 보드의 지표. 새 지표는 AI 가 찾고 세인트루이스 연은에 **그 번호가 있고 지금도 발표되는지** 물어 맞는 것만 묻는다. 발표가 멈춘 지표는 우리가 재서 빼자고 묻는다.
+  · econ  경제 캘린더의 지표와 메가테크 실적. AI 는 연은의 지표 번호만 내고, 어느 발표에 실리는지·다음 발표일이 있는지는 연은에 물어 맞는 것만 묻는다. 일정이 끊긴 지표는 우리가 재서 묻는다.
   · etf   Breadth 전략·시장타이밍 시장 폭·국가별 섹터종목이 쓰는 섹터 ETF 와 홍콩 섹터 묶음. 새 ETF 는 시세가 120거래일 넘게 있고 이미 있는 ETF 와 거의 똑같이 움직이지 않을 때만. 시세가 끊긴 ETF 는 우리가 재서 묻는다.
   · eu    유럽 대형주 목록(볼린저·심리지도·섹터혼합·급등락·신고저). 트레이딩뷰의 유럽 전 종목과 견줘 새로 커진 회사와 사라진 회사를 찾는다. AI 를 쓰지 않는다.
 나머지 나라의 종목 목록은 지수 구성종목·거래소 상장 목록을 주기적으로 다시 받아 스스로 바뀐다. 저장·버튼·되돌리기는 `bot.ideas` 그대로다.
@@ -14,7 +15,7 @@ from datetime import date, datetime
 log = logging.getLogger("bot.ideas_data")
 
 FRED_PAGES = {"ppi": ("PPI", "ppi.html"), "cpi": ("CPI", "cpi.html"), "liq": ("유동성", "liquidity.html")}
-PAGES = {"fred": tuple(p for _n, p in FRED_PAGES.values()), "etf": ("breadth_strategy.html", "market_timing.html", "sector_stocks.html"), "eu": ("bollinger.html", "sentiment_map.html", "sector_mix.html")}
+PAGES = {"fred": tuple(p for _n, p in FRED_PAGES.values()), "etf": ("breadth_strategy.html", "market_timing.html", "sector_stocks.html"), "eu": ("bollinger.html", "sentiment_map.html", "sector_mix.html"), "econ": ("econ_calendar.html",)}
 OLD = 6                                # 이만큼(달) 새 값이 없으면 빼자고 묻는다. 분기 지표는 두 배
 SAME = .97                             # 하루 등락이 이만큼 같이 움직이면 같은 ETF 로 본다
 BIG_EU = 400                           # 유럽에서 시가총액이 이 안에 드는 회사를 넣자고 묻는다
@@ -151,6 +152,74 @@ def fred_full() -> None:
     """넣거나 뺀 뒤 보드를 다시 그린다(뒤에서 돈다 — 원천에 여러 번 묻는다)."""
     from bot.fred_boards import regenerate_fred_boards
     regenerate_fred_boards()
+
+
+# ── 경제 캘린더 ──────────────────────────────────────────────────────
+ECON_GROUPS = ("미국 5거래일 변동성", "정책민감도", "경기침체 조기경보")
+_LAG = {"W": 3, "BW": 5, "M": 15, "Q": 25}                   # 관측 기간과 발표 사이의 최소 날수 — 발표 당시 값을 못 받을 때만 쓴다
+
+
+def econ_have() -> dict[str, str]:
+    from bot import econ_calendar as ec
+    return {r["key"]: f"{r['label']} · {r.get('series') or ec._SERIES_FOR_ACTUAL.get(r['key']) or '값 없음'}" for r in ec.releases()} | {f"실적 {t}": f"메가테크 실적일 · {t}" for t in ec.watchlist()}
+
+
+def econ_make(x: dict, *, meta=None, release=None, dates=None, today: date | None = None) -> tuple:
+    from datetime import timedelta
+
+    from bot import econ_calendar as ec
+    from bot import fred_client as fc
+    from bot.ideas import now_kst
+    from bot.ideas_more import _firms, _s, _show
+    if x.get("cos"):
+        ok, bad = _firms(x)
+        if len(ok) != 1 or not re.fullmatch(r"[A-Z]{1,5}", ok[0]["tk"]) or ok[0]["tk"] in ec.watchlist():
+            raise ValueError(f"미국 상장사 한 곳이 아니거나 이미 있는 회사({', '.join(bad) or '형식'})")
+        t = ok[0]["tk"]
+        return f"실적 {t}", f"메가테크 실적일 › {ok[0]['n']}({t})", {"tk": t}, _show(ok)
+    sid = str(x.get("id") or "").strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{3,30}", sid) or sid in {r.get("series") or ec._SERIES_FOR_ACTUAL.get(r["key"]) for r in ec.releases()}:
+        raise ValueError(f"번호가 안 맞거나 이미 있는 지표({sid})")
+    name, gs = _s(x, "name", 2, 30), [g for g in x.get("groups") or () if g in ECON_GROUPS]
+    if not gs:
+        raise ValueError("분류가 없음")
+    m, rel = (meta or fc.fetch_series_meta)(sid), (release or fc.fetch_series_release)(sid)
+    if not m or not rel:
+        raise ValueError(f"세인트루이스 연은에 없는 번호({sid})")
+    f = str(m.get("frequency_short") or "")
+    if f not in _LAG:
+        raise ValueError(f"정해진 날 발표하는 지표가 아님({f})")
+    today = today or now_kst().date()
+    ds = (dates or fc.fetch_release_dates)(int(rel["id"]), (today - timedelta(days=60)).isoformat(), (today + timedelta(days=180)).isoformat())
+    gap = 4 if f in ("W", "BW") else 10
+    if len(ds) < 2 or not any(d >= today.isoformat() for d in ds) or not ec._is_plausible_release_cadence(ds, min_avg_gap_days=gap):
+        raise ValueError(f"다음 발표일이 없거나 날마다 나오는 묶음({rel.get('name')} · {len(ds)}일)")
+    r = {"key": f"x_{sid.lower()}", "label": f"🆕 {name}", "search": str(rel.get("name") or ""), "rid": int(rel["id"]), "series": sid, "groups": gs, "min_avg_gap_days": gap, "actual_min_lag_days": _LAG[f],
+         "is_rate": "%" in str(m.get("units_short") or "")}
+    nxt = next(d for d in ds if d >= today.isoformat())
+    return r["key"], f"{name} — {str(m.get('title') or '')[:80]} ({sid}, 다음 발표 {nxt})", {"r": r}, []
+
+
+def econ_auto(now: datetime, *, find=None, dates=None) -> list[dict]:
+    """발표 일정이 끊긴 지표. 지금은 화면이 그런 카드를 말없이 숨긴다."""
+    from datetime import timedelta
+
+    from bot import econ_calendar as ec
+    from bot import fred_client as fc
+    find, dates = find or fc.find_release_id, dates or fc.fetch_release_dates
+    a, z, out, rs = (now.date() - timedelta(days=130)).isoformat(), (now.date() + timedelta(days=180)).isoformat(), [], ec.releases()
+    for r in rs:
+        rid = r.get("rid") or find(r["search"])
+        if not (rid and dates(rid, a, z)):
+            out.append({"op": "drop", "key": r["key"], "n": r["label"], "w": "넉 달 전부터 여섯 달 뒤까지 발표 일정이 하나도 없습니다. 발표가 멈췄거나 이름이 바뀐 것으로 보입니다. 지금도 화면에는 나오지 않습니다."})
+    if len(out) > len(rs) * .3:
+        raise LookupError(f"지표 {len(rs)}개 가운데 {len(out)}개의 일정을 못 받아 판정하지 않음")
+    return out
+
+
+def econ_full() -> None:
+    from bot.econ_calendar import regenerate_econ_calendar
+    regenerate_econ_calendar()
 
 
 # ── 섹터 ETF ─────────────────────────────────────────────────────────

@@ -309,7 +309,7 @@ if(H)window.addEventListener('popstate',function(e){if(!e.state||!e.state.f)retu
 function draw(){tabs();ctl();cards();list()}
 var AT=0;function take(j){D=j.r.map(function(r){var o={};j.k.forEach(function(k,i){o[k]=r[i]});return o});SC=j.f||{};MID=[0,1,2,3].map(function(i){var v=D.map(function(x){return pc(x,i)}).filter(function(z){return z!=null});return v.length>=20?med(v):null})}
 function fresh(){var mk=F.mk,q=SEQ;if(document.hidden||!AT)return;fetch('api/quarter_report?at='+mk).then(function(r){return r.json()}).then(function(j){if(!j.ok||j.at===AT||q!==SEQ)return;
- return fetch('api/quarter_report?m='+mk).then(function(r){return r.json()}).then(function(n){if(!n.ok||q!==SEQ)return;AT=n.at;take(n);cards();list()})}).catch(function(){})}
+ return fetch('api/quarter_report?m='+mk).then(function(r){return r.json()}).then(function(n){if(!n.ok||q!==SEQ)return;AT=n.at;take(n);ctl();cards();list()})}).catch(function(){})}
 setInterval(fresh,60000);
 function load(){var q=++SEQ,mk=F.mk;AT=0;$('#det').innerHTML='';F.id='';$('#tbl').innerHTML='<p class="sub">불러오는 중입니다.</p>';$('#sig').innerHTML='';$('#sum').innerHTML='';D=[];tabs();ctl();on();
  fetch('api/quarter_report?m='+mk).then(function(r){return r.json()}).then(function(j){if(q!==SEQ)return;if(!j.ok){$('#tbl').innerHTML='<p class="warn">'+esc(j.why)+'</p>';return}AT=j.at;take(j);draw();var h=decodeURIComponent((location.hash||'').slice(1));if(h&&q===1)open(h)}).catch(function(){if(q===SEQ)$('#tbl').innerHTML='<p class="warn">자료를 불러오지 못했습니다. 새로고침해 주십시오.</p>'})}
@@ -346,6 +346,7 @@ def state() -> dict:
             out["at"] = qr.meta(con, "at")
             out["runs"] = [(k[4:], *v.split("|", 1)) for k, v in con.execute("SELECT k, v FROM kv WHERE k LIKE 'run:%'")]
             out["n"] = dict(con.execute("SELECT mk, count(*) FROM co WHERE e>='2026-08-16' GROUP BY mk"))
+            out["wait"] = con.execute("SELECT count(*) FROM co WHERE mk='KR' AND why=?", (qr.WAIT_TXT,)).fetchone()[0]
     except sqlite3.Error as exc:
         log.warning("quarter_report: 저장분을 못 읽었습니다: %s", exc)
     return out
@@ -358,7 +359,11 @@ def warnings(st: dict) -> list[str]:
         if said.startswith("실패"):
             out.append(f"{name}: 지난 수집이 실패해 그 전 자료를 보여 줍니다.")
         elif "다음 실행이 잇습니다" in said or "오늘 몫을 다" in said or "호출이 많아" in said:
-            out.append(f"{name}: 매출과 이익을 먼저 싣고, 재고·현금흐름·직원 수·새로 적힌 문장은 보고서를 한 곳씩 읽어 시가총액이 큰 회사부터 며칠에 나눠 채웁니다." if name == "한국" else f"{name}: 나눠 받는 중입니다.")
+            if name != "한국":
+                out.append(f"{name}: 나눠 받는 중입니다.")
+    n, w = st["n"].get("KR", 0), st.get("wait", 0)
+    if w:
+        out.append(f"한국은 아직 채우는 중입니다. {n:,}곳 모두 매출과 이익은 실었고, 재고·현금흐름·직원 수·새로 적힌 문장까지 읽은 곳은 {max(n - w, 0):,}곳, 남은 곳은 {w:,}곳입니다. 시가총액이 큰 회사부터 매일 20:40과 02:40에 이어서 읽습니다.")
     return out
 
 

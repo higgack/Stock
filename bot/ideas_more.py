@@ -1,6 +1,6 @@
 """🆕 넣을까요? — 사람이 적어 둔 목록으로 도는 나머지 화면(사용자 2026-12-31 "나머지 대시보드들도 같은거 최대한 적용하고").
 
-PPI·CPI·유동성 지표, 섹터 ETF, 유럽 대형주는 `bot.ideas_data` 에 있다. 종목 비교 묶음 · 소비 트렌드 회사 · 대만 연결표와 공급망 단계 · 전문가 · 공급망 트래커 묶음과 검색어 · 한국 수출 품목 · 메모리 사이클 회사.
+PPI·CPI·유동성 지표, 경제 캘린더, 섹터 ETF, 유럽 대형주는 `bot.ideas_data` 에 있다. 종목 비교 묶음 · 소비 트렌드 회사 · 대만 연결표와 공급망 단계 · 전문가 · 공급망 트래커 묶음과 검색어 · 한국 수출 품목 · 메모리 사이클 회사.
 화면마다 두 주에 한 번 한 질문으로 **새로 넣을 것**과 **이제 틀린 것**을 함께 찾는다. 인용문이 원문에 있고 이름과 종목코드(또는 HS 코드·대만 회사코드)가
 함께 맞은 것만 묻고, 누르기 전에는 화면이 바뀌지 않는다. 저장·버튼·되돌리기는 `bot.ideas` 그대로다.
 """
@@ -19,7 +19,7 @@ from bot.ideas import _TK, listed
 
 log = logging.getLogger("bot.ideas_more")
 EVERY = timedelta(days=13.5)
-PER_RUN = 2                            # 한 실행에 묻는 화면 수 — 아홉 화면이 닷새에 나뉜다
+PER_RUN = 2                            # 한 실행에 묻는 화면 수 — 열 화면이 닷새에 나뉜다
 AUTO = timedelta(days=6.5)             # AI 없이 우리가 재는 점검의 간격
 
 
@@ -338,6 +338,9 @@ BOARDS: dict[str, Board] = {b.key: b for b in (
     Board("fred", "PPI·CPI·유동성", "ppi.html", dt.fred_have, "미국 물가(PPI·CPI)와 세계 유동성을 볼 때 새로 중요해졌는데 목록에 없는 지표. **세인트루이스 연은(FRED)에 번호가 있고 지금도 발표되는 것만**, PPI·CPI 는 달마다 나오는 것만. 이미 있는 지표의 다른 표기(계절조정 전후·하위 품목 중복)는 내지 마십시오. "
           '빼기는 산업이 사라졌거나 정의가 바뀌어 이제 쓸모가 없는 지표. 형식 {"board":"ppi·cpi·liq 가운데 하나","id":"FRED 번호","name":"이름(30자 안)","cat":"그 보드의 분류 가운데 하나 — {cats}","stocks":"PPI·CPI 만: 이 값이 움직이는 업종과 대표 회사(한국·미국·일본)","desc":"liq 만: 무엇인지","interpret":"liq 만: 왜 보나","read":"liq 만: 오르고 내리면 어떤 뜻인지","kr":"liq 만: 한국 시장에 주는 영향"}',
           dt.fred_make, lambda: dt.repaint("fred"), note="넣거나 빼면 표는 몇 분 안에(원천이 느리면 다음 3시간 갱신에) 바뀝니다.", after=dt.fred_full, auto=dt.fred_auto, fixed=dt.KEEP_FRED.__contains__, sub=dt.fred_sub),
+    Board("econ", "경제 캘린더", "econ_calendar.html", dt.econ_have, "① 시장이 새로 주목하는데 목록에 없는 **정해진 날 발표되는 지표**. 세인트루이스 연은(FRED)에 번호가 있는 것만, 날마다 나오는 것과 이미 있는 지표의 하위 품목은 제외. ② AI·반도체·빅테크 가운데 실적 발표가 시장 전체를 움직이게 된 **미국 상장사**. "
+          f'빼기는 발표가 끝났거나 이제 시장이 보지 않는 지표, 합병·상장폐지된 회사. 형식 ① {{"id":"FRED 번호","name":"한국어 이름(20자 안)","groups":["{" · ".join(dt.ECON_GROUPS)} 가운데 1~3개"]}} ② {{{CO}}} (회사는 하나, 미국 티커)',
+          dt.econ_make, lambda: dt.repaint("econ"), note="넣거나 빼면 화면은 몇 분 안에(원천이 느리면 다음 6시간 갱신에) 바뀝니다. 한국·일본 지표는 연은이 발표 날짜를 주지 않아 넣지 못합니다.", after=dt.econ_full, auto=dt.econ_auto),
     Board("etf", "섹터 ETF(Breadth·시장타이밍·섹터종목)", "breadth_strategy.html", dt.etf_have, "① 최근 2~3년에 새로 커진 업종을 담아 거래가 활발한데 목록에 없는 **섹터 ETF**(레버리지·인버스·배당·테마 혼합·시장 전체 제외, 상장한 지 여섯 달 넘은 것). 한국은 KODEX·TIGER 등(…KS), 중국 본토는 상하이·선전(…SS·…SZ), 유럽은 스톡스 유럽 600 업종 ETF(Xetra, …DE), 미국은 SPDR 업종 ETF(XL…)만. 이미 있는 업종과 담은 회사가 겹치면 두 번 세게 되니 내지 마십시오. ② 홍콩 섹터 묶음에 빠진 큰 회사. 일본·대만은 저절로 바뀌어 묻지 않습니다. "
           f'빼기는 상장이 끝났거나 다른 지수로 바뀐 ETF. 형식 ① {{"land":"KR·US·CN_A·EU","tk":"야후 티커","name":"업종 이름(한국어 8자 안)"}} ② {{"land":"HK","group":"묶음 이름",{CO}}} (회사는 하나). 원문에는 종목코드가 함께 적혀 있어야 합니다', dt.etf_make, dt.etf_draw,
           note="넣거나 빼면 Breadth 비율의 분모가 바뀌어 다음 갱신부터 값이 조금 달라집니다. 이미 굳은 지난 기록은 그대로입니다.", auto=dt.etf_auto, fixed=lambda k: k.startswith("HK:"), word=dt.etf_code),

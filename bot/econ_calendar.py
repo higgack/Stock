@@ -138,6 +138,20 @@ _MEGATECH_WATCHLIST = (
 )
 
 
+def releases() -> list[dict]:
+    """화면의 '넣을까요?' 에서 넣고 뺀 것을 겹친 지표 목록."""
+    from bot.ideas import more
+    adds, no = more("econ")
+    base = [r for r in _RELEASES if r["key"] not in no]
+    return base + [d["r"] for d in adds if "r" in d and d["r"]["key"] not in no | {r["key"] for r in base}]
+
+
+def watchlist() -> tuple[str, ...]:
+    from bot.ideas import more
+    adds, no = more("econ")
+    return tuple(t for t in dict.fromkeys((*_MEGATECH_WATCHLIST, *(d["tk"] for d in adds if "tk" in d))) if f"실적 {t}" not in no)
+
+
 def upcoming_and_recent(dates: list, today: str, *, past_days: int = 45) -> dict:
     """발표일 목록(YYYY-MM-DD, 오름차순) → {next, recent} — 순수함수(테스트용).
     next=오늘 이후 가장 가까운 예정일(오늘 포함) 또는 None.
@@ -282,12 +296,13 @@ def _load_megatech_earnings(today: Optional[str] = None) -> list:
 
     out: list = []
     seen: set = set()
+    watch = watchlist()
     for y, m in months:
         try:
             for e in ec._fetch_us_month(y, m):
                 sym = e.get("symbol", "")
                 key = (sym, e.get("date"))
-                if sym in _MEGATECH_WATCHLIST and key not in seen:
+                if sym in watch and key not in seen:
                     seen.add(key)
                     out.append(e)
         except Exception as exc:
@@ -307,10 +322,10 @@ def _load_econ_calendar(today: Optional[str] = None) -> dict:
     end = (date.fromisoformat(t) + timedelta(days=180)).isoformat()
 
     events = []
-    for r in _RELEASES:
+    for r in releases():
         entry = dict(r)
         try:
-            rid = fred_client.find_release_id(r["search"])
+            rid = r.get("rid") or fred_client.find_release_id(r["search"])
             if not rid:
                 entry["error"] = "release_id 미확인 (FRED 카탈로그 매치 없음)"
                 log.debug("econ_calendar: %s release_id not found (search=%r)",
@@ -328,7 +343,7 @@ def _load_econ_calendar(today: Optional[str] = None) -> dict:
                 continue
             info = upcoming_and_recent(dates, t)
             entry.update(release_id=rid, next=info["next"], recent=info["recent"])
-            series_id = _SERIES_FOR_ACTUAL.get(r["key"])
+            series_id = r.get("series") or _SERIES_FOR_ACTUAL.get(r["key"])
             if series_id and info["recent"]:
                 try:
                     actual_max_lag = int(r.get("actual_max_lag_days", _DEFAULT_MAX_LAG))
@@ -470,10 +485,12 @@ def render_econ_calendar_page(data: dict, now=None) -> str:
             for e in megatech
         )
         megatech_card = f"""
-<div class="panel"><div class="panel-title">🖥️ 메가테크 실적 발표일 (AI/반도체/빅테크 {len(_MEGATECH_WATCHLIST)}종)</div>
+<div class="panel"><div class="panel-title">🖥️ 메가테크 실적 발표일 (AI/반도체/빅테크 {len(watchlist())}종)</div>
 <table><thead><tr><th>날짜</th><th>티커</th><th>시점</th></tr></thead><tbody>{rows}</tbody></table>
 <div class="note">AI/반도체 주도주 가이던스 — 거시지표 못지않게 시장 유동성/사이클 변곡점 참고.</div></div>"""
 
+    from bot.ideas_data import box
+    names = " · ".join(_h.escape(str(e.get("label", "")).split(" ", 1)[-1].split(" (")[0]) for e in data.get("events", []) if not e.get("error"))
     return f"""<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>경제 캘린더</title>
@@ -481,8 +498,8 @@ def render_econ_calendar_page(data: dict, now=None) -> str:
 {_BOARD_CSS}</head><body><div class="wrap">
 {_NAV}
 <h1>📅 <em>경제 캘린더</em></h1>
-<p class="sub">CPI·Core CPI·PPI·고용·AHE·실업률·실업수당(신규/연속)·소매·ECI·GDP·PCE·Core PCE·FOMC·JOLTS·소비자심리·산업생산·메가테크 실적 — 데이터 적용시각 {_h.escape(ts)} ·
-소스 FRED release-dates API + Finnhub(무료, 6시간 주기 자동 갱신)</p>
+<p class="sub">{names} · 메가테크 실적 — 데이터 적용시각 {_h.escape(ts)} ·
+소스 FRED 발표 일정 + Finnhub(무료, 6시간 주기 자동 갱신)</p>
 <details class="guide"><summary>ℹ️ 사용법 — 처음이면 펼쳐 보세요</summary>
 거시지표 발표일 전후는 변동성이 커지는 구간 — 진입/청산 타이밍 참고용.
 '다음 발표일'이 임박했다면 신규 진입 전 리스크 인지, '최근 발표일'은 직후
@@ -491,15 +508,16 @@ def render_econ_calendar_page(data: dict, now=None) -> str:
 괄호 안은 그 값이 <b>어느 기간의 지표인지</b>다 — 예컨대 7/14 발표의 실제치는
 <b>6월분</b>이다(월간 지표는 익월에 발표된다). 발표일과 대상 기간이 다른 게
 정상이며, 두 발표가 같은 값이면 오히려 빈티지가 오염된 것이다. 카드 상단 '분류'에서 미국 5거래일 변동성/정책민감도/경기침체 조기경보 구분을 확인할 수 있다. '최근 발표일'은 릴리스 일정(수정치 포함) 기준이며, 실제치 매칭은 지표별 발표-관측 시차를 반영한다. 하단 '방향성'은 최근 발표대비·1M·3M·6M·1Y 변화를 함께 보여준다. 메가테크
-실적일(AI/반도체/빅테크 24종)은 AI/반도체 사이클 변곡점 참고용. 현재 US(연준/
+실적일은 AI/반도체 사이클 변곡점 참고용. 현재 US(연준/
 BLS/BEA) 발표 중심 — KR/JP 는 FRED 개별 발표일정 커버리지 공백으로 미포함
 (추후 확장 여지, 시장 게이트 아닌 데이터소스 제약). 미 재무부 QRA(분기
 리펀딩 발표)는 정확한 일정을 검증할 무료 소스가 없어 미포함 —
 treasurydirect.gov 재무부 공지 직접 확인 권장.
 </details>
+{box("econ")}
 {cards}
 {megatech_card}
-<div class="footer">CPI·Core CPI·PPI·고용·AHE·실업률·실업수당(신규/연속)·소매·ECI·GDP·PCE·Core PCE·FOMC·JOLTS·소비자심리·산업생산·메가테크실적 — 신호는 참고용(투자 판단 아님) · NOAH</div>
+<div class="footer">{names} · 메가테크 실적 — 신호는 참고용(투자 판단 아님) · NOAH</div>
 </div>
 </body></html>"""
 

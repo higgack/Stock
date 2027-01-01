@@ -189,6 +189,8 @@ def test_every_page_carries_the_box_once(home):
     from bot import bollinger_board as bb, breadth_strategy as st, market_timing as mt, world_sector_pages as wp
     pages = {"ppi.html": fb.render_ppi_page([]), "cpi.html": fb.render_cpi_page([]), "liquidity.html": fb.render_liquidity_page([], {}, None), "breadth_strategy.html": st.render_page({}), "market_timing.html": mt.render_market_timing_page({}),
              "bollinger.html": bb.render_page({}), "sector_mix.html": wp.render_mix([], {}, NOW), "sentiment_map.html": wp.render_map({}, {}, NOW), "sector_stocks.html": wp.render_stocks({}, {}, NOW)}
+    from bot import econ_calendar as ec
+    pages["econ_calendar.html"] = ec.render_econ_calendar_page({"events": []})
     assert set(pages) == {p for ps in dt.PAGES.values() for p in ps}
     for k, h in pages.items():
         assert h.count("id='ideas'") == 1 and h.count(dt._MARK[0]) == 1 and ".idea button" in h and "color:var(--text)" not in re.search(r"<!--ideas--><style>.*?</style>", h, re.S)[0], k
@@ -245,3 +247,54 @@ def test_bollinger_names_what_it_could_not_count():
     from bot import bollinger_board as bb
     assert bb.left_note({"A.L": {"name": "가"}}, {"left": ["A.L", "B.L"]}) == "세지 못한 종목 2곳(시세 없음·거래정지·상장 20거래일 미만): 가(A), B.L(B)" and bb.left_note({}, {"left": []}) == ""
     assert "가(A)" in bb._market_section({"market": "EU", "asof": "2026-12-30", "left_note": bb.left_note({"A.L": {"name": "가"}}, {"left": ["A.L"]})})
+
+
+# ── 경제 캘린더 ──────────────────────────────────────────────────────
+DAYS_ = ["2026-12-18", "2027-01-20", "2027-02-18"]
+META_ = {"frequency_short": "M", "title": "New Privately-Owned Housing Units Started", "units_short": "Thous. of Units"}
+
+
+def _econ(x, **k):
+    from datetime import date
+    return dt.econ_make(x, **{"meta": lambda s: META_, "release": lambda s: {"id": 27, "name": "New Residential Construction"}, "dates": lambda *a: DAYS_, "today": date(2027, 1, 1), **k})
+
+
+def test_a_calendar_indicator_is_checked_at_the_source(home):
+    x = {"id": "HOUST", "name": "주택착공", "groups": ["경기침체 조기경보", "아무말"]}
+    k, n, data, _c = _econ(x)
+    assert k == "x_houst" and "다음 발표 2027-01-20" in n and data["r"]["rid"] == 27 and data["r"]["series"] == "HOUST" and data["r"]["groups"] == ["경기침체 조기경보"] and not data["r"]["is_rate"]
+    for bad, kw in (({**x, "id": "CPIAUCSL"}, {}), ({**x, "groups": []}, {}), (x, {"meta": lambda s: None}), (x, {"release": lambda s: None}), (x, {"meta": lambda s: {**META_, "frequency_short": "D"}}),
+                    (x, {"dates": lambda *a: DAYS_[:1]}), (x, {"dates": lambda *a: ["2026-11-18", "2026-12-18"]}), (x, {"dates": lambda *a: [f"2027-01-{d:02d}" for d in range(1, 20)]})):
+        with pytest.raises(ValueError):
+            _econ(bad, **kw)
+
+
+def test_what_is_put_in_or_taken_out_reaches_the_calendar(home, monkeypatch):
+    from bot import earnings_calendar, econ_calendar as ec, fred_client as fc
+    base = {r["key"] for r in ec.releases()}
+    _k, n, data, _c = _econ({"id": "HOUST", "name": "주택착공", "groups": ["경기침체 조기경보"]})
+    row = {"k": "add", "b": "econ", "n": n, "w": "", "st": "yes", "at": "2027-01-01T08:00", "on": "2027-01-01T09:00", "cos": [], "q": "", "url": ""}
+    with ideas.edit() as d:
+        d["rows"] = [{**row, "id": "1", "op": "add", "key": "x_houst", "data": data}, {**row, "id": "2", "op": "drop", "key": "ppi", "data": {}}, {**row, "id": "3", "op": "add", "key": "실적 PLTR", "data": {"tk": "PLTR"}}, {**row, "id": "4", "op": "drop", "key": "실적 TXN", "data": {}}]
+    assert {r["key"] for r in ec.releases()} == base - {"ppi"} | {"x_houst"} and "PLTR" in ec.watchlist() and "TXN" not in ec.watchlist()
+    asked = []
+    monkeypatch.setattr(fc, "find_release_id", lambda s: asked.append(s) or 10)
+    monkeypatch.setattr(fc, "fetch_release_dates", lambda rid, a, z: DAYS_)
+    monkeypatch.setattr(fc, "fetch_history", lambda sid, **k: [("2026-11-01", 1300.0)])
+    monkeypatch.setattr(fc, "fetch_observation_asof", lambda sid, d: ("2026-11-01", 1300.0))
+    monkeypatch.setattr(earnings_calendar, "_fetch_us_month", lambda y, m: [{"symbol": "PLTR", "date": "2027-02-02"}, {"symbol": "TXN", "date": "2027-01-26"}])
+    got = ec._load_econ_calendar("2027-01-01")
+    e = next(x for x in got["events"] if x["key"] == "x_houst")
+    assert e["release_id"] == 27 and e["next"] == "2027-01-20" and e["actuals"][0]["value"] == 1300.0 and "New Residential Construction" not in asked
+    h = ec.render_econ_calendar_page(got)
+    assert "주택착공" in h and "PPI" not in h.split("</h1>")[1].split("</p>")[0] and "PLTR" in h and "TXN" not in h
+
+
+def test_a_schedule_that_stopped_is_asked_about(home):
+    from bot import econ_calendar as ec
+    find = {r["search"]: i for i, r in enumerate(ec.releases(), 1)}
+    gone = find["Surveys of Consumers"]
+    got = dt.econ_auto(NOW, find=find.get, dates=lambda rid, a, z: [] if rid == gone else DAYS_)
+    assert [r["key"] for r in got] == ["umich"] and got[0]["op"] == "drop"
+    with pytest.raises(LookupError):
+        dt.econ_auto(NOW, find=lambda s: None, dates=lambda *a: [])

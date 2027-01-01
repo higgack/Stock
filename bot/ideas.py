@@ -24,7 +24,7 @@ EVERY = timedelta(days=6.5)            # 찾기는 주 한 번
 UNITS = 16                             # 한 번에 훑는 화면 수 — 130여 개를 여덟 주쯤에 한 바퀴 돈다
 STALE = timedelta(minutes=45)
 KEEP = 400
-BOARD = {"industry": "산업분석", "lab": "실험실", "ai": "AI 5단·로봇·에이전트", "compare": "종목 비교", "trend": "소비 트렌드", "tw": "대만 월매출", "expert": "전문가뷰", "supply": "공급망 트래커", "export": "한국 수출", "memory": "메모리 사이클", "fred": "PPI·CPI·유동성", "etf": "섹터 ETF(Breadth·시장타이밍·섹터종목)", "eu": "유럽 대형주(볼린저·심리지도)"}
+BOARD = {"industry": "산업분석", "lab": "실험실", "ai": "AI 5단·로봇·에이전트", "compare": "종목 비교", "trend": "소비 트렌드", "tw": "대만 월매출", "expert": "전문가뷰", "supply": "공급망 트래커", "export": "한국 수출", "memory": "메모리 사이클", "fred": "PPI·CPI·유동성", "econ": "경제 캘린더", "etf": "섹터 ETF(Breadth·시장타이밍·섹터종목)", "eu": "유럽 대형주(볼린저·심리지도)"}
 
 
 # ── 저장 ─────────────────────────────────────────────────────────────

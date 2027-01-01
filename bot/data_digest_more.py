@@ -87,7 +87,8 @@ def spending(con: sqlite3.Connection, done: str) -> tuple[str, str]:
     c = capex(con)
     rs = [*c["rows"], *(r for g in c["abroad"] for r in g["rows"])]
     new, mark = _new([f"{r['t']}|{r['e']}" for r in rs], done)
-    got = [r for r in rs if new and f"{r['t']}|{r['e']}" in new]
+    seen = {k.partition('|')[0] for k in json.loads(done)} if new else set()                  # 목록에 막 들어온 회사는 새 분기가 아니다
+    got = [r for r in rs if new and r["t"] in seen and f"{r['t']}|{r['e']}" in new]
     if not got:
         return "", mark
     body = "\n".join(f"• <b>{e(r['n'])}</b> {r['e'][2:4]}년 {int(r['e'][5:])}월 끝난 {'한 해' if r.get('k') == 'a' else '분기'} {r['v'] / 1e8:,.0f}억 달러" + (f" · 1년 전보다 {_p(r['y'])}" if r["y"] is not None else "") for r in got)
