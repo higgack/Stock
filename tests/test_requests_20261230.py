@@ -130,6 +130,20 @@ def test_spending_abroad_comes_in_one_call_and_keeps_its_period():
     assert (us["MSFT"]["v"], us["MSFT"]["y"]) == (15., 50.) and (us["EQIX"]["v"], us["EQIX"]["e"]) == (1e9, "2026-09")      # SEC 값이 먼저, 분기가 늦으면 새 것
 
 
+def test_the_start_fills_it_only_once(tmp_path, monkeypatch):
+    """받는 때는 이 화면의 월요일 수집 — 봇이 다시 시작할 때는 한 번도 안 받았을 때만."""
+    from bot import ai_stack as st
+    monkeypatch.setattr(type(st.CHAINS[1]), "num_connect", lambda s: _capex_db(tmp_path / "n.db"))
+    now, got = datetime(2027, 1, 1, tzinfo=KST), {"MSFT": {"q": ["2026-09", 1e10, 5.0]}}
+    assert [st.refresh_capex(now, lambda: got, first=True), st.refresh_capex(now + timedelta(days=5), lambda: 1 / 0, first=True), st.refresh_capex(now + timedelta(days=3), lambda: got)] == [1, 0, 1]
+
+
+def _capex_db(p):
+    con = sqlite3.connect(p)
+    con.execute("CREATE TABLE IF NOT EXISTS capex(tk TEXT PRIMARY KEY, js TEXT, at TEXT)")
+    return con
+
+
 def test_a_thin_answer_does_not_replace_what_we_have():
     import pytest
     from bot import ai_stack as st

@@ -64,7 +64,7 @@ def scan_tv(post=None) -> dict[str, dict]:
 
 
 def pull_tv(con: sqlite3.Connection, *, now: datetime, scan=scan_tv) -> int:
-    """하루 한 번. 못 받은 회사는 앞의 값을 그대로 둔다."""
+    """같은 날 두 번째 실행(13:30)은 첫 실행이 못 받았을 때만 묻는다. 못 받은 회사는 앞의 값을 그대로 둔다."""
     con.execute("CREATE TABLE IF NOT EXISTS capex_tv(tk TEXT PRIMARY KEY, js TEXT, at TEXT)")
     last = con.execute("SELECT max(at) FROM capex_tv").fetchone()[0]
     if last and last > (now - GAP * .8).isoformat():
@@ -75,10 +75,12 @@ def pull_tv(con: sqlite3.Connection, *, now: datetime, scan=scan_tv) -> int:
     return len(got)
 
 
-def refresh_capex(now: datetime | None = None, scan=scan_tv) -> int:
-    """세계 설비투자만 새로 받는다 — 월요일을 기다리지 않게 산업분석 실행과 봇 시작 때도 부른다. 막혀도 부르는 쪽을 멈추지 않는다."""
+def refresh_capex(now: datetime | None = None, scan=scan_tv, *, first: bool = False) -> int:
+    """세계 설비투자를 새로 받는다 — 이 화면의 정기 수집(월요일) 때. `first` 는 한 번도 안 받았을 때만(배포 직후). 막혀도 부르는 쪽을 멈추지 않는다."""
     con = CHAINS[1].num_connect()
     try:
+        if first and capex(con)["at"]:
+            return 0
         return pull_tv(con, now=now or datetime.now(KST), scan=scan)
     except Exception as exc:                                     # noqa: BLE001 — 곁들이 숫자다
         log.warning("ai_stack: 세계 설비투자 못 받음 — %s: %s", type(exc).__name__, str(exc)[:120])
