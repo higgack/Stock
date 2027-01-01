@@ -18,6 +18,7 @@ import re
 import socket
 import sqlite3
 import time
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -87,13 +88,22 @@ def _public(url: str) -> None:
         raise Unreadable("바깥 주소가 아닙니다")
 
 
+def _agent(url: str) -> str:
+    """SEC 는 이름을 밝힌 요청만 받는다(없으면 403) — 다른 화면이 SEC 에 쓰는 이름을 같이 쓴다."""
+    h = urlparse(url).hostname or ""
+    if h == "sec.gov" or h.endswith(".sec.gov"):
+        from bot.edgar_client import _UA
+        return _UA
+    return "Mozilla/5.0 (compatible; source-checker)"
+
+
 def fetch(url: str) -> str:
     """원문 글자(태그·스크립트 뺀 것)."""
     import requests
     for _hop in range(5):
         _public(url)
         try:
-            r = requests.get(url, headers={"User-Agent": "Mozilla/5.0 (compatible; source-checker)", "Accept-Language": "ko,en;q=0.8"}, timeout=25, allow_redirects=False, stream=True)
+            r = requests.get(url, headers={"User-Agent": _agent(url), "Accept-Language": "ko,en;q=0.8"}, timeout=25, allow_redirects=False, stream=True)
             if r.is_redirect:
                 url = urljoin(url, r.headers.get("location") or "")
                 r.close()
@@ -508,6 +518,7 @@ class Chain:
             with con:
                 con.execute("INSERT INTO claim VALUES(?,?,?,?)", (i, json.dumps({"c": list(c), "co": [co.tk, co.name, co.en, list(co.parts), co.what], "pw": str(x.get("newwhy") or "").strip()[:160] if c.part.startswith(NEW) else ""}, ensure_ascii=False), q, now.isoformat(timespec="minutes")))
             got += 1
+        _meta(con, "scan_drop", json.dumps(Counter(drop).most_common(), ensure_ascii=False))
         with con:
             con.execute("DELETE FROM claim WHERE at<?", ((now - timedelta(days=KEEP_DAYS)).isoformat(),))
         return _meta(con, "scan", f"{now:%m-%d} 조사{'(Gemini 가 대신)' if by == 'Gemini' else ''} · 새 근거 {got}건" + (f" · 원문 대조에서 {len(drop)}건 버림" if drop else ""))
@@ -767,12 +778,14 @@ class Chain:
             err = [r for r in nc.execute("SELECT tk, why FROM num WHERE why<>''") if r[0] in self.BY_TK]
             nc.close()
             extra = con.execute("SELECT COUNT(*) FROM claim").fetchone()[0]
-            ds, dat = self.contracts(con), _meta(con, "dart_at")
+            ds, dat, drop = self.contracts(con), _meta(con, "dart_at"), json.loads(_meta(con, "scan_drop") or "[]")
         finally:
             con.close()
         by = {cid(c): c for c in self.CLAIMS}
         ok, bad, un = ([(i, w) for i, o, w in chk if o == k and i in by] for k in (1, 0, 2))
         out(f"마지막 확인 {d['at'] or '없음'} · {d['scan'] or '새 근거 조사는 아직'}")
+        for w, n in drop:
+            out(f"   버린 까닭 {n}건 — {w}")
         out(f"{'✅' if ok and not bad else '❌' if bad else '❓'} 첫 목록 근거 {len(self.CLAIMS)}건 — 원문과 맞음 {len(ok)} · 어긋남 {len(bad)} · 못 읽음 {len(un)} · 아직 {len(self.CLAIMS) - len(chk)} / 그 뒤 더한 근거 {extra}건")
         for i, w in bad + un:
             out(f"   {'❌' if (i, w) in bad else '⚠️'} {self.BY_TK[by[i].tk].name} — {w} · {by[i].url}")
