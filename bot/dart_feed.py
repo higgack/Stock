@@ -3374,6 +3374,31 @@ def _parse_cb_doc(rcept_no: str, api_key: str) -> dict | None:
     return {"lines": parts} if len(parts) >= 3 else None
 
 
+def _contract_amount(txt: str, amt: str | None, ratio: str | None) -> tuple[str | None, bool]:
+    """(계약금액(원), 우리가 계산했나) — 원문의 최근 매출액 × 비율과 견줘 엉뚱한 숫자를 걸러 낸다.
+
+    금액이 유보된 공시에서 뒤의 '2026'년을 금액으로 읽었고(노타 '2,026원'), 외화 금액을 원으로 읽었다
+    (가온칩스 '1,950만원'인데 매출의 43%). 비율과 세 배 넘게 어긋날 때만 손댄다."""
+    def num(s) -> float:
+        return float(str(s).replace(",", "") or 0)
+    if amt and ("," not in amt and re.fullmatch(r"(?:19|20)\d\d", amt) or num(amt) < 1e6):
+        amt = None
+    m = re.search(r"최근\s*(?:사업연도\s*)?매출액[^0-9]{0,30}?([\d,]{6,})", txt)
+    want = num(m.group(1)) * float(ratio) / 100 if m and ratio else 0
+    if want < 1e6 or amt and 1 / 3 <= num(amt) / want <= 3:
+        return amt, False
+    near = max(0.01, 0.006 / float(ratio))                     # 비율은 소수 둘째 자리 반올림
+    hit = {num(x) for x in re.findall(r"\d[\d,]{6,}", txt) if abs(num(x) / want - 1) <= near}
+    if len(hit) == 1:
+        return f"{hit.pop():.0f}", False
+    return f"{want:.0f}", True
+
+
+def _wrong_contract(detail) -> bool:
+    """위의 잘못된 읽기가 이미 구워진 공급계약 카드 — 배포 때 한 번 다시 읽는다."""
+    return any(re.match(r"계약금액: [\d,]+(?:만)?원 \(.*매출액대비 \d", str(x)) or re.match(r"계약금액: .*매출액대비 \d+\.%", str(x)) for x in detail or ())
+
+
 def _extract_contract_document(rcept_no: str, api_key: str) -> dict | None:
     """단일판매·공급계약 — 주요사항보고서 구조화 API 부재(거래소 수시공시)
     → 공시 원문(document.xml zip)의 표준 신고 양식 표에서 핵심 숫자 추출.
@@ -3442,18 +3467,21 @@ def _extract_contract_document(rcept_no: str, api_key: str) -> dict | None:
 
     # 금액/매출대비 — 정정쌍 있으면 정정후 값이 canonical.
     amt = amt2.group(2) if amt2 else _grab(r"계약금액[^0-9]{0,60}?([\d,]{4,})")
-    ratio = rat2.group(2) if rat2 else _grab(r"매출액\s*대비[^0-9]{0,60}?([\d.]+)")
+    # 비율이 '-'(유보)면 뒤따르는 항목 번호 '3.' 을 집지 않게
+    ratio = rat2.group(2) if rat2 else _grab(r"매출액\s*대비[^0-9]{0,60}?(\d+(?:\.\d+)?)(?![\d.])")
+    amt, derived = _contract_amount(txt, amt, ratio)
     mcond = re.search(r"조건부\s*계약\s*여부\s*[^가-힣]{0,8}([가-힣]{2,8})", txt)
     is_cond = bool(mcond and mcond.group(1).startswith("해당")
                    and "없" not in mcond.group(1))
     mbig = re.search(r"대규모\s*법인\s*여부\s*[^가-힣]{0,8}([가-힣]{2,8})", txt)
     is_big = bool(mbig and mbig.group(1).startswith("해당")
                   and "없" not in mbig.group(1))
-    if amt and _won(amt):
-        qual = [x for x in ("조건부" if is_cond else None,
+    if (amt and _won(amt)) or ratio:
+        qual = [x for x in ("매출액과 비율로 계산" if derived else None,
+                            "조건부" if is_cond else None,
                             f"매출액대비 {ratio}%" if ratio else None,
                             "대규모법인" if is_big else None) if x]
-        parts.append(f"계약금액: {_won(amt)}"
+        parts.append(f"계약금액: {('약 ' if derived else '') + _won(amt) if amt and _won(amt) else '유보'}"
                      + (f" ({' · '.join(qual)})" if qual else ""))
 
     party = _grab(r"계약상대방?[^가-힣A-Za-z0-9(]{0,40}?"
@@ -6061,6 +6089,7 @@ def _backfill_unparsed_stamp(stats: dict) -> None:
 # 뒤집어 백필이 스킵한다). 그 제목만 다시 태우고 **줄이 늘 때만** 교체한다
 # — 제목 열거는 비용 상한이고(#116), 새 카드는 어차피 정상 파싱된다.
 _WINDOW_REPARSE_KW = ("투자유의안내",)
+_CONTRACT_DAYS = 200                     # 금액을 잘못 읽은 공급계약 카드는 더 오래된 것도 — AI 5단·산업분석이 이 기록을 읽는다
 
 
 def backfill_unparsed_once_if_needed(days_back: int = 60) -> dict | None:
@@ -6078,7 +6107,7 @@ def backfill_unparsed_once_if_needed(days_back: int = 60) -> dict | None:
         return stats                       # 키 생기면 다음 startup 재시도(marker 미기록)
     today = datetime.now(_KST).date()
     stop = False
-    for i in range(days_back):
+    for i in range(max(days_back, _CONTRACT_DAYS)):
         if stop:
             break
         d = today - timedelta(days=i)
@@ -6087,8 +6116,11 @@ def backfill_unparsed_once_if_needed(days_back: int = 60) -> dict | None:
             continue
         changed = False
         for it in items:
+            wrong = _wrong_contract(it.get("detail"))
+            if i >= days_back and not wrong:
+                continue
             cur = meaningful_detail_lines(it.get("detail"))
-            if cur and not any(k in str(it.get("report_nm") or "")
+            if cur and not wrong and not any(k in str(it.get("report_nm") or "")
                                for k in _WINDOW_REPARSE_KW):
                 continue
             if not is_parse_target(it) or intended_freeform_unparsed(
@@ -6110,7 +6142,7 @@ def backfill_unparsed_once_if_needed(days_back: int = 60) -> dict | None:
                 lines = list(detail.get("lines", [])) if detail else []
                 # 줄이 **늘 때만** 교체 — 재추출이 더 적게 뽑으면 옛 카드가
                 # 퇴행한다(위 `_WINDOW_REPARSE_KW` 경로는 cur 이 비어 있지 않다).
-                if lines and len(meaningful_detail_lines(lines)) > len(cur):
+                if lines and (len(meaningful_detail_lines(lines)) > len(cur) or wrong and not _wrong_contract(lines)):
                     it["detail"] = lines
                     nc = detail.get("category") if isinstance(detail, dict) else None
                     if nc:
