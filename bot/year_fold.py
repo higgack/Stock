@@ -7,7 +7,7 @@
 
 규칙: 가장 최근 연도와 펼친 달이 든 연도는 펼침 · 나머지는 접힘. 검색·★필터·카드 이동이 접힌 연도 안의
 달을 펼치면 연도도 따라 펼치고, 그 달들이 다시 접히면 연도도 접는다. 보이는 달이 없는 연도는 숨긴다.
-건수 = 보이는 달의 배지 합. **같은 스크립트가 Thesis `src/dashboard/widgets.py` 에도 있다**(함께 고칠 것).
+`data-yr-fold="closed"` 를 단 상자 안에서는 모두 접힌 채 시작한다(스크리너). 건수 = 보이는 달의 배지 합. **같은 스크립트가 Thesis `src/dashboard/widgets.py` 에도 있다**(함께 고칠 것).
 """
 
 _CSS = """
@@ -75,24 +75,29 @@ _JS = r"""
     });
     return y;
   }
+  // 바로 옆의 같은 연도만 — 한 화면에 목록이 둘이면(스크리너) 아래 목록의 달이 위 연도로 딸려 가지 않게
+  function near(c,yr){ return c&&c.classList.contains('yr-fold')&&c.getAttribute('data-year')===yr?c:null; }
   function scan(){
     years=years.filter(function(y){return y.isConnected;});
     var fresh=[], roots=[];
     [].slice.call(document.querySelectorAll(MONTH)).forEach(function(m){
       var p=m.parentNode, yr=yearOf(m), y;
       if(!yr||p.classList.contains('yr-fold')) return;
-      y=[].slice.call(p.children).filter(function(c){
-        return c.classList.contains('yr-fold')&&c.getAttribute('data-year')===yr;})[0];
-      if(!y){ y=make(p,m,yr); fresh.push(y); }
-      y.appendChild(m);
+      y=near(m.previousElementSibling,yr);
+      if(y) y.appendChild(m);
+      else if((y=near(m.nextElementSibling,yr))) y.insertBefore(m,y.children[1]||null);
+      else{ y=make(p,m,yr); fresh.push(y); y.appendChild(m); }
       mo.observe(m,{attributes:true,attributeFilter:['open','class','style','hidden']});
       if(head(m)) mo.observe(head(m),{childList:true,characterData:true,subtree:true});
       if(roots.indexOf(p)<0) roots.push(p);
     });
     fresh.forEach(function(y){
+      if(y.closest('[data-yr-fold="closed"]')){   // 접힌 채 시작 — 연도를 펼치면 그달이 다시 펼쳐진다
+        months(y).forEach(function(m){ if(isOpen(m)){ m.__yrWas=true; setOpen(m,false);} });
+        return;
+      }
       var prev=y.previousElementSibling;
-      while(prev&&!prev.classList.contains('yr-fold')) prev=prev.previousElementSibling;
-      if(!prev||months(y).some(isOpen)) y.open=true;
+      if(!prev||!prev.classList.contains('yr-fold')||months(y).some(isOpen)) y.open=true;
     });
     roots.concat([document.documentElement,document.querySelector('.wrap')]).forEach(function(r){
       if(r) mo.observe(r,{attributes:true,attributeFilter:['class']});
@@ -104,4 +109,5 @@ _JS = r"""
 })();
 """
 
+CSS = _CSS                             # 서버가 연도 묶음을 직접 그리는 화면(분기 GICS 점검)이 모양만 쓴다
 YEAR_FOLD = "<style>" + _CSS + "</style><script>" + _JS + "</script>"

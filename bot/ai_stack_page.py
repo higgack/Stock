@@ -27,6 +27,12 @@ CSS = """
 .nw:first-of-type{border-top:0}
 .nw p{margin:3px 0 0;line-height:1.55}
 .nw small{color:var(--muted)}
+.cx{border-top:1px solid var(--row)}
+.cx summary{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:baseline;padding:10px 2px;cursor:pointer}
+.cx summary::before{content:'▸';color:var(--muted)}
+.cx[open] summary::before{content:'▾'}
+.cx summary::-webkit-details-marker{display:none}
+.cx summary span{margin-left:auto}
 @media(max-width:640px){.cake a{grid-template-columns:30px 1fr auto;gap:9px;padding:10px}}
 """
 
@@ -38,7 +44,7 @@ GUIDE = """<details class='guide'><summary>ℹ️ 이 화면 읽는 법</summary
 <li><b>+20% 넘는 비중</b>이 높으면 몇 곳만이 아니라 층 전체가 좋다는 뜻입니다.</li>
 <li><b>4주 전 대비</b>는 이 화면이 적어 둔 기록과 견준 값입니다. 기록이 쌓이기 전이나 받은 회사 수가 크게 달라졌을 때는 비워 둡니다.</li>
 <li>한 회사가 여러 층에 있을 수 있습니다(엔비디아·마이크로소프트·네이버). 층끼리 더하면 겹칩니다.</li>
-<li><b>빅테크 설비투자</b>는 1~3층 매출의 원천입니다. SEC 공시의 현금흐름표 기준이라 리스로 빌린 몫은 빠져 있고, 회사가 발표하는 숫자와 다를 수 있습니다.</li>
+<li><b>빅테크 설비투자</b>는 1~3층 매출의 원천입니다. 현금흐름표 기준이라 리스로 빌린 몫은 빠져 있고, 회사가 발표하는 숫자와 다를 수 있습니다. 미국은 SEC 공시(빠진 분기는 트레이딩뷰), 그 밖은 트레이딩뷰에서 하루 한 번 받습니다. 공장을 짓는 반도체 회사는 AI 서버를 사는 쪽이 아니라 넣지 않았습니다.</li>
 <li>매주 월요일 07:30에 다섯 층을 차례로 새로 고칩니다. AI는 층마다 한 번, Claude 구독 한도로 찾습니다. 한도가 차면 오후 1시 30분에 이어서 하고, 그때도 막히면 Gemini가 대신합니다(이때만 요금).</li></ul></details>"""
 
 
@@ -62,18 +68,40 @@ def _verdict(rows: list[dict]) -> str:
     return s
 
 
-def _far(groups: list[dict]) -> str:
-    """미국 밖의 설비투자 — 통화와 공시 주기가 달라 위 합계에 섞지 않는다."""
+def _cap_rows(rows: list[dict]) -> str:
     body = ""
-    for g in groups:
-        s = f"분기 전년비를 낼 수 있는 {g['n']}곳 합계 {g['sum'] / 1e8:,.0f}억 달러, {_p(g['y'])}" if g["n"] > 1 else ""
-        body += f"<tr><td class='l' colspan='3'><b>{e(g['g'])}</b>{'<small>' + s + '</small>' if s else ''}{'<small>아직 받지 못한 곳: ' + e(' · '.join(g['miss'])) + '</small>' if g['miss'] else ''}</td></tr>"
-        for x in g["rows"]:
-            yr = x["k"] == "a"
-            when, was = (f"{_ym(x['e'])} 끝난 한 해", "그 앞 한 해 대비") if yr else (span(x["e"]), f"{span(x['e'], 1)} 대비")
-            body += f"<tr><td class='nm'><b>{e(x['n'])}</b><small>{e(x['t'])}</small></td><td>{x['v'] / 1e8:,.0f}억 달러<small>{when}</small></td><td>{_p(x['y'])}<small>{was}</small></td></tr>"
-    return (f"<div class='card'><div class='hd'><h2>미국 밖 설비투자</h2><small class='flat'>중국 · 한국 · 유럽</small></div><div class='scroll'><table><thead><tr><th>회사</th><th>최근 분기</th><th>전년비</th></tr></thead><tbody>{body}</tbody></table></div>"
-            "<p class='note'>금액은 오늘 환율로 바꾼 달러, 전년비는 그 나라 돈 기준입니다. 분기 현금흐름을 공개하지 않는 회사는 한 해 값을 적습니다. 바이트댄스는 비상장이라 공시가 없습니다.</p></div>") if body else ""
+    for x in rows:
+        yr = x["k"] == "a"
+        when, was = (f"{_ym(x['e'])} 끝난 한 해", "그 앞 한 해 대비") if yr else (span(x["e"]), f"{span(x['e'], 1)} 대비")
+        y, was = (x["ay"], f"{_ym(x['ae'])} 끝난 한 해, 그 앞 한 해 대비") if "ay" in x else (x["y"], was if x["y"] is not None else "1년 전 분기 값 없음")
+        body += f"<tr><td class='nm'><b>{e(x['n'])}</b><small>{e(x['t'])}</small></td><td>{_eok(x['v'])}<small>{when}</small></td><td>{_p(y)}<small>{was}</small></td></tr>"
+    return body
+
+
+def _eok(v: float) -> str:
+    return f"{v / 1e8:,.0f}억 달러" if v >= 1e9 else f"{v / 1e8:,.1f}억 달러"
+
+
+def _groups(gs: list[dict]) -> str:
+    """묶음마다 접히는 표 하나 — 접힌 채로도 합계가 보인다."""
+    out = ""
+    for g in gs:
+        if not g["rows"]:
+            continue
+        s = f"분기 합계 {_eok(g['sum'])}, {_p(g['y'])}" if g["n"] > 1 else ""
+        miss = f"<p class='note'>값을 받지 못한 곳: {e(' · '.join(g['miss']))}</p>" if g["miss"] else ""
+        out += (f"<details class='cx'><summary><b>{e(g['g'])}</b> <small class='flat'>{len(g['rows'])}곳</small><span>{s}</span></summary><div class='scroll'><table><thead><tr><th>회사</th><th>최근 분기</th><th>전년비</th></tr></thead>"
+                f"<tbody>{_cap_rows(g['rows'])}</tbody></table></div>{miss}</details>")
+    return out
+
+
+def _far(groups: list[dict], at: str = "") -> str:
+    """미국 밖의 설비투자 — 지역마다 접어 둔다."""
+    body = _groups(groups)
+    when = f"{at[:10]} 확인" if at else ""
+    return (f"<div class='card'><div class='hd'><h2>미국 밖 설비투자</h2><small class='flat'>{when}</small></div>" + (body or "<p class='empty'>아직 받지 못했습니다. 봇이 다시 시작하거나 아침 07:30 수집 때 받습니다.</p>")
+            + "<p class='note'>지역 이름을 누르면 회사가 펼쳐집니다. 하루 한 번 트레이딩뷰에서 받은 달러 값이고, 합계는 분기 전년비가 있는 회사끼리만 더합니다. 분기 현금흐름을 공개하지 않는 회사는 한 해 값을 적습니다. "
+            "클라우드 회사가 따로 없는 나라는 데이터센터를 짓는 통신사를 넣어 통신망 투자도 들어 있습니다. 바이트댄스·휴메인(사우디)·G42(아랍에미리트)는 비상장이라 공시가 없습니다.</p></div>")
 
 
 def _ym(m: str) -> str:
@@ -91,10 +119,11 @@ def render(d: dict, box: str = "") -> str:
                     f"<td class='l'>{_p(round(r['all']['med'] - r['was'][1], 1)).replace('%', '%p') if r['was'] else '—'}</td></tr>" for r in rows)
     c = d["capex"]
     scans = "".join(f"<li>{r['no']}층 — {e(r['scan'] or '아직 조사하지 않았습니다')}</li>" for r in rows)
-    cap = "".join(f"<tr><td class='nm'><b>{e(x['n'])}</b><small>{e(x['t'])}</small></td><td>{x['v'] / 1e8:,.0f}억 달러<small>{span(x['e'])}</small></td><td>{_p(x['y'])}<small>{span(x['e'], 1)} 대비</small></td></tr>" for x in c["rows"])
-    cap = (f"<div class='card'><div class='hd'><h2>빅테크 설비투자</h2><small class='flat'>1~3층 매출의 원천</small></div>" + (f"<p class='lead'>전년비를 낼 수 있는 {c['n']}곳 합계 {c['sum'] / 1e8:,.0f}억 달러, {_p(c['y'])}</p>" if c["y"] is not None else "")
-           + (f"<div class='scroll'><table><thead><tr><th>회사</th><th>최근 분기</th><th>전년비</th></tr></thead><tbody>{cap}</tbody></table></div>" if cap else "<p class='empty'>아직 받지 못했습니다.</p>") + "</div>")
-    cap += _far(c.get("abroad") or [])
+    n, body = len(c["rows"]), _groups(c["us"]).replace("<details class='cx'>", "<details class='cx' open>", 1)
+    miss = [x for g in c["us"] if not g["rows"] for x in g["miss"]]
+    cap = (f"<div class='card'><div class='hd'><h2>빅테크 설비투자</h2><small class='flat'>미국 {n}곳 · 1~3층 매출의 원천</small></div>" + (f"<p class='lead'>전년비를 낼 수 있는 {c['n']}곳 합계 {_eok(c['sum'])}, {_p(c['y'])}</p>" if c["y"] is not None else "")
+           + (body or "<p class='empty'>아직 받지 못했습니다.</p>") + (f"<p class='note'>값을 받지 못한 곳: {e(' · '.join(miss))}</p>" if miss and body else "") + "</div>")
+    cap += _far(c["abroad"], c["at"])
     news = "".join(f"<div class='card'><div class='hd'><h2>{r['emoji']} {r['no']}층 {e(r['name'])}</h2><a class='link' href='ai_layer{r['no']}.html'>자세히 →</a></div>"
                    + "".join(f"<div class='nw'><span class='vd {x['s']}'>{e(st.STAGES[x['s']])}</span> <a class='link' href='ai_layer{r['no']}.html#c={e(x['t'])}'>{e(x['n'])}</a> <small>{x['ym'][2:4]}년 {int(x['ym'][5:])}월</small><p>{e(x['x'])} <a class='link' target='_blank' rel='noopener noreferrer' href='{e(x['u'])}'>원문</a></p></div>" for x in r["news"])
                    + "</div>" for r in rows)

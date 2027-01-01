@@ -4822,6 +4822,8 @@ async def _on_startup(application) -> None:
         except Exception as exc:
             log.warning("startup: watchlist.html regen failed: %s", exc)
         try:                                                     # 첫 월요일 수집 전에도 화면이 열리게
+            from bot.ai_stack import refresh_capex
+            refresh_capex()                                      # 하루 한 번, 한 번만 묻는다 — 배포한 날 빈칸이 월요일까지 가지 않게
             from bot.ai_stack_page import regenerate_all as regenerate_chain_pages
             log.info("startup: 휴머노이드·AI 5단 화면 %d장", regenerate_chain_pages())
         except Exception as exc:

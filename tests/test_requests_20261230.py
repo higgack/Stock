@@ -94,24 +94,54 @@ def test_companies_that_came_from_filings_get_numbers_too(tmp_path, monkeypatch)
 
 
 # ── 설비투자 ─────────────────────────────────────────────────────────
-def test_spending_abroad_keeps_its_own_money_and_period(monkeypatch):
-    from bot import ai_stack as st, ai_stack_page as page, compare, longfin
-    t = {"BABA": {"cur": "CNY", "q": [{"end": "2025-09-30", "v": {"capex": 30e9}}, {"end": "2026-09-30", "v": {"capex": 36e9}}], "a": []},
-         "0700.HK": {"cur": "CNY", "q": [], "a": [{"end": "2024-12-31", "v": {"capex": 70e9}}, {"end": "2025-12-31", "v": {"capex": 77e9}}]}}
-    monkeypatch.setattr(longfin, "get", lambda tk: t[tk])
-    monkeypatch.setattr(compare, "krw_per", lambda cur: {"USD": 1400., "CNY": 200.}[cur])
+def test_spending_abroad_comes_in_one_call_and_keeps_its_period():
+    """2027-01-01 부터 회사마다 묻지 않고 트레이딩뷰에 한 번 묻는다(분기가 없는 회사는 한 해 값)."""
+    from bot import ai_stack as st, ai_stack_page as page
+    from bot.ai_layers import CAPEX_ABROAD, CAPEX_US
+    sep, dec = 1790726400, 1767139200
+    rows = {s: [-1e9, 25.0, sep, -4e9, 5.0, dec] for _g, xs in (*CAPEX_US, *CAPEX_ABROAD) for _t, _n, s in xs}
+    rows |= {"HKEX:9988": [-7.5e9, 50.0, sep, -17e9, 50.3, dec], "HKEX:700": [-10e9, None, sep, -15e9, 17.6, dec], "NASDAQ:KC": [0, None, sep, -6e8, 28.9, dec], "HKEX:762": [None, None, None, -9e9, -10.7, dec], "HKEX:9888": [None] * 6}
+    asked = []
+
+    def post(url, json, **k):
+        asked.append(json["symbols"]["tickers"])
+        return type("R", (), {"raise_for_status": lambda s: None, "json": lambda s: {"data": [{"s": a, "d": d} for a, d in rows.items()]}})()
+    now = datetime(2027, 1, 1, tzinfo=KST)
     con = sqlite3.connect(":memory:")
     con.execute("CREATE TABLE capex(tk TEXT PRIMARY KEY, js TEXT, at TEXT)")
-
-    def us(tk):
-        raise LookupError
-    assert st.pull_capex(con, now=datetime(2026, 12, 30, tzinfo=KST), get=us, abroad=st.capex_abroad) == 2
+    n = st.pull_tv(con, now=now, scan=lambda: st.scan_tv(post))
+    assert n == len(rows) - 1 and len(asked) == 1 and set(asked[0]) == set(rows)
+    assert st.pull_tv(con, now=now + timedelta(hours=6), scan=lambda: 1 / 0) == 0 and st.pull_tv(con, now=now + timedelta(days=1), scan=lambda: {}) == 0      # 하루 한 번
     c = st.capex(con)
     cn = c["abroad"][0]
-    assert c["rows"] == [] and cn["g"] == "중국" and [(r["n"], round(r["v"] / 1e9, 1), r["y"], r["k"]) for r in cn["rows"]] == [("알리바바", 5.1, 20.0, "q"), ("텐센트", 11.0, 10.0, "a")]
-    assert cn["n"] == 1 and round(cn["sum"] / 1e9, 1) == 5.1 and cn["miss"] == ["바이두"]        # 한 해 값은 분기 합계에 섞지 않는다
-    h = page._far(c["abroad"])
-    assert "25년 12월 끝난 한 해" in h and "26년 7~9월" in h and "바이두" in h
+    by = {r["n"]: r for r in cn["rows"]}
+    assert (by["알리바바"]["v"], by["알리바바"]["y"], by["알리바바"]["e"]) == (7.5e9, 50.0, "2026-09") and by["킹소프트클라우드"]["k"] == by["차이나유니콤"]["k"] == "a"      # 0 은 '분기를 안 낸다'
+    assert by["텐센트"]["y"] is None and by["텐센트"]["ay"] == 17.6 and cn["miss"] == ["바이두"]
+    xs = [r for r in cn["rows"] if r["k"] == "q" and r["y"] is not None]
+    assert cn["n"] == len(xs) and "텐센트" not in {r["n"] for r in xs} and abs(cn["sum"] - sum(r["v"] for r in xs)) < 1
+    assert abs(st._sum([{"v": 150., "y": 50., "k": "q"}, {"v": 110., "y": 10., "k": "q"}, {"v": 9e9, "y": 1., "k": "a"}])["y"] - 30.0) < 1e-9
+    h = page._far(c["abroad"], c["at"])
+    assert all(f"<b>{g}</b>" in h for g in ("중국", "한국", "일본", "중동·튀르키예", "중남미", "아프리카")) and " open" not in h
+    assert "25년 12월 끝난 한 해" in h and "26년 7~9월" in h and "값을 받지 못한 곳: 바이두" in h and "2027-01-01 확인" in h
+    assert "아직 받지 못했습니다" in page._far([{"g": "중국", "rows": [], "miss": ["알리바바"], "sum": None, "y": None, "n": 0}])
+    con.execute("INSERT INTO capex VALUES('MSFT', ?, '')", (json.dumps([["2025-09-30", 10.], ["2026-09-30", 15.]]),))
+    con.execute("INSERT INTO capex VALUES('EQIX', ?, '')", (json.dumps([["2025-03-31", 10.], ["2026-03-31", 15.]]),))
+    us = {r["t"]: r for r in st.capex(con)["rows"]}
+    assert (us["MSFT"]["v"], us["MSFT"]["y"]) == (15., 50.) and (us["EQIX"]["v"], us["EQIX"]["e"]) == (1e9, "2026-09")      # SEC 값이 먼저, 분기가 늦으면 새 것
+
+
+def test_a_thin_answer_does_not_replace_what_we_have():
+    import pytest
+    from bot import ai_stack as st
+    post = lambda *a, **k: type("R", (), {"raise_for_status": lambda s: None, "json": lambda s: {"data": [{"s": "HKEX:9988", "d": [-1, 1, 1790726400, -1, 1, 1790726400]}]}})()      # noqa: E731
+    with pytest.raises(LookupError):
+        st.scan_tv(post)
+
+
+def test_every_spender_has_its_own_symbol():
+    from bot.ai_layers import CAPEX_ABROAD, CAPEX_US
+    xs = [x for _g, r in (*CAPEX_US, *CAPEX_ABROAD) for x in r]
+    assert len({t for t, _n, _s in xs}) == len({s for _t, _n, s in xs}) == len({n for _t, n, _s in xs}) == len(xs) and all(":" in s for _t, _n, s in xs)
 
 
 # ── 실적 발표 결과: 아시아 ───────────────────────────────────────────

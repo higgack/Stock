@@ -52,7 +52,7 @@ from bot import naver_diag as _naver_diag                   # noqa: E402
 from bot import usage_tracker as _ut                        # noqa: E402
 from bot.krx_code import is_krx_code  # KRX 단축코드 단일 판정(영문 혼합 0015G0 포함)
 from bot.page_health import static_region as _ph_static  # 고정 구역 표식(화면 감사가 건너뜀)
-from bot.year_fold import YEAR_FOLD as _YEAR_FOLD  # 월 묶음을 연도로 한 번 더 접는다
+from bot.year_fold import CSS as _YEAR_CSS, YEAR_FOLD as _YEAR_FOLD  # 월 묶음을 연도로 한 번 더 접는다
 from bot.update_key import publish as _publish_page  # 페이지 쓰기 + 업데이트 배너의 내용 열쇠
 from bot.update_key import write_text_if_changed as _write_text_if_changed  # noqa: F401 — 다른 보드가 가져다 쓴다
 _KRW_PER_USD = _ut.KRW_PER_USD
@@ -10951,7 +10951,7 @@ def _render_screener_page(runs: list[dict], outcomes: dict, screen_archives: lis
 
     parts: list[str] = [_SCREENER_CSS]
     parts.append(f"""
-<div class="wrap">
+<div class="wrap" data-yr-fold="closed">
   <div class="nav">
     <a href="market.html">🌍 홈</a>
     · <a href="index.html">🦉 종목분석</a>
@@ -16873,6 +16873,8 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
             f'</div>'
         )
 
+    _year = ""
+    parts.append(f"<style>{_YEAR_CSS}</style>")
     for r in runs:
         # 헤더 포맷 (사용자 정책 2026-06-01): 'YYYY-MM-DD, START ~ END 윈도우,
         # ₩cost · GICS 변경 N · 신규 trend N'. 시간(HH:MM:SS) 은 분기 단위
@@ -16895,10 +16897,14 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
         gics_items = [it for it in gics_items if it not in reflected]
         trend_items = [it for it in trend_items if it not in reflected]
 
+        if ts[:4] != _year:                                     # 연도마다 접어 둔다(사용자 2027-01-01)
+            parts.append(("</details>" if _year else "") + f'<details class="yr-fold"><summary><span>🗂 {ts[:4]}년</span>'
+                         f'<span class="yr-n">{sum((x.get("ts") or "")[:4] == ts[:4] for x in runs)}회</span></summary>')
+            _year = ts[:4]
         parts.append(f"""
 <details class="day">
   <summary class="day-head">
-    <span>{ts}</span>
+    <span style="margin-right:auto">{ts}</span>
     <span class="count">{win_start} ~ {win_end} 윈도우, ₩{cost:,}
       · GICS 변경 {len(gics_items)} · 신규 trend {len(trend_items)}{f" · 반영 {len(reflected)}" if reflected else ""}</span>
   </summary>
@@ -16930,6 +16936,7 @@ def _render_gics_candidates_page(runs: list[dict]) -> str:
             parts.append('<p class="sub">신규 trend candidate 없음.</p>')
         parts.append('</div></details>')
 
+    parts.append("</details>")
     parts.append("</div>")
     parts.append(_GICS_DECISION_JS)
     return "".join(parts)

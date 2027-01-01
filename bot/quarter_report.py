@@ -990,6 +990,7 @@ def sync_kr(con, *, dart: Dart | None = None, day=krx_day, now: datetime | None 
         todo.sort(key=lambda c: -(last.get(c) or ("", "", "", 0))[3])
         fast = quick_kr(con, dart, [(c, fl[(c, cur[c])], cur[c], last.get(c)) for c in todo if c not in done or done[c][0] < cur[c]], today.isoformat(), now)
         if fast:
+            build(con, ("KR",))                                      # 지난 분기를 채우다 멈춰도 새 회사는 화면에 나오게
             fill_kr(con, dart=dart, corp={c: f["corp"] for (c, _e), f in fl.items()}.get, now=now)      # 1년 전·직전 분기도 같이 있어야 견줄 수 있다
             build(con, ("KR",))                                      # 매출·이익은 몇 분이면 전부 — 원문은 큰 회사부터 며칠에 나눠
         ah = Ahead(dart)
@@ -1732,9 +1733,10 @@ def pull_kr_caps(con, *, now: datetime | None = None, day=krx_day) -> str:
 
 
 def recap(con, *, now: datetime | None = None, day=krx_day) -> list[str]:
-    """새 날의 시가총액이 와 있는 나라만 화면 자료를 다시 만든다."""
+    """새 날의 시가총액이 왔거나, 받은 회사 수가 화면 자료를 만들 때와 달라진 나라만 다시 만든다."""
     pull_kr_caps(con, now=now, day=day)
-    todo = [mk for mk in MKS if (d := cap_day(mk)) and d + SHAPE != meta(con, f"cap:{mk}") and con.execute("SELECT 1 FROM co WHERE mk=? LIMIT 1", (mk,)).fetchone()]
+    have = dict(con.execute("SELECT mk, count(*) FROM co GROUP BY mk"))
+    todo = [mk for mk in MKS if mk in have and ((d := cap_day(mk)) and d + SHAPE != meta(con, f"cap:{mk}") or str(have[mk]) != meta(con, f"n:{mk}"))]      # 수집이 도중에 멈추면 받은 회사와 화면이 갈린다
     build(con, todo)
     return todo
 
@@ -1822,6 +1824,7 @@ def build(con, mks=MKS) -> dict[str, int]:
         tmp.write_text(json.dumps({"k": KEYS, "r": [[x[k] for k in KEYS] for x in rs], "f": scores(mk)}, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
         os.replace(tmp, p)
         meta(con, f"cap:{mk}", d + SHAPE)
+        meta(con, f"n:{mk}", str(con.execute("SELECT count(*) FROM co WHERE mk=?", (mk,)).fetchone()[0]))
         n[mk] = len(rs)
     return n
 
@@ -1930,6 +1933,15 @@ def check(out=print) -> int:
             if not rs:
                 out(f"⏳ {LAND[mk]}: 0곳")
                 continue
+            try:
+                n = len(json.loads(out_path(mk).read_text(encoding="utf-8"))["r"])
+            except (OSError, ValueError, KeyError):
+                n = 0
+            if n != len(rs):
+                out(f"⚠️ {LAND[mk]}: 화면 자료에는 {n:,}곳뿐입니다 — 평일 낮 2분마다 도는 확인이나 다음 수집이 다시 만듭니다")
+            if mk == "KR":
+                w = con.execute("SELECT count(*) FROM co WHERE mk='KR' AND why=?", (WAIT_TXT,)).fetchone()[0]
+                out(f"   한국 원문까지 읽은 곳 {len(rs) - w:,} · 남은 곳 {w:,}")
             f = lambda k: sum(x[k][0] is not None for x in rs)       # noqa: E731
             out(f"✅ {LAND[mk]} {len(rs):,}곳(시가총액 {cap_day(mk) or '날짜 모름'}) — 매출 {f('rev'):,} · 영업이익 {f('op'):,} · 순이익 {f('ni'):,} · FCF {f('fcf'):,} · 재고 {f('inv'):,}(종류 {f('fin'):,}) · 가동률 {f('util'):,} · 직원 {f('emp'):,} · 새 문장 {sum(x['new'] > 0 for x in rs):,}")
         try:

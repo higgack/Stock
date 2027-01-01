@@ -445,6 +445,8 @@ def main(argv: list[str] | None = None) -> int:
     from bot.ai_stack_page import regenerate as stack
     from bot.humanoid_page import regenerate as humanoid
     from bot.lab_page import regenerate as lab
+    from bot.ai_stack import refresh_capex
+    refresh_capex()
     for draw in (humanoid, stack, agents, lab):
         draw()
     print(f"화면 {regenerate()}장을 다시 그렸습니다", flush=True)

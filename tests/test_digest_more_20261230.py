@@ -73,6 +73,9 @@ def test_spending_tells_a_new_quarter(tmp_path):
     text, mark = more.spending(con, mark)
     assert name in text and "26년 9월" in text and "300억 달러" in text and "+200.0%" in text
     assert more.spending(con, mark)[0] == ""
+    con.execute("INSERT INTO capex VALUES(?,?,'')", (CAPEX[1][0], json.dumps([["2026-09-30", 3e10]])))      # 목록에 막 들어온 회사는 새 분기가 아니다
+    text, mark = more.spending(con, mark)
+    assert text == "" and CAPEX[1][0] in mark
     con.close()
 
 

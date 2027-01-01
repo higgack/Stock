@@ -62,3 +62,14 @@ def test_the_audit_warns_before_a_calendar_runs_out():
 def test_searches_for_people_use_this_year():
     from bot import expert_view as ev
     assert not [q for x in ev.EXPERTS for q in (*x["yt"], *x["web"], *x["news"]) if re.search(r"20[23]\d", q)] and any("{year}" in q for x in ev.EXPERTS for q in x["yt"])
+
+
+def test_the_screener_and_the_quarterly_check_start_folded():
+    """사용자 2027-01-01 "이렇게 접혀있게" — 스크리너는 접힌 채 시작하고, 분기 GICS 점검도 연도로 묶는다."""
+    from bot import dashboard as d
+    h = d._render_screener_page([], {}, [])
+    assert 'data-yr-fold="closed"' in h
+    runs = [{"ts": t, "cost_krw": 1, "report": {"window_start": "a", "window_end": "b"}} for t in ("2027-03-05T09:00", "2026-12-05T09:00", "2026-09-05T09:00")]
+    h = d._render_gics_candidates_page(runs)
+    assert [h.count(x) for x in ('<details class="yr-fold">', "🗂 2026년", "🗂 2027년", ">2회<", ">1회<")] == [2, 1, 1, 1, 1] and h.count("<details") == h.count("</details>")
+    assert h.index("2027-03-05") < h.index("🗂 2026년") < h.index("2026-12-05") and ".yr-fold>summary" in h and "연도" not in d._render_gics_candidates_page([])

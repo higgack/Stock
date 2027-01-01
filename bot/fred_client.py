@@ -382,6 +382,22 @@ def fetch_series_meta(series_id: str) -> Optional[dict]:
     return rows[0] if rows else None
 
 
+def fetch_series_release(series_id: str) -> Optional[dict]:
+    """그 시리즈가 실리는 발표 묶음 `{id, name}`. 이름으로 찾지 않아 엉뚱한 발표에 붙을 일이 없다. 실패/키부재 → None."""
+    api_key = _env_key("FRED_API_KEY")
+    if not api_key:
+        return None
+    try:
+        _pace()
+        resp = requests.get(f"{_BASE_URL}/series/release?series_id={series_id}&api_key={api_key}&file_type=json", timeout=_TIMEOUT)
+        resp.raise_for_status()
+        rows = resp.json().get("releases") or []
+    except Exception as exc:                                   # noqa: BLE001
+        log.warning("fred: series release failed for %s: %s", series_id, exc)
+        return None
+    return rows[0] if rows else None
+
+
 def fetch_releases_catalog(ttl_hours: float = 24.0) -> list[dict]:
     """FRED 전체 release 카탈로그([{id,name}, ...]) — 24h 캐시. release_id 를
     숫자로 하드코딩하지 않고 이름 검색으로 찾기 위함(release_id 는 문서마다

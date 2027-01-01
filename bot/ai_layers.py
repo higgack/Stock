@@ -564,6 +564,24 @@ LAYERS: tuple[Layer, ...] = (
           ("기업용 코딩 에이전트 시장은 2026년 4월 기준 연 98~110억 달러(가트너 추정).", "https://newmarketpitch.com/blogs/news/ai-code-assistant-market-size")),
 )
 BY_NO = {y.no: y for y in LAYERS}
-CAPEX = (("MSFT", "마이크로소프트"), ("GOOGL", "알파벳"), ("AMZN", "아마존"), ("META", "메타"), ("ORCL", "오라클"), ("CRWV", "코어위브"))
-# 미국 밖에서 AI 데이터센터에 돈을 쓰는 상장사(사용자 2026-12-28 "중국이나 기타국가도"). 비상장(바이트댄스)과 분기 현금흐름을 공개하지 않는 곳은 없다.
-CAPEX_ABROAD = (("중국", (("BABA", "알리바바"), ("0700.HK", "텐센트"), ("BIDU", "바이두"))), ("한국·유럽", (("035420.KS", "네이버"), ("035720.KS", "카카오"), ("NBIS", "네비우스"))))
+# 빅테크 설비투자 — (묶음, ((종목, 이름, 트레이딩뷰 기호)…)). 2027-01-01 에 하나하나 물어 이름과 값이 오는 곳만 적었다.
+CAPEX_US = (
+    ("하이퍼스케일러", (("MSFT", "마이크로소프트", "NASDAQ:MSFT"), ("GOOGL", "알파벳", "NASDAQ:GOOGL"), ("AMZN", "아마존", "NASDAQ:AMZN"), ("META", "메타", "NASDAQ:META"), ("ORCL", "오라클", "NYSE:ORCL"))),
+    ("그 밖의 빅테크", (("SPCX", "스페이스X", "NASDAQ:SPCX"), ("TSLA", "테슬라", "NASDAQ:TSLA"), ("NVDA", "엔비디아", "NASDAQ:NVDA"), ("AAPL", "애플", "NASDAQ:AAPL"), ("AKAM", "아카마이", "NASDAQ:AKAM"), ("IBM", "IBM", "NYSE:IBM"))),
+    ("AI 클라우드·데이터센터", (("CRWV", "코어위브", "NASDAQ:CRWV"), ("APLD", "어플라이드디지털", "NASDAQ:APLD"), ("EQIX", "에퀴닉스", "NASDAQ:EQIX"), ("CIFR", "사이퍼", "NASDAQ:CIFR"), ("DLR", "디지털리얼티", "NYSE:DLR"), ("WULF", "테라울프", "NASDAQ:WULF"),
+                          ("CORZ", "코어사이언티픽", "NASDAQ:CORZ"), ("GLXY", "갤럭시디지털", "NASDAQ:GLXY"), ("HUT", "헛8", "NASDAQ:HUT"))))
+CAPEX = tuple((t, n) for _g, xs in CAPEX_US for t, n, _s in xs)
+# 미국을 뺀 모든 지역(사용자 2027-01-01 "남미나 중동같은 곳도 다 포함 … 미국제외한 모든곳"). 클라우드 빅테크가 따로 없는 나라는 데이터센터를 짓는 통신사를 넣었다.
+# 소프트뱅크(9434)와 티모바일US 는 모회사(소프트뱅크그룹·도이치텔레콤) 숫자에 들어 있어 따로 적지 않는다.
+CAPEX_ABROAD = (
+    ("중국", (("9988.HK", "알리바바", "HKEX:9988"), ("0700.HK", "텐센트", "HKEX:700"), ("9888.HK", "바이두", "HKEX:9888"), ("9618.HK", "징둥", "HKEX:9618"), ("0941.HK", "차이나모바일", "HKEX:941"), ("0728.HK", "차이나텔레콤", "HKEX:728"), ("0762.HK", "차이나유니콤", "HKEX:762"),
+             ("GDS", "GDS(데이터센터)", "NASDAQ:GDS"), ("KC", "킹소프트클라우드", "NASDAQ:KC"))),
+    ("한국", (("035420.KS", "네이버", "KRX:035420"), ("035720.KS", "카카오", "KRX:035720"), ("018260.KS", "삼성SDS", "KRX:018260"), ("030200.KS", "KT", "KRX:030200"), ("017670.KS", "SK텔레콤", "KRX:017670"), ("032640.KS", "LG유플러스", "KRX:032640"))),
+    ("일본", (("9984.T", "소프트뱅크그룹", "TSE:9984"), ("9432.T", "NTT", "TSE:9432"), ("9433.T", "KDDI", "TSE:9433"), ("4755.T", "라쿠텐", "TSE:4755"), ("3778.T", "사쿠라인터넷", "TSE:3778"))),
+    ("대만·동남아", (("2412.TW", "중화텔레콤", "TWSE:2412"), ("Z74.SI", "싱텔", "SGX:Z74"), ("SE", "씨(Sea)", "NYSE:SE"), ("6742.KL", "YTL파워", "MYX:YTLPOWR"), ("DCII.JK", "DCI인도네시아", "IDX:DCII"))),
+    ("인도·호주", (("RELIANCE.NS", "릴라이언스", "NSE:RELIANCE"), ("BHARTIARTL.NS", "바르티에어텔", "NSE:BHARTIARTL"), ("IREN", "아이렌", "NASDAQ:IREN"), ("NXT.AX", "넥스트DC", "ASX:NXT"))),
+    ("유럽", (("NBIS", "네비우스", "NASDAQ:NBIS"), ("DTE.DE", "도이치텔레콤", "XETR:DTE"), ("ORA.PA", "오랑주", "EURONEXT:ORA"), ("BT-A.L", "BT", "LSE:BT.A"), ("SAP.DE", "SAP", "XETR:SAP"), ("OVH.PA", "OVH클라우드", "EURONEXT:OVH"))),
+    ("중동·튀르키예", (("7010.SR", "사우디텔레콤(stc)", "TADAWUL:7010"), ("EAND.AE", "이앤(e&)", "ADX:ETISALAT"), ("DU.AE", "두(du)", "DFM:DU"), ("ORDS.QA", "오레두", "QSE:ORDS"), ("TKC", "투르크셀", "NYSE:TKC"), ("BEZQ.TA", "베제크", "TASE:BEZQ"))),
+    ("중남미", (("AMX", "아메리카모빌", "NYSE:AMX"), ("VIV", "텔레포니카브라질", "NYSE:VIV"), ("MELI", "메르카도리브레", "NASDAQ:MELI"))),
+    ("아프리카", (("MTN.JO", "MTN", "JSE:MTN"), ("VOD.JO", "보다콤", "JSE:VOD"), ("ETEL.CA", "텔레콤이집트", "EGX:ETEL"))),
+    ("캐나다", (("BCE", "벨캐나다", "TSX:BCE"),)))
